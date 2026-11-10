@@ -1,6 +1,6 @@
-// Purpose: Guards that a made-real node another replica builds on keeps reading real after the maker's Undo, empty and without kind (a seeded one reads its restored seed), keeps that replica's direct name edit, and reads its creation name again once the dependency is withdrawn and the creator redoes.
+// Purpose: Guards that a made-real node another replica builds on keeps reading real after the maker's Undo, empty and without kind (a seeded one reads its restored seed), keeps that replica's direct name edit, and reads its creation name again once the dependency is withdrawn and the creator redoes; and that an allocation or later creation facts the writer cannot write whole touch nothing.
 
-import { deepStrictEqual } from "node:assert/strict";
+import { deepStrictEqual, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import type { Delta } from "loro-crdt";
 import { nameOf, writableName } from "../graph/content.ts";
@@ -8,8 +8,9 @@ import { child, id, replicas, type Replica } from "../graph/graph.test-support.t
 import { listedNodes } from "../graph/occurrences.ts";
 import { isPresent, kindRead, tupleDefinitionRead } from "../graph/presence.ts";
 import { history, run } from "../history/history.test-support.ts";
-import { insertListing } from "../store/listings.ts";
+import { insertListing, listingEntries } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
+import { supportsOf } from "../store/records.ts";
 import { sync } from "../store/replicas.test-support.ts";
 
 const D = id("D");
@@ -112,4 +113,28 @@ test("another replica's direct name edit on a made-real node stays after the mak
   const { afterMakerUndo, afterRedo } = scenario("edit of D's name", false);
   deepStrictEqual(afterMakerUndo, thrice([true, undefined, undefined, [{ insert: "B" }]]));
   deepStrictEqual(afterRedo, thrice(["tuple", base]));
+});
+
+test("an allocation or later creation facts that cannot be written whole are refused before their existing context is touched", () => {
+  const [r] = replicas([{ name: "H" }]);
+  const [A, B, H] = [id("A"), id("B"), id("H")];
+  run(r!, (writer) => {
+    writer.create([
+      { id: A, listed: false },
+      { id: B, listed: false },
+    ]);
+    const before = supportsOf(r!.store, H).get(r!.store.doc.peerIdStr);
+    const pending = r!.store.doc.getPendingTxnLength();
+    throws(() => writer.create([{ id: id("X"), parent: H, listed: true, index: -1 }]));
+    strictEqual(r!.store.has(id("X")), false);
+    throws(() =>
+      writer.establish([
+        { type: "listing", parent: H, id: A },
+        { type: "owner", id: A, owner: B },
+        { type: "owner", id: B, owner: A },
+      ]),
+    );
+    deepStrictEqual([supportsOf(r!.store, H).get(r!.store.doc.peerIdStr), listingEntries(r!.store, H)], [before, []]);
+    strictEqual(r!.store.doc.getPendingTxnLength(), pending);
+  });
 });

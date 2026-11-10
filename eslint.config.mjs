@@ -57,9 +57,11 @@ export default tseslint.config(
     },
   },
   {
-    // node:test's `test()` returns a promise its runner awaits.
+    // node:test's `test()` returns a promise its runner awaits. A test file sits beside its module as
+    // `<module>.test.ts` and grows with its scenarios, so it has no line cap.
     files: ["**/*.test.ts"],
     rules: {
+      "max-lines": "off",
       "@typescript-eslint/no-floating-promises": [
         "error",
         { allowForKnownSafeCalls: [{ from: "package", package: "node:test", name: ["test", "describe", "it"] }] },

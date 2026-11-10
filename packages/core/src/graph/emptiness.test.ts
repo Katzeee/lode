@@ -2,7 +2,7 @@
 
 import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { writeDescription, writeReal } from "../store/records.ts";
+import { writeReal } from "../store/records.ts";
 import { holderIsEmpty, isEmpty } from "./emptiness.ts";
 import { child, command, id, replicas } from "./graph.test-support.ts";
 import { writableName } from "./content.ts";
@@ -21,7 +21,7 @@ for (const namedFirst of [false, true]) {
 
 test("a holder that reads real is empty whatever description it stores", () => {
   const [r] = replicas([{ name: "H" }]);
-  command(r!, [child("X", "H")], () => writeDescription(r!.store, id("X"), "note"));
+  command(r!, [child("X", "H", { description: "note" })]);
   strictEqual(holderIsEmpty(r!, id("X")), false);
   command(r!, [], () => writeReal(r!.store, id("X"), r!.store.doc.peerIdStr));
   strictEqual(holderIsEmpty(r!, id("X")), true);

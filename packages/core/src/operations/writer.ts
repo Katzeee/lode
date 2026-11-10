@@ -2,7 +2,15 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { isPresent } from "../graph/presence.ts";
-import { allocate, type AllocatedRelation, type Allocation } from "../store/allocate.ts";
+import {
+  allocate,
+  checkAllocation,
+  checkLaterFacts,
+  establish,
+  type AllocatedRelation,
+  type Allocation,
+  type LaterFact,
+} from "../store/allocate.ts";
 import { peerOf, type CommandId } from "../store/command-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { COMMAND } from "../store/origins.ts";
@@ -19,6 +27,7 @@ export type Writer = {
   readonly command: CommandId;
   touch(id: NodeId): void;
   create(nodes: readonly Allocation[], relations?: readonly AllocatedRelation[]): void;
+  establish(facts: readonly LaterFact[]): void;
 };
 
 /**
@@ -69,6 +78,8 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
         ...nodes.flatMap((node) => (node.parent === undefined || own.has(node.parent) ? [] : [node.parent])),
         ...relations.map((relation) => relation.host).filter((host) => !own.has(host)),
       ]);
+      // Refused before the touches, so an allocation that cannot be written writes nothing.
+      checkAllocation(store, nodes, relations);
       for (const id of existing) {
         writer.touch(id);
       }
@@ -78,6 +89,37 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
         created.push(id);
         writeSupport(store, id, command);
       }
+    },
+    /**
+     * Creation facts of nodes this command created, known only after their allocation, such as an owner
+     * that is created later in the command. They go in their own commit the undo manager skips, so Undo
+     * keeps them as it keeps the allocation; the existing nodes they change are touched first, as
+     * `create` touches them. A fact about a node the command did not create is an ordinary write.
+     */
+    establish(facts) {
+      const own = new Set(created);
+      const existing = new Set<NodeId>();
+      for (const fact of facts) {
+        const [subject, context] =
+          fact.type === "owner"
+            ? [fact.id, fact.owner]
+            : fact.type === "listing"
+              ? [fact.id, fact.parent]
+              : [fact.relation.type === "meta" ? fact.relation.target : fact.relation.holder, fact.host];
+        if (!own.has(subject)) {
+          throw new Error(`${subject} is not created by this command`);
+        }
+        if (!own.has(context)) {
+          existing.add(context);
+        }
+      }
+      // Refused before the touches, so a batch that cannot be established writes nothing.
+      checkLaterFacts(store, facts);
+      for (const id of existing) {
+        writer.touch(id);
+      }
+      store.doc.commit({ origin: COMMAND });
+      establish(store, command, facts);
     },
   };
   return writer;

@@ -134,6 +134,7 @@ export type CreationFacts = {
   id: NodeId;
   kind?: Kind;
   tupleDefinitionId?: NodeId;
+  description?: string;
   sourceId?: NodeId;
   nameBase?: Delta<string>[];
 };
@@ -147,6 +148,7 @@ export function writeCreationFacts(store: Store, facts: CreationFacts): void {
   for (const [key, value] of [
     [KIND, facts.kind],
     [TUPLE_DEFINITION_ID, facts.tupleDefinitionId],
+    [DESCRIPTION, facts.description || undefined],
     [SOURCE, facts.sourceId],
     [NAME_BASE, facts.nameBase],
   ] as const) {
@@ -162,10 +164,6 @@ export function writeKind(store: Store, id: NodeId, kind: Kind | undefined): voi
 
 export function writeTupleDefinitionId(store: Store, id: NodeId, tupleDefinitionId: NodeId | undefined): void {
   writeOptional(store, id, TUPLE_DEFINITION_ID, tupleDefinitionId);
-}
-
-export function writeDescription(store: Store, id: NodeId, description: string | undefined): void {
-  writeOptional(store, id, DESCRIPTION, description || undefined);
 }
 
 export function writeNameSeeded(store: Store, id: NodeId): void {
