@@ -53,6 +53,11 @@ export function isSupertagAt(graph: Graph, address: NodeAddress): boolean {
   return templatesAt(graph, address)?.includes(graph.system.supertag) ?? false;
 }
 
+/** The field-definition role at an address: the first raw value is the field-definition system node. */
+export function isFieldDefinitionAt(graph: Graph, address: NodeAddress): boolean {
+  return templateAt(graph, address) === graph.system.fieldDefinition;
+}
+
 export function hasValidTemplateAt(graph: Graph, address: NodeAddress): boolean {
   address = resolveAddress(graph, address);
   const first = templateAt(graph, address);

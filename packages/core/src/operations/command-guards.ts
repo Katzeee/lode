@@ -1,0 +1,135 @@
+// Purpose: Decides, from reads at addresses, which move, owner and delete requests are refused before a command materializes anything.
+
+import type { Graph } from "../graph/graph.ts";
+import type { NodeId } from "../store/node-id.ts";
+import { addressKey, isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
+import { holderAt } from "../projection/holders.ts";
+import { outlineLines } from "../projection/outline.ts";
+import { childrenOf, inlineAt, ownerAt } from "../projection/readers.ts";
+import { resolveAddress } from "../projection/resolve.ts";
+import { canDelete, canList, canRemoveChild, COPY, protectsOwnerIdentity, type End } from "./guards.ts";
+
+/**
+ * The nodes a write to `parent` lists, in order. A projected parent is read through its source, whose
+ * copy lists the same nodes, so one read gives the position space every command and primitive shares:
+ * the visible listing, hidden and duplicate entries removed.
+ */
+export function listedAt(graph: Graph, parent: NodeAddress): NodeAddress[] {
+  return childrenOf(graph, resolveAddress(graph, parent)).map((line) => line.node);
+}
+
+/** Whether the stored listing of `parent` holds `node`; a line the outline only shows from a template is not one. */
+export function listingHolds(graph: Graph, parent: NodeAddress, node: NodeAddress): boolean {
+  const target = resolveAddress(graph, node);
+  return listedAt(graph, parent).some((each) => sameAddress(each, target));
+}
+
+/** Whether the outline shows `node` under `parent`, a template line included: the occurrence a command acts on. */
+export function shownUnder(graph: Graph, parent: NodeAddress, node: NodeAddress): boolean {
+  const target = resolveAddress(graph, node);
+  return outlineLines(graph, parent).some((line) => sameAddress(line.node, target));
+}
+
+/**
+ * Whether giving `node` the owner `owner` would put it inside its own owned subtree. Only an original
+ * at its source is affected by a move, but an owner change is checked for any node; the owner chain is
+ * read at addresses, so a projected step shows the projected owner, and a visited set ends a cycle.
+ */
+export function movesIntoItself(graph: Graph, node: NodeAddress, owner: NodeAddress): boolean {
+  const target = resolveAddress(graph, node);
+  const seen = new Set<string>();
+  for (let current: NodeAddress | undefined = resolveAddress(graph, owner); current !== undefined;) {
+    if (sameAddress(current, target)) {
+      return true;
+    }
+    const key = addressKey(current);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    current = ownerAt(graph, current);
+  }
+  return false;
+}
+
+/**
+ * The owner guard at addresses, composed from the two halves the stored rule also uses: the identity
+ * protection reads every stored end by what it is, so a stored system node or the root stays protected
+ * whichever end is projected, and a projected node is the ordinary copy it becomes. The tree constraint
+ * is a storage rule and applies where both ends are stored; a projected end has no tree to move yet. The
+ * owner chain is walked at addresses, with a visited set, so a projected step shows the projected owner.
+ */
+export function canOwn(graph: Graph, node: NodeAddress, owner: NodeAddress): boolean {
+  const subject = resolveAddress(graph, node);
+  const destination = resolveAddress(graph, owner);
+  if (!protectsOwnerIdentity(graph, endOf(subject), endOf(destination))) {
+    return false;
+  }
+  return !isProjected(subject) && !isProjected(destination)
+    ? graph.store.ownership.canMoveOwner(subject, destination)
+    : !movesIntoItself(graph, subject, destination);
+}
+
+/** What a resolved address is known to be: its stored node, or the ordinary copy a projection becomes. */
+function endOf(address: NodeAddress): End {
+  return isProjected(address) ? COPY : address;
+}
+
+/**
+ * A move's refusals, decided from reads only, so a command refuses before any allocation and the
+ * primitive refuses again with the same rule: the destination is not the node, not a stored system node,
+ * and does not already list it, the source may remove it (a system parent's listing, such as a system
+ * tuple's value, never changes), and an original's owner change and a contextual holder that follows are
+ * both allowed. The source's own listing is checked by each caller in
+ * its own space — a stored listing for the primitive, the shown occurrence for a command — since a
+ * template line shows a node that is not listed. A reorder within one parent is accepted here; the
+ * caller decides its position.
+ */
+export function canMove(graph: Graph, from: NodeAddress, node: NodeAddress, to: NodeAddress): boolean {
+  const source = resolveAddress(graph, from);
+  const subject = resolveAddress(graph, node);
+  const destination = resolveAddress(graph, to);
+  if (sameAddress(subject, destination) || !canList(graph, endOf(destination))) {
+    return false;
+  }
+  if (sameAddress(source, destination)) {
+    return true;
+  }
+  if (listingHolds(graph, destination, subject)) {
+    return false;
+  }
+  if (!canRemoveChild(graph, endOf(source), endOf(subject))) {
+    return false;
+  }
+  if (sameAddress(ownerAt(graph, subject), source) && !canOwn(graph, subject, destination)) {
+    return false;
+  }
+  const holder = followingHolder(graph, source, subject);
+  return (
+    holder === undefined || (holderAt(graph, destination, subject) === undefined && canOwn(graph, holder, destination))
+  );
+}
+
+/**
+ * The one selection of the contextual holder a move carries: the source's holder for the node, or none
+ * when the source's name mentions the node inline. The guard and the primitive both read it, so a change
+ * to when a holder follows changes one place.
+ */
+export function followingHolder(graph: Graph, source: NodeId, node: NodeId): NodeId | undefined;
+export function followingHolder(graph: Graph, source: NodeAddress, node: NodeAddress): NodeAddress | undefined;
+export function followingHolder(graph: Graph, source: NodeAddress, node: NodeAddress): NodeAddress | undefined {
+  const target = resolveAddress(graph, node);
+  const mentioned = inlineAt(graph, source).some((each) => sameAddress(each, target));
+  return mentioned ? undefined : holderAt(graph, source, node);
+}
+
+/**
+ * A deletion's refusals, decided from reads only: the parent shows the occurrence, and the stored rule
+ * applies to each end as known, so deleting Home from its owner, or anything from Trash or a system
+ * node, is refused before any materialization, a projected occurrence included.
+ */
+export function canDeleteOccurrence(graph: Graph, node: NodeAddress, parent: NodeAddress): boolean {
+  const subject = resolveAddress(graph, node);
+  const host = resolveAddress(graph, parent);
+  return shownUnder(graph, host, subject) && canDelete(graph, endOf(subject), endOf(host));
+}
