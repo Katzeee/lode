@@ -9,7 +9,7 @@ import { nameText, writeMention } from "../../store/text.ts";
 import { tag } from "../../tags/tags.test-support.ts";
 import { copyId, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { children, template } from "../../projection/projection.test-support.ts";
-import { writeSupport } from "../../store/records.ts";
+import { support } from "../../store/facts.ts";
 import { send } from "../../store/replicas.test-support.ts";
 import { materialize } from "./materialize.ts";
 
@@ -38,7 +38,7 @@ export function listAll(r: Replica, parent: string, ...targets: string[]): void 
     for (const target of targets) {
       insertListing(r.store, id(parent), id(target));
     }
-    writeSupport(r.store, id(parent), cmd);
+    support.write(r.store, id(parent), cmd);
   });
 }
 
@@ -48,7 +48,7 @@ export function mention(r: Replica, host: string, ...targets: string[]): void {
     for (const [index, target] of targets.entries()) {
       writeMention(nameText(r.store, id(host)), index, id(target));
     }
-    writeSupport(r.store, id(host), cmd);
+    support.write(r.store, id(host), cmd);
   });
 }
 

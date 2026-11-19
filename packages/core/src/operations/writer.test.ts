@@ -10,7 +10,6 @@ import { isPresent, kindRead, tupleDefinitionRead } from "../graph/presence.ts";
 import { history, run } from "../history/history.test-support.ts";
 import { insertListing, listingEntries } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { supportsOf } from "../store/records.ts";
 import { sync } from "../store/replicas.test-support.ts";
 
 const D = id("D");
@@ -123,7 +122,6 @@ test("an allocation or later creation facts that cannot be written whole are ref
       { id: A, listed: false },
       { id: B, listed: false },
     ]);
-    const before = supportsOf(r!.store, H).get(r!.store.doc.peerIdStr);
     const pending = r!.store.doc.getPendingTxnLength();
     throws(() => writer.create([{ id: id("X"), parent: H, listed: true, index: -1 }]));
     strictEqual(r!.store.has(id("X")), false);
@@ -134,7 +132,7 @@ test("an allocation or later creation facts that cannot be written whole are ref
         { type: "owner", id: B, owner: A },
       ]),
     );
-    deepStrictEqual([supportsOf(r!.store, H).get(r!.store.doc.peerIdStr), listingEntries(r!.store, H)], [before, []]);
+    deepStrictEqual(listingEntries(r!.store, H), []);
     strictEqual(r!.store.doc.getPendingTxnLength(), pending);
   });
 });

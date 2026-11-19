@@ -9,7 +9,7 @@ import { tupleValues } from "../graph/tuples.ts";
 import { history } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { applications, rawTagValues } from "../tags/fold.ts";
 import { name, supertags, tag } from "../tags/tags.test-support.ts";
 import { mergedList } from "../projection/merged.ts";
@@ -80,7 +80,7 @@ test("an empty value the field does not own is only unlisted", () => {
   const r = fieldWithEmpty();
   command(r, [child("O", "home")], (cmd) => {
     insertListing(r.store, FT, id("O"), 0);
-    writeSupport(r.store, FT, cmd);
+    support.write(r.store, FT, cmd);
   });
   exec(r, enterReference, { parent: FT, node: id("O") }, Z, "paste");
   deepStrictEqual(
@@ -120,7 +120,7 @@ for (const owned of [true, false]) {
     command(r, [child("FT2", "X", { kind: "tuple", tupleDefinitionId: id("F") }), child("keep", "FT2")]);
     command(r, [child("G", "X", { kind: "tuple", tupleDefinitionId: id("F") })], (cmd) => {
       insertListing(r.store, id("G"), owned ? id("g") : Z);
-      writeSupport(r.store, id("G"), cmd);
+      support.write(r.store, id("G"), cmd);
     });
     if (owned) {
       command(r, [child("g", "G", { listed: false })]);

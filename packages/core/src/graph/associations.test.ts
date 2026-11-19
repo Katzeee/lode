@@ -2,8 +2,7 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { deleteRelationRecords, relationRecords, writeRelation } from "../store/relations.ts";
-import { writeSupport } from "../store/records.ts";
+import { relationRecords, support } from "../store/facts.ts";
 import {
   associatedSubjects,
   candidateHolders,
@@ -24,8 +23,8 @@ const assoc = (subject: string, holder: string) => ({
 
 function associate(r: Replica, host: string, subject: string, holder: string): void {
   command(r, [], (cmd) => {
-    writeRelation(r.store, id(host), assoc(subject, holder), cmd);
-    writeSupport(r.store, id(host), cmd);
+    relationRecords.write(r.store, id(host), assoc(subject, holder), cmd);
+    support.write(r.store, id(host), cmd);
   });
 }
 
@@ -56,10 +55,10 @@ test("two holders for one pair: the smallest is effective, and the next takes ov
   strictEqual(effectiveHolder(a!, id("H"), id("S")), id("K1"));
 
   command(a!, [], () =>
-    deleteRelationRecords(
+    relationRecords.remove(
       a!.store,
       id("H"),
-      relationRecords(a!.store, id("H")).filter((record) => record.type === "assoc" && record.holder === id("K1")),
+      relationRecords.read(a!.store, id("H")).filter((record) => record.type === "assoc" && record.holder === id("K1")),
     ),
   );
   sync(a!, b!);
@@ -72,10 +71,10 @@ test("two holders for one pair: the smallest is effective, and the next takes ov
 test("records with the same key on two hosts are indexed apart, and a rebuilt index reads the same", () => {
   const [r] = replicas([{ name: "H1" }, { name: "H2" }, { name: "S" }, { name: "K" }]);
   command(r!, [], (cmd) => {
-    writeRelation(r!.store, id("H1"), assoc("S", "K"), cmd);
-    writeRelation(r!.store, id("H2"), assoc("S", "K"), cmd);
-    writeSupport(r!.store, id("H1"), cmd);
-    writeSupport(r!.store, id("H2"), cmd);
+    relationRecords.write(r!.store, id("H1"), assoc("S", "K"), cmd);
+    relationRecords.write(r!.store, id("H2"), assoc("S", "K"), cmd);
+    support.write(r!.store, id("H1"), cmd);
+    support.write(r!.store, id("H2"), cmd);
   });
   const hosts = (g: Replica) =>
     liveHolderRecords(g, id("K"))
@@ -83,7 +82,7 @@ test("records with the same key on two hosts are indexed apart, and a rebuilt in
       .sort();
   deepStrictEqual(hosts(r!), [id("H1"), id("H2")]);
 
-  command(r!, [], () => deleteRelationRecords(r!.store, id("H1"), relationRecords(r!.store, id("H1"))));
+  command(r!, [], () => relationRecords.remove(r!.store, id("H1"), relationRecords.read(r!.store, id("H1"))));
   deepStrictEqual(hosts(r!), [id("H2")]);
   strictEqual(effectiveHolder(r!, id("H2"), id("S")), id("K"));
 
@@ -95,14 +94,14 @@ test("records with the same key on two hosts are indexed apart, and a rebuilt in
 test("association reads agree in both directions before the command commits", () => {
   const [r] = replicas([{ name: "H" }, { name: "S" }, { name: "K" }]);
   command(r!, [], (cmd) => {
-    writeRelation(r!.store, id("H"), assoc("S", "K"), cmd);
-    writeSupport(r!.store, id("H"), cmd);
+    relationRecords.write(r!.store, id("H"), assoc("S", "K"), cmd);
+    support.write(r!.store, id("H"), cmd);
     strictEqual(effectiveHolder(r!, id("H"), id("S")), id("K"), "added, uncommitted");
   });
   strictEqual(effectiveHolder(r!, id("H"), id("S")), id("K"), "added, committed");
 
   command(r!, [], () => {
-    deleteRelationRecords(r!.store, id("H"), relationRecords(r!.store, id("H")));
+    relationRecords.remove(r!.store, id("H"), relationRecords.read(r!.store, id("H")));
     strictEqual(effectiveHolder(r!, id("H"), id("S")), undefined, "removed, uncommitted");
     strictEqual(liveHolderRecords(r!, id("K")).length, 0);
   });

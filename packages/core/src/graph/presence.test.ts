@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { allocate } from "../store/allocate.ts";
 import { nextCommandId } from "../store/command-id.ts";
 import { COMMAND } from "../store/origins.ts";
-import { descriptionOf, kindOf, tupleDefinitionIdOf, writeReal, writeSupport } from "../store/records.ts";
+import { creation, real, support } from "../store/facts.ts";
 import { Store } from "../store/store.ts";
 import { child, command, id, replicas, type Replica } from "./graph.test-support.ts";
 import { send, sync } from "../store/replicas.test-support.ts";
@@ -60,7 +60,7 @@ for (const receivedFirst of [true, false]) {
     const [a, b] = replicas([{ name: "H" }]);
     command(a!, [created()]);
     sync(a!, b!);
-    command(b!, [child("C", "R")], (cmd) => writeSupport(b!.store, id("R"), cmd));
+    command(b!, [child("C", "R")], (cmd) => support.write(b!.store, id("R"), cmd));
     if (receivedFirst) {
       sync(a!, b!);
     }
@@ -88,7 +88,7 @@ test("an edit of a created node's child keeps the creation readable after the cr
   sync(a!, b!);
   command(b!, [], (cmd) => {
     writableName(b!, id("C")).insert(0, "remote");
-    writeSupport(b!.store, id("C"), cmd);
+    support.write(b!.store, id("C"), cmd);
   });
   a!.undo.undo();
   sync(a!, b!);
@@ -108,8 +108,8 @@ test("a present node that reads real hides kind, definition and description, kee
   command(a!, [created()]);
   sync(a!, b!);
   command(b!, [], (cmd) => {
-    writeReal(b!.store, id("R"), b!.store.doc.peerIdStr);
-    writeSupport(b!.store, id("R"), cmd);
+    real.write(b!.store, id("R"), cmd);
+    support.write(b!.store, id("R"), cmd);
   });
   sync(a!, b!);
 
@@ -124,7 +124,11 @@ test("a present node that reads real hides kind, definition and description, kee
       listedByHost: true,
     });
     deepStrictEqual(
-      [kindOf(r.store, id("R")), tupleDefinitionIdOf(r.store, id("R")), descriptionOf(r.store, id("R"))],
+      [
+        creation.kind.read(r.store, id("R")),
+        creation.tupleDefinitionId.read(r.store, id("R")),
+        creation.description.read(r.store, id("R")),
+      ],
       ["tuple", id("D"), "note"],
       "the stored values stay",
     );
@@ -174,7 +178,7 @@ for (const bFirst of [true, false]) {
     const edit = () =>
       command(b!, [], (cmd) => {
         writableName(b!, D).insert(0, "B edit");
-        writeSupport(b!.store, D, cmd);
+        support.write(b!.store, D, cmd);
       });
     if (bFirst) {
       edit();
@@ -226,7 +230,7 @@ test("a late canonical incarnation moves which owner a supported node keeps pres
   unsupported(b!, "R", "H");
   plain(b!, () => {
     allocate(b!.store, nextCommandId(b!.store.doc), [child("X", "R")]);
-    writeSupport(b!.store, id("X"), nextCommandId(b!.store.doc));
+    support.write(b!.store, id("X"), nextCommandId(b!.store.doc));
   });
   const before = [isPresent(b!, id("P")), isPresent(b!, id("R"))];
   unsupported(a!, "X", "P");
@@ -241,8 +245,8 @@ test("a late canonical incarnation moves which owner a supported node keeps pres
 });
 
 for (const aFirst of [true, false]) {
-  for (const support of ["none", "member", "owned descendant"] as const) {
-    test(`an ownership cycle across incarnations reads stably (support: ${support}, A merged first: ${aFirst})`, () => {
+  for (const supported of ["none", "member", "owned descendant"] as const) {
+    test(`an ownership cycle across incarnations reads stably (support: ${supported}, A merged first: ${aFirst})`, () => {
       // A creates X; B creates X and Y; only A sees B's creations; A moves every X it knows under Y while
       // B moves Y under its own X. A's X is canonical, so X and Y end up owning each other.
       const [a, b] = replicas([{ name: "I" }]);
@@ -252,11 +256,11 @@ for (const aFirst of [true, false]) {
       send(b!, a!);
       plain(a!, () => a!.store.ownership.moveOwner(id("X"), id("Y")));
       plain(b!, () => b!.store.ownership.moveOwner(id("Y"), id("X")));
-      if (support === "member") {
-        plain(a!, () => writeSupport(a!.store, id("X"), nextCommandId(a!.store.doc)));
-      } else if (support === "owned descendant") {
+      if (supported === "member") {
+        plain(a!, () => support.write(a!.store, id("X"), nextCommandId(a!.store.doc)));
+      } else if (supported === "owned descendant") {
         unsupported(a!, "Z", "X");
-        plain(a!, () => writeSupport(a!.store, id("Z"), nextCommandId(a!.store.doc)));
+        plain(a!, () => support.write(a!.store, id("Z"), nextCommandId(a!.store.doc)));
       }
       if (aFirst) {
         send(a!, b!);
@@ -266,7 +270,7 @@ for (const aFirst of [true, false]) {
         send(a!, b!);
       }
       const reopened = { ...a!, store: new Store(a!.store.doc.fork()) };
-      const present = support !== "none";
+      const present = supported !== "none";
       for (const r of [a!, b!, reopened]) {
         deepStrictEqual(
           [r.store.ownership.physicalOwner(id("X")), r.store.ownership.physicalOwner(id("Y"))],
@@ -286,7 +290,7 @@ test("a command's uncommitted support and owner change read at once", () => {
   const [a] = replicas([{ name: "H" }, { name: "Q" }]);
   unsupported(a!, "N", "H");
   strictEqual(isPresent(a!, id("N")), false);
-  writeSupport(a!.store, id("N"), nextCommandId(a!.store.doc));
+  support.write(a!.store, id("N"), nextCommandId(a!.store.doc));
   a!.store.ownership.moveOwner(id("N"), id("Q"));
   deepStrictEqual(
     [isPresent(a!, id("N")), ownerOf(a!, id("N")), a!.store.doc.getPendingTxnLength() > 0],

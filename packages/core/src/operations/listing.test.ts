@@ -8,9 +8,8 @@ import { isPresent, ownerOf } from "../graph/presence.ts";
 import { tupleValues } from "../graph/tuples.ts";
 import { history, run } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
-import { readsReal } from "../store/records.ts";
+import { real, relationRecords } from "../store/facts.ts";
 import { effectiveHolder } from "../graph/associations.ts";
-import { writeRelation } from "../store/relations.ts";
 import { addChild, removeChild } from "./listing.ts";
 
 const H = id("H");
@@ -26,13 +25,13 @@ test("a reference listed under an undone node's creation parent leaves the node 
   history(r!).undo();
   run(r!, (writer) => addChild(writer, H, N));
   deepStrictEqual(
-    [isPresent(r!, N), ownerOf(r!, N), occurrences(r!, H), lists(r!, trash, N), readsReal(r!.store, N)],
+    [isPresent(r!, N), ownerOf(r!, N), occurrences(r!, H), lists(r!, trash, N), real.read(r!.store, N)],
     [false, trash, [{ parent: H, node: N, link: "reference" }], true, true],
   );
   deepStrictEqual(occurrences(r!, trash), [{ parent: trash, node: N, link: "original" }]);
 
   history(r!).undo();
-  deepStrictEqual([occurrences(r!, H), readsReal(r!.store, N), lists(r!, trash, N)], [[], false, true]);
+  deepStrictEqual([occurrences(r!, H), real.read(r!.store, N), lists(r!, trash, N)], [[], false, true]);
 });
 
 test("removing that reference again leaves the undone node not present", () => {
@@ -105,7 +104,12 @@ test("intentional difference: an emptied holder owned away from its host release
       ["O", "K2"],
     ] as const) {
       writer.touch(id(host));
-      writeRelation(r!.store, id(host), { type: "assoc", subject: id("S"), holder: id(holder) }, writer.command);
+      relationRecords.write(
+        r!.store,
+        id(host),
+        { type: "assoc", subject: id("S"), holder: id(holder) },
+        writer.command,
+      );
     }
   });
   run(r!, (writer) => removeChild(writer, id("K"), id("C")));

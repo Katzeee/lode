@@ -1,0 +1,257 @@
+// Purpose: Declares every fact a node's facts map holds by its concurrency shape, and is the only module that reads or writes that map.
+
+import type { Delta, LoroMap, PeerID, Value } from "loro-crdt";
+import { peerOf, type CommandId } from "./command-id.ts";
+import type { Kind } from "./kinds.ts";
+import type { NodeId } from "./node-id.ts";
+import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
+import type { Store } from "./store.ts";
+
+/*
+ * Choosing a fact's shape. A map key holds one value, the last writer's, and Undo puts back the value
+ * the key held before the undone write, even over a later write by another replica. So a fact takes
+ * the shape its writers need:
+ *
+ * - Creation fact: written by the node's allocation, in the commit Undo skips, and never again.
+ *   Concurrent allocators of one NodeId resolve by last writer.
+ * - Latch: set later in a commit Undo skips, to the same value by every writer, and never cleared.
+ * - Contribution: a fact undoable commands write. One key per writer, read by one rule over
+ *   every writer's key, so one replica's Undo withdraws its own key only. Keyed per peer when a peer's
+ *   next write replaces its last; per command when the fact is a relation that removal deletes as
+ *   observed, so a concurrent assertion, a key the remover never saw, survives.
+ *
+ * A rule that picks one writer takes the smallest peer: every choice among concurrent candidates takes
+ * the smallest in its domain's order (`compareIds` for NodeIds, `compareTreeIds` for incarnations), so
+ * replicas agree without coordinating.
+ *
+ * Two kinds of fact need more than a shape from this list:
+ *
+ * - Text a command edits is not a map value but a root text with character-level merge, as a name is
+ *   (`store/text.ts`); a copy's initial text is a creation fact and its seeding a latch (`nameBase`,
+ *   `nameSeeded`). So `creation.description` is the value a node is created with, never the slot later
+ *   edits write.
+ * - A value undoable commands set to different values, such as a done flag set and cleared, needs a
+ *   recorded policy for how writers' values combine and what Undo restores before it becomes a
+ *   contribution: `anyWriter` reads whether a key exists, so a writer's `false` would still read as set.
+ */
+
+const FACTS = "node:";
+
+/**
+ * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
+ * NodeId read one set of facts. Undefined for an id this replica never allocated: reading a root
+ * container that was never written would add an empty one to this replica's snapshot.
+ */
+function factsOf(store: Store, id: NodeId): LoroMap | undefined {
+  return store.has(id) ? store.doc.getMap(`${FACTS}${id}`) : undefined;
+}
+
+/** The facts map for a write; writes may precede the commit that indexes a new node. */
+function writableFacts(store: Store, id: NodeId): LoroMap {
+  return store.doc.getMap(`${FACTS}${id}`);
+}
+
+/** Sets a plain value; facts never hold a container. */
+function put(facts: LoroMap, key: string, value: Value): void {
+  facts.set(key, value);
+}
+
+/** The node whose facts map a root container's name names, for readers of document events. */
+export function factsHost(container: string): NodeId | undefined {
+  return container.startsWith(FACTS) ? (container.slice(FACTS.length) as NodeId) : undefined;
+}
+
+type CreationFact<T> = {
+  read(store: Store, id: NodeId): T | undefined;
+  /** Sets the fact in the facts map a creation writes. */
+  set(facts: LoroMap, value: T): void;
+};
+
+/** `stores` says whether a value is stored at all; one that is not reads as absent. */
+function creationFact<T extends Value>(key: string, stores: (value: T) => boolean = () => true): CreationFact<T> {
+  return {
+    read: (store, id) => factsOf(store, id)?.get(key) as T | undefined,
+    set(facts, value) {
+      if (stores(value)) {
+        put(facts, key, value);
+      }
+    },
+  };
+}
+
+/** The creation facts, by the field of `CreationFacts` that carries each. */
+export const creation = {
+  kind: creationFact<Kind>("kind"),
+  tupleDefinitionId: creationFact<NodeId>("tupleDefinitionId"),
+  description: creationFact<string>("description", (value) => value !== ""),
+  sourceId: creationFact<NodeId>("sourceId"),
+  /** The copied name a derived copy reads until its text is first written, marks included. */
+  nameBase: creationFact<Delta<string>[]>("nameBase"),
+};
+
+type ValueOf<F> = F extends CreationFact<infer T> ? T : never;
+
+/** The facts a node is created with. */
+export type CreationFacts = { id: NodeId } & { [K in keyof typeof creation]?: ValueOf<(typeof creation)[K]> };
+
+/**
+ * Writes what a creation establishes and nothing else: a concurrent creation of the same NodeId writes
+ * equal facts, and neither ever clears a fact the other's later write set, nor a latch.
+ */
+export function writeCreationFacts(store: Store, facts: CreationFacts): void {
+  const map = writableFacts(store, facts.id);
+  for (const [field, fact] of Object.entries(creation) as [keyof typeof creation, CreationFact<unknown>][]) {
+    const value = facts[field];
+    if (value !== undefined) {
+      fact.set(map, value);
+    }
+  }
+}
+
+type Latch = {
+  read(store: Store, id: NodeId): boolean;
+  write(store: Store, id: NodeId): void;
+};
+
+function latch(key: string): Latch {
+  return {
+    read: (store, id) => factsOf(store, id)?.get(key) === true,
+    write: (store, id) => writableFacts(store, id).set(key, true),
+  };
+}
+
+/**
+ * Whether the name text has been seeded from `nameBase`; from then on the text is the name. Make-real
+ * sets none: `real` carries the name state of a node made real.
+ */
+export const nameSeeded = latch("nameSeeded");
+
+/** The candidate order of writers: numeric, so peer 9 comes before peer 10. */
+function comparePeers(a: PeerID, b: PeerID): number {
+  const difference = BigInt(a) - BigInt(b);
+  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
+}
+
+/** A contribution's read rule over every writer's key, in the order the keys are stored. */
+type ReadRule<V, R> = (writers: Iterable<[PeerID, V]>) => R;
+
+/** The fact holds while any writer's key exists. */
+function anyWriter(writers: Iterable<[PeerID, unknown]>): boolean {
+  return !writers[Symbol.iterator]().next().done;
+}
+
+/** The smallest writer's value, in peer order. */
+function smallestWriter<V>(writers: Iterable<[PeerID, V]>): V | undefined {
+  return [...writers].sort(([a], [b]) => comparePeers(a, b))[0]?.[1];
+}
+
+type PeerContribution<A extends unknown[], R> = {
+  read(store: Store, id: NodeId): R;
+  /** Writes the key of `command`'s peer, replacing that peer's earlier value. */
+  write(store: Store, id: NodeId, command: CommandId, ...args: A): void;
+};
+
+/** One key `<prefix><peer>` per writing peer, holding `value(command, ...args)`. */
+function peerContribution<A extends unknown[], V extends Value, R>(
+  prefix: string,
+  value: (command: CommandId, ...args: A) => V,
+  rule: ReadRule<V, R>,
+): PeerContribution<A, R> {
+  function* writers(store: Store, id: NodeId): Generator<[PeerID, V]> {
+    const map = factsOf(store, id);
+    for (const key of (map?.keys() ?? []) as string[]) {
+      if (key.startsWith(prefix)) {
+        yield [key.slice(prefix.length) as PeerID, map!.get(key) as V];
+      }
+    }
+  }
+  return {
+    read: (store, id) => rule(writers(store, id)),
+    write: (store, id, command, ...args) =>
+      put(writableFacts(store, id), prefix + peerOf(command), value(command, ...args)),
+  };
+}
+
+/**
+ * Whether some command supports the node, its peer's key holding that peer's latest supporting command.
+ * Rewriting the value a key already holds is no Loro operation, so a command counts only through its own id.
+ */
+export const support = peerContribution("sup|", (command) => command, anyWriter);
+
+/**
+ * Whether the node reads real: some peer stored its read state while it was not present. The value
+ * never changes, so writing a key that is already there is no Loro operation and leaves the key with
+ * the command that wrote it.
+ */
+export const real = peerContribution("real|", () => true, anyWriter);
+
+/**
+ * The kind a role setter assigned. The setter writes only when the node reads no kind, so every key
+ * names the kind of its role; concurrent setters of two roles read the smallest peer's.
+ */
+export const roleKind = peerContribution("kind|", (_command, kind: Kind) => kind, smallestWriter);
+
+/** Whether the node carries the entity flag. Add tag sets it, and no command clears it. */
+export const entity = peerContribution("entity|", () => true, anyWriter);
+
+type CommandRecord<R> = R & { key: string; command: CommandId };
+
+type CommandContribution<R> = {
+  /** Every record the host stores, whoever wrote it. */
+  read(store: Store, host: NodeId): CommandRecord<R>[];
+  /**
+   * Asserts `record` for `command`: deletes the keys of the same record this peer wrote earlier, so
+   * sequential commands leave one key per peer, then writes the command's own key.
+   */
+  write(store: Store, host: NodeId, record: R, command: CommandId): void;
+  /** Removes the records the caller observed; a record written concurrently elsewhere survives. */
+  remove(store: Store, host: NodeId, observed: readonly CommandRecord<R>[]): void;
+};
+
+type RecordCodec<R> = {
+  key(record: R, command: CommandId): string;
+  /** The record a key encodes, or undefined for a key that is not one. */
+  parse(key: string): CommandRecord<R> | undefined;
+  same(a: R, b: R): boolean;
+};
+
+/** A fresh key per asserting command; `changed` updates what is derived from the host's records. */
+function commandContribution<R>(
+  codec: RecordCodec<R>,
+  changed: (store: Store, host: NodeId) => void,
+): CommandContribution<R> {
+  const read = (store: Store, host: NodeId) =>
+    ((factsOf(store, host)?.keys() ?? []) as string[]).flatMap((key) => codec.parse(key) ?? []);
+  return {
+    read,
+    write(store, host, record, command) {
+      const peer = peerOf(command);
+      const facts = writableFacts(store, host);
+      for (const stored of read(store, host)) {
+        if (codec.same(stored, record) && peerOf(stored.command) === peer) {
+          facts.delete(stored.key);
+        }
+      }
+      facts.set(codec.key(record, command), true);
+      changed(store, host);
+    },
+    remove(store, host, observed) {
+      const facts = writableFacts(store, host);
+      for (const stored of observed) {
+        facts.delete(stored.key);
+      }
+      changed(store, host);
+    },
+  };
+}
+
+/**
+ * The metanode pointers and associations a host holds. Storage retains competing records; graph readers
+ * select one effective metanode and one holder per subject. A command that creates a node writes its
+ * records toward it with the allocation, where Undo keeps them; every other write is undoable. The
+ * holder index is updated at once, so reads before the commit already see a write.
+ */
+export const relationRecords = commandContribution<Relation>(
+  { key: relationKey, parse: parseRelationKey, same: sameRelation },
+  (store, host) => store.holders.reindex(host),
+);

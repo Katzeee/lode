@@ -2,9 +2,8 @@
 
 import type { Graph } from "../../graph/graph.ts";
 import { isSystemNode } from "../../graph/system-nodes.ts";
-import { peerOf } from "../../store/command-id.ts";
 import type { NodeId } from "../../store/node-id.ts";
-import { isEntity, writeEntity } from "../../store/records.ts";
+import { entity } from "../../store/facts.ts";
 import { isSupertag } from "../../tags/roles.ts";
 import { templates } from "../../tags/templates.ts";
 import { addressKey, isProjected, type Projected } from "../../projection/address.ts";
@@ -27,7 +26,7 @@ export function initialize(writer: Writer, instance: NodeId): void {
   initializeFields(writer, instance);
   if (entityFlagDue(writer.graph, instance)) {
     writer.touch(instance);
-    writeEntity(writer.graph.store, instance, peerOf(writer.command));
+    entity.write(writer.graph.store, instance, writer.command);
   }
 }
 
@@ -37,7 +36,7 @@ export function initialize(writer: Writer, instance: NodeId): void {
  */
 export function entityFlagDue(graph: Graph, node: NodeId): boolean {
   return (
-    !isEntity(graph.store, node) &&
+    !entity.read(graph.store, node) &&
     !isSupertag(graph, node) &&
     (templates(graph, node) ?? []).some((tag) => !isSystemNode(graph.system, tag))
   );

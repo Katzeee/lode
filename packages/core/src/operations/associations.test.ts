@@ -8,8 +8,8 @@ import { child, id, replicas, type Replica } from "../graph/graph.test-support.t
 import { lists, occurrences } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { history, run } from "../history/history.test-support.ts";
+import { relationRecords } from "../store/facts.ts";
 import { insertListing } from "../store/listings.ts";
-import { relationRecords, writeRelation } from "../store/relations.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import { removeAssociatedDataFor, setAssociatedDataFor } from "./associations.ts";
 
@@ -26,7 +26,7 @@ function fixture(): Replica {
   const [r] = replicas([{ name: "R" }, { name: "I" }, { name: "S" }, { name: "P" }, { name: "K", parent: "trash" }]);
   run(r!, (writer) => {
     writer.touch(R);
-    writeRelation(r!.store, R, { type: "assoc", subject: S, holder: K }, writer.command);
+    relationRecords.write(r!.store, R, { type: "assoc", subject: S, holder: K }, writer.command);
     writer.touch(P);
     insertListing(r!.store, P, K);
   });
@@ -60,9 +60,9 @@ test("re-setting the current pair writes a fresh key, which a concurrent removal
   const [a, b] = replicas([{ name: "H" }, { name: "S" }, { name: "K", parent: "H", listed: false }]);
   run(a!, (writer) => setAssociatedDataFor(writer, H, S, K));
   sync(a!, b!);
-  const older = relationRecords(a!.store, H).map((record) => record.key);
+  const older = relationRecords.read(a!.store, H).map((record) => record.key);
   run(a!, (writer) => setAssociatedDataFor(writer, H, S, K));
-  const fresh = relationRecords(a!.store, H).map((record) => record.key);
+  const fresh = relationRecords.read(a!.store, H).map((record) => record.key);
   strictEqual(fresh.length, 1);
   notDeepStrictEqual(fresh, older);
 

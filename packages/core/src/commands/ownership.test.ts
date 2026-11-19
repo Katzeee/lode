@@ -8,7 +8,7 @@ import { ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import { isPresent, sourceRead } from "../graph/presence.ts";
 import { insertListing } from "../store/listings.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import { workspace } from "../operations/operations.test-support.ts";
 import { at, copyIn, listAll } from "../operations/materialize/materialize.test-support.ts";
@@ -43,7 +43,7 @@ function promotable(peers?: bigint[]): Replica[] {
     command(r, [], (cmd) => {
       for (const parent of [A, B]) {
         insertListing(r.store, parent, T);
-        writeSupport(r.store, parent, cmd);
+        support.write(r.store, parent, cmd);
       }
     });
   }
@@ -91,7 +91,7 @@ test("promotion is refused for a node the root owns, and writes nothing for the 
   ]);
   command(r!, [], (cmd) => {
     insertListing(r!.store, A, T);
-    writeSupport(r!.store, A, cmd);
+    support.write(r!.store, A, cmd);
   });
   const before = version(r!);
   deepStrictEqual(

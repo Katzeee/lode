@@ -1,7 +1,8 @@
 // Purpose: Reads the live relation records of a host, the single definition of relation liveness.
 
+import { relationRecords } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { relationRecords, type RelationRecord } from "../store/relations.ts";
+import type { RelationRecord } from "../store/relations.ts";
 import type { Graph } from "./graph.ts";
 import { isPresent } from "./presence.ts";
 
@@ -24,7 +25,7 @@ export function isLive(graph: Graph, host: NodeId, record: RelationRecord): bool
 }
 
 export function liveRecords(graph: Graph, host: NodeId): RelationRecord[] {
-  return relationRecords(graph.store, host).filter((record) => isLive(graph, host, record));
+  return relationRecords.read(graph.store, host).filter((record) => isLive(graph, host, record));
 }
 
 export function liveMetaRecords(graph: Graph, host: NodeId): MetaRecord[] {
@@ -35,7 +36,10 @@ export function liveAssocRecords(graph: Graph, host: NodeId): AssocRecord[] {
   return liveRecords(graph, host).filter((record): record is AssocRecord => record.type === "assoc");
 }
 
-/** The deterministic order every candidate choice uses, so replicas agree without coordination. */
+/**
+ * The candidate order of NodeIds: where concurrent records leave several effective metanodes, holders or
+ * pairs, the smallest wins, so replicas agree without coordination.
+ */
 export function compareIds(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }

@@ -10,8 +10,10 @@ import { isPresent, kindRead, ownerOf, sourceRead } from "../graph/presence.ts";
 import { tupleValues } from "../graph/tuples.ts";
 import { history } from "../history/history.test-support.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isEntity } from "../store/records.ts";
+import { entity, factsHost } from "../store/facts.ts";
+import { listingEntries } from "../store/listings.ts";
 import { send, sync } from "../store/replicas.test-support.ts";
+import { nameText } from "../store/text.ts";
 import { applications, rawTagValues } from "../tags/fold.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { supertags, tag } from "../tags/tags.test-support.ts";
@@ -53,13 +55,26 @@ function selection(peers?: bigint[]): Replica[] {
   return rs;
 }
 
-/** Every stored fact, listing and name of `nodes`, to compare before and after a command. */
+/** The listing and name of `nodes`, to compare before and after a command. */
 const state = (r: Replica, nodes: NodeId[]): unknown[][] =>
-  nodes.map((node): unknown[] => [
-    r.store.doc.getMap(`node:${node}`).toJSON(),
-    r.store.doc.getMovableList(`list:${node}`).toJSON(),
-    r.store.doc.getText(`name:${node}`).toString(),
-  ]);
+  nodes.map((node): unknown[] => [listingEntries(r.store, node), nameText(r.store, node).toString()]);
+
+/** Runs `run`, returning its result and those of `nodes` whose facts it wrote, an equal value excepted. */
+function factsWrittenBy<Result>(r: Replica, nodes: NodeId[], run: () => Result): [Result, NodeId[]] {
+  const written = new Set<NodeId>();
+  const unsubscribe = r.store.doc.subscribe((batch) => {
+    for (const event of batch.events) {
+      const container = event.path[0];
+      const host = typeof container === "string" ? factsHost(container) : undefined;
+      if (host !== undefined) {
+        written.add(host);
+      }
+    }
+  });
+  const result = run();
+  unsubscribe();
+  return [result, nodes.filter((node) => written.has(node))];
+}
 
 test("TAG-REPEAT-01 mixed-applied: Add tag tags every selected node, and a node already holding the tag is not written", () => {
   const [r] = selection();
@@ -68,8 +83,11 @@ test("TAG-REPEAT-01 mixed-applied: Add tag tags every selected node, and a node 
   exec(r!, addTag, [Y], T);
   const repeated = [Y, id("Y:meta"), id("Y:meta:tags")];
   const before = state(r!, repeated);
-  strictEqual(exec(r!, addTag, [X, Y], T), true);
-  deepStrictEqual([tags(r!, X), tags(r!, Y), state(r!, repeated)], [[U, T], [U, T], before]);
+  const [offered, written] = factsWrittenBy(r!, repeated, () => exec(r!, addTag, [X, Y], T));
+  deepStrictEqual(
+    [offered, tags(r!, X), tags(r!, Y), state(r!, repeated), written],
+    [true, [U, T], [U, T], before, []],
+  );
 });
 
 test("TAG-REPEAT-01 reversed focus: a tag the focused node holds is not offered, so the selection writes nothing", () => {
@@ -120,10 +138,10 @@ test("intentional difference from the reference system: Remove tag over a select
   ]);
   const untouched = [Y, id("Y:meta"), id("Y:meta:tags#1")];
   const before = state(r!, untouched);
-  strictEqual(exec(r!, removeTag, [X, Y], T), true);
+  const [offered, written] = factsWrittenBy(r!, untouched, () => exec(r!, removeTag, [X, Y], T));
   deepStrictEqual(
-    [tags(r!, X), state(r!, untouched), applications(r!, id("Y:meta"))],
-    [[], before, [id("Y:meta:tags#1")]],
+    [offered, tags(r!, X), state(r!, untouched), written, applications(r!, id("Y:meta"))],
+    [true, [], before, [], [id("Y:meta:tags#1")]],
   );
 });
 
@@ -138,12 +156,12 @@ test("Remove tag of a tag no selected node holds writes nothing", () => {
 test("TAG-CONTENT-01: Add tag sets the entity flag and Remove tag keeps it; Undo of the Add tag withdraws it", () => {
   const [r] = selection();
   exec(r!, addTag, [X], T);
-  strictEqual(isEntity(r!.store, X), true);
+  strictEqual(entity.read(r!.store, X), true);
   exec(r!, removeTag, [X], T);
-  strictEqual(isEntity(r!.store, X), true);
+  strictEqual(entity.read(r!.store, X), true);
   history(r!).undo();
   history(r!).undo();
-  strictEqual(isEntity(r!.store, X), false);
+  strictEqual(entity.read(r!.store, X), false);
 });
 
 test("the entity flag set by two replicas' concurrent Add tag survives one replica's Undo", () => {
@@ -153,7 +171,7 @@ test("the entity flag set by two replicas' concurrent Add tag survives one repli
   sync(a!, b!);
   history(a!).undo();
   sync(a!, b!);
-  deepStrictEqual([isEntity(a!.store, X), isEntity(b!.store, X)], [true, true]);
+  deepStrictEqual([entity.read(a!.store, X), entity.read(b!.store, X)], [true, true]);
 });
 
 test("A13: a first Add tag undone leaves its metanode and application first in Trash, without kind or children, and the host reads no metanode", () => {

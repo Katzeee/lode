@@ -5,8 +5,7 @@ import { nameString } from "../graph/content.ts";
 import { command, id, type Replica } from "../graph/graph.test-support.ts";
 import { history } from "../history/history.test-support.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { writeSupport } from "../store/records.ts";
-import { writeRelation } from "../store/relations.ts";
+import { relationRecords, support } from "../store/facts.ts";
 import { send } from "../store/replicas.test-support.ts";
 import { tag } from "../tags/tags.test-support.ts";
 import { workspace } from "../operations/operations.test-support.ts";
@@ -25,8 +24,8 @@ export function exec<Args extends readonly unknown[], Result>(
 /** Associates `holder` with (`host`, `subject`) by writing the record directly, as one command. */
 export function associate(r: Replica, host: string, subject: string, holder: string): void {
   command(r, [], (cmd) => {
-    writeRelation(r.store, id(host), { type: "assoc", subject: id(subject), holder: id(holder) }, cmd);
-    writeSupport(r.store, id(host), cmd);
+    relationRecords.write(r.store, id(host), { type: "assoc", subject: id(subject), holder: id(holder) }, cmd);
+    support.write(r.store, id(host), cmd);
   });
 }
 

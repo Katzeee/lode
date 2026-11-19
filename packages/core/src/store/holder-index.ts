@@ -1,14 +1,13 @@
 // Purpose: Keeps an in-memory index from each association holder to the relation records naming it.
 
 import type { LoroDoc } from "loro-crdt";
+import { factsHost, relationRecords } from "./facts.ts";
 import type { NodeId } from "./node-id.ts";
-import { relationRecords, type RelationRecord } from "./relations.ts";
+import type { RelationRecord } from "./relations.ts";
 import type { Store } from "./store.ts";
 
 /** An association record as seen from its holder: which host names the holder, for which subject. */
 export type HolderRecord = RelationRecord & { type: "assoc"; host: NodeId };
-
-const FACTS = "node:";
 
 /**
  * Association records live in their host's facts map, so finding the pairs a holder serves would scan
@@ -31,8 +30,9 @@ export class HolderIndex {
       for (const event of batch.events) {
         const container = event.path[0];
         if (event.diff.type === "map" && event.path.length === 1 && typeof container === "string") {
-          if (container.startsWith(FACTS)) {
-            this.reindex(container.slice(FACTS.length) as NodeId);
+          const host = factsHost(container);
+          if (host !== undefined) {
+            this.reindex(host);
           }
         }
       }
@@ -50,7 +50,7 @@ export class HolderIndex {
       this.#byHolder.get(holder)?.delete(host);
     }
     const holders = new Set<NodeId>();
-    for (const record of relationRecords(this.#store, host)) {
+    for (const record of relationRecords.read(this.#store, host)) {
       if (record.type !== "assoc") {
         continue;
       }

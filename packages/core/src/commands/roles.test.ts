@@ -8,7 +8,7 @@ import { kindRead, ownerOf } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { insertListing } from "../store/listings.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import { applications, rawTagValues } from "../tags/fold.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
@@ -42,7 +42,7 @@ function nodes(peers?: bigint[]): Replica[] {
   for (const r of rs) {
     command(r, [{ id: K, parent: home, listed: true, kind: "codeblock" }], (cmd) => {
       insertListing(r.store, home, id("R"));
-      writeSupport(r.store, home, cmd);
+      support.write(r.store, home, cmd);
     });
   }
   supertags(rs[0]!, "M");

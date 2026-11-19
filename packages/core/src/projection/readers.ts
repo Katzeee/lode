@@ -1,7 +1,7 @@
 // Purpose: Reads structure, content and relations at any address, projected or real, as a projection shows them.
 
 import type { NodeId } from "../store/node-id.ts";
-import type { Kind } from "../store/records.ts";
+import type { Kind } from "../store/kinds.ts";
 import { runs, type Run } from "../store/text.ts";
 import { nameOf } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";

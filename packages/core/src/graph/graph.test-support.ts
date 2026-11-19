@@ -4,9 +4,9 @@ import type { UndoManager } from "loro-crdt";
 import { allocate, type AllocatedRelation, type Allocation } from "../store/allocate.ts";
 import { nextCommandId, type CommandId } from "../store/command-id.ts";
 import type { DocId } from "../store/doc-id.ts";
+import { support } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { COMMAND } from "../store/origins.ts";
-import { writeSupport } from "../store/records.ts";
 import { base, replica } from "../store/replicas.test-support.ts";
 import type { Graph } from "./graph.ts";
 import { SYSTEM_ROLES, systemNodes, type SystemRole } from "./system-nodes.ts";
@@ -44,7 +44,7 @@ export function command(
     allocate(r.store, commandId, nodes, relations);
   }
   for (const spec of nodes) {
-    writeSupport(r.store, spec.id, commandId);
+    support.write(r.store, spec.id, commandId);
   }
   write(commandId);
   r.store.doc.commit({ origin: COMMAND });

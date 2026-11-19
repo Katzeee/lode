@@ -9,7 +9,7 @@ import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import { nameText, writeMention } from "../store/text.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { at, copyIn } from "../operations/materialize/materialize.test-support.ts";
 import { workspace } from "../operations/operations.test-support.ts";
 import { exec, I, named, tagged, typed, version } from "./commands.test-support.ts";
@@ -95,7 +95,7 @@ test("an edit that removes or adds an inline anchor is refused without writes", 
   command(r!, [], (cmd) => {
     nameText(r!.store, id("H")).insert(0, "ab");
     writeMention(nameText(r!.store, id("H")), 1, id("T"));
-    writeSupport(r!.store, id("H"), cmd);
+    support.write(r!.store, id("H"), cmd);
   });
   const before = version(r!);
   for (const edit of [
@@ -119,7 +119,7 @@ function aliasedLine(alias = "D10 alias before") {
   ]);
   command(r!, [], (cmd) => {
     insertListing(r!.store, id("H"), id("S"));
-    writeSupport(r!.store, id("H"), cmd);
+    support.write(r!.store, id("H"), cmd);
   });
   nameAs(r!, "S", "D10 S original name");
   associate(r!, "H", "S", "K");

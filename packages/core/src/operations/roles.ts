@@ -1,9 +1,8 @@
 // Purpose: Sets the supertag role on a node: assigns the tag-definition kind when it has none, then adds the supertag marker to its tags.
 
 import { kindRead } from "../graph/presence.ts";
-import { peerOf } from "../store/command-id.ts";
+import { roleKind } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { writeRoleKind } from "../store/records.ts";
 import { addsTemplate } from "./tag-guards.ts";
 import { addTemplate } from "./tags.ts";
 import type { Writer } from "./writer.ts";
@@ -22,7 +21,7 @@ export function setSupertagRole(writer: Writer, node: NodeId): void {
   }
   if (kindRead(graph, node) === undefined) {
     writer.touch(node);
-    writeRoleKind(graph.store, node, peerOf(writer.command), "tagDef");
+    roleKind.write(graph.store, node, writer.command, "tagDef");
   }
   addTemplate(writer, node, marker);
 }

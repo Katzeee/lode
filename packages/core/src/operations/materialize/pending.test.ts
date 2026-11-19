@@ -8,7 +8,7 @@ import { child, command, id, replicas, type Replica } from "../../graph/graph.te
 import { liveAssocRecords } from "../../graph/relations.ts";
 import { ownerOf } from "../../graph/presence.ts";
 import { run } from "../../history/history.test-support.ts";
-import { writeRelation } from "../../store/relations.ts";
+import { relationRecords } from "../../store/facts.ts";
 import { tag } from "../../tags/tags.test-support.ts";
 import { children, nameAs, template } from "../../projection/projection.test-support.ts";
 import { addChild } from "../listing.ts";
@@ -30,7 +30,7 @@ function holders(r: Replica, host: string, owner: string, pairs: Record<string, 
     Object.values(pairs).map((holder) => child(holder, owner, { listed: false })),
     (cmd) => {
       for (const [subject, holder] of Object.entries(pairs)) {
-        writeRelation(r.store, id(host), { type: "assoc", subject: id(subject), holder: id(holder) }, cmd);
+        relationRecords.write(r.store, id(host), { type: "assoc", subject: id(subject), holder: id(holder) }, cmd);
       }
     },
   );

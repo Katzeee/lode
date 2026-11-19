@@ -4,7 +4,7 @@ import { deepStrictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import type { Delta } from "loro-crdt";
 import type { CommandId } from "../store/command-id.ts";
-import { isNameSeeded, writeReal, writeSupport } from "../store/records.ts";
+import { nameSeeded, real, support } from "../store/facts.ts";
 import { nameText } from "../store/text.ts";
 import { nameOf, nameString, writableName } from "./content.ts";
 import { child, command, id, replicas, type Replica } from "./graph.test-support.ts";
@@ -35,7 +35,7 @@ test("a copy reads its base until edited; undoing the edit returns the base, und
   deepStrictEqual(nameOf(r!, D), base);
   command(r!, [], (cmd) => {
     append(r!, "!");
-    writeSupport(r!.store, D, cmd);
+    support.write(r!.store, D, cmd);
   });
   deepStrictEqual(nameOf(r!, D), [{ insert: "To", attributes: { bold: true } }, { insert: "do!" }]);
 
@@ -70,12 +70,12 @@ test("another replica's edit on the seed survives the first editor's undo", () =
   command(a!, [copy()]);
   command(a!, [], (cmd) => {
     append(a!, " A");
-    writeSupport(a!.store, D, cmd);
+    support.write(a!.store, D, cmd);
   });
   sync(a!, b!);
   command(b!, [], (cmd) => {
     append(b!, " B");
-    writeSupport(b!.store, D, cmd);
+    support.write(b!.store, D, cmd);
   });
   sync(a!, b!);
   a!.undo.undo();
@@ -95,7 +95,7 @@ test("two first edits of one copy at once both seed it, doubling the base (Lode'
   ] as const) {
     command(r, [], (cmd) => {
       append(r, text);
-      writeSupport(r.store, D, cmd);
+      support.write(r.store, D, cmd);
     });
   }
   sync(a!, b!);
@@ -110,8 +110,8 @@ test("two first edits of one copy at once both seed it, doubling the base (Lode'
 const makeRealAndType = (r: Replica, text: string) =>
   command(r, [], (cmd: CommandId) => {
     r.store.ownership.moveOwner(D, id("trash"));
-    writeReal(r.store, D, r.store.doc.peerIdStr);
-    writeSupport(r.store, D, cmd);
+    real.write(r.store, D, cmd);
+    support.write(r.store, D, cmd);
     const name = nameText(r.store, D);
     name.delete(0, name.length);
     writableName(r, D).insert(0, text);
@@ -126,7 +126,7 @@ test("a copy made real reads its own text on every replica, never its base or th
   sync(a!, b!);
 
   for (const r of [a!, b!]) {
-    deepStrictEqual([nameOf(r, D), inlineNodes(r, D), isNameSeeded(r.store, D)], [[{ insert: "new" }], [], false]);
+    deepStrictEqual([nameOf(r, D), inlineNodes(r, D), nameSeeded.read(r.store, D)], [[{ insert: "new" }], [], false]);
   }
 });
 
@@ -137,7 +137,7 @@ for (const seeded of [false, true]) {
     if (seeded) {
       command(a!, [], (cmd) => {
         append(a!, "!");
-        writeSupport(a!.store, D, cmd);
+        support.write(a!.store, D, cmd);
       });
     }
     undoAll(a!);

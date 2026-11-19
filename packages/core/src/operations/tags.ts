@@ -7,7 +7,7 @@ import { ownerOf } from "../graph/presence.ts";
 import { tupleValues } from "../graph/tuples.ts";
 import { applicationId, metanodeId, nextDerivedId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { deleteRelationRecords, relationRecords } from "../store/relations.ts";
+import { relationRecords } from "../store/facts.ts";
 import { applications, rawTagValues } from "../tags/fold.ts";
 import { addsTemplate, canTag, removesTemplate } from "./tag-guards.ts";
 import { addChild, removeChild, unlistFrom } from "./listing.ts";
@@ -143,10 +143,10 @@ export function removeMetanodeIfEmpty(writer: Writer, host: NodeId): void {
   if (metanode === undefined || !isEmpty(graph, metanode)) {
     return;
   }
-  const observed = relationRecords(graph.store, host).filter(
-    (record) => record.type === "meta" && record.target === metanode,
-  );
+  const observed = relationRecords
+    .read(graph.store, host)
+    .filter((record) => record.type === "meta" && record.target === metanode);
   if (moveToTrash(writer, metanode)) {
-    deleteRelationRecords(graph.store, host, observed);
+    relationRecords.remove(graph.store, host, observed);
   }
 }

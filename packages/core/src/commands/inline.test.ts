@@ -9,7 +9,7 @@ import { listedNodes, lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { inlineMentions, nameText, runs, writeMention } from "../store/text.ts";
 import { nameAs } from "../projection/projection.test-support.ts";
 import { listAll } from "../operations/materialize/materialize.test-support.ts";
@@ -38,7 +38,7 @@ function writeName(r: Replica, host: string, parts: string[]): void {
         index += part.length;
       }
     }
-    writeSupport(r.store, id(host), cmd);
+    support.write(r.store, id(host), cmd);
   });
 }
 
@@ -151,7 +151,7 @@ test("the unlinked caption takes the mention's own formatting, not a mark the te
   command(r, [], (cmd) => {
     nameText(r.store, H).insert(0, "b");
     nameText(r.store, H).mark({ start: 0, end: 1 }, "bold", true);
-    writeSupport(r.store, H, cmd);
+    support.write(r.store, H, cmd);
   });
   exec(r, unlink, range(r));
   deepStrictEqual(runs(nameOf(r, H)), [{ text: "b", bold: true }, { text: "Label" }]);
@@ -183,7 +183,7 @@ test("FIELD-USE-TITLE-ALIAS-01: a tuple's title is not unlinked, and a range tha
   command(r!, [child("T", "home", { kind: "tuple", tupleDefinitionId: id("F") })]);
   command(r!, [], (cmd) => {
     insertListing(r!.store, id("T"), S);
-    writeSupport(r!.store, id("T"), cmd);
+    support.write(r!.store, id("T"), cmd);
   });
   writeName(r!, "T", ["x", "@S"]);
   const before = version(r!);

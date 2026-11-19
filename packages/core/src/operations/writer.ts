@@ -11,10 +11,10 @@ import {
   type Allocation,
   type LaterFact,
 } from "../store/allocate.ts";
-import { peerOf, type CommandId } from "../store/command-id.ts";
+import type { CommandId } from "../store/command-id.ts";
+import { real, support } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { COMMAND } from "../store/origins.ts";
-import { readsReal, writeReal, writeSupport } from "../store/records.ts";
 import { makeReal } from "./presence.ts";
 
 /**
@@ -41,7 +41,6 @@ export type Writer = {
  */
 export function createWriter(graph: Graph, command: CommandId, created: NodeId[]): Writer {
   const { store } = graph;
-  const peer = peerOf(command);
 
   /**
    * `real|<peer>` is a contribution like support: it lasts while a command depending on it is not
@@ -54,8 +53,8 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
     const visited = new Set<NodeId>();
     for (let node: NodeId | undefined = id; node !== undefined && !visited.has(node);) {
       visited.add(node);
-      if (readsReal(store, node)) {
-        writeReal(store, node, peer);
+      if (real.read(store, node)) {
+        real.write(store, node, command);
       }
       node = store.ownership.physicalOwner(node);
     }
@@ -70,7 +69,7 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
         makeReal(graph, command, id);
       }
       keepReal(id);
-      writeSupport(store, id, command);
+      support.write(store, id, command);
     },
     /**
      * Touches the existing parents and hosts it changes first, so one that is not present is made real
@@ -93,7 +92,7 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
       allocate(store, command, nodes, relations);
       for (const id of own) {
         created.push(id);
-        writeSupport(store, id, command);
+        support.write(store, id, command);
       }
     },
     /**

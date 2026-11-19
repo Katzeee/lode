@@ -1,7 +1,7 @@
 // Purpose: Builds tagged nodes for tag-read tests: named supertags and hosts with tag applications.
 
 import { insertListing } from "../store/listings.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { child, command, id, type Replica } from "../graph/graph.test-support.ts";
 import { writableName } from "../graph/content.ts";
 
@@ -10,7 +10,7 @@ export function name(r: Replica, ...names: string[]): void {
   command(r, [], (cmd) => {
     for (const each of names) {
       writableName(r, id(each)).insert(0, each);
-      writeSupport(r.store, id(each), cmd);
+      support.write(r.store, id(each), cmd);
     }
   });
 }

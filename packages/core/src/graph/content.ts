@@ -1,9 +1,9 @@
 // Purpose: Reads a node's effective name, the one input of every name read, and opens its text for writing.
 
 import type { Delta, LoroText } from "loro-crdt";
+import { creation, nameSeeded, real } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { COMMAND, NAME_SEED } from "../store/origins.ts";
-import { isNameSeeded, nameBaseOf, readsReal, writeNameSeeded } from "../store/records.ts";
 import { nameLength, nameText, runs } from "../store/text.ts";
 import type { Graph } from "./graph.ts";
 import { isPresent } from "./presence.ts";
@@ -23,7 +23,7 @@ export function nameOf(graph: Graph, id: NodeId): Delta<string>[] {
 /** The base a copy reads while it is neither seeded nor real. */
 function readsBase(graph: Graph, id: NodeId): Delta<string>[] | undefined {
   const { store } = graph;
-  return isNameSeeded(store, id) || readsReal(store, id) ? undefined : nameBaseOf(store, id);
+  return nameSeeded.read(store, id) || real.read(store, id) ? undefined : creation.nameBase.read(store, id);
 }
 
 /** Any character counts, an inline anchor included; a node missing from this document has none. */
@@ -79,7 +79,7 @@ export function writableName(graph: Graph, id: NodeId): LoroText {
       store.doc.commit({ origin: COMMAND });
     }
     text.applyDelta(base);
-    writeNameSeeded(store, id);
+    nameSeeded.write(store, id);
     store.doc.commit({ origin: NAME_SEED });
   }
   return text;

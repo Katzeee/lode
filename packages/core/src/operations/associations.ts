@@ -3,8 +3,8 @@
 import { effectiveHolder } from "../graph/associations.ts";
 import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
+import { relationRecords } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { deleteRelationRecords, relationRecords, writeRelation } from "../store/relations.ts";
 import { canAssociate } from "./alias-guards.ts";
 import { unlistFrom } from "./listing.ts";
 import { moveToTrash, setOwner } from "./owner.ts";
@@ -32,9 +32,9 @@ export function setAssociatedDataFor(writer: Writer, host: NodeId, subject: Node
     store.holders.recordsOf(holder).filter((record) => record.host !== host || record.subject !== subject),
     (record) => record.host,
   );
-  const otherHolders = relationRecords(store, host).filter(
-    (record) => record.type === "assoc" && record.subject === subject && record.holder !== holder,
-  );
+  const otherHolders = relationRecords
+    .read(store, host)
+    .filter((record) => record.type === "assoc" && record.subject === subject && record.holder !== holder);
   if (store.has(holder)) {
     if (lists(graph, system.trash, holder)) {
       unlistFrom(writer, holder, system.trash);
@@ -42,11 +42,11 @@ export function setAssociatedDataFor(writer: Writer, host: NodeId, subject: Node
     setOwner(writer, holder, host);
   }
   for (const [oldHost, records] of otherPairs) {
-    deleteRelationRecords(store, oldHost, records);
+    relationRecords.remove(store, oldHost, records);
   }
-  deleteRelationRecords(store, host, otherHolders);
+  relationRecords.remove(store, host, otherHolders);
   writer.touch(host);
-  writeRelation(store, host, { type: "assoc", subject, holder }, writer.command);
+  relationRecords.write(store, host, { type: "assoc", subject, holder }, writer.command);
 }
 
 /**
@@ -75,8 +75,8 @@ export function dissociate(writer: Writer, host: NodeId, subject: NodeId, holder
   if (ownerOf(graph, holder) === host) {
     moveToTrash(writer, holder);
   }
-  const records = relationRecords(graph.store, host).filter(
-    (record) => record.type === "assoc" && record.subject === subject && record.holder === holder,
-  );
-  deleteRelationRecords(graph.store, host, records);
+  const records = relationRecords
+    .read(graph.store, host)
+    .filter((record) => record.type === "assoc" && record.subject === subject && record.holder === holder);
+  relationRecords.remove(graph.store, host, records);
 }

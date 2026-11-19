@@ -3,8 +3,8 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { child, command, id, type Replica, replicas } from "../graph/graph.test-support.ts";
+import { support } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { writeSupport } from "../store/records.ts";
 import { supertags, tag } from "../tags/tags.test-support.ts";
 import { copyId, isProjected, type NodeAddress, type Projected } from "./address.ts";
 import { mergedList } from "./merged.ts";
@@ -33,7 +33,7 @@ function fixture(): Replica {
 function moveAs(r: Replica, node: NodeId, owner: NodeId): void {
   command(r, [], (cmd) => {
     r.store.ownership.moveOwner(node, owner);
-    writeSupport(r.store, node, cmd);
+    support.write(r.store, node, cmd);
   });
 }
 

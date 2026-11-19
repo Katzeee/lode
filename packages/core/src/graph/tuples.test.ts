@@ -3,7 +3,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { deleteListings } from "../store/listings.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { isStrictlyEmpty } from "./emptiness.ts";
 import { child, command, id, replicas, type Replica } from "./graph.test-support.ts";
 import { sync } from "../store/replicas.test-support.ts";
@@ -21,7 +21,7 @@ function fixture() {
 function unlist(r: Replica, value: string): void {
   command(r, [], (cmd) => {
     deleteListings(r.store, id("T"), id(value));
-    writeSupport(r.store, id("T"), cmd);
+    support.write(r.store, id("T"), cmd);
   });
 }
 
@@ -49,7 +49,7 @@ test("two replicas deleting the same last value keep both replacement values", (
   ] as const) {
     command(r, [child(name, "T")], (cmd) => {
       deleteListings(r.store, id("T"), id("V1"));
-      writeSupport(r.store, id("T"), cmd);
+      support.write(r.store, id("T"), cmd);
     });
   }
   sync(a, b);

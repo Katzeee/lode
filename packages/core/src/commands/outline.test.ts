@@ -9,7 +9,7 @@ import { isPresent, ownerOf } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
 import { sync } from "../store/replicas.test-support.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { command } from "../graph/graph.test-support.ts";
 import { setAssociatedDataFor } from "../operations/associations.ts";
 import { effectiveHolder, effectivePair } from "../graph/associations.ts";
@@ -45,7 +45,7 @@ function reference(r: Replica, parent: string, ...targets: string[]): void {
     for (const target of targets) {
       insertListing(r.store, id(parent), id(target));
     }
-    writeSupport(r.store, id(parent), cmd);
+    support.write(r.store, id(parent), cmd);
   });
 }
 
@@ -294,7 +294,7 @@ test("a reference still moves into a node inside its target's owned subtree, sin
   ]);
   command(r!, [], (cmd) => {
     insertListing(r!.store, id("A"), id("T"));
-    writeSupport(r!.store, id("A"), cmd);
+    support.write(r!.store, id("A"), cmd);
   });
   strictEqual(exec(r!, move, { parent: id("A"), node: id("T") }, id("Y")), true);
   deepStrictEqual([ownerOf(r!, id("T")), listedNodes(r!, id("A")), listedNodes(r!, id("Y"))], [id("P"), [], [id("T")]]);
