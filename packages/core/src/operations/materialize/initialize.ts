@@ -1,7 +1,12 @@
-// Purpose: Initializes an instance after a tag is added: materializes each projected field whose first template value is not empty, one at a time.
+// Purpose: Initializes an instance after a tag is added: materializes each projected field whose first template value is not empty, one at a time, then sets the entity flag when due.
 
 import type { Graph } from "../../graph/graph.ts";
+import { isSystemNode } from "../../graph/system-nodes.ts";
+import { peerOf } from "../../store/command-id.ts";
 import type { NodeId } from "../../store/node-id.ts";
+import { isEntity, writeEntity } from "../../store/records.ts";
+import { isSupertag } from "../../tags/roles.ts";
+import { templates } from "../../tags/templates.ts";
 import { addressKey, isProjected, type Projected } from "../../projection/address.ts";
 import { isEmptyByValueAt } from "../../projection/emptiness.ts";
 import { mergedList } from "../../projection/merged.ts";
@@ -14,10 +19,31 @@ import { materialize } from "./materialize.ts";
  * in the order the tag was actually written. Every entry of the initialization reader that is a
  * projected tuple whose first value is not empty by value is materialized with its values, each on
  * the state the previous one left. A field the instance already has is filled by its own tuple, never
- * projected, so it is never refilled, even when empty. Formulas, checkbox defaults and initialization
- * expressions are outside 0.1.
+ * projected, so it is never refilled, even when empty. Then the instance gets the entity flag when it
+ * is due. Formulas, checkbox defaults, initialization expressions, optional fields and done-state sync
+ * are outside 0.1.
  */
 export function initialize(writer: Writer, instance: NodeId): void {
+  initializeFields(writer, instance);
+  if (entityFlagDue(writer.graph, instance)) {
+    writer.touch(instance);
+    writeEntity(writer.graph.store, instance, peerOf(writer.command));
+  }
+}
+
+/**
+ * The entity flag is due on a node that does not yet carry it, does not hold the supertag role and has a
+ * tag that is not a system node. No command clears it, Remove tag included.
+ */
+export function entityFlagDue(graph: Graph, node: NodeId): boolean {
+  return (
+    !isEntity(graph.store, node) &&
+    !isSupertag(graph, node) &&
+    (templates(graph, node) ?? []).some((tag) => !isSystemNode(graph.system, tag))
+  );
+}
+
+function initializeFields(writer: Writer, instance: NodeId): void {
   const done = new Set<string>();
   for (;;) {
     const { graph } = writer;

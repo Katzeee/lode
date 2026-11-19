@@ -6,6 +6,7 @@ import {
   hasSupport,
   kindOf,
   readsReal,
+  roleKindOf,
   sourceOf,
   tupleDefinitionIdOf,
   type Kind,
@@ -48,6 +49,21 @@ export function ownerOf(graph: Graph, id: NodeId): NodeId | undefined {
 }
 
 /**
+ * Whether the node sits in Trash: its owner chain, as reads see it, reaches Trash. A node that is not
+ * present reads as owned by Trash, so it is in Trash. The walk keeps a visited set.
+ */
+export function isInTrash(graph: Graph, id: NodeId): boolean {
+  const visited = new Set<NodeId>();
+  for (let owner = ownerOf(graph, id); owner !== undefined && !visited.has(owner); owner = ownerOf(graph, owner)) {
+    if (owner === graph.system.trash) {
+      return true;
+    }
+    visited.add(owner);
+  }
+  return false;
+}
+
+/**
  * Kind, tuple definition and description are gated creation facts: absent while the node is not
  * present, or while it reads real, when the stored values stay untouched for the creator's Redo.
  */
@@ -55,8 +71,16 @@ function creationFactsRead(graph: Graph, id: NodeId): boolean {
   return isPresent(graph, id) && !readsReal(graph.store, id);
 }
 
+/**
+ * The creation kind while it reads, else the kind a role setter assigned. A setter's kind is a
+ * command's write, not a creation fact: it is not hidden by `real`, since a node made real and then
+ * given a role reads that role's kind; it is absent while the node is not present.
+ */
 export function kindRead(graph: Graph, id: NodeId): Kind | undefined {
-  return creationFactsRead(graph, id) ? kindOf(graph.store, id) : undefined;
+  if (!isPresent(graph, id)) {
+    return undefined;
+  }
+  return (readsReal(graph.store, id) ? undefined : kindOf(graph.store, id)) ?? roleKindOf(graph.store, id);
 }
 
 export function tupleDefinitionRead(graph: Graph, id: NodeId): NodeId | undefined {

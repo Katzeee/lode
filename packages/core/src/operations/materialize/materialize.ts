@@ -8,7 +8,8 @@ import type { Writer } from "../writer.ts";
 import { Copier } from "./copier.ts";
 
 /**
- * Materializes `target` and returns the node now standing for it. Outer contexts come first: a projected
+ * Materializes `target` and returns the node now standing for it, recording every copy it made in the
+ * command's written copies. Outer contexts come first: a projected
  * instance is materialized before the projection inside it, which then reads the outer copies as they
  * now are. Each context copies the whole projection of its root and attaches the root's copy to its
  * instance. The written target is its copy; a target outside its root's boundary, such as the projection
@@ -20,6 +21,16 @@ import { Copier } from "./copier.ts";
  */
 export function materialize(writer: Writer, target: Projected): NodeId | undefined {
   const copier = new Copier(writer);
+  try {
+    return copyFor(copier, writer, target);
+  } finally {
+    for (const [base, copy] of copier.copies()) {
+      writer.written.set(base, copy);
+    }
+  }
+}
+
+function copyFor(copier: Copier, writer: Writer, target: Projected): NodeId | undefined {
   const levels: Projected[] = [];
   for (let address: NodeAddress = target; isProjected(address); address = address.instance) {
     levels.unshift(address);

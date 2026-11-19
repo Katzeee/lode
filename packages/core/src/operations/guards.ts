@@ -15,12 +15,12 @@ export const COPY = Symbol("an ordinary copy not yet made");
 export type End = NodeId | typeof COPY;
 
 /** Whether `end` is a stored node satisfying `test`; a copy satisfies none. */
-function stored(end: End | undefined, test: (id: NodeId) => boolean): boolean {
+export function stored(end: End | undefined, test: (id: NodeId) => boolean): boolean {
   return end !== undefined && end !== COPY && test(end);
 }
 
 /** Trash and Schema: the root's special nodes, which stay under the root and listed by it. */
-function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
+export function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
   return id === graph.system.trash || id === graph.system.schema;
 }
 

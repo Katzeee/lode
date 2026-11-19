@@ -71,7 +71,7 @@ export function canOwn(graph: Graph, node: NodeAddress, owner: NodeAddress): boo
 }
 
 /** What a resolved address is known to be: its stored node, or the ordinary copy a projection becomes. */
-function endOf(address: NodeAddress): End {
+export function endOf(address: NodeAddress): End {
   return isProjected(address) ? COPY : address;
 }
 

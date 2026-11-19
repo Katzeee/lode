@@ -39,6 +39,25 @@ export function resolveAddress(graph: Graph, address: NodeAddress): NodeAddress 
 }
 
 /**
+ * What an address names for a write that has already copied part of it: each projection whose copy id
+ * is in `copies` names that copy, current or not, and the rest resolves as `resolveAddress` reads it.
+ * A copying and a command both keep the copies they wrote, since a copy whose owner was never copied
+ * is not current, yet it is the node the write reached.
+ */
+export function resolveThrough(graph: Graph, copies: ReadonlyMap<NodeId, NodeId>, address: NodeAddress): NodeAddress {
+  if (!isProjected(address)) {
+    return address;
+  }
+  const parts = {
+    instance: resolveThrough(graph, copies, address.instance),
+    root: resolveThrough(graph, copies, address.root),
+    source: resolveThrough(graph, copies, address.source),
+    mode: address.mode,
+  };
+  return copies.get(copyId(parts)) ?? resolveAddress(graph, parts);
+}
+
+/**
  * A copy binds its projection while it is present and stays inside its instance's ownership. Undoing
  * its creation, deleting it to Trash, moving it out of the instance or releasing its owner retires it,
  * and the slot shows the template again, as in the reference system; undoing that rebinds it. Editing,

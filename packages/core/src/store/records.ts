@@ -56,6 +56,8 @@ const NAME_BASE = "nameBase";
 const NAME_SEEDED = "nameSeeded";
 const SUPPORT = "sup|";
 const REAL = "real|";
+const ROLE_KIND = "kind|";
+const ENTITY = "entity|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -158,12 +160,37 @@ export function writeCreationFacts(store: Store, facts: CreationFacts): void {
   }
 }
 
-export function writeKind(store: Store, id: NodeId, kind: Kind | undefined): void {
-  writeOptional(store, id, KIND, kind);
+/**
+ * The kind a role setter assigned, each peer's in its own key: one replica's Undo of its setter must not
+ * restore the absent kind over another replica's setter. The setter writes only when the node reads no
+ * kind, so every key names the kind of its role; concurrent setters of two roles read the smallest peer's.
+ */
+export function roleKindOf(store: Store, id: NodeId): Kind | undefined {
+  return smallestPeerValue(store, id, ROLE_KIND) as Kind | undefined;
 }
 
-export function writeTupleDefinitionId(store: Store, id: NodeId, tupleDefinitionId: NodeId | undefined): void {
-  writeOptional(store, id, TUPLE_DEFINITION_ID, tupleDefinitionId);
+export function writeRoleKind(store: Store, id: NodeId, peer: PeerID, kind: Kind): void {
+  writableFacts(store, id).set(ROLE_KIND + peer, kind);
+}
+
+/**
+ * Whether the node carries the entity flag: any peer's key, so one replica's Undo of the Add tag that
+ * set it cannot clear the flag another replica's Add tag also set.
+ */
+export function isEntity(store: Store, id: NodeId): boolean {
+  return smallestPeerValue(store, id, ENTITY) !== undefined;
+}
+
+export function writeEntity(store: Store, id: NodeId, peer: PeerID): void {
+  writableFacts(store, id).set(ENTITY + peer, true);
+}
+
+function smallestPeerValue(store: Store, id: NodeId, prefix: string): unknown {
+  const entries = Object.entries((factsOf(store, id)?.toJSON() ?? {}) as Record<string, unknown>)
+    .filter(([key]) => key.startsWith(prefix))
+    .map(([key, value]) => [BigInt(key.slice(prefix.length)), value] as const)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return entries[0]?.[1];
 }
 
 export function writeNameSeeded(store: Store, id: NodeId): void {
@@ -176,13 +203,4 @@ export function writeNameSeeded(store: Store, id: NodeId): void {
  */
 export function writeSupport(store: Store, id: NodeId, command: CommandId): void {
   writableFacts(store, id).set(SUPPORT + peerOf(command), command);
-}
-
-function writeOptional(store: Store, id: NodeId, key: string, value: string | undefined): void {
-  const map = writableFacts(store, id);
-  if (value === undefined) {
-    map.delete(key);
-  } else {
-    map.set(key, value);
-  }
 }

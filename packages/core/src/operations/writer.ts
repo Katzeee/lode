@@ -25,6 +25,11 @@ import { makeReal } from "./presence.ts";
 export type Writer = {
   readonly graph: Graph;
   readonly command: CommandId;
+  /**
+   * The copies this command's materializations made, by copy id base: what a projection names for the
+   * rest of the command, current or not (`resolveThrough`). Kept for the command only.
+   */
+  readonly written: Map<NodeId, NodeId>;
   touch(id: NodeId): void;
   create(nodes: readonly Allocation[], relations?: readonly AllocatedRelation[]): void;
   establish(facts: readonly LaterFact[]): void;
@@ -59,6 +64,7 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
   const writer: Writer = {
     graph,
     command,
+    written: new Map(),
     touch(id) {
       if (!isPresent(graph, id)) {
         makeReal(graph, command, id);

@@ -6,7 +6,7 @@ import type { LaterFact } from "../../store/allocate.ts";
 import { nextDerivedId } from "../../store/derived-id.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { copyId, isProjected, type NodeAddress, type Projected } from "../../projection/address.ts";
-import { resolveAddress } from "../../projection/resolve.ts";
+import { resolveThrough } from "../../projection/resolve.ts";
 import { setAssociatedDataFor } from "../associations.ts";
 import { canChangeOwner } from "../guards.ts";
 import { addChild, adoptIfOwnerless } from "../listing.ts";
@@ -45,16 +45,12 @@ export class Copier {
 
   /** The address with every projection copied so far replaced by its copy, outermost parts first. */
   resolve(address: NodeAddress): NodeAddress {
-    if (!isProjected(address)) {
-      return address;
-    }
-    const parts: Projected = {
-      instance: this.resolve(address.instance),
-      root: this.resolve(address.root),
-      source: this.resolve(address.source),
-      mode: address.mode,
-    };
-    return this.#copies.get(copyId(parts)) ?? resolveAddress(this.#writer.graph, parts);
+    return resolveThrough(this.#writer.graph, this.#copies, address);
+  }
+
+  /** The copies this copying made, by copy id base. */
+  copies(): ReadonlyMap<NodeId, NodeId> {
+    return this.#copies;
   }
 
   /**
