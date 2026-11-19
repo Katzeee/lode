@@ -5,6 +5,7 @@ import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { deleteRelationRecords, relationRecords, writeRelation } from "../store/relations.ts";
+import { canAssociate } from "./alias-guards.ts";
 import { unlistFrom } from "./listing.ts";
 import { moveToTrash, setOwner } from "./owner.ts";
 import type { Writer } from "./writer.ts";
@@ -16,11 +17,15 @@ import type { Writer } from "./writer.ts";
  * holders lose every stored record this command observes, live or not, so a holder serves one pair
  * and a pair has one holder. Then the host is touched and the command writes its own fresh key, after
  * deleting this peer's earlier keys for the relation. Setting the current pair again re-asserts it with a fresh key
- * and support, so a concurrent removal that observed only the older key does not remove it.
+ * and support, so a concurrent removal that observed only the older key does not remove it. A system
+ * host is refused (`canAssociate`).
  */
 export function setAssociatedDataFor(writer: Writer, host: NodeId, subject: NodeId, holder: NodeId): void {
   const { graph } = writer;
   const { store, system } = graph;
+  if (!canAssociate(graph, host)) {
+    return;
+  }
   // Read before any write and whatever their liveness: a record hidden now, by an undone endpoint or by
   // this command's own owner change, would otherwise come back once the endpoint is present again.
   const otherPairs = Map.groupBy(
@@ -57,7 +62,14 @@ export function removeAssociatedDataFor(writer: Writer, host: NodeId, subject: N
   }
 }
 
-/** Dissociates one holder from the pair, as `removeAssociatedDataFor` does its effective holder. */
+/**
+ * Dissociates one holder from the pair, as `removeAssociatedDataFor` does its effective holder.
+ *
+ * Intentional difference from the reference system: it refuses the removal when Trash already lists a
+ * holder the host owns, which a Redo of the holder's creation leaves, so the pair stays with a holder
+ * whose name the removal just cleared. That keeps an alias the user removed, so here the holder goes to
+ * the top of Trash and the pair is dropped as for any other holder.
+ */
 export function dissociate(writer: Writer, host: NodeId, subject: NodeId, holder: NodeId): void {
   const { graph } = writer;
   if (ownerOf(graph, holder) === host) {

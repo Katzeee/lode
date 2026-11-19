@@ -1,10 +1,12 @@
-// Purpose: Runs commands on test replicas and builds a tagged instance whose template child shows as a projected line.
+// Purpose: Runs commands on test replicas, associates holders directly, and builds a tagged instance whose template child shows as a projected line.
 
 import type { Delta } from "loro-crdt";
 import { nameString } from "../graph/content.ts";
-import { id, type Replica } from "../graph/graph.test-support.ts";
+import { command, id, type Replica } from "../graph/graph.test-support.ts";
 import { history } from "../history/history.test-support.ts";
 import type { NodeId } from "../store/node-id.ts";
+import { writeSupport } from "../store/records.ts";
+import { writeRelation } from "../store/relations.ts";
 import { send } from "../store/replicas.test-support.ts";
 import { tag } from "../tags/tags.test-support.ts";
 import { workspace } from "../operations/operations.test-support.ts";
@@ -18,6 +20,14 @@ export function exec<Args extends readonly unknown[], Result>(
   ...args: Args
 ): Result {
   return runCommand(history(r), command, ...args);
+}
+
+/** Associates `holder` with (`host`, `subject`) by writing the record directly, as one command. */
+export function associate(r: Replica, host: string, subject: string, holder: string): void {
+  command(r, [], (cmd) => {
+    writeRelation(r.store, id(host), { type: "assoc", subject: id(subject), holder: id(holder) }, cmd);
+    writeSupport(r.store, id(host), cmd);
+  });
 }
 
 /** Inserts `text` at `index`. */

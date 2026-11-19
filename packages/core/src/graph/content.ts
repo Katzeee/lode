@@ -4,7 +4,7 @@ import type { Delta, LoroText } from "loro-crdt";
 import type { NodeId } from "../store/node-id.ts";
 import { COMMAND, NAME_SEED } from "../store/origins.ts";
 import { isNameSeeded, nameBaseOf, readsReal, writeNameSeeded } from "../store/records.ts";
-import { nameLength, nameText } from "../store/text.ts";
+import { nameLength, nameText, runs } from "../store/text.ts";
 import type { Graph } from "./graph.ts";
 import { isPresent } from "./presence.ts";
 
@@ -35,6 +35,30 @@ export function hasName(graph: Graph, id: NodeId): boolean {
 export function nameString(graph: Graph, id: NodeId): string {
   return nameOf(graph, id)
     .map((delta) => (typeof delta.insert === "string" ? delta.insert : ""))
+    .join("");
+}
+
+const EXPANDED_NAMES = 4;
+
+/**
+ * The name as plain text with each mention replaced by its target's plain text, as a caption reads:
+ * marks dropped, mentions flattened recursively, an inline date read as its value. As the reference
+ * system's reader, whose result unlink writes, a target reads "..." where it recurs and where four names
+ * are already being expanded above it, so a chain of mentions shows four names at most.
+ */
+export function plainTextWithInlines(graph: Graph, id: NodeId, reading: ReadonlySet<NodeId> = new Set()): string {
+  if (reading.has(id) || reading.size >= EXPANDED_NAMES) {
+    return "...";
+  }
+  const inner = new Set([...reading, id]);
+  return runs(nameOf(graph, id))
+    .map((run) =>
+      run.ref !== undefined
+        ? plainTextWithInlines(graph, run.ref, inner).repeat(run.text.length)
+        : run.date !== undefined
+          ? run.date.repeat(run.text.length)
+          : run.text,
+    )
     .join("");
 }
 

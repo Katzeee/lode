@@ -1,9 +1,10 @@
-// Purpose: Guards text edits: an undone first edit leaves its copy in Trash with no name and its source, Redo brings the same copy back still listed in Trash where an edit reaches it, another replica's late edit stays reachable, a write into the undone copy keeps it in Trash, an unchanged edit writes nothing, and inline anchors are left to the inline commands.
+// Purpose: Guards text edits: an undone first edit leaves its copy in Trash with no name and its source, Redo brings the same copy back still listed in Trash where an edit reaches it, another replica's late edit stays reachable, a write into the undone copy keeps it in Trash, an unchanged edit writes nothing, inline anchors are left to the inline commands, and a line showing an alias edits its holder.
 
 import { deepStrictEqual, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { command, id } from "../graph/graph.test-support.ts";
 import { listedNodes, occurrences } from "../graph/occurrences.ts";
+import { insertListing } from "../store/listings.ts";
 import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import { sync } from "../store/replicas.test-support.ts";
@@ -12,7 +13,10 @@ import { writeSupport } from "../store/records.ts";
 import { at, copyIn } from "../operations/materialize/materialize.test-support.ts";
 import { workspace } from "../operations/operations.test-support.ts";
 import { exec, I, named, tagged, typed, version } from "./commands.test-support.ts";
-import { editText } from "./text.ts";
+import { effectiveHolder } from "../graph/associations.ts";
+import { nameAs } from "../projection/projection.test-support.ts";
+import { associate } from "./commands.test-support.ts";
+import { editLineText, editText } from "./text.ts";
 
 const c = id("c");
 const copy = copyIn("c", "c");
@@ -103,4 +107,56 @@ test("an edit that removes or adds an inline anchor is refused without writes", 
     throws(() => exec(r!, editText, id("H"), edit));
   }
   deepStrictEqual([version(r!), named(r!, id("H"))], [before, "a￼b"]);
+});
+
+/** D10: under root F, H lists S, which F owns; H's holder K for S is named "D10 alias before". */
+function aliasedLine(alias = "D10 alias before") {
+  const [r] = workspace([
+    { name: "F", parent: "home" },
+    { name: "S", parent: "F" },
+    { name: "H", parent: "F" },
+    { name: "K", parent: "H", listed: false },
+  ]);
+  command(r!, [], (cmd) => {
+    insertListing(r!.store, id("H"), id("S"));
+    writeSupport(r!.store, id("H"), cmd);
+  });
+  nameAs(r!, "S", "D10 S original name");
+  associate(r!, "H", "S", "K");
+  if (alias !== "") {
+    nameAs(r!, "K", alias);
+  }
+  return r!;
+}
+
+const line = { parent: id("H"), node: id("S") };
+
+test("D10: editing a reference line that shows an alias edits the holder's name; the subject, the host's children and the pair are unchanged", () => {
+  const r = aliasedLine();
+  strictEqual(exec(r, editLineText, line, typed(" EDIT", 16)), id("K"));
+  deepStrictEqual(
+    [
+      named(r, id("K")),
+      named(r, id("S")),
+      listedNodes(r, id("H")),
+      effectiveHolder(r, id("H"), id("S")),
+      ownerOf(r, id("K")),
+    ],
+    ["D10 alias before EDIT", "D10 S original name", [id("S")], id("K"), id("H")],
+  );
+});
+
+test("a reference line without a named holder edits the subject", () => {
+  const r = aliasedLine("");
+  exec(r, editLineText, line, typed("Edited "));
+  deepStrictEqual([named(r, id("S")), named(r, id("K"))], ["Edited D10 S original name", ""]);
+});
+
+test("intentional difference: emptying the text of an aliased line is Remove alias, where the reference system leaves an unnamed holder associated", () => {
+  const r = aliasedLine();
+  exec(r, editLineText, line, [{ delete: 16 }]);
+  deepStrictEqual(
+    [effectiveHolder(r, id("H"), id("S")), named(r, id("K")), ownerOf(r, id("K")), named(r, id("S"))],
+    [undefined, "", trash, "D10 S original name"],
+  );
 });

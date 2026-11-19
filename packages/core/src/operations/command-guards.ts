@@ -1,6 +1,8 @@
 // Purpose: Decides, from reads at addresses, which move, owner and delete requests are refused before a command materializes anything.
 
 import type { Graph } from "../graph/graph.ts";
+import { lists } from "../graph/occurrences.ts";
+import { ownerOf } from "../graph/presence.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { addressKey, isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { holderAt } from "../projection/holders.ts";
@@ -132,4 +134,23 @@ export function canDeleteOccurrence(graph: Graph, node: NodeAddress, parent: Nod
   const subject = resolveAddress(graph, node);
   const host = resolveAddress(graph, parent);
   return shownUnder(graph, host, subject) && canDelete(graph, endOf(subject), endOf(host));
+}
+
+/**
+ * Whether a node's own page deletes it from its owner, as a holder is deleted directly: a stored node
+ * with an owner that the stored deletion rule allows, which refuses a node already in Trash, and not a
+ * node the root lists as its own original. A projected node is refused, as the reference system's delete
+ * key refuses a projected node on its own page.
+ */
+export function canDeleteFromOwner(graph: Graph, node: NodeAddress): boolean {
+  const subject = resolveAddress(graph, node);
+  if (isProjected(subject)) {
+    return false;
+  }
+  const owner = ownerOf(graph, subject);
+  return (
+    owner !== undefined &&
+    canDelete(graph, subject, owner) &&
+    !(owner === graph.system.root && lists(graph, owner, subject))
+  );
 }

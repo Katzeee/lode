@@ -1,4 +1,4 @@
-// Purpose: Guards occurrence deletion: removing a reference keeps the node and its other occurrences, deleting an original sends it to the top of Trash with its owned subtree and their owners while references keep naming it, and bringing it back from a reference relists nothing at the old place.
+// Purpose: Guards occurrence deletion: removing a reference keeps the node and its other occurrences, deleting an original sends it to the top of Trash with its owned subtree and their owners while references keep naming it, and bringing it back from a reference relists nothing at the old place; and a holder deleted directly from its owner stays associated, a deletion from Trash or of a projection being refused.
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
@@ -13,7 +13,11 @@ import { exec, named, typed } from "./commands.test-support.ts";
 import { at } from "../operations/materialize/materialize.test-support.ts";
 import { template } from "../projection/projection.test-support.ts";
 import { tag } from "../tags/tags.test-support.ts";
-import { deleteOccurrence } from "./delete.ts";
+import { effectiveHolder } from "../graph/associations.ts";
+import { mention } from "../operations/materialize/materialize.test-support.ts";
+import { nameAs } from "../projection/projection.test-support.ts";
+import { associate, version } from "./commands.test-support.ts";
+import { deleteFromOwner, deleteOccurrence } from "./delete.ts";
 import { promote } from "./ownership.ts";
 import { editText } from "./text.ts";
 
@@ -91,4 +95,36 @@ test("a projected occurrence is deleted from an ordinary parent, and refused fro
       strictEqual(result, true);
     }
   }
+});
+
+test("ALIAS-DIRECT-01: a holder deleted directly goes to the top of Trash and stays associated with its name; Undo brings it back; deleting it again from Trash is refused", () => {
+  const [r] = workspace([
+    { name: "H", parent: "home" },
+    { name: "S", parent: "home" },
+    { name: "K", parent: "H", listed: false },
+  ]);
+  const [H, S, K] = [id("H"), id("S"), id("K")];
+  mention(r!, "H", "S");
+  associate(r!, "H", "S", "K");
+  nameAs(r!, "K", "alias");
+  strictEqual(exec(r!, deleteFromOwner, K), true);
+  deepStrictEqual(
+    [ownerOf(r!, K), listedNodes(r!, trash)[0], effectiveHolder(r!, H, S), named(r!, K)],
+    [trash, K, K, "alias"],
+  );
+  const before = version(r!);
+  strictEqual(exec(r!, deleteFromOwner, K), false);
+  deepStrictEqual(version(r!), before);
+
+  history(r!).undo();
+  deepStrictEqual([ownerOf(r!, K), listedNodes(r!, trash).includes(K), effectiveHolder(r!, H, S)], [H, false, K]);
+});
+
+test("a projected node is not deleted from its owner on its own page, and nothing is copied", () => {
+  const [r] = workspace([{ name: "I", parent: "home" }]);
+  template(r!, "A", "c");
+  tag(r!, "I", ["A"]);
+  const before = version(r!);
+  strictEqual(exec(r!, deleteFromOwner, at(id("I"), "c")), false);
+  deepStrictEqual(version(r!), before);
 });

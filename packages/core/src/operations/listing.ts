@@ -80,7 +80,12 @@ export function removesChild(graph: Graph, parent: NodeId, node: NodeId): boolea
  * Unlists `node` from `parent`; nothing when the parent does not list it, even if it owns it, and
  * nothing when the parent is a system node, or the root and the node one of its special nodes. A node the parent owned
  * becomes ownerless where the owner guard allows its release. A tuple that is no longer one gets a new
- * empty value. A holder now empty is dissociated by its owner when the owner hosts its pair.
+ * empty value. A holder now empty leaves its pair, through the pair's host.
+ *
+ * Intentional difference from the reference system: it releases an emptied holder through the holder's
+ * owner, asking that owner to drop its association for the holder's subject without checking which
+ * holder that is, so a holder moved away from its host stays associated and the owner's own pair for
+ * that subject can be dropped instead. Here the holder's own pair is the one released.
  */
 export function removeChild(writer: Writer, parent: NodeId, node: NodeId): void {
   const { graph } = writer;
@@ -96,7 +101,7 @@ export function removeChild(writer: Writer, parent: NodeId, node: NodeId): void 
     writer.create([{ id: newNodeId(), parent, listed: true }]);
   }
   const pair = effectivePair(graph, parent);
-  if (pair !== undefined && pair.host === ownerOf(graph, parent) && holderIsEmpty(graph, parent)) {
+  if (pair !== undefined && holderIsEmpty(graph, parent)) {
     dissociate(writer, pair.host, pair.subject, parent);
   }
 }

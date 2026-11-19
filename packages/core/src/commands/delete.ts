@@ -1,7 +1,10 @@
-// Purpose: Deletes an occurrence: a reference loses only that occurrence, an original goes to Trash with its owned subtree.
+// Purpose: Deletes an occurrence, where a reference loses only that occurrence and an original goes to Trash with its owned subtree, and deletes a node from its owner on its own page.
 
 import { lists } from "../graph/occurrences.ts";
-import { canDeleteOccurrence } from "../operations/command-guards.ts";
+import { ownerOf } from "../graph/presence.ts";
+import { isProjected, type NodeAddress } from "../projection/address.ts";
+import { resolveAddress } from "../projection/resolve.ts";
+import { canDeleteFromOwner, canDeleteOccurrence } from "../operations/command-guards.ts";
 import { deleteMe } from "../operations/delete.ts";
 import type { Writer } from "../operations/writer.ts";
 import { occurrenceForWrite, type OccurrenceAddress } from "./address.ts";
@@ -23,4 +26,21 @@ export function deleteOccurrence(writer: Writer, at: OccurrenceAddress): boolean
   }
   deleteMe(writer, occurrence.node, occurrence.parent);
   return !lists(writer.graph, occurrence.parent, occurrence.node);
+}
+
+/**
+ * Deletes a node from its owner, as its own page does, which is how a holder is deleted directly: the
+ * node moves to the top of Trash with its owned subtree, and the owner removes its listing when it has
+ * one. Its relations stay, so a deleted holder stays associated and its alias still shows. Refused
+ * before any write as `canDeleteFromOwner` decides. Returns whether the node is now in Trash.
+ */
+export function deleteFromOwner(writer: Writer, node: NodeAddress): boolean {
+  const { graph } = writer;
+  const subject = resolveAddress(graph, node);
+  const owner = isProjected(subject) ? undefined : ownerOf(graph, subject);
+  if (isProjected(subject) || owner === undefined || !canDeleteFromOwner(graph, subject)) {
+    return false;
+  }
+  deleteMe(writer, subject, owner);
+  return ownerOf(graph, subject) === graph.system.trash;
 }

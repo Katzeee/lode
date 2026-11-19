@@ -1,4 +1,4 @@
-// Purpose: Defines the four kinds of address a command takes and resolves them for a write, materializing every projected part first.
+// Purpose: Defines the occurrence and inline-range addresses a command takes beside a node address, and resolves each for a write, materializing every projected part first.
 
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "../graph/graph.ts";
@@ -13,19 +13,6 @@ export type OccurrenceAddress = { readonly parent: NodeAddress; readonly node: N
 
 /** A text range of a host's name, in UTF-16 code units, `end` exclusive. */
 export type InlineRange = { readonly host: NodeAddress; readonly start: number; readonly end: number };
-
-/**
- * A logical item of a relational read with the provenance the caller observed, so a command acts on
- * every contribution it saw and a removed item cannot reappear from another candidate: an association
- * pair with its live holders. A folded tag value needs no item: Remove tag reads the provenance it
- * observes on the host it materializes, since a projected host has no stored applications before.
- */
-export type AggregateItem = {
-  readonly kind: "alias";
-  readonly host: NodeAddress;
-  readonly subject: NodeAddress;
-  readonly holders: readonly NodeId[];
-};
 
 /**
  * Where the outline shows `node` under `parent`, or -1: a display read for the commands that act on what
