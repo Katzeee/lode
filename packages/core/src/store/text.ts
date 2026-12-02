@@ -81,6 +81,29 @@ export function writeMention(text: LoroText, index: number, target: NodeId): voi
   text.mark({ start: index, end: index + 1 }, "ref", target);
 }
 
+/**
+ * The part `[nameStart, nameEnd)` of a name, in UTF-16 code units, as inserts carrying their marks and
+ * inline anchors, ready to write into another text: a mark spanning a cut covers each side's part.
+ */
+export function sliceName(name: readonly Delta<string>[], nameStart: number, nameEnd: number): Delta<string>[] {
+  const slice: Delta<string>[] = [];
+  let runStart = 0;
+  for (const delta of name) {
+    const inserted = typeof delta.insert === "string" ? delta.insert : "";
+    const text = inserted.slice(Math.max(nameStart - runStart, 0), Math.max(nameEnd - runStart, 0));
+    if (text !== "") {
+      slice.push(delta.attributes === undefined ? { insert: text } : { insert: text, attributes: delta.attributes });
+    }
+    runStart += inserted.length;
+  }
+  return slice;
+}
+
+/** One mention of `target`, as an insert. */
+export function mentionInsert(target: NodeId): Delta<string> {
+  return { insert: ANCHOR, attributes: { ref: target } };
+}
+
 /** The length of a name in UTF-16 code units, inline anchors included. */
 export function nameLength(name: readonly Delta<string>[]): number {
   return name.reduce((length, delta) => length + (typeof delta.insert === "string" ? delta.insert.length : 0), 0);

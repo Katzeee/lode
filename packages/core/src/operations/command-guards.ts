@@ -6,7 +6,7 @@ import { ownerOf } from "../graph/presence.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { addressKey, isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { holderAt } from "../projection/holders.ts";
-import { outlineLines } from "../projection/outline.ts";
+import { outlineLines, type OutlineLine } from "../projection/outline.ts";
 import { childrenOf, inlineAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { canDelete, canList, canRemoveChild, COPY, protectsOwnerIdentity, type End } from "./guards.ts";
@@ -30,6 +30,12 @@ export function listingHolds(graph: Graph, parent: NodeAddress, node: NodeAddres
 export function shownUnder(graph: Graph, parent: NodeAddress, node: NodeAddress): boolean {
   const target = resolveAddress(graph, node);
   return outlineLines(graph, parent).some((line) => sameAddress(line.node, target));
+}
+
+/** The line the outline shows for `node` under `parent`, or none. */
+export function lineAt(graph: Graph, parent: NodeAddress, node: NodeAddress): OutlineLine | undefined {
+  const target = resolveAddress(graph, node);
+  return outlineLines(graph, parent).find((line) => sameAddress(line.node, target));
 }
 
 /**
