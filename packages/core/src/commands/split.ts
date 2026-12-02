@@ -1,5 +1,6 @@
 // Purpose: Runs Enter in a line's name as one command: it splits the name into a new right half, or creates an empty line at an edge.
 
+import type { Delta } from "loro-crdt";
 import { nameOf, writableName } from "../graph/content.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -18,7 +19,8 @@ import { createAt } from "./outline.ts";
  * node of the new line: the right half, the reference that replaced it, or the empty node created.
  *
  * **Split.** n keeps its identity, owner, kind, description, metanode, tags and children, and its name
- * keeps the part before the range; a new plain node r takes the part after it, marks and inline anchors
+ * keeps the part before the range; trailing tab, CR and LF are trimmed from both halves, as the reference
+ * system's name sanitizer does; a new plain node r takes the part after it, marks and inline anchors
  * included, so a mark spanning the range covers both halves; the range itself is dropped. A projected
  * line materializes first and its copy is n. r is n's first child when the line shows expanded, else it
  * goes right after n, owned by n's parent. Each target r now mentions and n's kept part does not moves to
@@ -42,7 +44,7 @@ export function enter(writer: Writer, at: OccurrenceAddress, range: NameRange, e
   }
   if (action.type === "create") {
     const spot = placementForWrite(writer, action.placement);
-    return spot && createAt(writer, spot.owner, spot.position);
+    return spot && createAt(writer, spot.owner, spot.visiblePosition);
   }
   return split(writer, at, range, action.placement);
 }
@@ -57,12 +59,14 @@ function split(writer: Writer, at: OccurrenceAddress, range: NameRange, placemen
   const { node } = occurrence;
   const name = nameOf(graph, node);
   const length = nameLength(name);
-  const kept = new Set(inlineMentions(sliceName(name, 0, range.start)).map((mention) => mention.target));
-  const right = sliceName(name, range.end, length);
-  const half = createAt(writer, spot.owner, spot.position);
+  const left = trimEnd(sliceName(name, 0, range.start));
+  const right = trimEnd(sliceName(name, range.end, length));
+  const kept = new Set(inlineMentions(left).map((mention) => mention.target));
+  const half = createAt(writer, spot.owner, spot.visiblePosition);
   writableName(graph, half).applyDelta(right);
   writer.touch(node);
-  writableName(graph, node).applyDelta([{ retain: range.start }, { delete: length - range.start }]);
+  const keptLength = nameLength(left);
+  writableName(graph, node).applyDelta([{ retain: keptLength }, { delete: length - keptLength }]);
   transferInline(
     writer,
     node,
@@ -78,29 +82,41 @@ function split(writer: Writer, at: OccurrenceAddress, range: NameRange, placemen
 /**
  * The owner a placement writes into, materialized, and the visible listing position it names, read once
  * the owner is written. A node it is placed beside resolves through this command's copies; one the
- * owner does not list places before it at the top and after it at the end.
+ * owner does not list places before it at the top and after it at the end. `visiblePosition` is a
+ * position in the owner's visible listing, which `createAt` turns into an entry index (§4.2).
  */
 function placementForWrite(
   writer: Writer,
   placement: Placement,
-): { owner: NodeId; position: () => number | undefined } | undefined {
+): { owner: NodeId; visiblePosition: () => number | undefined } | undefined {
   const owner = nodeForWrite(writer, placement.parent);
   if (owner === undefined) {
     return undefined;
   }
-  const listedAt = (anchor: Parameters<typeof addressForWrite>[1]) => {
+  const visibleIndexAt = (anchor: Parameters<typeof addressForWrite>[1]) => {
     const resolved = addressForWrite(writer, anchor);
     return isProjected(resolved) ? -1 : listedNodes(writer.graph, owner).indexOf(resolved);
   };
-  const position = (): number | undefined => {
+  const visiblePosition = (): number | undefined => {
     if ("at" in placement) {
       return placement.at === "first" ? 0 : undefined;
     }
     if ("before" in placement) {
-      return Math.max(listedAt(placement.before), 0);
+      return Math.max(visibleIndexAt(placement.before), 0);
     }
-    const index = listedAt(placement.after);
-    return index < 0 ? undefined : index + 1;
+    const visibleIndex = visibleIndexAt(placement.after);
+    return visibleIndex < 0 ? undefined : visibleIndex + 1;
   };
-  return { owner, position };
+  return { owner, visiblePosition };
+}
+
+/**
+ * A half's name without trailing tab, CR or LF, as the reference system's name sanitizer leaves it; a
+ * mark travels with the characters it covers.
+ */
+function trimEnd(name: readonly Delta<string>[]): Delta<string>[] {
+  const length = nameLength(name);
+  const text = name.map((delta) => delta.insert ?? "").join("");
+  const kept = text.replace(/[\t\r\n]+$/, "").length;
+  return kept === length ? [...name] : sliceName(name, 0, kept);
 }

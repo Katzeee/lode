@@ -4,22 +4,16 @@ import { nameOf } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { descriptionRead } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
+import type { NodeId } from "../store/node-id.ts";
 import { nameLength } from "../store/text.ts";
-import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
+import { sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
 import { holderAt } from "../projection/holders.ts";
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
 import { childrenOf, inlineAt, isTupleAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, templateAt } from "../projection/tag-reads.ts";
-import {
-  canDeleteOccurrence,
-  endOf,
-  followingHolder,
-  lineAt,
-  listingHolds,
-  movesIntoItself,
-} from "./command-guards.ts";
+import { endOf, followingHolder, lineAt, listingHolds, movesIntoItself } from "./command-guards.ts";
 import { canDelete, canList, canRemoveChild, COPY, protectsOwnerIdentity, stored } from "./guards.ts";
 
 /**
@@ -41,19 +35,12 @@ function hasNameAt(graph: Graph, node: NodeAddress): boolean {
 }
 
 /**
- * A projected line directly under its instance: materializing it attaches a copy to the instance, and
- * taking that copy off again lets the template line show once more. A projection under a projected
- * parent is not one: its copy stays inside the parent's copy, which shows no template line in its place.
- */
-export function isInstanceLine(graph: Graph, parent: NodeAddress, node: NodeAddress): boolean {
-  const subject = resolveAddress(graph, node);
-  return isProjected(subject) && sameAddress(subject.instance, resolveAddress(graph, parent));
-}
-
-/**
- * Whether a merge can take the line off its parent: a stored node the parent lists, or a projection
- * under a projected parent, whose copy the parent's copy lists, and whose deletion the stored rule
- * allows. A template line the parent does not list cannot be taken off, so its text would read twice.
+ * Whether a merge can take the line off its parent: the parent lists the occurrence, and its deletion is
+ * one the stored rules allow — the root never removes Trash or Schema, Trash and a system node remove
+ * nothing, and Home's own listing stays. A template line the parent only shows is not listed, so its
+ * text would read twice; so is a projection directly under its instance, whose removal lets the template
+ * line show again. A projection the parent's source lists is listed here too, and its copy is listed by
+ * the parent's copy once the root materializes.
  *
  * Intentional difference from the reference system: it merges a projected line directly under its
  * instance, whose copy goes to Trash while the template line shows again, so the text reads twice; here
@@ -63,7 +50,8 @@ export function canTakeLine(graph: Graph, parent: NodeAddress, node: NodeAddress
   const context = resolveAddress(graph, parent);
   const subject = resolveAddress(graph, node);
   return (
-    (isProjected(subject) ? !isInstanceLine(graph, context, subject) : listingHolds(graph, context, subject)) &&
+    listingHolds(graph, context, subject) &&
+    canRemoveChild(graph, endOf(context), endOf(subject)) &&
     canDelete(graph, endOf(subject), endOf(context))
   );
 }
@@ -76,31 +64,50 @@ export type LineAbove = {
 };
 
 /**
- * The lines a backward merge of `node` under `parent` may take as `into`, the line shown above it: the
- * parent itself when the line is first, otherwise the previous line of the parent's outline and, down
- * from it, each line's last outline line, as expansion shows one of them right above. The caller, which
- * sees the rendered lines, names one. A visited set ends a chain of references.
+ * The accepted `into` for a backward merge of `node` under `parent`, or undefined when `into` is not the
+ * line shown above it: the parent itself when the line is first, otherwise the previous line of the
+ * parent's outline and, down from it, each line's last outline line, as expansion shows one of them right
+ * above. The caller, which sees the rendered lines, names one. The walk stops at `into`, and ends when a
+ * stored node repeats: a recursive template expands without end, so beyond that repeat the chain only
+ * replays the same content at deeper projections.
  *
  * Intentional difference from the reference system: it merges into the previous line itself even when
  * that line shows expanded, so the text lands on a line shown above that line's children. Here it lands
  * on the line shown right above the caret.
  */
-export function linesAbove(graph: Graph, parent: NodeAddress, node: NodeAddress): LineAbove[] {
+export function lineAbove(
+  graph: Graph,
+  parent: NodeAddress,
+  node: NodeAddress,
+  into: NodeAddress,
+): LineAbove | undefined {
   const context = resolveAddress(graph, parent);
   const subject = resolveAddress(graph, node);
+  const target = resolveAddress(graph, into);
   const lines = outlineLines(graph, context);
   const index = lines.findIndex((line) => sameAddress(line.node, subject));
-  if (index <= 0) {
-    return index === 0 ? [{ node: context, link: "original" }] : [];
+  if (index < 0) {
+    return undefined;
   }
-  const chain: LineAbove[] = [];
-  const seen = new Set<string>();
-  for (let line: OutlineLine | undefined = lines[index - 1]; line !== undefined && !seen.has(addressKey(line.node));) {
-    seen.add(addressKey(line.node));
-    chain.push({ node: line.node, parent: line.parent, link: line.link });
-    line = outlineLines(graph, line.node).at(-1);
+  if (index === 0) {
+    return sameAddress(target, context) ? { node: context, link: "original" } : undefined;
   }
-  return chain;
+  const seen = new Set<NodeId>();
+  for (
+    let line: OutlineLine | undefined = lines[index - 1];
+    line !== undefined;
+    line = outlineLines(graph, line.node).at(-1)
+  ) {
+    if (sameAddress(line.node, target)) {
+      return { node: line.node, parent: line.parent, link: line.link };
+    }
+    const storedHere = storedNode(line.node);
+    if (seen.has(storedHere)) {
+      return undefined;
+    }
+    seen.add(storedHere);
+  }
+  return undefined;
 }
 
 /** A backward merge: an empty `into` deleted instead, or n's text or mention appended to `into`. */
@@ -120,7 +127,7 @@ export type BackwardMerge =
  * undefined when it writes nothing, in the reference system's order:
  *
  * 1. a field tuple's label, an empty n, and an owned n that is not simple are not merged;
- * 2. `into` must be on `linesAbove` and not n itself;
+ * 2. `into` must be `lineAbove` and not n itself;
  * 3. an empty `into` other than the parent is deleted from its outline parent instead, as Delete does,
  *    a field tuple included; an empty parent is not merged into;
  * 4. a structural tuple `into` (so the first value of a field, whose `into` is the tuple), a nameless n
@@ -147,12 +154,12 @@ export function backwardMerge(
     return undefined;
   }
   const target = resolveAddress(graph, into);
-  const above = linesAbove(graph, context, subject).find((each) => sameAddress(each.node, target));
+  const above = lineAbove(graph, context, subject, target);
   if (above === undefined || sameAddress(target, subject)) {
     return undefined;
   }
   if (isEmptyByValueAt(graph, target)) {
-    return above.parent !== undefined && canDeleteOccurrence(graph, target, above.parent)
+    return above.parent !== undefined && canTakeLine(graph, above.parent, target)
       ? { type: "delete", into: target, parent: above.parent }
       : undefined;
   }

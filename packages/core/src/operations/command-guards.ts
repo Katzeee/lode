@@ -28,8 +28,7 @@ export function listingHolds(graph: Graph, parent: NodeAddress, node: NodeAddres
 
 /** Whether the outline shows `node` under `parent`, a template line included: the occurrence a command acts on. */
 export function shownUnder(graph: Graph, parent: NodeAddress, node: NodeAddress): boolean {
-  const target = resolveAddress(graph, node);
-  return outlineLines(graph, parent).some((line) => sameAddress(line.node, target));
+  return lineAt(graph, parent, node) !== undefined;
 }
 
 /** The line the outline shows for `node` under `parent`, or none. */

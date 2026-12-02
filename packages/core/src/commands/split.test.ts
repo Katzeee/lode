@@ -14,12 +14,13 @@ import type { NodeId } from "../store/node-id.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import { nameText, runs } from "../store/text.ts";
 import { tag } from "../tags/tags.test-support.ts";
-import { isProjected, type NodeAddress } from "../projection/address.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { outlineLines } from "../projection/outline.ts";
 import { children, field, nameAs, template } from "../projection/projection.test-support.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt, rawTagValuesAt } from "../projection/tag-reads.ts";
 import { at, listAll } from "../operations/materialize/materialize.test-support.ts";
-import { associate, exec, named, outline, typed, untouched, writeName } from "./commands.test-support.ts";
+import { J, associate, exec, named, outline, typed, untouched, writeName } from "./commands.test-support.ts";
 import { deleteOccurrence } from "./delete.ts";
 import { enter } from "./split.ts";
 import { editText } from "./text.ts";
@@ -96,16 +97,20 @@ test("SPLIT-INLINE-01: before the mention, r takes it with the same holder, now 
   const r = hosted(["Watch ", "@T", " tail"], "H");
   const right = exec(r, enter, { parent: home, node: H }, caret(6), false)!;
   deepStrictEqual(
-    [named(r, H), inlineNodes(r, right), effectiveHolder(r, right, T), ownerOf(r, K), effectiveHolder(r, H, T), ownerOf(r, T)],
+    [
+      named(r, H),
+      inlineNodes(r, right),
+      effectiveHolder(r, right, T),
+      ownerOf(r, K),
+      effectiveHolder(r, H, T),
+      ownerOf(r, T),
+    ],
     ["Watch ", [T], K, right, undefined, right],
   );
   history(r).undo();
   deepStrictEqual([effectiveHolder(r, H, T), ownerOf(r, K), ownerOf(r, T)], [K, H, H]);
   const tail = exec(r, enter, { parent: home, node: H }, caret(7), false)!;
-  deepStrictEqual(
-    [named(r, tail), inlineNodes(r, H), effectiveHolder(r, H, T), ownerOf(r, T)],
-    [" tail", [T], K, H],
-  );
+  deepStrictEqual([named(r, tail), inlineNodes(r, H), effectiveHolder(r, H, T), ownerOf(r, T)], [" tail", [T], K, H]);
 });
 
 test("intentional difference: a split keeps the holder and the inline ownership with n while n's kept part still mentions the target (the reference system moves both to r)", () => {
@@ -127,7 +132,13 @@ test("TAGGED-SPLIT-MOVE-INTENT-01: a tagged n keeps its tags and children, r is 
   tag(r!, "L", ["A"]);
   const right = exec(r!, enter, { parent: home, node: L }, caret(5), false)!;
   deepStrictEqual(
-    [rawTagValuesAt(r!, L), listedNodes(r!, L), rawTagValuesAt(r!, right), listedNodes(r!, right), listedNodes(r!, home)],
+    [
+      rawTagValuesAt(r!, L),
+      listedNodes(r!, L),
+      rawTagValuesAt(r!, right),
+      listedNodes(r!, right),
+      listedNodes(r!, home),
+    ],
     [[id("A")], [K], [], [], [L, right, C]],
   );
   history(r!).undo();
@@ -148,7 +159,13 @@ test("SUPERTAG-TITLE-SPLIT-01: a definition split through an expanded reference 
   deepStrictEqual(untouched(r!), before);
   const right = exec(r!, enter, { parent: id("O"), node: id("D") }, caret(5), true)!;
   deepStrictEqual(
-    [named(r!, id("D")), listedNodes(r!, id("D")), ownerOf(r!, right), listedNodes(r!, id("O")), isSupertagAt(r!, id("D"))],
+    [
+      named(r!, id("D")),
+      listedNodes(r!, id("D")),
+      ownerOf(r!, right),
+      listedNodes(r!, id("O")),
+      isSupertagAt(r!, id("D")),
+    ],
     ["Self ", [right, id("S")], id("D"), [id("D")], true],
   );
   history(r!).undo();
@@ -162,7 +179,12 @@ test("FIELD-DEFINITION-NAME-SPLIT-01: a field definition in Schema keeps its rol
   const right = exec(r!, enter, { parent: id("schema"), node: id("F") }, caret(5), false)!;
   const schema = listedNodes(r!, id("schema"));
   deepStrictEqual(
-    [schema.slice(schema.indexOf(id("F"))), isFieldDefinitionAt(r!, id("F")), rawTagValuesAt(r!, right), named(r!, right)],
+    [
+      schema.slice(schema.indexOf(id("F"))),
+      isFieldDefinitionAt(r!, id("F")),
+      rawTagValuesAt(r!, right),
+      named(r!, right),
+    ],
     [[id("F"), right], true, [], "Right"],
   );
 });
@@ -245,7 +267,14 @@ test("intentional difference, SOURCE-ORDER-HISTORY-01: splitting a collapsed tem
   const right = exec(r, enter, { parent: I, node: alpha }, caret(5), false)!;
   const copy = copyOf(r, alpha);
   deepStrictEqual(
-    [listedNodes(r, I), named(r, copy), named(r, right), sourceRead(r, copy), sourceRead(r, right), listedNodes(r, copy).length],
+    [
+      listedNodes(r, I),
+      named(r, copy),
+      named(r, right),
+      sourceRead(r, copy),
+      sourceRead(r, right),
+      listedNodes(r, copy).length,
+    ],
     [[copy, right], "Alpha", "Omega", id("AlphaOmega"), undefined, 1],
   );
 });
@@ -306,6 +335,80 @@ test("a half whose whole name is one mention becomes a reference to its target i
   listAll(listed, "home", "T");
   const kept = exec(listed, enter, { parent: home, node: H }, caret(2), false)!;
   deepStrictEqual([named(listed, kept), ownerOf(listed, kept)], ["￼", home]);
+});
+
+test("a shared field definition a template owns does not split collapsed under its instance: the line is a reference there, and the definition serves every instance", () => {
+  const [r] = outline([
+    { name: "I", parent: "home" },
+    { name: "J", parent: "home" },
+  ]);
+  template(r!, "A");
+  children(r!, "A", "FieldName");
+  tag(r!, "FieldName", ["fieldDefinition"]);
+  tag(r!, "I", ["A"]);
+  tag(r!, "J", ["A"]);
+  const before = untouched(r!);
+  strictEqual(exec(r!, enter, { parent: I, node: id("FieldName") }, caret(5), false), undefined);
+  deepStrictEqual(untouched(r!), before);
+  deepStrictEqual(
+    [named(r!, id("FieldName")), outlineLines(r!, J).map((line) => named(r!, storedNode(line.node)))],
+    ["FieldName", ["FieldName"]],
+  );
+  // Expanded, the line is the shared definition itself, as the reference system splits a definition
+  // through an expanded reference; the write reaches every instance.
+  const right = exec(r!, enter, { parent: I, node: id("FieldName") }, caret(5), true)!;
+  deepStrictEqual(
+    [named(r!, id("FieldName")), named(r!, right), ownerOf(r!, right)],
+    ["Field", "Name", id("FieldName")],
+  );
+});
+
+test("Enter at the start of a field definition line shown from a template slot creates the last child of the line above, not a sibling of the definition", () => {
+  const [r] = outline([{ name: "I", parent: "home" }]);
+  template(r!, "A");
+  children(r!, "A", "Prev", "FieldName");
+  tag(r!, "FieldName", ["fieldDefinition"]);
+  tag(r!, "I", ["A"]);
+  const created = exec(r!, enter, { parent: I, node: id("FieldName") }, caret(0), false)!;
+  const above = copyOf(r!, at(I, "Prev"));
+  deepStrictEqual([ownerOf(r!, created), listedNodes(r!, above).at(-1), listedNodes(r!, I)], [above, created, [above]]);
+});
+
+test("a split trims trailing tab, CR and LF from each half, as the reference system's name sanitizer does", () => {
+  const [r] = outline([
+    { name: "L", parent: "home", text: "a\tb" },
+    { name: "M", parent: "home", text: "a\r\nb" },
+    { name: "N", parent: "home", text: "ab\t" },
+  ]);
+  const left = exec(r!, enter, { parent: home, node: id("L") }, caret(2), false)!;
+  const crlf = exec(r!, enter, { parent: home, node: id("M") }, caret(3), false)!;
+  const right = exec(r!, enter, { parent: home, node: id("N") }, caret(1), false)!;
+  deepStrictEqual(
+    [named(r!, id("L")), named(r!, left), named(r!, id("M")), named(r!, crlf), named(r!, id("N")), named(r!, right)],
+    ["a", "b", "a", "b", "a", "b"],
+  );
+});
+
+test("intentional difference: a split that leaves a materialized copy as one mention keeps the copy, so the template line does not show again and the text does not read twice (the reference system replaces the copy and duplicates the text)", () => {
+  const [r] = outline([
+    { name: "I", parent: "home" },
+    { name: "T", parent: "home", text: "Target" },
+  ]);
+  template(r!, "A", "Src");
+  writeName(r!, "Src", ["@T", " tail"]);
+  tag(r!, "I", ["A"]);
+  const right = exec(r!, enter, { parent: I, node: at(I, "Src") }, caret(1), false)!;
+  const copy = copyOf(r!, at(I, "Src"));
+  deepStrictEqual(
+    [
+      inlineNodes(r!, copy),
+      listedNodes(r!, I),
+      lists(r!, I, T),
+      ownerOf(r!, T),
+      isProjected(resolveAddress(r!, at(I, "Src"))),
+    ],
+    [[T], [copy, right], false, home, false],
+  );
 });
 
 test("refused splits write nothing and push no step: a child of the root, a system node, a template line with no children at its end", () => {

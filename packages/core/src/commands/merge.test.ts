@@ -12,6 +12,7 @@ import type { NodeId } from "../store/node-id.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import { tag } from "../tags/tags.test-support.ts";
 import { isProjected, type NodeAddress } from "../projection/address.ts";
+import { outlineLines } from "../projection/outline.ts";
 import { children, field, template } from "../projection/projection.test-support.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { at, listAll } from "../operations/materialize/materialize.test-support.ts";
@@ -394,6 +395,51 @@ test("Backspace below an empty line deletes that line instead; an empty parent, 
   deepStrictEqual(untouched(r!), fixed);
   strictEqual(exec(r!, mergeBackward, { parent: id("FA"), node: id("V2") }, id("V1")), true);
   deepStrictEqual([named(r!, id("V1")), listedNodes(r!, id("FA"))], ["V1V2", [id("V1")]]);
+});
+
+test("Backspace below a recursive template terminates: the line above is accepted, and an off-chain line is refused", () => {
+  const [r] = outline([
+    { name: "I", parent: "home", text: "I" },
+    { name: "n", parent: "home", text: "n" },
+    { name: "m", parent: "home", text: "m" },
+  ]);
+  template(r!, "A");
+  children(r!, "A", "R");
+  tag(r!, "R", ["A"]);
+  tag(r!, "I", ["A"]);
+  strictEqual(exec(r!, mergeBackward, { parent: home, node: id("n") }, I), true);
+  deepStrictEqual([named(r!, I), ownerOf(r!, id("n"))], ["In", trash]);
+  const before = untouched(r!);
+  strictEqual(exec(r!, mergeBackward, { parent: home, node: id("m") }, id("schema")), false);
+  deepStrictEqual(untouched(r!), before);
+});
+
+test("Delete at the end of Home does not absorb Trash or Schema: the root never removes its special nodes", () => {
+  const [r] = outline([{ name: "X", parent: "home" }]);
+  const before = untouched(r!);
+  strictEqual(exec(r!, mergeForward, { parent: id("root"), node: home }, trash, false), false);
+  strictEqual(exec(r!, mergeBackward, { parent: id("root"), node: trash }, home), false);
+  deepStrictEqual(untouched(r!), before);
+  deepStrictEqual([named(r!, home), listedNodes(r!, id("root"))], ["Home", [home, trash, id("schema")]]);
+});
+
+test("Backspace onto an empty field line a template slot shows but the parent does not list writes nothing, not even a copy", () => {
+  const [r] = outline([
+    { name: "I", parent: "home" },
+    { name: "D", parent: "schema" },
+  ]);
+  template(r!, "A");
+  children(r!, "A", "R");
+  template(r!, "T");
+  field(r!, "T", "F", "D");
+  listAll(r!, "F", "emptyValue");
+  tag(r!, "R", ["T"]);
+  children(r!, "R", "n");
+  tag(r!, "I", ["A"]);
+  const root = at(I, "R");
+  const before = untouched(r!);
+  strictEqual(exec(r!, mergeBackward, { parent: root, node: at(I, "n", "R") }, outlineLines(r!, root)[0]!.node), false);
+  deepStrictEqual(untouched(r!), before);
 });
 
 for (const peers of [
