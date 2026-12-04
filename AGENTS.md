@@ -46,6 +46,18 @@ a recorded deviation, carries a comment where it is implemented: it names the di
 intentional, states the reference result, and gives the reason for Lode's choice. The test that pins
 the difference names it the same way.
 
+## Desktop UI
+
+`apps/desktop` builds its interface from `@cairn/ui` and `@cairn/design-tokens` in `vendor/cairn`;
+keep product-specific styling out of Lode. When a view needs a token, variant, slot, atom, host
+adapter, or theme adjustment that Cairn lacks, add the smallest general capability in `vendor/cairn`
+rather than adding custom component CSS or raw visual values in `apps/desktop`.
+
+- Read `vendor/cairn/docs/applications.md` when composing desktop pages, navigation, layout, or
+  feedback.
+- Read `vendor/cairn/AGENTS.md` when adding or changing a Cairn component, token, theme, or host
+  adapter.
+
 ## Code comments
 
 - Comments and docstrings explain this project's semantics and design rationale; keep reference-project
