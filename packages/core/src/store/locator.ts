@@ -1,6 +1,6 @@
 // Purpose: Maintains the NodeId → incarnations index and picks each NodeId's canonical incarnation.
 
-import type { LoroDoc, LoroEvent, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
+import type { LoroEvent, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
 import type { NodeId } from "./node-id.ts";
 
 const ID = "id";
@@ -43,27 +43,28 @@ export class Locator {
   readonly #tree: LoroTree;
   readonly #byId = new Map<NodeId, TreeID[]>();
 
-  constructor(doc: LoroDoc, tree: LoroTree) {
+  constructor(tree: LoroTree) {
     this.#tree = tree;
     for (const node of tree.getNodes()) {
       this.index(node);
     }
-    doc.subscribe((batch) => {
-      for (const event of batch.events) {
-        if (event.diff.type === "tree") {
-          for (const item of event.diff.diff) {
-            if (item.action === "create") {
-              this.#indexTreeId(item.target);
-            }
-          }
-        } else {
-          const position = identityPosition(event);
-          if (position !== undefined) {
-            this.#indexTreeId(position);
+  }
+
+  applyEvents(events: readonly LoroEvent[]): void {
+    for (const event of events) {
+      if (event.diff.type === "tree") {
+        for (const item of event.diff.diff) {
+          if (item.action === "create") {
+            this.#indexTreeId(item.target);
           }
         }
+      } else {
+        const position = identityPosition(event);
+        if (position !== undefined) {
+          this.#indexTreeId(position);
+        }
       }
-    });
+    }
   }
 
   has(id: NodeId): boolean {

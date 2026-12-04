@@ -52,7 +52,7 @@ export class Workspace {
     try {
       return new Workspace(store, peer);
     } catch (error) {
-      store.doc.free();
+      store.close();
       throw error;
     }
   }
@@ -60,11 +60,17 @@ export class Workspace {
   /** Opens a full snapshot. A reused peer must open history that includes its previous writes. */
   static open(snapshot: Uint8Array, peer: bigint): Workspace {
     const doc = Store.newDoc();
+    let store: Store | undefined;
     try {
       doc.import(snapshot);
-      return new Workspace(new Store(doc), peer);
+      store = new Store(doc);
+      return new Workspace(store, peer);
     } catch (error) {
-      doc.free();
+      if (store === undefined) {
+        doc.free();
+      } else {
+        store.close();
+      }
       throw error;
     }
   }
@@ -87,7 +93,10 @@ export class Workspace {
   }
 
   /** Runs a synchronous editor command with one history step and one publication boundary. */
-  execute<Args extends readonly unknown[], Result>(command: Command<Args, Result>, ...args: Args): Result {
+  execute<Args extends readonly unknown[], Result>(
+    command: Command<Args, Result> & (Extract<NoInfer<Result>, PromiseLike<unknown>> extends never ? unknown : never),
+    ...args: Args
+  ): Result {
     this.#requireOpen();
     return this.#notifications.run(() => runCommand(this.#history, command, ...args));
   }
@@ -146,10 +155,11 @@ export class Workspace {
 
   close(): void {
     if (!this.#closed) {
-      this.#notifications.close();
+      this.#notifications.requireIdle();
       this.#releasePeer();
+      this.#notifications.close();
       this.#undo.free();
-      this.#graph.store.doc.free();
+      this.#graph.store.close();
       this.#closed = true;
     }
   }

@@ -67,10 +67,13 @@ export class Notifications {
     }
   }
 
-  close(): void {
+  requireIdle(): void {
     if (this.#pending !== undefined) {
       throw new Error("cannot close a workspace during a write or change notification");
     }
+  }
+
+  close(): void {
     this.#unsubscribe();
     this.#listeners.clear();
   }
