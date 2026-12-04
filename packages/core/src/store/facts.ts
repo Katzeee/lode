@@ -40,6 +40,7 @@ const DESCRIPTION = "description";
 const NAME_BASE = "nameBase";
 const NAME_SEEDED = "nameSeeded";
 const REAL = "real|";
+const SUPPORT = "sup|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -67,6 +68,10 @@ export function factsHost(container: string): NodeId | undefined {
 
 export function isBodyFact(key: string): boolean {
   return key === DESCRIPTION || key === NAME_BASE || key === NAME_SEEDED || key.startsWith(REAL);
+}
+
+export function isSupportFact(key: string): boolean {
+  return key.startsWith(SUPPORT);
 }
 
 type CreationFact<T> = {
@@ -184,7 +189,7 @@ function peerContribution<A extends unknown[], V extends Value, R>(
  * Whether some command supports the node, its peer's key holding that peer's latest supporting command.
  * Rewriting the value a key already holds is no Loro operation, so a command counts only through its own id.
  */
-export const support = peerContribution("sup|", (command) => command, anyWriter);
+export const support = peerContribution(SUPPORT, (command) => command, anyWriter);
 
 /**
  * Whether the node reads real: some peer stored its read state while it was not present. The value

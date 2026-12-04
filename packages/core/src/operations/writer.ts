@@ -30,17 +30,27 @@ export type Writer = {
    * rest of the command, current or not (`resolveThrough`). Kept for the command only.
    */
   readonly written: Map<NodeId, NodeId>;
-  touch(id: NodeId): void;
-  create(nodes: readonly Allocation[], relations?: readonly AllocatedRelation[]): void;
-  establish(facts: readonly LaterFact[]): void;
+  touch(this: void, id: NodeId): void;
+  create(this: void, nodes: readonly Allocation[], relations?: readonly AllocatedRelation[]): void;
+  establish(this: void, facts: readonly LaterFact[]): void;
 };
 
 /**
  * A writer for `command`; `created` collects every NodeId it allocates, in order, for the history's
  * entry. The caller commits the command's last writes.
  */
-export function createWriter(graph: Graph, command: CommandId, created: NodeId[]): Writer {
+export function createWriter(
+  graph: Graph,
+  command: CommandId,
+  created: NodeId[],
+): { writer: Writer; finish: () => void } {
   const { store } = graph;
+  let active = true;
+  const requireActive = () => {
+    if (!active) {
+      throw new Error("the command writer has expired");
+    }
+  };
 
   /**
    * `real|<peer>` is a contribution like support: it lasts while a command depending on it is not
@@ -61,10 +71,14 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
   };
 
   const writer: Writer = {
-    graph,
+    get graph() {
+      requireActive();
+      return graph;
+    },
     command,
     written: new Map(),
     touch(id) {
+      requireActive();
       if (!isPresent(graph, id)) {
         makeReal(graph, command, id);
       }
@@ -78,6 +92,7 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
      * manager skips, so Undo keeps their creation facts; the command then supports them.
      */
     create(nodes, relations = []) {
+      requireActive();
       const own = new Set(nodes.map((node) => node.id));
       const existing = new Set<NodeId>([
         ...nodes.flatMap((node) => (node.parent === undefined || own.has(node.parent) ? [] : [node.parent])),
@@ -102,6 +117,7 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
      * `create` touches them. A fact about a node the command did not create is an ordinary write.
      */
     establish(facts) {
+      requireActive();
       const own = new Set(created);
       const existing = new Set<NodeId>();
       for (const fact of facts) {
@@ -127,5 +143,10 @@ export function createWriter(graph: Graph, command: CommandId, created: NodeId[]
       establish(store, command, facts);
     },
   };
-  return writer;
+  return {
+    writer,
+    finish: () => {
+      active = false;
+    },
+  };
 }

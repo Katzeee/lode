@@ -1,25 +1,55 @@
 // Purpose: Guards committed workspace notifications, live outline reads and replica convergence through the editor entry point.
 
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
-import { test, type TestContext } from "node:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, test, type TestContext } from "node:test";
+import { Worker } from "node:worker_threads";
+import { LoroDoc } from "loro-crdt";
+import { writableName } from "../graph/content.ts";
 import {
   addTag,
   create,
   createAndApplyTag,
   deleteOccurrence,
+  editLineText,
   editText,
   isProjected,
   move,
   promote,
   removeTag,
+  setAlias,
+  unlink,
   Workspace,
   type NodeAddress,
   type NodeChanges,
   type NodeId,
   type Outline,
+  type WorkspaceUpdate,
+  type WorkspaceVersion,
 } from "../index.ts";
 import { listUnder } from "../operations/listing.ts";
+import type { Writer } from "../operations/writer.ts";
 import { newNodeId } from "../store/node-id.ts";
+import { writeMention } from "../store/text.ts";
+
+before(() => {
+  const home = mkdtempSync(join(tmpdir(), "lode-workspace-test-"));
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  process.env.HOME = home;
+  process.env.USERPROFILE = home;
+  after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+    rmSync(home, { recursive: true });
+  });
+});
 
 function workspace(t: TestContext): Workspace {
   const replica = Workspace.create(1n);
@@ -331,4 +361,195 @@ test("peer 0 stays reserved and a clean close allows reuse from a snapshot conta
   const { views } = observe(b, b.system.home);
   send(reopened, b);
   deepStrictEqual(views.map(names), [["Updated Before close"]]);
+});
+
+test(
+  "an independent worker cannot reuse a live peer and can reopen it after a clean close",
+  { timeout: 10_000 },
+  async (t) => {
+    const a = workspace(t);
+    const b = fork(t, a);
+    const initial = a.snapshot();
+    const active = await editFromWorker(initial, b.version());
+    ok("error" in active);
+    strictEqual(active.error.includes("already belongs"), true, active.error);
+    namedChild(a, a.system.home, "Main");
+    send(a, b);
+    const latest = a.snapshot();
+    a.close();
+    const stale = await editFromWorker(initial, b.version());
+    ok("error" in stale);
+    strictEqual(stale.error.includes("missing history"), true, stale.error);
+    const reopened = await editFromWorker(latest, b.version());
+    ok("update" in reopened);
+    b.importUpdates(reopened);
+    deepStrictEqual(names(b.readOutline(b.system.home)), ["Main", "Worker"]);
+  },
+);
+
+type WorkerEdit = WorkspaceUpdate | { error: string };
+
+function editFromWorker(snapshot: Uint8Array, since: WorkspaceVersion): Promise<WorkerEdit> {
+  const source = `
+    const { parentPort, workerData } = require("node:worker_threads");
+    (async () => {
+      const { Workspace, create, editText } = await import(workerData.entry);
+      let replica;
+      try {
+        replica = Workspace.open(workerData.snapshot, 1n);
+        const node = replica.execute(create, replica.system.home);
+        replica.execute(editText, node, [{ insert: "Worker" }]);
+        parentPort.postMessage(replica.exportUpdates(workerData.since));
+      } catch (error) {
+        parentPort.postMessage({ error: error.message });
+      } finally {
+        replica?.close();
+      }
+    })().catch((error) => { throw error; });
+  `;
+  return new Promise((resolve, reject) => {
+    const worker = new Worker(source, {
+      eval: true,
+      workerData: { entry: new URL("../index.ts", import.meta.url).href, snapshot, since },
+    });
+    let result: WorkerEdit | undefined;
+    worker.once("message", (message: WorkerEdit) => {
+      result = message;
+    });
+    worker.once("error", reject);
+    worker.once("exit", (code) => {
+      if (code === 0 && result !== undefined) {
+        resolve(result);
+      } else {
+        reject(new Error(`worker exited with code ${code} without a successful response`));
+      }
+    });
+  });
+}
+
+test("async continuations and previously captured writer methods cannot write outside the history boundary", async (t) => {
+  const a = workspace(t);
+  const { home } = a.system;
+  const changes = observe(a, home).views;
+  const resume = Promise.withResolvers<void>();
+  const attempted = Promise.withResolvers<void>();
+  throws(() => {
+    // @ts-expect-error The command type excludes promises. Exercise the runtime guard for JS callers too.
+    void a.execute(async (writer: Writer) => {
+      await resume.promise;
+      try {
+        create(writer, home);
+      } finally {
+        attempted.resolve();
+      }
+    });
+  }, /must finish synchronously/);
+  resume.resolve();
+  await attempted.promise;
+  const write = a.execute((writer) => writer.create);
+  throws(() => write([{ id: newNodeId(), parent: home, listed: true }]), /writer has expired/);
+  strictEqual(a.canUndo(), false);
+  strictEqual(changes.length, 0);
+  namedChild(a, home, "Next");
+  deepStrictEqual(changes.map(names), [["Next"]]);
+});
+
+test("withdrawing the last support of a descendant also notifies the ancestor whose presence changes", (t) => {
+  const a = workspace(t);
+  const { home } = a.system;
+  const parent = newNodeId();
+  const child = newNodeId();
+  a.execute((writer) =>
+    writer.create([
+      { id: parent, parent: home, listed: true },
+      { id: child, parent, listed: true },
+    ]),
+  );
+  const b = fork(t, a);
+  b.execute(editText, child, [{ insert: "Supported by B" }]);
+  send(b, a);
+  strictEqual(a.undo(), true);
+  deepStrictEqual(
+    a.readOutline(home).rows.map(({ node }) => node),
+    [parent],
+  );
+  send(a, b);
+  const changes: NodeChanges[] = [];
+  a.subscribeChanges((change) => changes.push(change));
+  const { views } = observe(a, home);
+  strictEqual(b.undo(), true);
+  send(b, a);
+  strictEqual(changes.length, 1);
+  ok(changes[0]?.get(child)?.has("node"));
+  ok(changes[0]?.get(parent)?.has("node"));
+  deepStrictEqual(views.map(names), [[]]);
+});
+
+test("inline targets outside the outline and their aliases refresh captions without changing command offsets", (t) => {
+  const a = workspace(t);
+  const { home, schema } = a.system;
+  const host = namedChild(a, home, "See ");
+  const target = namedChild(a, schema, "Target");
+  a.execute((writer) => {
+    writer.touch(host);
+    writeMention(writableName(writer.graph, host), 4, target);
+  });
+  const { views } = observe(a, home);
+  a.execute(editText, target, [{ insert: "New " }]);
+  strictEqual(a.execute(setAlias, host, target, "Caption"), true);
+  strictEqual(a.execute(setAlias, host, target, "Edited alias"), true);
+  strictEqual(a.execute(unlink, { host, start: 4, end: 5 }), true);
+  deepStrictEqual(
+    views.map((view) => view.rows[0]?.name.find(({ ref }) => ref === target)?.caption),
+    ["New Target", "Caption", "Edited alias", undefined],
+  );
+  deepStrictEqual(names(views.at(-1)!), ["See Edited alias"]);
+});
+
+test("editing an outline field row renames the shared definition and Undo restores both labels", (t) => {
+  const a = workspace(t);
+  const { home, schema } = a.system;
+  const other = namedChild(a, home, "Other");
+  const definition = namedChild(a, schema, "Field");
+  const tuple = newNodeId();
+  a.execute((writer) =>
+    writer.create([
+      { id: tuple, parent: home, listed: true, kind: "tuple", tupleDefinitionId: definition },
+      { id: newNodeId(), parent: tuple, listed: true },
+      { id: newNodeId(), parent: other, listed: true, kind: "tuple", tupleDefinitionId: definition },
+    ]),
+  );
+  const row = a.readOutline(home).rows.find(({ node }) => node === tuple);
+  ok(row);
+  const { views } = observe(a, other);
+  strictEqual(a.execute(editLineText, row, [{ insert: "New " }]), definition);
+  deepStrictEqual(names(a.readOutline(home)), ["Other", "New Field"]);
+  strictEqual(a.undo(), true);
+  deepStrictEqual(names(a.readOutline(home)), ["Other", "Field"]);
+  deepStrictEqual(views.map(names), [["New Field"], ["Field"]]);
+});
+
+test("close and failed open release every registered Loro subscription", (t) => {
+  // eslint-disable-next-line @typescript-eslint/unbound-method -- the wrapper supplies the document as the receiver.
+  const subscribe = LoroDoc.prototype.subscribe;
+  let registered = 0;
+  t.mock.method(
+    LoroDoc.prototype,
+    "subscribe",
+    function (this: LoroDoc, listener: Parameters<LoroDoc["subscribe"]>[0]) {
+      const unsubscribe = subscribe.call(this, listener);
+      registered++;
+      return () => {
+        unsubscribe();
+        registered--;
+      };
+    },
+  );
+  const a = workspace(t);
+  const active = registered;
+  ok(active > 0);
+  throws(() => Workspace.open(a.snapshot(), 1n), /already belongs/);
+  strictEqual(registered, active);
+  a.close();
+  strictEqual(registered, 0);
 });

@@ -7,9 +7,9 @@ import type { Graph } from "../graph/graph.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { inlineMentions, runs } from "../store/text.ts";
-import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
-import { holderAt } from "../projection/holders.ts";
-import { childrenOf, inlineAt, inlineTargetAt, kindAt } from "../projection/readers.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { holderAt, isReferenceOrMentionAt, namedHolderAt } from "../projection/holders.ts";
+import { inlineTargetAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { endOf } from "./command-guards.ts";
 import { isSpecialRootNode, stored, type End } from "./guards.ts";
@@ -22,35 +22,10 @@ export function canAssociate(graph: Graph, host: End): boolean {
   return !stored(host, (id) => isSystemNode(graph.system, id));
 }
 
-/**
- * Whether `subject` shows in `host`'s context, where an alias applies: listed by the host as a
- * reference, or mentioned in the host's name. A chat or tuple name mentions nothing, and a host listing
- * its own original shows no alias for it.
- */
-export function isReferenceOrMentionAt(graph: Graph, host: NodeAddress, subject: NodeAddress): boolean {
-  const context = resolveAddress(graph, host);
-  const target = resolveAddress(graph, subject);
-  return (
-    childrenOf(graph, context).some((line) => line.link === "reference" && sameAddress(line.node, target)) ||
-    inlineAt(graph, context).some((each) => sameAddress(each, target))
-  );
-}
-
 /** Whether Set alias is offered for `subject` in `host`'s context: a host that may associate, showing the subject. */
 export function offersSetAlias(graph: Graph, host: NodeAddress, subject: NodeAddress): boolean {
   const context = resolveAddress(graph, host);
   return canAssociate(graph, endOf(context)) && isReferenceOrMentionAt(graph, context, subject);
-}
-
-/**
- * The holder whose name the context shows in place of the subject's: the pair's holder, when the subject
- * shows in the host's context and the holder's name is not empty.
- */
-export function namedHolderAt(graph: Graph, host: NodeAddress, subject: NodeAddress): NodeAddress | undefined {
-  const holder = holderAt(graph, host, subject);
-  return holder !== undefined && hasName(graph, storedNode(holder)) && isReferenceOrMentionAt(graph, host, subject)
-    ? holder
-    : undefined;
 }
 
 /** Whether Remove alias is offered: where Set alias is, and only while the context shows a named holder. */

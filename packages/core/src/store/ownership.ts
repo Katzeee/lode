@@ -1,8 +1,8 @@
 // Purpose: Owns the node tree: creates incarnations, reads physical ownership, and changes owners across incarnations.
 
-import type { LoroDoc, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
+import type { LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
 import type { ReadDependencies } from "./dependencies.ts";
-import { idOf, Locator, writeId } from "./locator.ts";
+import { idOf, writeId, type Locator } from "./locator.ts";
 import type { NodeId } from "./node-id.ts";
 
 /**
@@ -14,9 +14,9 @@ export class Ownership {
   readonly #locator: Locator;
   readonly #reads: ReadDependencies;
 
-  constructor(doc: LoroDoc, tree: LoroTree, reads: ReadDependencies) {
+  constructor(tree: LoroTree, locator: Locator, reads: ReadDependencies) {
     this.#tree = tree;
-    this.#locator = new Locator(doc, tree);
+    this.#locator = locator;
     this.#reads = reads;
   }
 
