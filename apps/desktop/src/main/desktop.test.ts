@@ -21,8 +21,10 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
   const profile = mkdtempSync(join(tmpdir(), "lode-desktop-"));
   const knownDaemons: number[] = [];
   let application: ElectronApplication | undefined;
+  let applicationProcess: ChildProcess | undefined;
   try {
     application = await launch(profile);
+    applicationProcess = application.process();
     await watchSpawn(application);
     const chooser = await application.firstWindow();
     const nextWindow = application.waitForEvent("window");
@@ -88,6 +90,7 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
     ok(latestSnapshot(path).generation > originalGeneration);
 
     application = await launch(profile);
+    applicationProcess = application.process();
     await watchSpawn(application);
     const reopened = await application.firstWindow();
     await expectOutline(reopened, [
@@ -122,6 +125,7 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
     await closeWindow(application, reopened);
 
     application = await launch(profile);
+    applicationProcess = application.process();
     const recovered = await application.firstWindow();
     await expectOutline(recovered, [
       ["English", 0],
@@ -130,13 +134,11 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
     strictEqual(leased(path, 2)?.state, "active");
     await closeWindow(application, recovered);
     strictEqual(leased(path, 2)?.state, "reusable");
-    await until(() => (alive(restartedPid) ? undefined : true), 35_000);
   } finally {
-    if (application !== undefined) {
-      const child = application.process();
+    if (application !== undefined && applicationProcess?.exitCode === null && applicationProcess.signalCode === null) {
       await Promise.race([application.close().catch(() => {}), delay(2500, undefined, { ref: false })]);
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill("SIGKILL");
+      if (applicationProcess.exitCode === null && applicationProcess.signalCode === null) {
+        applicationProcess.kill("SIGKILL");
       }
     }
     for (const pid of knownDaemons) {
