@@ -3,7 +3,8 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { BrowserWindow, app, dialog, ipcMain, type WebContents } from "electron";
+import { BrowserWindow, app, dialog, ipcMain, nativeTheme, type WebContents } from "electron";
+import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
 import { databasePath } from "@lode/store/snapshot";
 import type { WorkspaceAction, WorkspaceWindow } from "../bridge.ts";
 
@@ -24,9 +25,11 @@ function openWindow(workspace: WorkspaceWindow | null, create = false): void {
     height: 760,
     minWidth: 520,
     minHeight: 440,
+    ...electronWindowOptions({ theme: "patina", dark: nativeTheme.shouldUseDarkColors }),
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: false },
   });
   window.setMenu(null);
+  bindElectronWindowChrome(window, { theme: "patina", nativeTheme });
   const id = window.webContents.id;
   windows.set(id, { window, workspace, create });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));

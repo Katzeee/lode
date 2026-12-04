@@ -47,6 +47,9 @@ importers:
 
   apps/desktop:
     dependencies:
+      '@cairn/host-electron':
+        specifier: link:../../vendor/cairn/packages/hosts/electron
+        version: link:../../vendor/cairn/packages/hosts/electron
       '@cairn/ui':
         specifier: link:../../vendor/cairn/packages/ui
         version: link:../../vendor/cairn/packages/ui
