@@ -48,14 +48,14 @@ the difference names it the same way.
 
 ## Desktop UI
 
-`apps/desktop` builds its interface from `@cairn/ui` and `@cairn/design-tokens` in `vendor/cairn`;
+`apps/desktop` builds its interface from `@cairn/ui` and `@cairn/design-tokens` in `deps/cairn`;
 keep product-specific styling out of Lode. When a view needs a token, variant, slot, atom, host
-adapter, or theme adjustment that Cairn lacks, add the smallest general capability in `vendor/cairn`
+adapter, or theme adjustment that Cairn lacks, add the smallest general capability in `deps/cairn`
 rather than adding custom component CSS or raw visual values in `apps/desktop`.
 
-- Read `vendor/cairn/docs/applications.md` when composing desktop pages, navigation, layout, or
+- Read `deps/cairn/docs/applications.md` when composing desktop pages, navigation, layout, or
   feedback.
-- Read `vendor/cairn/AGENTS.md` when adding or changing a Cairn component, token, theme, or host
+- Read `deps/cairn/AGENTS.md` when adding or changing a Cairn component, token, theme, or host
   adapter.
 
 ## Code comments

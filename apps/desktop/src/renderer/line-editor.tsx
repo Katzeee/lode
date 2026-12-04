@@ -6,7 +6,19 @@ import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { lineDelta, lineDocument, lineSchema, type LineDelta } from "./line-document.ts";
 
-export type LineAction = "enter" | "indent" | "outdent" | "undo" | "redo";
+export type LineAction =
+  | "enter"
+  | "indent"
+  | "outdent"
+  | "backspace-start"
+  | "delete-end"
+  | "move-up"
+  | "move-down"
+  | "expand"
+  | "collapse"
+  | "undo"
+  | "redo";
+
 export type LineRange = { start: number; end: number };
 export type Focus = { key: string; offset: number; sequence: number };
 
@@ -43,11 +55,11 @@ export function LineEditor(props: Props) {
         if (active.composing || event.isComposing || event.keyCode === 229) {
           return false;
         }
-        const action = lineAction(event);
+        const action = lineAction(active, event);
         if (action === undefined) {
           return false;
         }
-        if (current.current.writable) {
+        if (current.current.writable || isNavigationAction(action)) {
           const { from, to } = active.state.selection;
           current.current.act(action, { start: from - 1, end: to - 1 });
         }
@@ -104,14 +116,42 @@ export function LineEditor(props: Props) {
   return <div className="lode-line-editor" ref={host} />;
 }
 
-function lineAction(event: KeyboardEvent): LineAction | undefined {
+function isNavigationAction(action: LineAction): boolean {
+  return action === "move-up" || action === "move-down" || action === "expand" || action === "collapse";
+}
+
+function lineAction(view: EditorView, event: KeyboardEvent): LineAction | undefined {
+  const { selection, doc } = view.state;
+  const mod = event.metaKey || event.ctrlKey;
   if (event.key === "Enter") {
     return "enter";
   }
   if (event.key === "Tab") {
     return event.shiftKey ? "outdent" : "indent";
   }
-  if (event.metaKey || event.ctrlKey) {
+  if (event.key === "Backspace" && !mod && !event.altKey && selection.empty && selection.from === 1) {
+    return "backspace-start";
+  }
+  if (event.key === "Delete" && !mod && !event.altKey && selection.empty && selection.to === doc.content.size - 1) {
+    return "delete-end";
+  }
+  if (event.key === "ArrowUp") {
+    if (mod && !event.altKey && !event.shiftKey) {
+      return "collapse";
+    }
+    if (!mod && !event.altKey && !event.shiftKey && view.endOfTextblock("up")) {
+      return "move-up";
+    }
+  }
+  if (event.key === "ArrowDown") {
+    if (mod && !event.altKey && !event.shiftKey) {
+      return "expand";
+    }
+    if (!mod && !event.altKey && !event.shiftKey && view.endOfTextblock("down")) {
+      return "move-down";
+    }
+  }
+  if (mod) {
     const key = event.key.toLowerCase();
     if (key === "z") {
       return event.shiftKey ? "redo" : "undo";
