@@ -25,12 +25,12 @@ export class Workspace {
   readonly #replication: Replication;
   #closed = false;
 
-  private constructor(store: Store, peer: bigint, origins: WorkspaceSnapshot["origins"]) {
+  private constructor(store: Store, peer: bigint, snapshot?: WorkspaceSnapshot) {
     const { id, system } = readGenesis(store.doc);
     this.id = id;
     this.system = system;
     this.#graph = { store, system };
-    this.#replication = new Replication(store.doc, id, peer, origins);
+    this.#replication = new Replication(store.doc, id, peer, snapshot);
     let undo: UndoManager | undefined;
     try {
       undo = newUndoManager(store.doc);
@@ -47,7 +47,7 @@ export class Workspace {
   static create(peer: bigint, id: DocId = newDocId()): Workspace {
     const store = genesis(id);
     try {
-      return new Workspace(store, peer, {});
+      return new Workspace(store, peer);
     } catch (error) {
       store.close();
       throw error;
@@ -61,7 +61,7 @@ export class Workspace {
     try {
       doc.import(snapshot.bytes);
       store = new Store(doc);
-      return new Workspace(store, peer, snapshot.origins);
+      return new Workspace(store, peer, snapshot);
     } catch (error) {
       if (store === undefined) {
         doc.free();
@@ -120,6 +120,7 @@ export class Workspace {
     return this.#notifications.run(() => this.#history.redo());
   }
 
+  /** Captures applied history and received updates that still await dependencies. */
   snapshot(): WorkspaceSnapshot {
     this.#requireCommitted();
     return this.#replication.snapshot();

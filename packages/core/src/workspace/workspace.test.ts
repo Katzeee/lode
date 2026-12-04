@@ -2,8 +2,8 @@
 
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdtempSync, rmSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { Worker } from "node:worker_threads";
@@ -244,6 +244,34 @@ test("an empty projection reacts to a delayed dependency and to the remote tag's
   deepStrictEqual(views.map(names), [["From B"], [], ["From B"]]);
 });
 
+test("snapshot reopen retains an already received edit until the missing creation arrives", (t) => {
+  const a = workspace(t);
+  const b = fork(t, a);
+  const { home } = a.system;
+  const beforeCreate = b.version();
+  const child = b.execute(create, home);
+  ok(child);
+  const created = b.exportUpdates(beforeCreate);
+  const beforeEdit = b.version();
+  b.execute(editText, child, [{ insert: "Already received" }]);
+  const edited = b.exportUpdates(beforeEdit);
+  ok(a.importUpdates(edited).pending?.size);
+  a.importUpdates(edited);
+  deepStrictEqual(names(a.readOutline(home)), []);
+
+  const saved = a.snapshot();
+  a.close();
+  const reopened = Workspace.open(saved, 1n);
+  t.after(() => reopened.close());
+  deepStrictEqual(names(reopened.readOutline(home)), []);
+  const { views } = observe(reopened, home);
+  reopened.importUpdates(created);
+  deepStrictEqual(views.map(names), [["Already received"]]);
+  deepStrictEqual(reopened.version(), b.version());
+  strictEqual(saved.pending.length, 1);
+  strictEqual(reopened.snapshot().pending.length, 0);
+});
+
 test("a late competing association replaces its visible candidate and Undo reveals the survivor", (t) => {
   const a = workspace(t);
   const host = namedChild(a, a.system.home, "Host");
@@ -430,7 +458,49 @@ test(
   },
 );
 
-type WorkerEdit = { update: WorkspaceUpdate; version: WorkspaceVersion } | { error: string };
+test(
+  "replicas restored from a copied lease reject same-counter edits after their common prefix",
+  { timeout: 10_000 },
+  async (t) => {
+    const original = workspace(t);
+    const { home } = original.system;
+    namedChild(original, home, "Shared");
+    const common = original.version();
+    const backup = original.snapshot();
+    original.close();
+
+    const separateHome = mkdtempSync(join(tmpdir(), "lode-peer-backup-test-"));
+    t.after(() => rmSync(separateHome, { recursive: true }));
+    cpSync(join(homedir(), ".lode"), join(separateHome, ".lode"), { recursive: true });
+    const receiver = Workspace.open(backup, 2n);
+    t.after(() => receiver.close());
+    const local = Workspace.open(backup, 1n);
+    t.after(() => local.close());
+    const pending = editFromProcess(backup, common, separateHome);
+    namedChild(local, home, "Branch");
+    const remote = await pending;
+    ok("update" in remote, "error" in remote ? remote.error : undefined);
+
+    const before = local.version();
+    deepStrictEqual(before.version, remote.version.version);
+    const { views } = observe(local, home);
+    throws(() => local.exportUpdates(remote.version), /conflicting replica histories for peer 1/);
+    throws(() => local.importUpdates(remote.update), /conflicting replica histories for peer 1/);
+    deepStrictEqual(local.version(), before);
+    deepStrictEqual(names(local.readOutline(home)), ["Shared", "Branch"]);
+    strictEqual(views.length, 0);
+
+    receiver.importUpdates(remote.update);
+    deepStrictEqual(names(receiver.readOutline(home)), ["Shared", "Worker"]);
+    const forwarded = receiver.exportUpdates(common);
+    throws(() => local.importUpdates(forwarded), /conflicting replica histories for peer 1/);
+    local.close();
+    throws(() => Workspace.open(remote.snapshot, 1n), /different replica lease/);
+  },
+);
+
+type WorkerEdit =
+  { update: WorkspaceUpdate; version: WorkspaceVersion; snapshot: WorkspaceSnapshot } | { error: string };
 
 const runReplica = `
     async ({ entry, snapshot, since }) => {
@@ -442,7 +512,7 @@ const runReplica = `
           const node = create(scope, replica.system.home);
           editText(scope, node, [{ insert: "Worker" }]);
         });
-        return { update: replica.exportUpdates(since), version: replica.version() };
+        return { update: replica.exportUpdates(since), version: replica.version(), snapshot: replica.snapshot() };
       } catch (error) {
         return { error: error.message };
       } finally {
