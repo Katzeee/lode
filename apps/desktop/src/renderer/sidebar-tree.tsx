@@ -1,9 +1,9 @@
-// Purpose: Renders recursive expandable sidebar tree nodes with contextual child-creation, pin, and delete actions.
+// Purpose: Renders recursive expandable sidebar tree nodes as button rows with a Delete-only ellipsis menu.
 
 import type { ReactNode } from "react";
 import { addressKey, deleteOccurrence, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
 import { AppShell, DropdownMenu, Icon, IconButton } from "@cairn/ui";
-import { Ellipsis, FileText, Pin, Plus } from "lucide-react";
+import { Ellipsis, FileText, Pin, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -15,12 +15,9 @@ type TreeBranchProps = Readonly<{
   label: string;
   depth: number;
   path: ReadonlySet<string>;
-  activeKey: string;
   pinnedSet: ReadonlySet<string>;
   row?: OutlineRow;
   onSelectNode: (node: NodeAddress) => void;
-  onCreateChild: (parent: NodeAddress) => void;
-  onTogglePin: (key: string) => void;
 }>;
 
 export function SidebarTreeBranch({
@@ -29,12 +26,9 @@ export function SidebarTreeBranch({
   label,
   depth,
   path,
-  activeKey,
   pinnedSet,
   row,
   onSelectNode,
-  onCreateChild,
-  onTogglePin,
 }: TreeBranchProps): ReactNode {
   const { t } = useI18n();
   const key = addressKey(address);
@@ -47,11 +41,8 @@ export function SidebarTreeBranch({
   const displayLabel = label.trim() === "" ? t("nav.untitled") : label;
   const pinned = pinnedSet.has(key);
 
-  const actions = (
-    <>
-      <IconButton aria-label={t("nav.addChild")} onClick={() => onCreateChild(address)} size="sm" variant="ghost">
-        <Icon glyph={Plus} size="xs" />
-      </IconButton>
+  const actions =
+    row === undefined ? undefined : (
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
           <IconButton aria-label={t("nav.nodeActions")} size="sm" variant="ghost">
@@ -59,32 +50,22 @@ export function SidebarTreeBranch({
           </IconButton>
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end">
-          <DropdownMenu.Item onSelect={() => onCreateChild(address)}>{t("nav.addChild")}</DropdownMenu.Item>
-          <DropdownMenu.Item onSelect={() => onTogglePin(key)}>
-            {pinned ? t("nav.unpin") : t("nav.pin")}
+          <DropdownMenu.Item
+            onSelect={() => {
+              replica.execute(deleteOccurrence, row);
+            }}
+            variant="destructive"
+          >
+            <Icon glyph={Trash2} size="sm" />
+            {t("nav.deleteNode")}
           </DropdownMenu.Item>
-          {row !== undefined ? (
-            <>
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item
-                onSelect={() => {
-                  replica.execute(deleteOccurrence, row);
-                }}
-                variant="destructive"
-              >
-                {t("nav.deleteNode")}
-              </DropdownMenu.Item>
-            </>
-          ) : null}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
-    </>
-  );
+    );
 
   return (
     <AppShell.NavNode
       actions={actions}
-      active={activeKey === key}
       collapseLabel={t("outline.collapseNode")}
       expandLabel={t("outline.expandNode")}
       hasChildren={children.length > 0}
@@ -95,14 +76,11 @@ export function SidebarTreeBranch({
       {children.length > 0
         ? children.map((child) => (
             <SidebarTreeBranch
-              activeKey={activeKey}
               address={child.node}
               depth={depth + 1}
               key={`${addressKey(child.node)}-${String(depth + 1)}`}
               label={plainText(child.name)}
-              onCreateChild={onCreateChild}
               onSelectNode={onSelectNode}
-              onTogglePin={onTogglePin}
               path={nextPath}
               pinnedSet={pinnedSet}
               replica={replica}

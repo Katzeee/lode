@@ -1,8 +1,8 @@
-// Purpose: Renders the workspace chooser, interactive Patina desktop shell, quick search, and active outline view.
+// Purpose: Renders the workspace chooser, interactive Patina desktop shell, quick search, Recents, and active outline view.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { addressKey, create, type NodeAddress } from "@lode/core";
+import { addressKey, type NodeAddress } from "@lode/core";
 import { electronDragRegion } from "@cairn/host-electron";
 import { AppShell, Box, CairnTheme, Callout, Container, Flex, List, Page, PageBar, Text } from "@cairn/ui";
 import { FolderOpen, FolderPlus, Plus } from "lucide-react";
@@ -12,10 +12,13 @@ import "./outline.css";
 import type { WorkspaceAction, WorkspaceWindow } from "../bridge.ts";
 import { I18nProvider, useI18n } from "../i18n/react.tsx";
 import { OutlinePage } from "./outline.tsx";
+import { RecentsPage } from "./recents-page.tsx";
 import { SearchDialog } from "./search-dialog.tsx";
 import { WorkspaceSession, type SaveStatus } from "./session.ts";
 import { WorkspaceSidebar } from "./sidebar.tsx";
 import { findOrCreateTodayNode, loadPinnedKeys, savePinnedKeys } from "./workspace-helpers.ts";
+
+type ActiveView = { kind: "node"; node: NodeAddress } | { kind: "recents" };
 
 function DesktopShell() {
   const { t, cairnMessages } = useI18n();
@@ -25,11 +28,10 @@ function DesktopShell() {
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string>();
   const [choosing, setChoosing] = useState(false);
-  const [activeRoot, setActiveRoot] = useState<NodeAddress>();
+  const [view, setView] = useState<ActiveView>();
   const [pinnedKeys, setPinnedKeys] = useState<string[]>([]);
   const [recentKeys, setRecentKeys] = useState<string[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [focusRequest, setFocusRequest] = useState<Readonly<{ key: string; sequence: number }>>();
   const [, revise] = useState(0);
   const opened = useRef<WorkspaceSession>(null);
   const desktop = window.lode;
@@ -45,7 +47,7 @@ function DesktopShell() {
           const live = await WorkspaceSession.open(desktop, setStatus);
           opened.current = live;
           setSession(live);
-          setActiveRoot(live.replica.system.home);
+          setView({ kind: "node", node: live.replica.system.home });
           setPinnedKeys(loadPinnedKeys(selected.directory));
           await desktop.remember();
         }
@@ -83,7 +85,7 @@ function DesktopShell() {
 
   const selectNode = useCallback(
     (node: NodeAddress) => {
-      setActiveRoot(node);
+      setView({ kind: "node", node });
       if (session === undefined) {
         return;
       }
@@ -93,7 +95,7 @@ function DesktopShell() {
         key === addressKey(session.replica.system.schema) ||
         key === addressKey(session.replica.system.trash);
       if (!isSystem) {
-        setRecentKeys((current) => [key, ...current.filter((item) => item !== key)].slice(0, 8));
+        setRecentKeys((current) => [key, ...current.filter((item) => item !== key)].slice(0, 12));
       }
     },
     [session],
@@ -110,20 +112,6 @@ function DesktopShell() {
       });
     },
     [selection],
-  );
-
-  const createChild = useCallback(
-    (parent: NodeAddress) => {
-      if (session === undefined) {
-        return;
-      }
-      const created = session.replica.execute(create, parent);
-      selectNode(parent);
-      if (created !== undefined) {
-        setFocusRequest((previous) => ({ key: addressKey(created), sequence: (previous?.sequence ?? 0) + 1 }));
-      }
-    },
-    [selectNode, session],
   );
 
   const openToday = useCallback(() => {
@@ -153,8 +141,8 @@ function DesktopShell() {
     </Callout.Root>
   );
 
-  const rootNode = activeRoot ?? session?.replica.system.home;
-  const activeKey = rootNode === undefined ? "" : addressKey(rootNode);
+  const activeNode = view?.kind === "node" ? view.node : session?.replica.system.home;
+  const activeKey = activeNode === undefined ? "" : addressKey(activeNode);
 
   return (
     <CairnTheme messages={cairnMessages}>
@@ -195,31 +183,29 @@ function DesktopShell() {
       ) : (
         <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
           <WorkspaceSidebar
-            activeKey={activeKey}
             choosing={choosing}
             onChooseWorkspace={(action) => void choose(action)}
-            onCreateChild={createChild}
+            onOpenRecents={() => setView({ kind: "recents" })}
             onOpenSearch={() => setSearchOpen(true)}
             onOpenToday={openToday}
             onSelectNode={selectNode}
-            onTogglePin={togglePin}
             pinnedKeys={pinnedKeys}
-            recentKeys={recentKeys}
             replica={session?.replica}
             workspaceName={selection?.name ?? t("app.name")}
           />
           <AppShell.Main>
             {error !== undefined && <Box p="5">{report}</Box>}
-            {session !== undefined && rootNode !== undefined ? (
+            {session !== undefined && view?.kind === "recents" ? (
+              <RecentsPage onOpenNode={selectNode} recentKeys={recentKeys} replica={session.replica} />
+            ) : session !== undefined && activeNode !== undefined ? (
               <OutlinePage
                 closing={closing}
-                focusRequest={focusRequest}
                 onOpenNode={selectNode}
                 onReturnHome={() => selectNode(session.replica.system.home)}
                 onTogglePin={() => togglePin(activeKey)}
                 pinned={pinnedKeys.includes(activeKey)}
                 replica={session.replica}
-                root={rootNode}
+                root={activeNode}
                 status={status}
               />
             ) : (
