@@ -1,37 +1,39 @@
-// Purpose: Runs the single writer and releases it once a workspace has no connected clients.
+// Purpose: Serves one local endpoint per profile and binds each sync connection to one workspace writer.
 
 import { chmodSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
 import type { Lease } from "@lode/store";
-import { workspaceEndpoint } from "./endpoint.ts";
+import { daemonEndpoint } from "./endpoint.ts";
 import { receive, send } from "./framing.ts";
-import { lockWorkspace } from "./lock.ts";
+import { lock } from "./lock.ts";
 import { protocolVersion, type Request, type Response } from "./protocol.ts";
-import { Authority } from "./replica.ts";
+import type { Authority } from "./replica.ts";
+import { WorkspaceHost } from "./workspace-host.ts";
 
-export async function serve(directory: string, options: { create?: boolean; idleMs?: number } = {}): Promise<void> {
-  directory = realpathSync(directory);
-  const unlock = lockWorkspace(directory);
+export async function serve(profile: string, options: { idleMs?: number } = {}): Promise<void> {
+  profile = realpathSync(profile);
+  const unlock = lock(profile, "daemon.lock");
   try {
-    const endpoint = workspaceEndpoint(directory);
+    const endpoint = daemonEndpoint(profile);
     if (process.platform !== "win32") {
       mkdirSync(dirname(endpoint), { recursive: true, mode: 0o700 });
       rmSync(endpoint, { force: true });
     }
-    const authority = new Authority(directory, options.create === true);
+    const host = new WorkspaceHost(profile);
+    let clean = false;
     try {
-      await listen(endpoint, authority, options.idleMs ?? 30_000);
+      await listen(endpoint, host, options.idleMs ?? 30_000);
+      clean = true;
     } finally {
-      authority.close();
+      host.close(clean);
     }
   } finally {
     unlock();
   }
 }
 
-async function listen(endpoint: string, authority: Authority, idleMs: number): Promise<void> {
-  const connected = new Set<string>();
+async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Promise<void> {
   const sockets = new Set<Socket>();
   const done = Promise.withResolvers<void>();
   let timer: ReturnType<typeof setTimeout>;
@@ -41,12 +43,11 @@ async function listen(endpoint: string, authority: Authority, idleMs: number): P
     if (!stopping && sockets.size === 0) {
       timer = setTimeout(() => {
         stopping = true;
-        server.close(() => {
-          try {
-            authority.compact();
+        server.close((error) => {
+          if (error === undefined) {
             done.resolve();
-          } catch (error) {
-            done.reject(error instanceof Error ? error : new Error(String(error)));
+          } else {
+            done.reject(error);
           }
         });
       }, idleMs);
@@ -56,12 +57,13 @@ async function listen(endpoint: string, authority: Authority, idleMs: number): P
   const server = createServer((socket) => {
     sockets.add(socket);
     scheduleExit();
+    let authority: Authority | undefined;
     let lease: Lease | undefined;
     socket.on("error", () => socket.destroy());
     socket.once("close", () => {
-      if (lease !== undefined) {
+      if (lease !== undefined && authority !== undefined) {
         authority.store.leases.release(lease, false);
-        connected.delete(lease.token);
+        authority.active.delete(lease.token);
       }
       sockets.delete(socket);
       scheduleExit();
@@ -71,10 +73,28 @@ async function listen(endpoint: string, authority: Authority, idleMs: number): P
       let response: Response;
       try {
         switch (message.type) {
+          case "list": {
+            response = { type: "workspaces", workspaces: host.list() };
+            break;
+          }
+          case "mount": {
+            response = { type: "mounted", workspace: host.mount(message) };
+            break;
+          }
+          case "attach": {
+            if (authority !== undefined) {
+              throw new Error("This connection is already attached to a workspace");
+            }
+            const hosted = host.attach(message.workspace);
+            authority = hosted.authority;
+            response = { type: "attached", workspace: hosted.workspace };
+            break;
+          }
           case "hello": {
             if (
+              authority === undefined ||
               lease !== undefined ||
-              connected.has(message.token) ||
+              authority.active.has(message.token) ||
               message.protocol !== protocolVersion ||
               typeof message.token !== "string" ||
               message.token.length !== 36 ||
@@ -91,12 +111,12 @@ async function listen(endpoint: string, authority: Authority, idleMs: number): P
               message.peer === undefined
                 ? authority.store.leases.allocate(message.token)
                 : authority.store.leases.resume(message.peer, message.token);
-            connected.add(lease.token);
+            authority.active.add(lease.token);
             response = { type: "opened", lease, updates: authority.store.updates(), version: authority.version() };
             break;
           }
           case "sync": {
-            if (lease === undefined) {
+            if (authority === undefined || lease === undefined) {
               throw new Error("A workspace lease is required to sync");
             }
             if (message.version.id !== authority.store.id) {
@@ -110,11 +130,11 @@ async function listen(endpoint: string, authority: Authority, idleMs: number): P
             break;
           }
           case "release": {
-            if (lease === undefined) {
+            if (authority === undefined || lease === undefined) {
               throw new Error("A workspace lease is required to release");
             }
             authority.store.leases.release(lease, true);
-            connected.delete(lease.token);
+            authority.active.delete(lease.token);
             lease = undefined;
             response = { type: "released" };
             break;

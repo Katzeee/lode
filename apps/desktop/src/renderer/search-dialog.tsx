@@ -1,20 +1,19 @@
 // Purpose: Provides the quick-search dialog for jumping to any node or supertag across the workspace.
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { NodeAddress, Workspace } from "@lode/core";
+import { useEffect, useRef, useState } from "react";
+import type { NodeAddress, NodeReference, NodeSpace, Workspace } from "@lode/core";
 import { Badge, Dialog, Flex, Icon, List, Text, TextField } from "@cairn/ui";
-import { FileText, Hash, Search, Trash2 } from "lucide-react";
+import { FileText, Hash, Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { collectSearchEntries } from "./workspace-helpers.ts";
 
 type SearchDialogProps = Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  replica: Workspace;
-  onSelectNode: (node: NodeAddress) => void;
+  space: NodeSpace;
+  onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
 }>;
 
-export function SearchDialog({ open, onOpenChange, replica, onSelectNode }: SearchDialogProps) {
+export function SearchDialog({ open, onOpenChange, space, onSelectNode }: SearchDialogProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
@@ -26,22 +25,14 @@ export function SearchDialog({ open, onOpenChange, replica, onSelectNode }: Sear
     }
   }, [open]);
 
-  const entries = useMemo(() => (open ? collectSearchEntries(replica) : []), [open, replica]);
-  const results = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return needle === ""
-      ? entries.slice(0, 12)
-      : entries
-          .filter(
-            (entry) =>
-              entry.name.toLowerCase().includes(needle) || entry.tags.some((tag) => tag.toLowerCase().includes(needle)),
-          )
-          .slice(0, 16);
-  }, [entries, query]);
+  const results = open ? space.searchNodes(query, 16) : [];
 
-  const choose = (address: NodeAddress) => {
-    onOpenChange(false);
-    onSelectNode(address);
+  const choose = (reference: NodeReference) => {
+    const workspace = space.resolve(reference);
+    if (workspace !== undefined) {
+      onOpenChange(false);
+      onSelectNode(workspace, reference.node);
+    }
   };
 
   return (
@@ -56,7 +47,7 @@ export function SearchDialog({ open, onOpenChange, replica, onSelectNode }: Sear
               onKeyDown={(event) => {
                 if (event.key === "Enter" && results[0] !== undefined) {
                   event.preventDefault();
-                  choose(results[0].address);
+                  choose(results[0]);
                 }
               }}
               placeholder={t("search.placeholder")}
@@ -75,12 +66,11 @@ export function SearchDialog({ open, onOpenChange, replica, onSelectNode }: Sear
             ) : (
               <List.Section>
                 {results.map((entry) => {
-                  const icon = entry.container === "schema" ? Hash : entry.container === "trash" ? Trash2 : FileText;
                   return (
                     <List.Item
-                      icon={icon}
-                      key={entry.key}
-                      onClick={() => choose(entry.address)}
+                      icon={entry.isSupertag ? Hash : FileText}
+                      key={`${entry.workspace}:${entry.node}`}
+                      onClick={() => choose(entry)}
                       trailing={
                         entry.tags.length > 0 ? (
                           <Flex gap="1">

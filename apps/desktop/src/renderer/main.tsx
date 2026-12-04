@@ -1,76 +1,80 @@
-// Purpose: Renders the workspace chooser, interactive Patina desktop shell, quick search, Recents, and active outline view.
+// Purpose: Renders the workspace chooser, workspace navigation and the active outline.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { addressKey, type NodeAddress } from "@lode/core";
+import {
+  addWorkspaceArea,
+  findOrCreateJournalPart,
+  isProjected,
+  pin,
+  unpin,
+  type NodeAddress,
+  type Workspace,
+} from "@lode/core";
+import type { MountedWorkspace } from "@lode/daemon/protocol";
 import { electronDragRegion } from "@cairn/host-electron";
 import { AppShell, Box, CairnTheme, Callout, Container, Flex, List, Page, PageBar, Text } from "@cairn/ui";
 import { FolderOpen, FolderPlus, Plus } from "lucide-react";
 import "@cairn/ui/styles.css";
 import "@cairn/ui/themes/patina.css";
 import "./outline.css";
-import type { WorkspaceAction, WorkspaceWindow } from "../bridge.ts";
+import type { WorkspaceAction } from "../bridge.ts";
 import { I18nProvider, useI18n } from "../i18n/react.tsx";
 import { OutlinePage } from "./outline.tsx";
-import { RecentsPage } from "./recents-page.tsx";
 import { SearchDialog } from "./search-dialog.tsx";
-import { WorkspaceSession, type SaveStatus } from "./session.ts";
 import { WorkspaceSidebar } from "./sidebar.tsx";
-import { findOrCreateTodayNode, loadPinnedKeys, savePinnedKeys } from "./workspace-helpers.ts";
+import { plainText } from "./workspace-helpers.ts";
+import { WorkspaceSessions } from "./workspace-sessions.ts";
 
-type ActiveView = { kind: "node"; node: NodeAddress } | { kind: "recents" };
+type ActiveView = { workspace: Workspace; node: NodeAddress };
 
 function DesktopShell() {
   const { t, cairnMessages } = useI18n();
-  const [selection, setSelection] = useState<WorkspaceWindow | null>();
-  const [session, setSession] = useState<WorkspaceSession>();
-  const [status, setStatus] = useState<SaveStatus>({ connected: true, saving: false });
+  const [selection, setSelection] = useState<MountedWorkspace | null>();
+  const [sessions, setSessions] = useState<WorkspaceSessions>();
   const [closing, setClosing] = useState(false);
   const [error, setError] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const [view, setView] = useState<ActiveView>();
-  const [pinnedKeys, setPinnedKeys] = useState<string[]>([]);
-  const [recentKeys, setRecentKeys] = useState<string[]>([]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [, revise] = useState(0);
-  const opened = useRef<WorkspaceSession>(null);
   const desktop = window.lode;
 
   const problem = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
 
   useEffect(() => {
-    void desktop
+    const startup = desktop
       .window()
       .then(async (selected) => {
         setSelection(selected);
         if (selected !== null) {
-          const live = await WorkspaceSession.open(desktop, setStatus);
-          opened.current = live;
-          setSession(live);
-          setView({ kind: "node", node: live.replica.system.home });
-          setPinnedKeys(loadPinnedKeys(selected.directory));
-          await desktop.remember();
+          const live = await WorkspaceSessions.open(desktop, selected.id, () => revise((revision) => revision + 1));
+          setSessions(live);
+          setView({ workspace: live.space.root, node: live.space.root.system.home });
+          await desktop.remember().catch(problem);
+          return live;
         }
       })
       .catch(problem);
     desktop.onClose(() => {
       setClosing(true);
       void (async () => {
-        await opened.current?.close();
+        await (await startup)?.close();
         desktop.finishClose();
       })().catch(problem);
     });
   }, [desktop]);
 
+  const root = sessions?.space.root;
+  const rootName = root === undefined ? undefined : plainText(root.readNodeHeader(root.system.home).name);
   useEffect(() => {
-    if (session === undefined) {
-      return;
+    if (rootName !== undefined) {
+      desktop.setTitle(rootName);
     }
-    return session.replica.subscribeChanges(() => revise((revision) => revision + 1));
-  }, [session]);
+  }, [desktop, rootName]);
 
   useEffect(() => {
-    if (session === undefined) {
+    if (sessions === undefined) {
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
@@ -81,51 +85,56 @@ function DesktopShell() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [session]);
+  }, [sessions]);
 
-  const selectNode = useCallback(
-    (node: NodeAddress) => {
-      setView({ kind: "node", node });
-      if (session === undefined) {
-        return;
-      }
-      const key = addressKey(node);
-      const isSystem =
-        key === addressKey(session.replica.system.home) ||
-        key === addressKey(session.replica.system.schema) ||
-        key === addressKey(session.replica.system.trash);
-      if (!isSystem) {
-        setRecentKeys((current) => [key, ...current.filter((item) => item !== key)].slice(0, 12));
-      }
-    },
-    [session],
-  );
-
-  const togglePin = useCallback(
-    (key: string) => {
-      setPinnedKeys((current) => {
-        const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key];
-        if (selection !== null && selection !== undefined) {
-          savePinnedKeys(selection.directory, next);
-        }
-        return next;
-      });
-    },
-    [selection],
-  );
-
-  const openToday = useCallback(() => {
-    if (session === undefined) {
-      return;
+  const areaIds = root
+    ?.readNavigation("sidebarAreas")
+    .map((reference) => reference.workspace)
+    .join(",");
+  useEffect(() => {
+    if (sessions !== undefined && areaIds !== undefined) {
+      const wanted = new Set(areaIds.split(","));
+      void desktop
+        .workspaces()
+        .then((workspaces) =>
+          Promise.all(workspaces.filter(({ id }) => wanted.has(id)).map(({ id }) => sessions.mount(id))),
+        )
+        .catch(problem);
     }
-    selectNode(findOrCreateTodayNode(session.replica));
-  }, [selectNode, session]);
+  }, [desktop, sessions, areaIds]);
+
+  const selectNode = (workspace: Workspace, node: NodeAddress) => setView({ workspace, node });
+  const activeReference =
+    view === undefined || isProjected(view.node) ? undefined : { workspace: view.workspace.id, node: view.node };
+  const pinned =
+    activeReference !== undefined &&
+    root
+      ?.readNavigation("pinned")
+      .some(
+        (reference) => reference.workspace === activeReference.workspace && reference.node === activeReference.node,
+      );
+
+  const openToday = () => {
+    const workspace = view?.workspace;
+    if (workspace !== undefined) {
+      const date = new Date().toLocaleDateString("sv-SE");
+      selectNode(workspace, workspace.execute(findOrCreateJournalPart, date));
+    }
+  };
 
   async function choose(action: WorkspaceAction): Promise<void> {
     setChoosing(true);
     setError(undefined);
     try {
-      await desktop.choose(action);
+      const selected = await desktop.choose(action);
+      if (selected !== undefined && sessions !== undefined) {
+        await sessions.mount(selected.id);
+        const workspace = sessions.space.workspace(selected.id);
+        if (workspace !== undefined) {
+          sessions.space.root.execute(addWorkspaceArea, workspace.id);
+          selectNode(workspace, workspace.system.home);
+        }
+      }
     } catch (reason) {
       problem(reason);
     } finally {
@@ -140,9 +149,6 @@ function DesktopShell() {
       </Callout.Body>
     </Callout.Root>
   );
-
-  const activeNode = view?.kind === "node" ? view.node : session?.replica.system.home;
-  const activeKey = activeNode === undefined ? "" : addressKey(activeNode);
 
   return (
     <CairnTheme messages={cairnMessages}>
@@ -185,28 +191,28 @@ function DesktopShell() {
           <WorkspaceSidebar
             choosing={choosing}
             onChooseWorkspace={(action) => void choose(action)}
-            onOpenRecents={() => setView({ kind: "recents" })}
             onOpenSearch={() => setSearchOpen(true)}
             onOpenToday={openToday}
             onSelectNode={selectNode}
-            pinnedKeys={pinnedKeys}
-            replica={session?.replica}
-            workspaceName={selection?.name ?? t("app.name")}
+            space={sessions?.space}
           />
           <AppShell.Main>
             {error !== undefined && <Box p="5">{report}</Box>}
-            {session !== undefined && view?.kind === "recents" ? (
-              <RecentsPage onOpenNode={selectNode} recentKeys={recentKeys} replica={session.replica} />
-            ) : session !== undefined && activeNode !== undefined ? (
+            {sessions !== undefined && view !== undefined ? (
               <OutlinePage
                 closing={closing}
-                onOpenNode={selectNode}
-                onReturnHome={() => selectNode(session.replica.system.home)}
-                onTogglePin={() => togglePin(activeKey)}
-                pinned={pinnedKeys.includes(activeKey)}
-                replica={session.replica}
-                root={activeNode}
-                status={status}
+                key={view.workspace.id}
+                onOpenNode={(node) => selectNode(view.workspace, node)}
+                onReturnHome={() => selectNode(view.workspace, view.workspace.system.home)}
+                onTogglePin={
+                  activeReference === undefined
+                    ? undefined
+                    : () => sessions.space.root.execute(pinned ? unpin : pin, activeReference)
+                }
+                pinned={pinned ?? false}
+                replica={view.workspace}
+                root={view.node}
+                status={sessions.status}
               />
             ) : (
               error === undefined && (
@@ -216,12 +222,12 @@ function DesktopShell() {
               )
             )}
           </AppShell.Main>
-          {session !== undefined && (
+          {sessions !== undefined && (
             <SearchDialog
               onOpenChange={setSearchOpen}
               onSelectNode={selectNode}
               open={searchOpen}
-              replica={session.replica}
+              space={sessions.space}
             />
           )}
         </AppShell.Root>

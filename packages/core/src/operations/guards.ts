@@ -2,7 +2,7 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { ownerOf } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
+import { isJournalRoot, isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
 
 /**
@@ -45,8 +45,11 @@ export function canChangeOwner(graph: Graph, node: NodeId, owner: NodeId | undef
  */
 export function protectsOwnerIdentity(graph: Graph, node: End, owner: End | undefined): boolean {
   const { system } = graph;
-  return stored(node, (id) => id === system.root || isSystemNode(system, id)) ||
-    stored(owner, (id) => isSystemNode(system, id))
+  return stored(
+    node,
+    (id) =>
+      id === system.root || isSystemNode(system, id) || isJournalRoot(system, id) || isNavigationContainer(system, id),
+  ) || stored(owner, (id) => isSystemNode(system, id) || isNavigationContainer(system, id))
     ? false
     : !(stored(node, (id) => isSpecialRootNode(graph, id)) && owner !== system.root);
 }
@@ -58,7 +61,9 @@ export function protectsOwnerIdentity(graph: Graph, node: End, owner: End | unde
  */
 export function canRemoveChild(graph: Graph, parent: End, node: End): boolean {
   return (
-    canList(graph, parent) && !(parent === graph.system.root && stored(node, (id) => isSpecialRootNode(graph, id)))
+    canList(graph, parent) &&
+    !(parent === graph.system.root && stored(node, (id) => isSpecialRootNode(graph, id))) &&
+    !(parent === graph.system.home && stored(node, (id) => isJournalRoot(graph.system, id)))
   );
 }
 
@@ -67,7 +72,7 @@ export function canRemoveChild(graph: Graph, parent: End, node: End): boolean {
  * keeps the system nodes in a read-only file of their own, so no workspace write reaches their listings.
  */
 export function canList(graph: Graph, parent: End): boolean {
-  return !stored(parent, (id) => isSystemNode(graph.system, id));
+  return !stored(parent, (id) => isSystemNode(graph.system, id) || isNavigationContainer(graph.system, id));
 }
 
 /**
@@ -78,6 +83,9 @@ export function canList(graph: Graph, parent: End): boolean {
 export function canDelete(graph: Graph, node: End, parent: End): boolean {
   const { home, trash } = graph.system;
   return (
-    parent !== trash && canList(graph, parent) && !(node === home && parent !== COPY && ownerOf(graph, home) === parent)
+    parent !== trash &&
+    canList(graph, parent) &&
+    !(node === home && parent !== COPY && ownerOf(graph, home) === parent) &&
+    !(parent === home && stored(node, (id) => isJournalRoot(graph.system, id)))
   );
 }

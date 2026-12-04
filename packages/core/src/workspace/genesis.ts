@@ -28,17 +28,20 @@ type SystemSpec = {
 };
 
 /**
- * Fixed order and fixed ids. The containers are listed under the root; the definition roles and the
- * empty value are owned by the root but unlisted, so no outline shows them. Kinds and tags follow the
+ * Fixed order and fixed ids. The root lists Home, Trash and Schema. It owns the navigation containers
+ * and definition roles without listing them in the outline. Kinds and tags follow the
  * reference system's own system nodes: the supertag and field-definition markers are supertags (the
  * supertag marker tags itself), so is the metanode template, and the options and tags fields are
  * field definitions. The metanode template's own system fields are outside what genesis writes.
  */
 const SPECS: readonly SystemSpec[] = [
   { role: "root" },
-  { role: "home", parent: "root", listed: true, kind: "home", name: "Home" },
+  { role: "home", parent: "root", listed: true, kind: "home" },
   { role: "trash", parent: "root", listed: true, name: "Trash" },
   { role: "schema", parent: "root", listed: true, name: "Schema" },
+  { role: "pins", parent: "root" },
+  { role: "pinned", parent: "pins", listed: true, name: "Pinned" },
+  { role: "sidebarAreas", parent: "root" },
   { role: "supertag", parent: "root", kind: "tagDef", name: "supertag", tag: "supertag" },
   { role: "fieldDefinition", parent: "root", kind: "tagDef", name: "field definition", tag: "supertag" },
   { role: "options", parent: "root", name: "options", tag: "fieldDefinition" },
@@ -48,29 +51,30 @@ const SPECS: readonly SystemSpec[] = [
 ];
 
 /**
- * Writes the system nodes as peer 0 with a fixed timestamp, so every replica of `docId` writes the
- * same bytes; each carries peer 0's support, so none can lose presence. The caller sets the replica's
- * own peer id afterwards.
+ * Writes the creation identity and initial name as peer 0 with a fixed timestamp. Other replicas
+ * open this seed so peer 0's writes match byte for byte, and later renames use their own history.
  */
-export function genesis(docId: DocId): Store {
+export function genesis(docId: DocId, name = "Workspace"): Store {
   const doc = Store.newDoc();
   doc.setPeerId(GENESIS_PEER);
   const store = new Store(doc);
   const ids = systemNodes(docId);
   const command = nextCommandId(doc);
   writeDocId(doc, docId);
-  for (const { role, parent, listed = false, kind, name, tag } of SPECS) {
+  for (const { role, parent, listed = false, kind, name: systemName, tag } of SPECS) {
     const id = ids[role];
     writeAllocation(store, command, [{ id, parent: parent && ids[parent], listed, kind }]);
     // System nodes are named directly: they are not copies, so they have no name base.
-    if (name) {
-      nameText(store, id).insert(0, name);
+    const label = role === "home" ? name : systemName;
+    if (label) {
+      nameText(store, id).insert(0, label);
     }
     support.write(store, id, command);
     if (tag) {
       writeTag(store, id, ids, ids[tag], command);
     }
   }
+  insertListing(store, ids.sidebarAreas, ids.home);
   doc.commit({ origin: GENESIS, timestamp: 0 });
   return store;
 }

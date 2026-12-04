@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { addressKey, deleteOccurrence, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
 import { AppShell, DropdownMenu, Icon, IconButton } from "@cairn/ui";
-import { Ellipsis, FileText, Pin, Trash2 } from "lucide-react";
+import { Ellipsis, FileText, Trash2, type LucideIcon } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -14,8 +14,9 @@ type TreeBranchProps = Readonly<{
   address: NodeAddress;
   label: string;
   depth: number;
-  path: ReadonlySet<string>;
-  pinnedSet: ReadonlySet<string>;
+  path?: ReadonlySet<string>;
+  icon?: LucideIcon;
+  defaultExpanded?: boolean;
   row?: OutlineRow;
   onSelectNode: (node: NodeAddress) => void;
 }>;
@@ -26,7 +27,8 @@ export function SidebarTreeBranch({
   label,
   depth,
   path,
-  pinnedSet,
+  icon = FileText,
+  defaultExpanded,
   row,
   onSelectNode,
 }: TreeBranchProps): ReactNode {
@@ -36,11 +38,9 @@ export function SidebarTreeBranch({
   nextPath.add(key);
   const children =
     depth < maxTreeDepth
-      ? replica.readOutline(address).rows.filter((child) => !nextPath.has(addressKey(child.node)))
+      ? replica.readSidebarRows(address).filter((child) => !nextPath.has(addressKey(child.node)))
       : [];
   const displayLabel = label.trim() === "" ? t("nav.untitled") : label;
-  const pinned = pinnedSet.has(key);
-
   const actions =
     row === undefined ? undefined : (
       <DropdownMenu.Root>
@@ -67,9 +67,10 @@ export function SidebarTreeBranch({
     <AppShell.NavNode
       actions={actions}
       collapseLabel={t("outline.collapseNode")}
+      defaultExpanded={defaultExpanded}
       expandLabel={t("outline.expandNode")}
       hasChildren={children.length > 0}
-      icon={pinned ? Pin : FileText}
+      icon={icon}
       label={displayLabel}
       onSelect={() => onSelectNode(address)}
     >
@@ -82,7 +83,6 @@ export function SidebarTreeBranch({
               label={plainText(child.name)}
               onSelectNode={onSelectNode}
               path={nextPath}
-              pinnedSet={pinnedSet}
               replica={replica}
               row={child}
             />

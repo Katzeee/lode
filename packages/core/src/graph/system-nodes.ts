@@ -14,6 +14,9 @@ export const SYSTEM_ROLES = [
   "home",
   "trash",
   "schema",
+  "pins",
+  "pinned",
+  "sidebarAreas",
   "supertag",
   "fieldDefinition",
   "options",
@@ -31,8 +34,21 @@ export function systemNodes(docId: DocId): SystemNodes {
   return Object.fromEntries(SYSTEM_ROLES.map((role) => [role, `${docId}:${role}`])) as Record<SystemRole, NodeId>;
 }
 
+export function journalRoot(system: SystemNodes): NodeId {
+  return `${system.home}:journal` as NodeId;
+}
+
+export function isNavigationContainer(system: SystemNodes, id: NodeId): boolean {
+  return id === system.pins || id === system.pinned || id === system.sidebarAreas;
+}
+
+export function isJournalRoot(system: SystemNodes, id: NodeId): boolean {
+  const base = journalRoot(system);
+  return id === base || (id.startsWith(`${base}#`) && !id.slice(base.length + 1).includes(":"));
+}
+
 /** The workspace's containers: they live in the workspace itself, like any outline node. */
-const CONTAINER_ROLES: readonly SystemRole[] = ["root", "home", "trash", "schema"];
+const CONTAINER_ROLES: readonly SystemRole[] = ["root", "home", "trash", "schema", "pins", "pinned", "sidebarAreas"];
 
 /**
  * A system node in the reference system's sense: a definition role, or a node genesis derives from one

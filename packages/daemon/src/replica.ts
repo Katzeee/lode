@@ -8,10 +8,14 @@ const authorityPeer = 0xffff_ffff_ffff_fffen;
 
 export class Authority {
   readonly store: WorkspaceStore;
+  readonly active = new Set<string>();
   #replica: Workspace;
 
-  constructor(directory: string, create: boolean) {
-    this.store = new WorkspaceStore(directory, create ? () => Workspace.create(authorityPeer) : undefined);
+  constructor(directory: string, create?: { name: string }) {
+    this.store = new WorkspaceStore(
+      directory,
+      create && (() => Workspace.create(authorityPeer, { name: create.name })),
+    );
     try {
       this.#replica = this.#load();
       this.store.leases.retireInterrupted();

@@ -1,15 +1,17 @@
-// Purpose: Opens one desktop window per workspace and launches its independent daemon on demand.
+// Purpose: Opens workspace windows and authorizes their access to the profile daemon.
 
-import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { BrowserWindow, app, dialog, ipcMain, nativeTheme, type WebContents } from "electron";
 import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
 import { databasePath } from "@lode/store/snapshot";
-import type { WorkspaceAction, WorkspaceWindow } from "../bridge.ts";
+import type { MountedWorkspace, Mount } from "@lode/daemon/protocol";
+import type { WorkspaceAction } from "../bridge.ts";
 import { createTranslator, resolveLocale, type Translator } from "../i18n/index.ts";
+import { catalogRequest, ensureDaemon } from "./daemon-process.ts";
 
-type OpenWindow = { window: BrowserWindow; workspace: WorkspaceWindow | null; create: boolean };
+type Selection = { directory: string; create?: Mount["create"] };
+type OpenWindow = { window: BrowserWindow; workspace: Selection | null };
 const windows = new Map<number, OpenWindow>();
 let quitting = false;
 
@@ -17,7 +19,7 @@ function translator(): Translator {
   return createTranslator(resolveLocale([app.getLocale(), ...app.getPreferredSystemLanguages()]));
 }
 
-function openWindow(workspace: WorkspaceWindow | null, create = false): void {
+function openWindow(workspace: Selection | null): void {
   const existing = [...windows.values()].find((entry) => entry.workspace?.directory === workspace?.directory);
   if (existing !== undefined) {
     existing.window.restore();
@@ -26,7 +28,7 @@ function openWindow(workspace: WorkspaceWindow | null, create = false): void {
   }
   const t = translator();
   const window = new BrowserWindow({
-    title: workspace === null ? t("app.name") : t("window.title", workspace.name),
+    title: t("app.name"),
     width: 1080,
     height: 760,
     minWidth: 520,
@@ -37,7 +39,7 @@ function openWindow(workspace: WorkspaceWindow | null, create = false): void {
   window.setMenu(null);
   bindElectronWindowChrome(window, { theme: "patina", nativeTheme });
   const id = window.webContents.id;
-  windows.set(id, { window, workspace, create });
+  windows.set(id, { window, workspace });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
   let flushing = false;
@@ -66,13 +68,21 @@ function entry(sender: WebContents): OpenWindow {
   return value;
 }
 
-function selectDirectory(directory: string, create: boolean): void {
+function selectDirectory(directory: string, create: boolean): Selection {
   const t = translator();
   directory = realpathSync(directory);
   if (existsSync(databasePath(directory)) === create) {
     throw new Error(create ? t("error.workspaceAlreadyExists") : t("error.workspaceNotFound"));
   }
-  openWindow({ directory, name: basename(directory) || directory }, create);
+  return { directory, create: create ? { name: basename(directory) || directory } : undefined };
+}
+
+async function mount(selection: Selection): Promise<MountedWorkspace> {
+  const response = await catalogRequest({ type: "mount", ...selection });
+  if (response.type !== "mounted") {
+    throw new Error("The daemon did not mount the workspace");
+  }
+  return response.workspace;
 }
 
 function defaultDirectory(): string {
@@ -99,7 +109,7 @@ function launch(directory?: string): void {
   try {
     directory ??= existsSync(recentFile()) ? readFileSync(recentFile(), "utf8") : undefined;
     if (directory !== undefined) {
-      selectDirectory(directory, false);
+      openWindow(selectDirectory(directory, false));
       return;
     }
   } catch (error) {
@@ -109,11 +119,15 @@ function launch(directory?: string): void {
 }
 
 function registerHandlers(): void {
-  ipcMain.handle("workspace:window", ({ sender }) => entry(sender).workspace);
+  ipcMain.handle("workspace:window", async ({ sender }) => {
+    const { workspace } = entry(sender);
+    return workspace === null ? null : mount(workspace);
+  });
   ipcMain.handle("workspace:choose", async ({ sender }, action: WorkspaceAction) => {
     const origin = entry(sender);
+    let selected: Selection;
     if (action === "create-default") {
-      selectDirectory(defaultDirectory(), true);
+      selected = selectDirectory(defaultDirectory(), true);
     } else if (action === "open" || action === "create-in") {
       const t = translator();
       const result = await dialog.showOpenDialog(origin.window, {
@@ -123,39 +137,49 @@ function registerHandlers(): void {
       if (result.canceled || result.filePaths[0] === undefined) {
         return;
       }
-      selectDirectory(result.filePaths[0], action === "create-in");
+      selected = selectDirectory(result.filePaths[0], action === "create-in");
     } else {
       throw new Error("Unknown workspace action");
     }
     if (origin.workspace === null) {
+      openWindow(selected);
       origin.window.close();
+      return;
     }
+    return mount(selected);
   });
 
   ipcMain.handle("workspace:remember", ({ sender }) => {
     const value = entry(sender);
-    value.create = false;
     if (value.workspace !== null) {
+      value.workspace.create = undefined;
       const path = recentFile();
       writeFileSync(`${path}.tmp`, value.workspace.directory);
       renameSync(`${path}.tmp`, path);
     }
   });
 
-  ipcMain.handle("workspace:start", ({ sender }) => {
-    const { workspace, create } = entry(sender);
-    if (workspace === null) {
+  ipcMain.handle("workspace:daemon", ({ sender }) => {
+    if (entry(sender).workspace === null) {
       throw new Error("No workspace is selected");
     }
-    const daemon = spawn(
-      process.execPath,
-      [join(__dirname, "daemon.cjs"), workspace.directory, create ? "create" : "open"],
-      { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, detached: true, windowsHide: true, stdio: "ignore" },
-    );
-    daemon.on("error", (error) => process.stderr.write(`${String(error)}\n`));
-    daemon.unref();
+    return ensureDaemon();
   });
 
+  ipcMain.handle("workspace:list", async ({ sender }) => {
+    if (entry(sender).workspace === null) {
+      throw new Error("No workspace is selected");
+    }
+    const response = await catalogRequest({ type: "list" });
+    if (response.type !== "workspaces") {
+      throw new Error("The daemon did not return mounted workspaces");
+    }
+    return response.workspaces;
+  });
+
+  ipcMain.on("workspace:title", ({ sender }, name: string) => {
+    entry(sender).window.setTitle(translator()("window.title", name));
+  });
   ipcMain.on("workspace:closed", ({ sender }) => entry(sender).window.destroy());
 }
 

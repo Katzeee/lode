@@ -1,6 +1,7 @@
 // Purpose: Deletes a node from a parent: an original goes to the top of Trash, a reference only loses that occurrence.
 
 import { ownerOf } from "../graph/presence.ts";
+import { deleteListings } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { canDelete } from "./guards.ts";
 import { removeChild, removesChild } from "./listing.ts";
@@ -25,8 +26,8 @@ export function deleteMe(writer: Writer, node: NodeId, parent: NodeId): void {
   if (removesChild(graph, parent, node)) {
     writer.touch(parent);
   }
-  if (ownerOf(graph, node) === parent) {
-    moveToTrash(writer, node);
+  if (ownerOf(graph, node) === parent && moveToTrash(writer, node)) {
+    deleteListings(graph.store, graph.system.pinned, node);
   }
   removeChild(writer, parent, node);
 }

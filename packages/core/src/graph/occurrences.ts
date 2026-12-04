@@ -2,6 +2,7 @@
 
 import type { NodeId } from "../store/node-id.ts";
 import { listingEntries } from "../store/listings.ts";
+import { isForeignTarget } from "../store/reference.ts";
 import type { Graph } from "./graph.ts";
 import { isPresent, ownerOf } from "./presence.ts";
 
@@ -63,7 +64,8 @@ function visibleEntries(graph: Graph, parent: NodeId, entries: readonly NodeId[]
   const seen = new Set<NodeId>();
   const result: { index: number; target: NodeId }[] = [];
   for (const [index, target] of entries.entries()) {
-    if (seen.has(target) || !shown(graph, parent, target)) {
+    // A document-only outline has no foreign replica to read. NodeSpace resolves qualified entries.
+    if (isForeignTarget(target) || seen.has(target) || !shown(graph, parent, target)) {
       continue;
     }
     seen.add(target);

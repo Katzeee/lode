@@ -61,6 +61,12 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
   return { node, rows, input: hasValueInput(graph, node) ? { tuple: node } : undefined };
 }
 
+export function readSidebarRows(graph: Graph, address: NodeAddress): OutlineRow[] {
+  return kindAt(graph, address) === "journal"
+    ? []
+    : readOutline(graph, address).rows.map((row) => (row.kind === "journal" ? { ...row, hasChildren: false } : row));
+}
+
 function hasValueInput(graph: Graph, node: NodeAddress): boolean {
   return isProjected(node)
     ? kindAt(graph, node) === "tuple" && definitionAt(graph, node) !== undefined && childrenOf(graph, node).length === 0
