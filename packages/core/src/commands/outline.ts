@@ -20,13 +20,22 @@ import { lineIndex, nodeForWrite, occurrenceForWrite, type OccurrenceAddress } f
 export function create(writer: Writer, parent: NodeAddress, position?: number): NodeId | undefined {
   const { graph } = writer;
   const owner = nodeForWrite(writer, parent);
-  if (owner === undefined || !canList(graph, owner)) {
-    return undefined;
-  }
+  return owner === undefined || !canList(graph, owner)
+    ? undefined
+    : createAt(writer, owner, () => visiblePositionAt(graph, owner, position));
+}
+
+/**
+ * Creates an empty node owned and listed by `owner` at the visible listing position `position` reads, or
+ * at the end, and returns its id. The owner is written first, so one that is not present is made real
+ * before the position is read. The caller has checked that the owner's listing may change (`canList`).
+ */
+export function createAt(writer: Writer, owner: NodeId, position: () => number | undefined = () => undefined): NodeId {
   writer.touch(owner);
   const id = newNodeId();
-  const visiblePosition = visiblePositionAt(graph, owner, position);
-  const entryIndex = visiblePosition === undefined ? undefined : entryIndexForInsert(graph, owner, visiblePosition);
+  const visiblePosition = position();
+  const entryIndex =
+    visiblePosition === undefined ? undefined : entryIndexForInsert(writer.graph, owner, visiblePosition);
   writer.create([{ id, parent: owner, listed: true, index: entryIndex }]);
   return id;
 }
