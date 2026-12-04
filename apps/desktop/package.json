@@ -1,0 +1,34 @@
+{
+  "name": "@lode/desktop",
+  "private": true,
+  "type": "module",
+  "main": "./dist/main.cjs",
+  "scripts": {
+    "build": "node scripts/build.mjs && vite build",
+    "dev": "node scripts/dev.mjs",
+    "start": "electron .",
+    "test:e2e": "node --test src/main/desktop.test.ts"
+  },
+  "dependencies": {
+    "@cairn/ui": "link:../../vendor/cairn/packages/ui",
+    "@lode/core": "workspace:*",
+    "@lode/daemon": "workspace:*",
+    "@lode/store": "workspace:*",
+    "loro-crdt": "^1.17.1",
+    "lucide-react": "^1.39.0",
+    "prosemirror-model": "^1.25.4",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-view": "^1.41.3",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.5",
+    "electron": "41.10.7",
+    "esbuild": "^0.28.2",
+    "playwright-core": "1.62.1",
+    "vite": "^8.0.0"
+  }
+}

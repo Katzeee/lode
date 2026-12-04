@@ -3,9 +3,9 @@
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { cpSync, mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, before, test, type TestContext } from "node:test";
+import { after, test, type TestContext } from "node:test";
 import { Worker } from "node:worker_threads";
 import { LoroDoc } from "loro-crdt";
 import { editText as modelEditText } from "../commands/text.ts";
@@ -37,32 +37,20 @@ import { listUnder } from "../operations/listing.ts";
 import { newNodeId } from "../store/node-id.ts";
 import { writeMention } from "../store/text.ts";
 import { editorCommand } from "./command-scope.ts";
+import { makeTestLease } from "./peers.test-support.ts";
 
-before(() => {
-  const home = mkdtempSync(join(tmpdir(), "lode-workspace-test-"));
-  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
-  process.env.HOME = home;
-  process.env.USERPROFILE = home;
-  after(() => {
-    for (const [key, value] of Object.entries(previous)) {
-      if (value === undefined) {
-        delete process.env[key];
-      } else {
-        process.env[key] = value;
-      }
-    }
-    rmSync(home, { recursive: true });
-  });
-});
+const leaseHome = mkdtempSync(join(tmpdir(), "lode-workspace-test-"));
+const reserveTestPeer = makeTestLease(leaseHome);
+after(() => rmSync(leaseHome, { recursive: true }));
 
 function workspace(t: TestContext): Workspace {
-  const replica = Workspace.create(1n);
+  const replica = Workspace.create(1n, undefined, reserveTestPeer);
   t.after(() => replica.close());
   return replica;
 }
 
 function fork(t: TestContext, source: Workspace): Workspace {
-  const replica = Workspace.open(source.snapshot(), 2n);
+  const replica = Workspace.open(source.snapshot(), 2n, reserveTestPeer);
   t.after(() => replica.close());
   return replica;
 }
@@ -261,7 +249,7 @@ test("snapshot reopen retains an already received edit until the missing creatio
 
   const saved = a.snapshot();
   a.close();
-  const reopened = Workspace.open(saved, 1n);
+  const reopened = Workspace.open(saved, 1n, reserveTestPeer);
   t.after(() => reopened.close());
   deepStrictEqual(names(reopened.readOutline(home)), []);
   const { views } = observe(reopened, home);
@@ -383,17 +371,17 @@ test("peer 0 stays reserved and a clean close allows reuse from a snapshot conta
   const a = workspace(t);
   const b = fork(t, a);
   const initial = a.snapshot();
-  throws(() => Workspace.open(initial, 0n), /reserved/);
-  throws(() => Workspace.open(initial, 0xffff_ffff_ffff_ffffn), /peer id/);
-  throws(() => Workspace.open(initial, 1n), /already belongs/);
+  throws(() => Workspace.open(initial, 0n, reserveTestPeer), /reserved/);
+  throws(() => Workspace.open(initial, 0xffff_ffff_ffff_ffffn, reserveTestPeer), /peer id/);
+  throws(() => Workspace.open(initial, 1n, reserveTestPeer), /already belongs/);
   const first = namedChild(a, a.system.home, "Before close");
   send(a, b);
   const latest = a.snapshot();
   a.close();
   throws(() => a.readOutline(a.system.home), /closed/);
-  throws(() => Workspace.open(initial, 1n), /missing history/);
+  throws(() => Workspace.open(initial, 1n, reserveTestPeer), /missing history/);
 
-  const reopened = Workspace.open(latest, 1n);
+  const reopened = Workspace.open(latest, 1n, reserveTestPeer);
   t.after(() => reopened.close());
   reopened.execute(editText, first, [{ insert: "Updated " }]);
   const { views } = observe(b, b.system.home);
@@ -471,10 +459,10 @@ test(
 
     const separateHome = mkdtempSync(join(tmpdir(), "lode-peer-backup-test-"));
     t.after(() => rmSync(separateHome, { recursive: true }));
-    cpSync(join(homedir(), ".lode"), join(separateHome, ".lode"), { recursive: true });
-    const receiver = Workspace.open(backup, 2n);
+    cpSync(join(leaseHome, ".lode"), join(separateHome, ".lode"), { recursive: true });
+    const receiver = Workspace.open(backup, 2n, reserveTestPeer);
     t.after(() => receiver.close());
-    const local = Workspace.open(backup, 1n);
+    const local = Workspace.open(backup, 1n, reserveTestPeer);
     t.after(() => local.close());
     const pending = editFromProcess(backup, common, separateHome);
     namedChild(local, home, "Branch");
@@ -495,7 +483,7 @@ test(
     const forwarded = receiver.exportUpdates(common);
     throws(() => local.importUpdates(forwarded), /conflicting replica histories for peer 1/);
     local.close();
-    throws(() => Workspace.open(remote.snapshot, 1n), /different replica lease/);
+    throws(() => Workspace.open(remote.snapshot, 1n, reserveTestPeer), /different replica lease/);
   },
 );
 
@@ -503,11 +491,12 @@ type WorkerEdit =
   { update: WorkspaceUpdate; version: WorkspaceVersion; snapshot: WorkspaceSnapshot } | { error: string };
 
 const runReplica = `
-    async ({ entry, snapshot, since }) => {
+    async ({ entry, leaseEntry, home, snapshot, since }) => {
+      const { makeTestLease } = await import(leaseEntry);
       const { Workspace, create, editText } = await import(entry);
       let replica;
       try {
-        replica = Workspace.open(snapshot, 1n);
+        replica = Workspace.open(snapshot, 1n, makeTestLease(home));
         replica.execute((scope) => {
           const node = create(scope, replica.system.home);
           editText(scope, node, [{ insert: "Worker" }]);
@@ -532,7 +521,13 @@ function editFromWorker(snapshot: WorkspaceSnapshot, since: WorkspaceVersion): P
   return new Promise((resolve, reject) => {
     const worker = new Worker(source, {
       eval: true,
-      workerData: { entry: new URL("../index.ts", import.meta.url).href, snapshot, since },
+      workerData: {
+        entry: new URL("../index.ts", import.meta.url).href,
+        leaseEntry: new URL("./peers.test-support.ts", import.meta.url).href,
+        home: leaseHome,
+        snapshot,
+        since,
+      },
     });
     let result: WorkerEdit | undefined;
     worker.once("message", (message: WorkerEdit) => {
@@ -560,7 +555,6 @@ function editFromProcess(snapshot: WorkspaceSnapshot, since: WorkspaceVersion, h
     const child = spawn(process.execPath, ["-e", source], {
       stdio: ["ignore", "ignore", "inherit", "ipc"],
       serialization: "advanced",
-      env: { ...process.env, HOME: home, USERPROFILE: home },
     });
     let result: WorkerEdit | undefined;
     child.once("message", (message: WorkerEdit) => {
@@ -574,7 +568,13 @@ function editFromProcess(snapshot: WorkspaceSnapshot, since: WorkspaceVersion, h
         reject(new Error(`replica process exited with code ${code} without a successful response`));
       }
     });
-    child.send({ entry: new URL("../index.ts", import.meta.url).href, snapshot, since });
+    child.send({
+      entry: new URL("../index.ts", import.meta.url).href,
+      leaseEntry: new URL("./peers.test-support.ts", import.meta.url).href,
+      home,
+      snapshot,
+      since,
+    });
   });
 }
 
@@ -709,7 +709,7 @@ test("close and failed open release every registered Loro subscription", (t) => 
   const a = workspace(t);
   const active = registered;
   ok(active > 0);
-  throws(() => Workspace.open(a.snapshot(), 1n), /already belongs/);
+  throws(() => Workspace.open(a.snapshot(), 1n, reserveTestPeer), /already belongs/);
   strictEqual(registered, active);
   a.close();
   strictEqual(registered, 0);

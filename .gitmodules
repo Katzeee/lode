@@ -1,0 +1,3 @@
+[submodule "vendor/cairn"]
+	path = vendor/cairn
+	url = git@github.com:Katzeee/cairn.git

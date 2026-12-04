@@ -11,13 +11,18 @@ import { resolveAddress } from "../projection/resolve.ts";
 import { tagBadgesAt } from "../projection/tag-reads.ts";
 import type { Kind } from "../store/kinds.ts";
 
-export type OutlineRow = OutlineLine & {
+export type NodeHeader = {
   name: OutlineNameRun[];
   description: string | undefined;
-  kind: Kind | undefined;
-  definition: NodeAddress | undefined;
   tags: { node: NodeAddress; name: OutlineNameRun[] }[];
 };
+
+export type OutlineRow = OutlineLine &
+  NodeHeader & {
+    kind: Kind | undefined;
+    definition: NodeAddress | undefined;
+    hasChildren: boolean;
+  };
 
 /** A single outline level. An input is addressed by its field because it has no node of its own. */
 export type Outline = {
@@ -25,6 +30,19 @@ export type Outline = {
   rows: OutlineRow[];
   input: { tuple: NodeAddress } | undefined;
 };
+
+export function readNodeHeader(graph: Graph, address: NodeAddress): NodeHeader {
+  const node = resolveAddress(graph, address);
+  return readHeader(graph, node, node);
+}
+
+function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHeader {
+  return {
+    name: outlineName(graph, label),
+    description: descriptionRead(graph, storedNode(node)),
+    tags: tagBadgesAt(graph, node).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
+  };
+}
 
 export function readOutline(graph: Graph, address: NodeAddress): Outline {
   const node = resolveAddress(graph, address);
@@ -34,11 +52,10 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
     const label = lineTextTarget(graph, node, target).address;
     return {
       ...line,
-      name: outlineName(graph, label),
-      description: descriptionRead(graph, storedNode(target)),
+      ...readHeader(graph, target, label),
       kind: kindAt(graph, target),
       definition,
-      tags: tagBadgesAt(graph, target).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
+      hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
     };
   });
   return { node, rows, input: hasValueInput(graph, node) ? { tuple: node } : undefined };

@@ -1,6 +1,5 @@
 // Purpose: Edits a node's name, the one text every occurrence of the node reads, and the text a line shows, which an alias redirects to its holder.
 
-import { isDeepStrictEqual } from "node:util";
 import { LoroDoc, type Delta } from "loro-crdt";
 import { nameOf, writableName } from "../graph/content.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -77,10 +76,10 @@ export function editLineText(
 /** Whether `edit` changes the name `address` shows; an edit that adds, removes or marks an inline anchor is refused. */
 function changesText(writer: Writer, address: NodeAddress, edit: readonly Delta<string>[]): boolean {
   const [before, after] = applied(nameOf(writer.graph, storedNode(address)), edit);
-  if (!isDeepStrictEqual(anchors(before), anchors(after)) || edit.some(marksInline)) {
+  if (!equalTextData(anchors(before), anchors(after)) || edit.some(marksInline)) {
     throw new Error("a text edit leaves inline mentions and dates to the inline commands");
   }
-  return !isDeepStrictEqual(before, after);
+  return !equalTextData(before, after);
 }
 
 function write(writer: Writer, node: NodeId, edit: readonly Delta<string>[]): void {
@@ -94,12 +93,37 @@ export function applied(
   edit: readonly Delta<string>[],
 ): [Delta<string>[], Delta<string>[]] {
   const doc = new LoroDoc();
-  configureText(doc);
-  const text = doc.getText("name");
-  text.applyDelta([...name]);
-  const before = text.toDelta();
-  text.applyDelta([...edit]);
-  return [before, text.toDelta()];
+  try {
+    configureText(doc);
+    const text = doc.getText("name");
+    text.applyDelta([...name]);
+    const before = text.toDelta();
+    text.applyDelta([...edit]);
+    return [before, text.toDelta()];
+  } finally {
+    doc.free();
+  }
+}
+
+/** Loro normalizes text to arrays and JSON-like records; attribute order has no meaning. */
+function equalTextData(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) {
+    return true;
+  }
+  if (
+    typeof left !== "object" ||
+    left === null ||
+    typeof right !== "object" ||
+    right === null ||
+    Array.isArray(left) !== Array.isArray(right)
+  ) {
+    return false;
+  }
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && equalTextData(Reflect.get(left, key), Reflect.get(right, key)))
+  );
 }
 
 /** Each inline anchor in order, with the mention or date it carries. */
