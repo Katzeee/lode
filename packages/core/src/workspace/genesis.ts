@@ -52,7 +52,7 @@ const SPECS: readonly SystemSpec[] = [
  * same bytes; each carries peer 0's support, so none can lose presence. The caller sets the replica's
  * own peer id afterwards.
  */
-export function genesis(docId: DocId): LoroDoc {
+export function genesis(docId: DocId): Store {
   const doc = Store.newDoc();
   doc.setPeerId(GENESIS_PEER);
   const store = new Store(doc);
@@ -72,7 +72,7 @@ export function genesis(docId: DocId): LoroDoc {
     }
   }
   doc.commit({ origin: GENESIS, timestamp: 0 });
-  return doc;
+  return store;
 }
 
 /**
@@ -96,11 +96,11 @@ function writeTag(store: Store, host: NodeId, ids: SystemNodes, tag: NodeId, com
   insertListing(store, application, tag);
 }
 
-/** The system nodes of a document genesis wrote. */
-export function readSystemNodes(doc: LoroDoc): SystemNodes {
-  const docId = readDocId(doc);
-  if (docId === undefined) {
+/** The identity and system nodes of a document genesis wrote. */
+export function readGenesis(doc: LoroDoc): { id: DocId; system: SystemNodes } {
+  const id = readDocId(doc);
+  if (id === undefined) {
     throw new Error("the document has no workspace id; genesis did not write it");
   }
-  return systemNodes(docId);
+  return { id, system: systemNodes(id) };
 }

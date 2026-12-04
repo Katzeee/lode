@@ -1,0 +1,15 @@
+// Purpose: Exposes the workspace and editor commands through the core package entry point.
+
+export type { InlineRange, OccurrenceAddress } from "./commands/address.ts";
+export type { ChangeListener } from "./events/notifications.ts";
+export type { SystemNodes } from "./graph/system-nodes.ts";
+export { addressKey, isProjected, sameAddress, type NodeAddress, type Projected } from "./projection/address.ts";
+export type { OutlineNameRun } from "./projection/line-text.ts";
+export type { ChangeChannel, NodeChanges } from "./store/dependencies.ts";
+export { newDocId, type DocId } from "./store/doc-id.ts";
+export type { NodeId } from "./store/node-id.ts";
+export type { Command, CommandScope } from "./workspace/command-scope.ts";
+export * from "./workspace/editor-commands.ts";
+export type { Outline, OutlineRow } from "./workspace/outline.ts";
+export type { WorkspaceSnapshot, WorkspaceUpdate, WorkspaceVersion } from "./workspace/replication.ts";
+export { Workspace } from "./workspace/workspace.ts";

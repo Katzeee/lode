@@ -4,6 +4,12 @@ import type { LoroMovableList } from "loro-crdt";
 import type { NodeId } from "./node-id.ts";
 import type { Store } from "./store.ts";
 
+const LISTING = "list:";
+
+export function listingParent(container: string): NodeId | undefined {
+  return container.startsWith(LISTING) ? (container.slice(LISTING.length) as NodeId) : undefined;
+}
+
 /**
  * A parent's listing: `list:<parent>`, one entry per occurrence, in order. The tree parent records
  * ownership only, so a listing never depends on who owns its target, and an owner change never
@@ -11,7 +17,7 @@ import type { Store } from "./store.ts";
  * it. Concurrent inserts can leave one target twice; readers show it once, at its first entry.
  */
 function listing(store: Store, parent: NodeId): LoroMovableList {
-  return store.doc.getMovableList(`list:${parent}`);
+  return store.doc.getMovableList(`${LISTING}${parent}`);
 }
 
 /**
@@ -20,6 +26,7 @@ function listing(store: Store, parent: NodeId): LoroMovableList {
  * none without touching Loro; an allocated id may still register an empty container.
  */
 export function listingEntries(store: Store, parent: NodeId): NodeId[] {
+  store.reads.record(parent, "children");
   return store.has(parent) ? (listing(store, parent).toArray() as NodeId[]) : [];
 }
 

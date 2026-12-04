@@ -1,7 +1,8 @@
 // Purpose: Owns the node tree: creates incarnations, reads physical ownership, and changes owners across incarnations.
 
-import type { LoroDoc, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
-import { idOf, Locator, writeId } from "./locator.ts";
+import type { LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
+import type { ReadDependencies } from "./dependencies.ts";
+import { idOf, writeId, type Locator } from "./locator.ts";
 import type { NodeId } from "./node-id.ts";
 
 /**
@@ -11,14 +12,17 @@ import type { NodeId } from "./node-id.ts";
 export class Ownership {
   readonly #tree: LoroTree;
   readonly #locator: Locator;
+  readonly #reads: ReadDependencies;
 
-  constructor(doc: LoroDoc, tree: LoroTree) {
+  constructor(tree: LoroTree, locator: Locator, reads: ReadDependencies) {
     this.#tree = tree;
-    this.#locator = new Locator(doc, tree);
+    this.#locator = locator;
+    this.#reads = reads;
   }
 
   /** Allocated: some tree node carries the id. Says nothing about presence. */
   has(id: NodeId): boolean {
+    this.#reads.record(id, "node");
     return this.#locator.has(id);
   }
 
@@ -42,12 +46,19 @@ export class Ownership {
     return this.#locator.incarnations(id).map(parentId);
   }
 
+  /** The domain id addressed by a tree event. */
+  eventNode(position: TreeID): NodeId | undefined {
+    const node = this.#tree.getNodeByID(position);
+    return node && idOf(node);
+  }
+
   /**
    * The physical owner: the NodeId of the canonical incarnation's tree parent. Undefined for an ownerless
    * node, which is a Loro root, and for an id this replica never allocated. The one definition every
    * read of ownership starts from; presence decides whether a read sees it or Trash.
    */
   physicalOwner(id: NodeId): NodeId | undefined {
+    this.#reads.record(id, "node");
     const node = this.#locator.incarnations(id)[0];
     return node && parentId(node);
   }
@@ -58,6 +69,7 @@ export class Ownership {
    * Tree child order carries no meaning: listings are stored apart.
    */
   ownedIds(id: NodeId): NodeId[] {
+    this.#reads.record(id, "children");
     const owned = new Set<NodeId>();
     for (const incarnation of this.#locator.incarnations(id)) {
       for (const child of incarnation.children() ?? []) {
@@ -156,6 +168,7 @@ export class Ownership {
         return true;
       }
       seen.add(current);
+      this.#reads.record(current, "node");
       const canonical: LoroTreeNode | undefined = this.#locator.incarnations(current)[0];
       const parent: LoroTreeNode | undefined = canonical === undefined ? undefined : parentOf(canonical);
       current = parent === undefined ? undefined : idOf(parent);

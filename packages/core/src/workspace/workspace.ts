@@ -1,0 +1,165 @@
+// Purpose: Composes the editor's workspace reads, commands, history, notifications and replica lifecycle.
+
+import type { ImportStatus, UndoManager } from "loro-crdt";
+import { Notifications, type ChangeListener } from "../events/notifications.ts";
+import type { Graph } from "../graph/graph.ts";
+import type { SystemNodes } from "../graph/system-nodes.ts";
+import { History } from "../history/history.ts";
+import type { NodeAddress } from "../projection/address.ts";
+import { newDocId, type DocId } from "../store/doc-id.ts";
+import { Store } from "../store/store.ts";
+import { newUndoManager } from "../store/undo.ts";
+import { withCommandScope, type Command } from "./command-scope.ts";
+import { genesis, readGenesis } from "./genesis.ts";
+import { readOutline, type Outline } from "./outline.ts";
+import { Replication, type WorkspaceSnapshot, type WorkspaceUpdate, type WorkspaceVersion } from "./replication.ts";
+
+/** One editable replica. Public writes complete atomically for subscribers, including Undo/Redo. */
+export class Workspace {
+  readonly id: DocId;
+  readonly system: SystemNodes;
+  readonly #graph: Graph;
+  readonly #history: History;
+  readonly #undo: UndoManager;
+  readonly #notifications: Notifications;
+  readonly #replication: Replication;
+  #closed = false;
+
+  private constructor(store: Store, peer: bigint, snapshot?: WorkspaceSnapshot) {
+    const { id, system } = readGenesis(store.doc);
+    this.id = id;
+    this.system = system;
+    this.#graph = { store, system };
+    this.#replication = new Replication(store.doc, id, peer, snapshot);
+    let undo: UndoManager | undefined;
+    try {
+      undo = newUndoManager(store.doc);
+      this.#undo = undo;
+      this.#history = new History(this.#graph, undo);
+      this.#notifications = new Notifications(store);
+    } catch (error) {
+      this.#replication.close();
+      undo?.free();
+      throw error;
+    }
+  }
+
+  static create(peer: bigint, id: DocId = newDocId()): Workspace {
+    const store = genesis(id);
+    try {
+      return new Workspace(store, peer);
+    } catch (error) {
+      store.close();
+      throw error;
+    }
+  }
+
+  /** Opens a full snapshot. A reused peer must load its previous history under the same lease. */
+  static open(snapshot: WorkspaceSnapshot, peer: bigint): Workspace {
+    const doc = Store.newDoc();
+    let store: Store | undefined;
+    try {
+      doc.import(snapshot.bytes);
+      store = new Store(doc);
+      return new Workspace(store, peer, snapshot);
+    } catch (error) {
+      if (store === undefined) {
+        doc.free();
+      } else {
+        store.close();
+      }
+      throw error;
+    }
+  }
+
+  readOutline(address: NodeAddress): Outline {
+    this.#requireCommitted();
+    return readOutline(this.#graph, address);
+  }
+
+  /** Reads dependencies now, and calls the listener on subsequent changes that affect that read. */
+  subscribeOutline(address: NodeAddress, listener: (outline: Outline) => void): () => void {
+    this.#requireCommitted();
+    return this.#notifications.subscribeRead(() => this.readOutline(address), listener);
+  }
+
+  /** Reports the union of changed node channels after an operation, even if a projection reads the same result. */
+  subscribeChanges(listener: ChangeListener): () => void {
+    this.#requireCommitted();
+    return this.#notifications.subscribe(listener);
+  }
+
+  /** Runs a synchronous editor command with one history step and one publication boundary. */
+  execute<Args extends readonly unknown[], Result>(
+    command: Command<Args, Result> & (Extract<NoInfer<Result>, PromiseLike<unknown>> extends never ? unknown : never),
+    ...args: Args
+  ): Result {
+    this.#requireOpen();
+    return this.#notifications.run(() =>
+      this.#history.command((writer) => withCommandScope(writer, (scope) => command(scope, ...args))),
+    );
+  }
+
+  canUndo(): boolean {
+    this.#requireCommitted();
+    return this.#history.canUndo();
+  }
+
+  canRedo(): boolean {
+    this.#requireCommitted();
+    return this.#history.canRedo();
+  }
+
+  undo(): boolean {
+    this.#requireOpen();
+    return this.#notifications.run(() => this.#history.undo());
+  }
+
+  redo(): boolean {
+    this.#requireOpen();
+    return this.#notifications.run(() => this.#history.redo());
+  }
+
+  /** Captures applied history and received updates that still await dependencies. */
+  snapshot(): WorkspaceSnapshot {
+    this.#requireCommitted();
+    return this.#replication.snapshot();
+  }
+
+  version(): WorkspaceVersion {
+    this.#requireCommitted();
+    return this.#replication.version();
+  }
+
+  exportUpdates(since: WorkspaceVersion): WorkspaceUpdate {
+    this.#requireCommitted();
+    return this.#replication.exportUpdates(since);
+  }
+
+  importUpdates(update: WorkspaceUpdate): ImportStatus {
+    this.#requireOpen();
+    return this.#notifications.run(() => this.#replication.importUpdates(update));
+  }
+
+  close(): void {
+    if (!this.#closed) {
+      this.#notifications.requireIdle();
+      this.#replication.close();
+      this.#notifications.close();
+      this.#undo.free();
+      this.#graph.store.close();
+      this.#closed = true;
+    }
+  }
+
+  #requireOpen(): void {
+    if (this.#closed) {
+      throw new Error("the workspace replica is closed");
+    }
+  }
+
+  #requireCommitted(): void {
+    this.#requireOpen();
+    this.#notifications.requireCommitted();
+  }
+}
