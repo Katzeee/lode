@@ -4,11 +4,10 @@ import { deepStrictEqual, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import { allocate, establish } from "./allocate.ts";
 import { nextCommandId } from "./command-id.ts";
+import { creation, relationRecords, support } from "./facts.ts";
 import { listingEntries } from "./listings.ts";
 import type { NodeId } from "./node-id.ts";
 import { COMMAND } from "./origins.ts";
-import { kindOf, sourceOf, supportsOf, tupleDefinitionIdOf, writeSupport } from "./records.ts";
-import { relationRecords } from "./relations.ts";
 import { base, replica } from "./replicas.test-support.ts";
 import { nameText } from "./text.ts";
 
@@ -32,7 +31,7 @@ test("undo of a command keeps its allocation and takes one step", () => {
     [{ host: "H" as NodeId, relation: { type: "meta", target: "M" as NodeId } }],
   );
   for (const id of ["M", "A"]) {
-    writeSupport(a.store, id as NodeId, command);
+    support.write(a.store, id as NodeId, command);
   }
   nameText(a.store, "A" as NodeId).insert(0, "typed");
   a.store.doc.commit({ origin: COMMAND });
@@ -44,18 +43,24 @@ test("undo of a command keeps its allocation and takes one step", () => {
   deepStrictEqual(
     [
       a.store.ownership.physicalOwner(app),
-      kindOf(a.store, app),
+      creation.kind.read(a.store, app),
       listingEntries(a.store, "M" as NodeId).includes("A" as NodeId),
-      relationRecords(a.store, "H" as NodeId).length,
+      relationRecords.read(a.store, "H" as NodeId).length,
     ],
     ["M", "tuple", true, 1],
   );
-  deepStrictEqual([tupleDefinitionIdOf(a.store, app), sourceOf(a.store, app)], ["SYS_A13", "template-application"]);
-  deepStrictEqual([supportsOf(a.store, app).size, nameText(a.store, "A" as NodeId).toString()], [0, ""]);
+  deepStrictEqual(
+    [creation.tupleDefinitionId.read(a.store, app), creation.sourceId.read(a.store, app)],
+    ["SYS_A13", "template-application"],
+  );
+  deepStrictEqual([support.read(a.store, app), nameText(a.store, "A" as NodeId).toString()], [false, ""]);
 
   a.undo.redo();
-  deepStrictEqual([tupleDefinitionIdOf(a.store, app), sourceOf(a.store, app)], ["SYS_A13", "template-application"]);
-  deepStrictEqual([supportsOf(a.store, app).size, nameText(a.store, "A" as NodeId).toString()], [1, "typed"]);
+  deepStrictEqual(
+    [creation.tupleDefinitionId.read(a.store, app), creation.sourceId.read(a.store, app)],
+    ["SYS_A13", "template-application"],
+  );
+  deepStrictEqual([support.read(a.store, app), nameText(a.store, "A" as NodeId).toString()], [true, "typed"]);
 });
 
 test("an id already allocated or repeated, and a parent or host not allocated before it, are refused before anything is written", () => {
@@ -80,7 +85,7 @@ test("creation facts established later in the command survive its undo, and a cy
     { id: X, listed: false },
     { id: Y, parent: X, listed: false },
   ]);
-  writeSupport(a.store, X, command);
+  support.write(a.store, X, command);
   a.store.doc.commit({ origin: COMMAND });
   const version = a.store.doc.oplogVersion().toJSON();
   throws(() => establish(a.store, command, [{ type: "owner", id: X, owner: Y }]), /cycle/);
@@ -93,7 +98,11 @@ test("creation facts established later in the command survive its undo, and a cy
   ]);
   a.undo.undo();
   deepStrictEqual(
-    [a.store.ownership.physicalOwner(X), listingEntries(a.store, "H" as NodeId), relationRecords(a.store, X).length],
+    [
+      a.store.ownership.physicalOwner(X),
+      listingEntries(a.store, "H" as NodeId),
+      relationRecords.read(a.store, X).length,
+    ],
     ["H", ["X"], 1],
   );
 });
@@ -118,7 +127,7 @@ test("owner changes that are each acceptable alone but cyclic together refuse th
     [a.store.doc.oplogVersion().toJSON(), a.store.ownership.physicalOwner(A), a.store.ownership.physicalOwner(B)],
     [version, undefined, undefined],
   );
-  deepStrictEqual([listingEntries(a.store, H), relationRecords(a.store, H)], [[], []]);
+  deepStrictEqual([listingEntries(a.store, H), relationRecords.read(a.store, H)], [[], []]);
 });
 
 test("an entry index that is not a whole number from 0 is refused before any write, leaving no identity allocated", () => {

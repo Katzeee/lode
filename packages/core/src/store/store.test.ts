@@ -4,9 +4,9 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { allocate } from "./allocate.ts";
 import { nextCommandId } from "./command-id.ts";
+import { creation, roleKind } from "./facts.ts";
 import type { NodeId } from "./node-id.ts";
 import { COMMAND } from "./origins.ts";
-import { kindOf, writableFacts } from "./records.ts";
 import { base, command, replica, send, sync, type Replica } from "./replicas.test-support.ts";
 import { Store } from "./store.ts";
 import { nameText } from "./text.ts";
@@ -71,7 +71,7 @@ for (const [peerA, peerB] of [
     const owner = peerA === 9n ? "I" : "Q";
     for (const store of [a.store, b.store, reopened]) {
       deepStrictEqual(
-        [store.ownership.incarnationParents(D).length, store.ownership.physicalOwner(D), kindOf(store, D)],
+        [store.ownership.incarnationParents(D).length, store.ownership.physicalOwner(D), creation.kind.read(store, D)],
         [2, owner, "tuple"],
       );
     }
@@ -83,11 +83,11 @@ test("a fact write in a root map undoes after a remote tree operation", () => {
   const a = replica(1n, snapshot);
   const b = replica(2n, snapshot);
   create(a, "D", "I");
-  command(a, () => writableFacts(a.store, "D" as NodeId).set("description", "A wrote"));
+  command(a, (cmd) => roleKind.write(a.store, "D" as NodeId, cmd, "tagDef"));
   sync(a, b);
   create(b, "Z", "Q");
   a.store.doc.commit({ origin: COMMAND });
   sync(a, b);
   a.undo.undo();
-  strictEqual(writableFacts(a.store, "D" as NodeId).get("description"), undefined);
+  strictEqual(roleKind.read(a.store, "D" as NodeId), undefined);
 });

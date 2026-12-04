@@ -2,13 +2,14 @@
 
 import { isEmpty, isEmptyByValue } from "../graph/emptiness.ts";
 import { effectiveMetanode, metanodeTargets } from "../graph/metanode.ts";
+import { listedNodes } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
 import { tupleValues } from "../graph/tuples.ts";
 import { applicationId, metanodeId, nextDerivedId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { deleteRelationRecords, relationRecords } from "../store/relations.ts";
+import { relationRecords } from "../store/facts.ts";
 import { applications, rawTagValues } from "../tags/fold.ts";
+import { addsTemplate, canTag, removesTemplate } from "./tag-guards.ts";
 import { addChild, removeChild, unlistFrom } from "./listing.ts";
 import { moveToTrash } from "./owner.ts";
 import type { Writer } from "./writer.ts";
@@ -19,7 +20,7 @@ import type { Writer } from "./writer.ts";
  */
 export function createMetanodeIfMissing(writer: Writer, host: NodeId): NodeId | undefined {
   const existing = effectiveMetanode(writer.graph, host);
-  return existing !== undefined || isSystemNode(writer.graph.system, host) ? existing : createMetanode(writer, host);
+  return existing !== undefined || !canTag(writer.graph, host) ? existing : createMetanode(writer, host);
 }
 
 /**
@@ -43,14 +44,15 @@ function createMetanode(writer: Writer, host: NodeId): NodeId {
 }
 
 /**
- * Adds `tag` to the host's tags. A tag already among the folded values is not written again. Otherwise it
- * goes to the first application the effective metanode lists, whichever metanode owns that application:
- * an empty first value is replaced, anything else gets the tag appended. With no application, a new one
- * is created, in a metanode itself created when missing. A system node is never tagged.
+ * Adds `tag` to the host's tags, as `addsTemplate` decides: a tag already among the folded values is not
+ * written again, and a system node is never tagged. Otherwise it goes to the first application the
+ * effective metanode lists, whichever metanode owns that application: an empty first value (empty as a
+ * node, so an unnamed contentless tag definition in first place too) is replaced, anything else gets the
+ * tag appended. With no application, a new one is created, in a metanode itself created when missing.
  */
 export function addTemplate(writer: Writer, host: NodeId, tag: NodeId): void {
   const { graph } = writer;
-  if (isSystemNode(graph.system, host) || rawTagValues(graph, host).some((value) => value.node === tag)) {
+  if (!addsTemplate(graph, host, tag)) {
     return;
   }
   const metanode = effectiveMetanode(graph, host);
@@ -62,7 +64,7 @@ export function addTemplate(writer: Writer, host: NodeId, tag: NodeId): void {
   }
   const first = tupleValues(graph, application)[0];
   if (first !== undefined && isEmpty(graph, first.node)) {
-    replaceEmptyValue(writer, application, first.node, tag);
+    replaceValue(writer, application, first.node, tag);
   } else {
     addChild(writer, application, tag);
   }
@@ -79,18 +81,20 @@ function createApplication(writer: Writer, metanode: NodeId): NodeId {
 }
 
 /**
- * The tag takes the empty first value's place. An owned empty value goes to the top of Trash and off the
- * application; any other is only unlisted. No new empty value is due, since the tag follows at once. The
- * application is written first, so that losing its last support to the move into Trash does not make it
- * real and lose its other values.
+ * `node` takes `value`'s place in `tuple`'s listing, adopted when it has no owner. An owned value goes to
+ * the top of Trash and off the tuple; any other is only unlisted. No new empty value is due, since the
+ * node follows at once. The tuple is written first, so that losing its last support to the move into
+ * Trash does not make it real and lose its other values.
  */
-function replaceEmptyValue(writer: Writer, application: NodeId, empty: NodeId, tag: NodeId): void {
-  writer.touch(application);
-  if (ownerOf(writer.graph, empty) === application) {
-    moveToTrash(writer, empty);
+export function replaceValue(writer: Writer, tuple: NodeId, value: NodeId, node: NodeId): void {
+  const { graph } = writer;
+  const visiblePosition = listedNodes(graph, tuple).indexOf(value);
+  writer.touch(tuple);
+  if (ownerOf(graph, value) === tuple) {
+    moveToTrash(writer, value);
   }
-  unlistFrom(writer, empty, application);
-  addChild(writer, application, tag, 0);
+  unlistFrom(writer, value, tuple);
+  addChild(writer, tuple, node, visiblePosition);
 }
 
 /**
@@ -99,10 +103,14 @@ function replaceEmptyValue(writer: Writer, application: NodeId, empty: NodeId, t
  * node as several values, so every value of the node counts. Each application then left empty is removed
  * from the host's metanode that lists it, which need not be its owner: an application that metanode owns
  * becomes ownerless and keeps its empty value, and one another node's metanode owns only loses the host's
- * occurrence. A system node's listing refuses both removals.
+ * occurrence. Nothing on a host without the tag or a system host (`removesTemplate`), and only the
+ * applications the tag was in are tested for emptiness.
  */
 export function removeTemplate(writer: Writer, host: NodeId, tag: NodeId): void {
   const { graph } = writer;
+  if (!removesTemplate(graph, host, tag)) {
+    return;
+  }
   const affected = new Set(
     rawTagValues(graph, host)
       .filter((value) => value.node === tag)
@@ -135,10 +143,10 @@ export function removeMetanodeIfEmpty(writer: Writer, host: NodeId): void {
   if (metanode === undefined || !isEmpty(graph, metanode)) {
     return;
   }
-  const observed = relationRecords(graph.store, host).filter(
-    (record) => record.type === "meta" && record.target === metanode,
-  );
+  const observed = relationRecords
+    .read(graph.store, host)
+    .filter((record) => record.type === "meta" && record.target === metanode);
   if (moveToTrash(writer, metanode)) {
-    deleteRelationRecords(graph.store, host, observed);
+    relationRecords.remove(graph.store, host, observed);
   }
 }

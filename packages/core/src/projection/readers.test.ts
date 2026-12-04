@@ -2,8 +2,7 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { writeSupport } from "../store/records.ts";
-import { writeRelation } from "../store/relations.ts";
+import { relationRecords, support } from "../store/facts.ts";
 import { insertListing } from "../store/listings.ts";
 import { child, command, id, replicas, type Replica } from "../graph/graph.test-support.ts";
 import { sync } from "../store/replicas.test-support.ts";
@@ -36,7 +35,7 @@ function fixture(): Replica {
   command(r!, [], (cmd) => {
     insertListing(r!.store, id("R"), id("d"), 1);
     insertListing(r!.store, id("R"), id("X"), 2);
-    writeSupport(r!.store, id("R"), cmd);
+    support.write(r!.store, id("R"), cmd);
   });
   tag(r!, "I", ["A"]);
   tag(r!, "J", ["A"]);
@@ -91,9 +90,9 @@ test("a template field shows one projected empty value; initialization and super
 test("holder enumeration bounds holders, direct lookup always projects, and a real holder keeps its subject", () => {
   const r = fixture();
   command(r, [child("inner", "R", { listed: false }), child("outer", "X", { listed: false })], (cmd) => {
-    writeRelation(r.store, id("R"), { type: "assoc", subject: id("c"), holder: id("inner") }, cmd);
-    writeRelation(r.store, id("R"), { type: "assoc", subject: id("X"), holder: id("outer") }, cmd);
-    writeSupport(r.store, id("R"), cmd);
+    relationRecords.write(r.store, id("R"), { type: "assoc", subject: id("c"), holder: id("inner") }, cmd);
+    relationRecords.write(r.store, id("R"), { type: "assoc", subject: id("X"), holder: id("outer") }, cmd);
+    support.write(r.store, id("R"), cmd);
   });
   const projectedR = at(id("I"), "R");
 
@@ -132,8 +131,8 @@ test("a metanode another node owns is no metanode for the real node or its proje
   template(r!, "B");
   tag(r!, "X", ["B"], "M");
   command(r!, [], (cmd) => {
-    writeRelation(r!.store, id("R"), { type: "meta", target: id("M") }, cmd);
-    writeSupport(r!.store, id("R"), cmd);
+    relationRecords.write(r!.store, id("R"), { type: "meta", target: id("M") }, cmd);
+    support.write(r!.store, id("R"), cmd);
   });
   tag(r!, "I", ["A"]);
 

@@ -11,7 +11,7 @@ import { isPresent, ownerOf, sourceRead, tupleDefinitionRead } from "../../graph
 import { tupleValues } from "../../graph/tuples.ts";
 import { history, run } from "../../history/history.test-support.ts";
 import type { NodeId } from "../../store/node-id.ts";
-import { writeRelation } from "../../store/relations.ts";
+import { relationRecords } from "../../store/facts.ts";
 import { sync } from "../../store/replicas.test-support.ts";
 import { supertags, tag } from "../../tags/tags.test-support.ts";
 import { copyId, type Projected } from "../../projection/address.ts";
@@ -66,8 +66,8 @@ test("writing a projected node copies its whole root with sources, remapped ment
 test("a holder inside the template is copied keeping the template's pair; an external holder is transferred, and Undo restores both pairs", () => {
   const [r] = fixture();
   command(r!, [child("inner", "R", { listed: false }), child("outer", "trash"), child("Y", "I")], (cmd) => {
-    writeRelation(r!.store, id("R"), { type: "assoc", subject: id("c"), holder: id("inner") }, cmd);
-    writeRelation(r!.store, id("R"), { type: "assoc", subject: id("X"), holder: id("outer") }, cmd);
+    relationRecords.write(r!.store, id("R"), { type: "assoc", subject: id("c"), holder: id("inner") }, cmd);
+    relationRecords.write(r!.store, id("R"), { type: "assoc", subject: id("X"), holder: id("outer") }, cmd);
   });
   listAll(r!, "Y", "outer");
   const inner = copyIn("inner");

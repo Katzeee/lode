@@ -8,7 +8,8 @@ import { applicationId, metanodeId } from "../store/derived-id.ts";
 import { readDocId, writeDocId, type DocId } from "../store/doc-id.ts";
 import { GENESIS } from "../store/origins.ts";
 import { insertListing } from "../store/listings.ts";
-import { writeSupport, type Kind } from "../store/records.ts";
+import { support } from "../store/facts.ts";
+import type { Kind } from "../store/kinds.ts";
 import { nameText } from "../store/text.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { Store } from "../store/store.ts";
@@ -65,7 +66,7 @@ export function genesis(docId: DocId): LoroDoc {
     if (name) {
       nameText(store, id).insert(0, name);
     }
-    writeSupport(store, id, command);
+    support.write(store, id, command);
     if (tag) {
       writeTag(store, id, ids, ids[tag], command);
     }
@@ -90,8 +91,8 @@ function writeTag(store: Store, host: NodeId, ids: SystemNodes, tag: NodeId, com
     ],
     [{ host, relation: { type: "meta", target: metanode } }],
   );
-  writeSupport(store, metanode, command);
-  writeSupport(store, application, command);
+  support.write(store, metanode, command);
+  support.write(store, application, command);
   insertListing(store, application, tag);
 }
 

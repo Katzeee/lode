@@ -5,7 +5,7 @@ import { nameOf } from "../../graph/content.ts";
 import type { Graph } from "../../graph/graph.ts";
 import { descriptionRead } from "../../graph/presence.ts";
 import type { NodeId } from "../../store/node-id.ts";
-import type { CreationFacts } from "../../store/records.ts";
+import type { CreationFacts } from "../../store/facts.ts";
 import { isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { associatedSubjectAt, holdersAt } from "../../projection/holders.ts";
 import {

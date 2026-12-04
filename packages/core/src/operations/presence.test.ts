@@ -9,9 +9,9 @@ import { effectiveMetanode } from "../graph/metanode.ts";
 import { listedNodes, occurrences } from "../graph/occurrences.ts";
 import { isPresent, kindRead, ownerOf, sourceRead } from "../graph/presence.ts";
 import { history, run } from "../history/history.test-support.ts";
+import { real } from "../store/facts.ts";
 import { insertListing, listingEntries } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { readsReal } from "../store/records.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import type { Writer } from "./writer.ts";
 
@@ -123,7 +123,7 @@ test("an allocation under an undone node makes the parent real before the new no
       ownerOf(r!, N),
       kindRead(r!, N),
       sourceRead(r!, N),
-      readsReal(r!.store, N),
+      real.read(r!.store, N),
       listedNodes(r!, H),
       listedNodes(r!, N),
     ],

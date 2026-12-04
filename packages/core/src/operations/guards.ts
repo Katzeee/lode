@@ -5,8 +5,22 @@ import { ownerOf } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
 
+/**
+ * One end of a structural request as far as it is known: a stored node, or `COPY`, the ordinary node a
+ * projected address becomes when it is materialized. A copy is never the root, a container or a system
+ * node, so every identity rule is false for it while a stored end keeps its own protection, whatever the
+ * other end is.
+ */
+export const COPY = Symbol("an ordinary copy not yet made");
+export type End = NodeId | typeof COPY;
+
+/** Whether `end` is a stored node satisfying `test`; a copy satisfies none. */
+export function stored(end: End | undefined, test: (id: NodeId) => boolean): boolean {
+  return end !== undefined && end !== COPY && test(end);
+}
+
 /** Trash and Schema: the root's special nodes, which stay under the root and listed by it. */
-function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
+export function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
   return id === graph.system.trash || id === graph.system.schema;
 }
 
@@ -20,12 +34,21 @@ function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
  * canonical incarnation. An owner the node already has passes.
  */
 export function canChangeOwner(graph: Graph, node: NodeId, owner: NodeId | undefined): boolean {
-  const { store, system } = graph;
-  if (node === system.root || isSystemNode(system, node) || (owner !== undefined && isSystemNode(system, owner))) {
-    return false;
-  }
-  const leavesRoot = isSpecialRootNode(graph, node) && owner !== system.root;
-  return !leavesRoot && store.ownership.canMoveOwner(node, owner);
+  return protectsOwnerIdentity(graph, node, owner) && graph.store.ownership.canMoveOwner(node, owner);
+}
+
+/**
+ * The identity half of the owner guard: the root, a system node, a system owner, and Trash or Schema
+ * leaving the root. Each end is read as known, so a stored end keeps its protection when the other end
+ * is a copy still to be made. The tree half (`Ownership.canMoveOwner`) is a storage constraint and stays
+ * out of it.
+ */
+export function protectsOwnerIdentity(graph: Graph, node: End, owner: End | undefined): boolean {
+  const { system } = graph;
+  return stored(node, (id) => id === system.root || isSystemNode(system, id)) ||
+    stored(owner, (id) => isSystemNode(system, id))
+    ? false
+    : !(stored(node, (id) => isSpecialRootNode(graph, id)) && owner !== system.root);
 }
 
 /**
@@ -33,16 +56,18 @@ export function canChangeOwner(graph: Graph, node: NodeId, owner: NodeId | undef
  * occurrence can be removed, a reference to a system node included. Decided before any write, so
  * removing a system tuple's last value never reaches the empty value it would insert.
  */
-export function canRemoveChild(graph: Graph, parent: NodeId, node: NodeId): boolean {
-  return canList(graph, parent) && !(parent === graph.system.root && isSpecialRootNode(graph, node));
+export function canRemoveChild(graph: Graph, parent: End, node: End): boolean {
+  return (
+    canList(graph, parent) && !(parent === graph.system.root && stored(node, (id) => isSpecialRootNode(graph, id)))
+  );
 }
 
 /**
  * Nothing is listed under a system node, removed from one, nor reordered there: the reference system
  * keeps the system nodes in a read-only file of their own, so no workspace write reaches their listings.
  */
-export function canList(graph: Graph, parent: NodeId): boolean {
-  return !isSystemNode(graph.system, parent);
+export function canList(graph: Graph, parent: End): boolean {
+  return !stored(parent, (id) => isSystemNode(graph.system, id));
 }
 
 /**
@@ -50,7 +75,9 @@ export function canList(graph: Graph, parent: NodeId): boolean {
  * for the node alone: the owner guard and the root's removal rule protect the structural nodes where
  * their position would change.
  */
-export function canDelete(graph: Graph, node: NodeId, parent: NodeId): boolean {
+export function canDelete(graph: Graph, node: End, parent: End): boolean {
   const { home, trash } = graph.system;
-  return parent !== trash && !isSystemNode(graph.system, parent) && !(node === home && ownerOf(graph, node) === parent);
+  return (
+    parent !== trash && canList(graph, parent) && !(node === home && parent !== COPY && ownerOf(graph, home) === parent)
+  );
 }

@@ -3,7 +3,7 @@
 import type { NodeId } from "../store/node-id.ts";
 import { hasName, nameString } from "./content.ts";
 import type { Graph } from "./graph.ts";
-import { effectiveMetanode } from "./metanode.ts";
+import { metanodeTargets } from "./metanode.ts";
 import { listedNodes } from "./occurrences.ts";
 import { descriptionRead, tupleDefinitionRead } from "./presence.ts";
 import { liveAssocRecords } from "./relations.ts";
@@ -38,19 +38,20 @@ export function isStrictlyEmpty(graph: Graph, slot: NodeId | ValueSlot): boolean
 
 /**
  * A holder that may be dissociated: resolved, and no children, name or description, reference
- * fallback, nested associations, or other metadata. Fallbacks are outside 0.1, so any listed child of the holder's metanode is other metadata.
+ * fallback, nested associations, or other metadata. Fallbacks are outside 0.1, so any listed child of a
+ * holder's metanode is other metadata. Every live metanode is read, as the tag fold reads them: serially
+ * there is one, and a tag that another replica's concurrent first tag left in a second metanode still
+ * keeps the holder (Lode's policy for a state only concurrency reaches). A metanode pointer that is not
+ * live, such as one to a metanode whose creation was undone, is no metanode, as for every other read.
  */
 export function holderIsEmpty(graph: Graph, holder: NodeId): boolean {
-  if (!exists(graph, holder)) {
-    return false;
-  }
-  const metanode = effectiveMetanode(graph, holder);
   return (
+    exists(graph, holder) &&
     listedNodes(graph, holder).length === 0 &&
     nameString(graph, holder).trim() === "" &&
     (descriptionRead(graph, holder)?.trim() ?? "") === "" &&
     liveAssocRecords(graph, holder).length === 0 &&
-    (metanode === undefined || listedNodes(graph, metanode).length === 0)
+    metanodeTargets(graph, holder).every((metanode) => listedNodes(graph, metanode).length === 0)
   );
 }
 

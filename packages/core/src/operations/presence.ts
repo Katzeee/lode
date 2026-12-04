@@ -1,11 +1,11 @@
 // Purpose: Stores the read state of a node that is not present in a command's own undoable writes before the command writes into it.
 
 import type { Graph } from "../graph/graph.ts";
-import { peerOf, type CommandId } from "../store/command-id.ts";
+import type { CommandId } from "../store/command-id.ts";
+import { real, relationRecords } from "../store/facts.ts";
 import { deleteListings, insertListing, listingEntries } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { writeReal } from "../store/records.ts";
-import { deleteRelationRecords, relationRecords, type RelationRecord } from "../store/relations.ts";
+import type { RelationRecord } from "../store/relations.ts";
 import { nameText } from "../store/text.ts";
 
 /**
@@ -33,15 +33,15 @@ export function makeReal(graph: Graph, command: CommandId, id: NodeId): void {
   }
   // One key per peer gates kind, definition and description and carries the name state: a single
   // cleared value would come back with one replica's Undo while another's make-real keeps the node.
-  writeReal(store, id, peerOf(command));
+  real.write(store, id, command);
   const name = nameText(store, id);
   if (name.length > 0) {
     name.delete(0, name.length);
   }
   const stale = (record: RelationRecord) => record.command !== command;
-  deleteRelationRecords(store, id, relationRecords(store, id).filter(stale));
+  relationRecords.remove(store, id, relationRecords.read(store, id).filter(stale));
   const incoming = Map.groupBy(store.holders.recordsOf(id).filter(stale), (record) => record.host);
   for (const [host, records] of incoming) {
-    deleteRelationRecords(store, host, records);
+    relationRecords.remove(store, host, records);
   }
 }

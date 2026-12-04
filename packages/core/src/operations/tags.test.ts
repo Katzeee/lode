@@ -10,7 +10,7 @@ import { isPresent, kindRead, ownerOf } from "../graph/presence.ts";
 import { tupleValues } from "../graph/tuples.ts";
 import { history, run } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
-import { relationRecords } from "../store/relations.ts";
+import { relationRecords } from "../store/facts.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import { applications, rawTagValues } from "../tags/fold.ts";
 import { hasValidTemplate } from "../tags/roles.ts";
@@ -30,7 +30,7 @@ const APPLICATION = id("H:meta:tags");
 const tags = (r: Replica, host = H) => rawTagValues(r, host).map((value) => value.node);
 const versionOf = (r: Replica) => r.store.doc.oplogVersion().toJSON();
 const metaTargets = (r: Replica, host = H) =>
-  relationRecords(r.store, host).flatMap((record) => (record.type === "meta" ? [record.target] : []));
+  relationRecords.read(r.store, host).flatMap((record) => (record.type === "meta" ? [record.target] : []));
 const values = (r: Replica, application: string) => tupleValues(r, id(application)).map((value) => value.node);
 
 test("a first tag creates its metanode and application at their derived ids, owned by the host and not listed", () => {

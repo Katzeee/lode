@@ -1,4 +1,4 @@
-// Purpose: Guards listing primitives: a reference listed under an undone node's creation parent leaves the node not present in Trash, a tuple left without a value gets one new empty value whether its last value was owned or a reference, and removing both values in one command leaves exactly one.
+// Purpose: Guards listing primitives: a reference listed under an undone node's creation parent leaves the node not present in Trash, a tuple left without a value gets one new empty value whether its last value was owned or a reference, removing both values in one command leaves exactly one, and an emptied holder owned away from its host releases its own pair only.
 
 import { deepStrictEqual, notStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
@@ -8,7 +8,8 @@ import { isPresent, ownerOf } from "../graph/presence.ts";
 import { tupleValues } from "../graph/tuples.ts";
 import { history, run } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
-import { readsReal } from "../store/records.ts";
+import { real, relationRecords } from "../store/facts.ts";
+import { effectiveHolder } from "../graph/associations.ts";
 import { addChild, removeChild } from "./listing.ts";
 
 const H = id("H");
@@ -24,13 +25,13 @@ test("a reference listed under an undone node's creation parent leaves the node 
   history(r!).undo();
   run(r!, (writer) => addChild(writer, H, N));
   deepStrictEqual(
-    [isPresent(r!, N), ownerOf(r!, N), occurrences(r!, H), lists(r!, trash, N), readsReal(r!.store, N)],
+    [isPresent(r!, N), ownerOf(r!, N), occurrences(r!, H), lists(r!, trash, N), real.read(r!.store, N)],
     [false, trash, [{ parent: H, node: N, link: "reference" }], true, true],
   );
   deepStrictEqual(occurrences(r!, trash), [{ parent: trash, node: N, link: "original" }]);
 
   history(r!).undo();
-  deepStrictEqual([occurrences(r!, H), readsReal(r!.store, N), lists(r!, trash, N)], [[], false, true]);
+  deepStrictEqual([occurrences(r!, H), real.read(r!.store, N), lists(r!, trash, N)], [[], false, true]);
 });
 
 test("removing that reference again leaves the undone node not present", () => {
@@ -85,5 +86,35 @@ test("removing both values of a tuple in one command leaves one empty value, und
   deepStrictEqual(
     tupleValues(r!, T).map((value) => value.node),
     [id("V1"), id("V2")],
+  );
+});
+
+test("intentional difference: an emptied holder owned away from its host releases its own pair through the host, where the reference system asks the owner and can drop the owner's pair instead", () => {
+  const [r] = replicas([
+    { name: "H" },
+    { name: "S" },
+    { name: "O" },
+    { name: "K", parent: "O", listed: false },
+    { name: "C", parent: "K" },
+    { name: "K2", parent: "O", listed: false },
+  ]);
+  run(r!, (writer) => {
+    for (const [host, holder] of [
+      ["H", "K"],
+      ["O", "K2"],
+    ] as const) {
+      writer.touch(id(host));
+      relationRecords.write(
+        r!.store,
+        id(host),
+        { type: "assoc", subject: id("S"), holder: id(holder) },
+        writer.command,
+      );
+    }
+  });
+  run(r!, (writer) => removeChild(writer, id("K"), id("C")));
+  deepStrictEqual(
+    [effectiveHolder(r!, H, id("S")), effectiveHolder(r!, id("O"), id("S")), ownerOf(r!, id("K"))],
+    [undefined, id("K2"), id("O")],
   );
 });

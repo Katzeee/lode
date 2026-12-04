@@ -1,10 +1,10 @@
 // Purpose: Reads a node's effective name, the one input of every name read, and opens its text for writing.
 
 import type { Delta, LoroText } from "loro-crdt";
+import { creation, nameSeeded, real } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { COMMAND, NAME_SEED } from "../store/origins.ts";
-import { isNameSeeded, nameBaseOf, readsReal, writeNameSeeded } from "../store/records.ts";
-import { nameLength, nameText } from "../store/text.ts";
+import { nameLength, nameText, runs } from "../store/text.ts";
 import type { Graph } from "./graph.ts";
 import { isPresent } from "./presence.ts";
 
@@ -23,7 +23,7 @@ export function nameOf(graph: Graph, id: NodeId): Delta<string>[] {
 /** The base a copy reads while it is neither seeded nor real. */
 function readsBase(graph: Graph, id: NodeId): Delta<string>[] | undefined {
   const { store } = graph;
-  return isNameSeeded(store, id) || readsReal(store, id) ? undefined : nameBaseOf(store, id);
+  return nameSeeded.read(store, id) || real.read(store, id) ? undefined : creation.nameBase.read(store, id);
 }
 
 /** Any character counts, an inline anchor included; a node missing from this document has none. */
@@ -35,6 +35,30 @@ export function hasName(graph: Graph, id: NodeId): boolean {
 export function nameString(graph: Graph, id: NodeId): string {
   return nameOf(graph, id)
     .map((delta) => (typeof delta.insert === "string" ? delta.insert : ""))
+    .join("");
+}
+
+const EXPANDED_NAMES = 4;
+
+/**
+ * The name as plain text with each mention replaced by its target's plain text, as a caption reads:
+ * marks dropped, mentions flattened recursively, an inline date read as its value. As the reference
+ * system's reader, whose result unlink writes, a target reads "..." where it recurs and where four names
+ * are already being expanded above it, so a chain of mentions shows four names at most.
+ */
+export function plainTextWithInlines(graph: Graph, id: NodeId, reading: ReadonlySet<NodeId> = new Set()): string {
+  if (reading.has(id) || reading.size >= EXPANDED_NAMES) {
+    return "...";
+  }
+  const inner = new Set([...reading, id]);
+  return runs(nameOf(graph, id))
+    .map((run) =>
+      run.ref !== undefined
+        ? plainTextWithInlines(graph, run.ref, inner).repeat(run.text.length)
+        : run.date !== undefined
+          ? run.date.repeat(run.text.length)
+          : run.text,
+    )
     .join("");
 }
 
@@ -55,7 +79,7 @@ export function writableName(graph: Graph, id: NodeId): LoroText {
       store.doc.commit({ origin: COMMAND });
     }
     text.applyDelta(base);
-    writeNameSeeded(store, id);
+    nameSeeded.write(store, id);
     store.doc.commit({ origin: NAME_SEED });
   }
   return text;

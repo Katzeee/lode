@@ -1,7 +1,7 @@
 // Purpose: Builds templates for projection tests: supertags with children, field tuples and tagged instances.
 
 import { child, command, id, type Replica } from "../graph/graph.test-support.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { name, supertags } from "../tags/tags.test-support.ts";
 import { writableName } from "../graph/content.ts";
 
@@ -38,6 +38,6 @@ export function template(r: Replica, supertag: string, ...childNames: string[]):
 export function nameAs(r: Replica, node: string, text: string): void {
   command(r, [], (cmd) => {
     writableName(r, id(node)).insert(0, text);
-    writeSupport(r.store, id(node), cmd);
+    support.write(r.store, id(node), cmd);
   });
 }

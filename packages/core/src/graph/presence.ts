@@ -1,15 +1,8 @@
 // Purpose: Decides whether a node is present and reads the facts presence gates, such as its owner and kind.
 
+import { creation, real, roleKind, support } from "../store/facts.ts";
+import type { Kind } from "../store/kinds.ts";
 import type { NodeId } from "../store/node-id.ts";
-import {
-  descriptionOf,
-  hasSupport,
-  kindOf,
-  readsReal,
-  sourceOf,
-  tupleDefinitionIdOf,
-  type Kind,
-} from "../store/records.ts";
 import type { Graph } from "./graph.ts";
 
 /**
@@ -31,7 +24,7 @@ function reachesSupport(graph: Graph, id: NodeId, visited: Set<NodeId>): boolean
   }
   visited.add(id);
   return (
-    hasSupport(graph.store, id) ||
+    support.read(graph.store, id) ||
     graph.store.ownership.ownedIds(id).some((owned) => reachesSupport(graph, owned, visited))
   );
 }
@@ -48,26 +41,51 @@ export function ownerOf(graph: Graph, id: NodeId): NodeId | undefined {
 }
 
 /**
+ * Whether the node sits in Trash: its owner chain, as reads see it, reaches Trash. A node that is not
+ * present reads as owned by Trash, so it is in Trash. The walk keeps a visited set.
+ */
+export function isInTrash(graph: Graph, id: NodeId): boolean {
+  const visited = new Set<NodeId>();
+  for (let owner = ownerOf(graph, id); owner !== undefined && !visited.has(owner); owner = ownerOf(graph, owner)) {
+    if (owner === graph.system.trash) {
+      return true;
+    }
+    visited.add(owner);
+  }
+  return false;
+}
+
+/**
  * Kind, tuple definition and description are gated creation facts: absent while the node is not
  * present, or while it reads real, when the stored values stay untouched for the creator's Redo.
  */
 function creationFactsRead(graph: Graph, id: NodeId): boolean {
-  return isPresent(graph, id) && !readsReal(graph.store, id);
+  return isPresent(graph, id) && !real.read(graph.store, id);
 }
 
+/**
+ * The creation kind while it reads, else the kind a role setter assigned. A setter's kind is a
+ * command's write, not a creation fact: it is not hidden by `real`, since a node made real and then
+ * given a role reads that role's kind; it is absent while the node is not present.
+ */
 export function kindRead(graph: Graph, id: NodeId): Kind | undefined {
-  return creationFactsRead(graph, id) ? kindOf(graph.store, id) : undefined;
+  if (!isPresent(graph, id)) {
+    return undefined;
+  }
+  return (
+    (real.read(graph.store, id) ? undefined : creation.kind.read(graph.store, id)) ?? roleKind.read(graph.store, id)
+  );
 }
 
 export function tupleDefinitionRead(graph: Graph, id: NodeId): NodeId | undefined {
-  return creationFactsRead(graph, id) ? tupleDefinitionIdOf(graph.store, id) : undefined;
+  return creationFactsRead(graph, id) ? creation.tupleDefinitionId.read(graph.store, id) : undefined;
 }
 
 export function descriptionRead(graph: Graph, id: NodeId): string | undefined {
-  return creationFactsRead(graph, id) ? descriptionOf(graph.store, id) : undefined;
+  return creationFactsRead(graph, id) ? creation.description.read(graph.store, id) : undefined;
 }
 
 /** The source stays readable after an undone creation: the reference system keeps it then too. */
 export function sourceRead(graph: Graph, id: NodeId): NodeId | undefined {
-  return sourceOf(graph.store, id);
+  return creation.sourceId.read(graph.store, id);
 }

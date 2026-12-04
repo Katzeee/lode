@@ -1,0 +1,116 @@
+// Purpose: Edits a node's name, the one text every occurrence of the node reads, and the text a line shows, which an alias redirects to its holder.
+
+import { isDeepStrictEqual } from "node:util";
+import { LoroDoc, type Delta } from "loro-crdt";
+import { nameOf, writableName } from "../graph/content.ts";
+import type { NodeId } from "../store/node-id.ts";
+import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { resolveAddress } from "../projection/resolve.ts";
+import { ANCHOR, configureText, nameLength } from "../store/text.ts";
+import { namedHolderAt } from "../operations/alias-guards.ts";
+import type { Writer } from "../operations/writer.ts";
+import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
+import { removeAliasFor, storedHolder } from "./alias.ts";
+
+/**
+ * Applies `edit`, a text delta of inserts, deletes and mark changes, to the name of the node at
+ * `address`, and returns the address now standing for it. The node's identity is shared by every
+ * occurrence, so each reads the edit. A projected node materializes first and the edit goes into its
+ * copy, whose first edit seeds the name from its base; one the copying never reaches is not edited and
+ * yields undefined. An edit leaving the name unchanged writes nothing.
+ *
+ * Inline mentions and dates are written and removed by the inline commands, which also clean up what a
+ * removed mention leaves; an edit that adds, removes or marks an inline anchor is refused here.
+ */
+export function editText(
+  writer: Writer,
+  address: NodeAddress,
+  edit: readonly Delta<string>[],
+): NodeAddress | undefined {
+  const current = resolveAddress(writer.graph, address);
+  if (!changesText(writer, current, edit)) {
+    return current;
+  }
+  const node = nodeForWrite(writer, current);
+  if (node !== undefined) {
+    write(writer, node, edit);
+  }
+  return node;
+}
+
+/**
+ * Applies `edit` to the text the line of `line.node` under `line.parent` shows. A line showing an alias,
+ * a named holder of the pair where the node is listed as a reference or mentioned, edits the holder's
+ * name: the line still names the node, whose own name is unchanged. Any other line edits its node, as
+ * `editText` does. The holder is read before any materialization, so an unchanged edit writes nothing;
+ * then the host materializes and the pair's stored holder takes the edit. Returns the address written.
+ *
+ * Intentional difference from the reference system: an edit emptying the alias leaves its holder
+ * associated with no name, so the line shows the node again while an empty holder stays. Here emptying
+ * the alias is Remove alias.
+ */
+export function editLineText(
+  writer: Writer,
+  line: OccurrenceAddress,
+  edit: readonly Delta<string>[],
+): NodeAddress | undefined {
+  const holder = namedHolderAt(writer.graph, line.parent, line.node);
+  if (holder === undefined) {
+    return editText(writer, line.node, edit);
+  }
+  if (!changesText(writer, holder, edit)) {
+    return resolveAddress(writer.graph, holder);
+  }
+  const [, after] = applied(nameOf(writer.graph, storedNode(holder)), edit);
+  if (nameLength(after) === 0) {
+    removeAliasFor(writer, line.parent, line.node);
+    return undefined;
+  }
+  const stored = storedHolder(writer, line.parent, line.node);
+  if (stored !== undefined) {
+    write(writer, stored, edit);
+  }
+  return stored;
+}
+
+/** Whether `edit` changes the name `address` shows; an edit that adds, removes or marks an inline anchor is refused. */
+function changesText(writer: Writer, address: NodeAddress, edit: readonly Delta<string>[]): boolean {
+  const [before, after] = applied(nameOf(writer.graph, storedNode(address)), edit);
+  if (!isDeepStrictEqual(anchors(before), anchors(after)) || edit.some(marksInline)) {
+    throw new Error("a text edit leaves inline mentions and dates to the inline commands");
+  }
+  return !isDeepStrictEqual(before, after);
+}
+
+function write(writer: Writer, node: NodeId, edit: readonly Delta<string>[]): void {
+  writer.touch(node);
+  writableName(writer.graph, node).applyDelta([...edit]);
+}
+
+/** The name before and after the edit, each as Loro normalizes it, computed on a detached text. */
+export function applied(
+  name: readonly Delta<string>[],
+  edit: readonly Delta<string>[],
+): [Delta<string>[], Delta<string>[]] {
+  const doc = new LoroDoc();
+  configureText(doc);
+  const text = doc.getText("name");
+  text.applyDelta([...name]);
+  const before = text.toDelta();
+  text.applyDelta([...edit]);
+  return [before, text.toDelta()];
+}
+
+/** Each inline anchor in order, with the mention or date it carries. */
+function anchors(name: readonly Delta<string>[]): unknown[] {
+  return name.flatMap((delta) => {
+    const inserted = typeof delta.insert === "string" ? delta.insert : "";
+    const { ref, date } = delta.attributes ?? {};
+    return [...inserted].filter((char) => char === ANCHOR).map(() => ({ ref, date }));
+  });
+}
+
+function marksInline(delta: Delta<string>): boolean {
+  const attributes = delta.attributes ?? {};
+  return "ref" in attributes || "date" in attributes;
+}

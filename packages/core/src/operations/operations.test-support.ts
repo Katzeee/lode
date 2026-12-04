@@ -4,7 +4,7 @@ import type { DocId } from "../store/doc-id.ts";
 import { writeAllocation } from "../store/allocate.ts";
 import { nextCommandId } from "../store/command-id.ts";
 import { GENESIS } from "../store/origins.ts";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { replica } from "../store/replicas.test-support.ts";
 import { Store } from "../store/store.ts";
 import { genesis } from "../workspace/genesis.ts";
@@ -28,7 +28,7 @@ export function workspace(nodes: { name: string; parent?: string; listed?: boole
   const command = nextCommandId(doc);
   for (const { name, parent, listed = true } of nodes) {
     writeAllocation(store, command, [{ id: id(name), parent: parent === undefined ? undefined : id(parent), listed }]);
-    writeSupport(store, id(name), command);
+    support.write(store, id(name), command);
   }
   doc.commit({ origin: GENESIS });
   const snapshot = doc.export({ mode: "snapshot" });

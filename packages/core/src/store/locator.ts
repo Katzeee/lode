@@ -15,8 +15,8 @@ export function writeId(node: LoroTreeNode, id: NodeId): void {
 }
 
 /**
- * The deterministic order of incarnations: peer, then counter, both numeric. A TreeID is
- * `<counter>@<peer>`; comparing the strings would order peer 10 before peer 9.
+ * The candidate order of incarnations, the smallest canonical: peer, then counter, both numeric. A TreeID
+ * is `<counter>@<peer>`; comparing the strings would order peer 10 before peer 9.
  */
 export function compareTreeIds(a: TreeID, b: TreeID): number {
   const [counterA, peerA] = a.split("@") as [string, string];

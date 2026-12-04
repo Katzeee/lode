@@ -3,8 +3,9 @@
 import { effectiveHolder } from "../graph/associations.ts";
 import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
+import { relationRecords } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { deleteRelationRecords, relationRecords, writeRelation } from "../store/relations.ts";
+import { canAssociate } from "./alias-guards.ts";
 import { unlistFrom } from "./listing.ts";
 import { moveToTrash, setOwner } from "./owner.ts";
 import type { Writer } from "./writer.ts";
@@ -16,20 +17,24 @@ import type { Writer } from "./writer.ts";
  * holders lose every stored record this command observes, live or not, so a holder serves one pair
  * and a pair has one holder. Then the host is touched and the command writes its own fresh key, after
  * deleting this peer's earlier keys for the relation. Setting the current pair again re-asserts it with a fresh key
- * and support, so a concurrent removal that observed only the older key does not remove it.
+ * and support, so a concurrent removal that observed only the older key does not remove it. A system
+ * host is refused (`canAssociate`).
  */
 export function setAssociatedDataFor(writer: Writer, host: NodeId, subject: NodeId, holder: NodeId): void {
   const { graph } = writer;
   const { store, system } = graph;
+  if (!canAssociate(graph, host)) {
+    return;
+  }
   // Read before any write and whatever their liveness: a record hidden now, by an undone endpoint or by
   // this command's own owner change, would otherwise come back once the endpoint is present again.
   const otherPairs = Map.groupBy(
     store.holders.recordsOf(holder).filter((record) => record.host !== host || record.subject !== subject),
     (record) => record.host,
   );
-  const otherHolders = relationRecords(store, host).filter(
-    (record) => record.type === "assoc" && record.subject === subject && record.holder !== holder,
-  );
+  const otherHolders = relationRecords
+    .read(store, host)
+    .filter((record) => record.type === "assoc" && record.subject === subject && record.holder !== holder);
   if (store.has(holder)) {
     if (lists(graph, system.trash, holder)) {
       unlistFrom(writer, holder, system.trash);
@@ -37,11 +42,11 @@ export function setAssociatedDataFor(writer: Writer, host: NodeId, subject: Node
     setOwner(writer, holder, host);
   }
   for (const [oldHost, records] of otherPairs) {
-    deleteRelationRecords(store, oldHost, records);
+    relationRecords.remove(store, oldHost, records);
   }
-  deleteRelationRecords(store, host, otherHolders);
+  relationRecords.remove(store, host, otherHolders);
   writer.touch(host);
-  writeRelation(store, host, { type: "assoc", subject, holder }, writer.command);
+  relationRecords.write(store, host, { type: "assoc", subject, holder }, writer.command);
 }
 
 /**
@@ -57,14 +62,21 @@ export function removeAssociatedDataFor(writer: Writer, host: NodeId, subject: N
   }
 }
 
-/** Dissociates one holder from the pair, as `removeAssociatedDataFor` does its effective holder. */
+/**
+ * Dissociates one holder from the pair, as `removeAssociatedDataFor` does its effective holder.
+ *
+ * Intentional difference from the reference system: it refuses the removal when Trash already lists a
+ * holder the host owns, which a Redo of the holder's creation leaves, so the pair stays with a holder
+ * whose name the removal just cleared. That keeps an alias the user removed, so here the holder goes to
+ * the top of Trash and the pair is dropped as for any other holder.
+ */
 export function dissociate(writer: Writer, host: NodeId, subject: NodeId, holder: NodeId): void {
   const { graph } = writer;
   if (ownerOf(graph, holder) === host) {
     moveToTrash(writer, holder);
   }
-  const records = relationRecords(graph.store, host).filter(
-    (record) => record.type === "assoc" && record.subject === subject && record.holder === holder,
-  );
-  deleteRelationRecords(graph.store, host, records);
+  const records = relationRecords
+    .read(graph.store, host)
+    .filter((record) => record.type === "assoc" && record.subject === subject && record.holder === holder);
+  relationRecords.remove(graph.store, host, records);
 }

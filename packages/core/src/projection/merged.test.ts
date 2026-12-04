@@ -2,7 +2,7 @@
 
 import { deepStrictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { writeSupport } from "../store/records.ts";
+import { support } from "../store/facts.ts";
 import { insertListing } from "../store/listings.ts";
 import { writeMention } from "../store/text.ts";
 import { child, command, id, replicas } from "../graph/graph.test-support.ts";
@@ -158,7 +158,7 @@ test("a template's reference to a workspace container shows its target; one to a
   command(r!, [], (cmd) => {
     insertListing(r!.store, id("A"), id("home"), 0);
     insertListing(r!.store, id("A"), id("supertag"), 1);
-    writeSupport(r!.store, id("A"), cmd);
+    support.write(r!.store, id("A"), cmd);
   });
   tag(r!, "I", ["A"]);
   deepStrictEqual(

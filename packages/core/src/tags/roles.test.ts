@@ -3,7 +3,7 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { id, replicas } from "../graph/graph.test-support.ts";
-import { tagBadges } from "./badges.ts";
+import { tagBadgesAt } from "../projection/tag-reads.ts";
 import { hasValidTemplate, isFieldDefinition } from "./roles.ts";
 import { allTemplates } from "./sources.ts";
 import { template, templates } from "./templates.ts";
@@ -19,7 +19,7 @@ test("a roleless first tag closes the content gate; a roleless later tag only lo
   tag(r!, "Y", ["B", "A"]);
 
   deepStrictEqual([hasValidTemplate(r!, id("X")), hasValidTemplate(r!, id("Y"))], [false, true]);
-  deepStrictEqual([tagBadges(r!, id("X")), tagBadges(r!, id("Y"))], [[id("B")], [id("B")]]);
+  deepStrictEqual([tagBadgesAt(r!, id("X")), tagBadgesAt(r!, id("Y"))], [[id("B")], [id("B")]]);
   deepStrictEqual(allTemplates(r!, id("Y")), [id("B"), id("A")], "both tags still contribute sources");
 });
 
@@ -30,7 +30,7 @@ test("an unnamed supertag first closes the gate and shows no badge", () => {
   tag(r!, "Y", ["B", "A"]);
 
   strictEqual(hasValidTemplate(r!, id("Y")), false);
-  deepStrictEqual(tagBadges(r!, id("Y")), []);
+  deepStrictEqual(tagBadgesAt(r!, id("Y")), []);
 });
 
 test("the field-definition role reads the first raw value only", () => {

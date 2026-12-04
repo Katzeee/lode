@@ -1,13 +1,12 @@
 // Purpose: Changes a node's owner while keeping every listing, trashes nodes, and moves or reorders a node's occurrence.
 
-import { effectiveHolder } from "../graph/associations.ts";
-import { inlineNodes } from "../graph/inline.ts";
 import { entryIndexForMove, listedNodes, lists } from "../graph/occurrences.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
 import { deleteLaterListings, deleteListings, insertListing, listingEntries, moveListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { setAssociatedDataFor } from "./associations.ts";
-import { canChangeOwner, canList, canRemoveChild } from "./guards.ts";
+import { canMove, followingHolder } from "./command-guards.ts";
+import { canChangeOwner } from "./guards.ts";
 import { listUnder, removeChild } from "./listing.ts";
 import type { Writer } from "./writer.ts";
 
@@ -58,17 +57,15 @@ export function moveToTrash(writer: Writer, node: NodeId): boolean {
  * one parent it reorders. Returns whether the move is accepted; nothing moves into or within a system
  * node, whose listing is never written.
  *
- * Between parents every refusal is decided before any write: `from` does not list the node or may not
- * remove it, `to` is the node or already lists it, the node is an original at `from` whose owner
- * cannot become `to` (a cycle, or the owner guard), or the contextual holder cannot follow. That holder
- * is `from`'s holder for the node unless `from`'s name mentions it inline; it cannot follow when `to`
- * already has one or would refuse it as owner. Then the holder moves, its owner and host becoming
- * `to`; the node's owner becomes `to` when `from` owned it or it had none; `to` lists it; and `from`
- * removes it as removing a child does, an empty value and a holder release included.
+ * Every refusal comes from `canMove`, the one rule a command also reads before it materializes; here
+ * the source must store the listing, where a command reads the occurrence the outline shows. Then the
+ * holder moves, its owner and host becoming `to`; the node's owner becomes `to` when `from` owned it or
+ * it had none; `to` lists it; and `from` removes it as removing a child does, an empty value and a
+ * holder release included.
  */
 export function moveChildTo(writer: Writer, node: NodeId, from: NodeId, to: NodeId, position?: number): boolean {
   const { graph } = writer;
-  if (!lists(graph, from, node) || !canList(graph, to)) {
+  if (!lists(graph, from, node) || !canMove(graph, from, node, to)) {
     return false;
   }
   if (from === to) {
@@ -76,18 +73,7 @@ export function moveChildTo(writer: Writer, node: NodeId, from: NodeId, to: Node
     return true;
   }
   const owner = ownerOf(graph, node);
-  if (
-    !canRemoveChild(graph, from, node) ||
-    to === node ||
-    lists(graph, to, node) ||
-    (owner === from && !canChangeOwner(graph, node, to))
-  ) {
-    return false;
-  }
-  const holder = inlineNodes(graph, from).includes(node) ? undefined : effectiveHolder(graph, from, node);
-  if (holder !== undefined && (effectiveHolder(graph, to, node) !== undefined || !canChangeOwner(graph, holder, to))) {
-    return false;
-  }
+  const holder = followingHolder(graph, from, node);
   // The source is written before any owner change: moving the node or its holder away can take the
   // source's last support, and a source no longer present would skip removing the occurrence.
   writer.touch(from);

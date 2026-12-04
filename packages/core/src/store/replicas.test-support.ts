@@ -6,7 +6,7 @@ import type { NodeId } from "./node-id.ts";
 import { COMMAND, GENESIS } from "./origins.ts";
 import { writeAllocation } from "./allocate.ts";
 import { writeDocId, type DocId } from "./doc-id.ts";
-import { writeSupport } from "./records.ts";
+import { support } from "./facts.ts";
 import { Store } from "./store.ts";
 import { newUndoManager } from "./undo.ts";
 
@@ -34,7 +34,7 @@ export function base(
     const node = spec.id as NodeId;
     writeAllocation(store, id, [{ id: node, parent: spec.parent as NodeId | undefined, listed: spec.listed ?? true }]);
     if (supported) {
-      writeSupport(store, node, id);
+      support.write(store, node, id);
     }
   }
   store.doc.commit({ origin: GENESIS });

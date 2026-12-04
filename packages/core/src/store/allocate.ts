@@ -4,8 +4,8 @@ import type { CommandId } from "./command-id.ts";
 import type { NodeId } from "./node-id.ts";
 import { ALLOCATION } from "./origins.ts";
 import { insertListing } from "./listings.ts";
-import { writeCreationFacts, type CreationFacts } from "./records.ts";
-import { writeRelation, type Relation } from "./relations.ts";
+import { relationRecords, writeCreationFacts, type CreationFacts } from "./facts.ts";
+import type { Relation } from "./relations.ts";
 import type { Store } from "./store.ts";
 
 /**
@@ -59,7 +59,7 @@ export function writeAllocation(
     }
   }
   for (const { host, relation } of relations) {
-    writeRelation(store, host, relation, command);
+    relationRecords.write(store, host, relation, command);
   }
 }
 
@@ -154,7 +154,7 @@ export function establish(store: Store, command: CommandId, facts: readonly Late
         insertListing(store, fact.parent, fact.id, fact.index);
         break;
       case "relation":
-        writeRelation(store, fact.host, fact.relation, command);
+        relationRecords.write(store, fact.host, fact.relation, command);
         break;
     }
   }
