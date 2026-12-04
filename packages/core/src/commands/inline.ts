@@ -1,8 +1,7 @@
 // Purpose: Deletes text from a host's name with the cleanup a removed mention leaves, and unlinks a mention while keeping its text.
 
 import type { Delta } from "loro-crdt";
-import { effectiveHolder } from "../graph/associations.ts";
-import { hasName, nameOf, plainTextWithInlines, writableName } from "../graph/content.ts";
+import { nameOf, writableName } from "../graph/content.ts";
 import { inlineNodes } from "../graph/inline.ts";
 import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
@@ -10,6 +9,7 @@ import { referrers } from "../graph/referrers.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { inlineMentions, nameLength, runs, type Format } from "../store/text.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { mentionCaption } from "../projection/line-text.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { canUnlink } from "../operations/alias-guards.ts";
 import { removeAliasAt } from "../operations/alias.ts";
@@ -77,7 +77,7 @@ export function unlink(writer: Writer, range: InlineRange): boolean {
   const { host } = at;
   const subject = mention.target;
   const referenced = referrers(graph, subject).some((node) => node !== host);
-  replaceMention(writer, host, at.start, caption(writer, host, subject));
+  replaceMention(writer, host, at.start, mentionCaption(graph, host, subject));
   if (!mentions(writer, host, subject) && !lists(graph, host, subject)) {
     removeAliasAt(writer, host, subject);
     if (ownerOf(graph, subject) === host && !referenced) {
@@ -85,12 +85,6 @@ export function unlink(writer: Writer, range: InlineRange): boolean {
     }
   }
   return true;
-}
-
-function caption(writer: Writer, host: NodeId, subject: NodeId): string {
-  const holder = effectiveHolder(writer.graph, host, subject);
-  const named = holder !== undefined && hasName(writer.graph, holder) ? holder : subject;
-  return plainTextWithInlines(writer.graph, named);
 }
 
 /** The host's stored name, whatever its kind, still mentions the target. */

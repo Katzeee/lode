@@ -7,7 +7,7 @@ import type { NodeId } from "../store/node-id.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { ANCHOR, configureText, nameLength } from "../store/text.ts";
-import { namedHolderAt } from "../operations/alias-guards.ts";
+import { lineTextTarget } from "../projection/line-text.ts";
 import type { Writer } from "../operations/writer.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
 import { removeAliasFor, storedHolder } from "./alias.ts";
@@ -41,8 +41,8 @@ export function editText(
 /**
  * Applies `edit` to the text the line of `line.node` under `line.parent` shows. A line showing an alias,
  * a named holder of the pair where the node is listed as a reference or mentioned, edits the holder's
- * name: the line still names the node, whose own name is unchanged. Any other line edits its node, as
- * `editText` does. The holder is read before any materialization, so an unchanged edit writes nothing;
+ * name. A field line edits its definition's title and any other line edits its node. The holder
+ * is read before any materialization, so an unchanged edit writes nothing;
  * then the host materializes and the pair's stored holder takes the edit. Returns the address written.
  *
  * Intentional difference from the reference system: an edit emptying the alias leaves its holder
@@ -54,10 +54,11 @@ export function editLineText(
   line: OccurrenceAddress,
   edit: readonly Delta<string>[],
 ): NodeAddress | undefined {
-  const holder = namedHolderAt(writer.graph, line.parent, line.node);
-  if (holder === undefined) {
-    return editText(writer, line.node, edit);
+  const target = lineTextTarget(writer.graph, line.parent, line.node);
+  if (target.kind === "name") {
+    return editText(writer, target.address, edit);
   }
+  const holder = target.address;
   if (!changesText(writer, holder, edit)) {
     return resolveAddress(writer.graph, holder);
   }

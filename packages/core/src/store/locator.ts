@@ -1,9 +1,10 @@
 // Purpose: Maintains the NodeId → incarnations index and picks each NodeId's canonical incarnation.
 
-import type { LoroDoc, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
+import type { LoroEvent, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
 import type { NodeId } from "./node-id.ts";
 
 const ID = "id";
+export const NODE_TREE = "nodes";
 
 /** The NodeId a tree node carries: the only value a tree node's own map holds. */
 export function idOf(node: LoroTreeNode): NodeId | undefined {
@@ -12,6 +13,13 @@ export function idOf(node: LoroTreeNode): NodeId | undefined {
 
 export function writeId(node: LoroTreeNode, id: NodeId): void {
   node.data.set(ID, id);
+}
+
+/** A new incarnation's id is also delivered as a map diff at its tree position. */
+export function identityPosition({ path, diff }: LoroEvent): TreeID | undefined {
+  return diff.type === "map" && ID in diff.updated && path[0] === NODE_TREE && typeof path[1] === "string"
+    ? (path[1] as TreeID)
+    : undefined;
 }
 
 /**
@@ -35,28 +43,28 @@ export class Locator {
   readonly #tree: LoroTree;
   readonly #byId = new Map<NodeId, TreeID[]>();
 
-  constructor(doc: LoroDoc, tree: LoroTree) {
+  constructor(tree: LoroTree) {
     this.#tree = tree;
     for (const node of tree.getNodes()) {
       this.index(node);
     }
-    doc.subscribe((batch) => {
-      for (const event of batch.events) {
-        if (event.diff.type === "tree") {
-          for (const item of event.diff.diff) {
-            if (item.action === "create") {
-              this.#indexTreeId(item.target);
-            }
-          }
-        } else if (event.diff.type === "map" && "id" in event.diff.updated && event.path[0] === "nodes") {
-          // A node's id arrives in the map event that follows its tree event.
-          const treeId = event.path[1];
-          if (typeof treeId === "string") {
-            this.#indexTreeId(treeId as TreeID);
+  }
+
+  applyEvents(events: readonly LoroEvent[]): void {
+    for (const event of events) {
+      if (event.diff.type === "tree") {
+        for (const item of event.diff.diff) {
+          if (item.action === "create") {
+            this.#indexTreeId(item.target);
           }
         }
+      } else {
+        const position = identityPosition(event);
+        if (position !== undefined) {
+          this.#indexTreeId(position);
+        }
       }
-    });
+    }
   }
 
   has(id: NodeId): boolean {

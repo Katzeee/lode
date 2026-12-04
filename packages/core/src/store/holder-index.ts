@@ -1,6 +1,6 @@
 // Purpose: Keeps an in-memory index from each association holder to the relation records naming it.
 
-import type { LoroDoc } from "loro-crdt";
+import type { LoroEvent } from "loro-crdt";
 import { factsHost, relationRecords } from "./facts.ts";
 import type { NodeId } from "./node-id.ts";
 import type { RelationRecord } from "./relations.ts";
@@ -21,26 +21,28 @@ export class HolderIndex {
   readonly #byHolder = new Map<NodeId, Map<NodeId, HolderRecord[]>>();
   readonly #holdersByHost = new Map<NodeId, Set<NodeId>>();
 
-  constructor(store: Store, doc: LoroDoc) {
+  constructor(store: Store) {
     this.#store = store;
     for (const host of store.ownership.ids()) {
       this.reindex(host);
     }
-    doc.subscribe((batch) => {
-      for (const event of batch.events) {
-        const container = event.path[0];
-        if (event.diff.type === "map" && event.path.length === 1 && typeof container === "string") {
-          const host = factsHost(container);
-          if (host !== undefined) {
-            this.reindex(host);
-          }
+  }
+
+  applyEvents(events: readonly LoroEvent[]): void {
+    for (const event of events) {
+      const container = event.path[0];
+      if (event.diff.type === "map" && event.path.length === 1 && typeof container === "string") {
+        const host = factsHost(container);
+        if (host !== undefined) {
+          this.reindex(host);
         }
       }
-    });
+    }
   }
 
   /** Every stored record naming `holder`, live or not. */
   recordsOf(holder: NodeId): HolderRecord[] {
+    this.#store.reads.record(holder, "node");
     return [...(this.#byHolder.get(holder)?.values() ?? [])].flat();
   }
 

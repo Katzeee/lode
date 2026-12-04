@@ -4,6 +4,12 @@ import type { Delta, LoroDoc, LoroText } from "loro-crdt";
 import type { NodeId } from "./node-id.ts";
 import type { Store } from "./store.ts";
 
+const NAME = "name:";
+
+export function nameHost(container: string): NodeId | undefined {
+  return container.startsWith(NAME) ? (container.slice(NAME.length) as NodeId) : undefined;
+}
+
 /**
  * Text marks. A mark's expand behavior comes from the local configuration, not the document, so
  * every replica configures the same set before reading or writing text.
@@ -49,7 +55,8 @@ export type Run = {
  * shares it. Readers and edits go through `graph/content`: a copy's name is not its text until seeded.
  */
 export function nameText(store: Store, id: NodeId): LoroText {
-  return store.doc.getText(`name:${id}`);
+  store.reads.record(id, "body");
+  return store.doc.getText(`${NAME}${id}`);
 }
 
 export function runs(name: readonly Delta<string>[]): Run[] {

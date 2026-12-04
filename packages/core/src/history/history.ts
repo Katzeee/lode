@@ -76,15 +76,22 @@ export class History {
     const { doc } = this.#graph.store;
     const command = nextCommandId(doc);
     const entry: Entry = { undo: 0, redo: 0, created: [] };
-    const writer = createWriter(this.#graph, command, entry.created);
+    const { writer, finish } = createWriter(this.#graph, command, entry.created);
     this.#lowerLimitForStale();
     let failure: { error: unknown } | undefined;
     let result: T | undefined;
     entry.undo = this.#countPushes(() => {
       try {
         result = body(writer);
+        if (isPromiseLike(result)) {
+          // A continuation may reject when it encounters the expired writer.
+          void Promise.resolve(result).catch(() => {});
+          throw new TypeError("workspace commands must finish synchronously");
+        }
       } catch (error) {
         failure = { error };
+      } finally {
+        finish();
       }
       doc.commit({ origin: COMMAND });
     });
@@ -245,4 +252,12 @@ export class History {
   #ownedItems(): number {
     return this.#undoStack.reduce((sum, entry) => sum + entry.undo, 0);
   }
+}
+
+function isPromiseLike(value: unknown): value is PromiseLike<unknown> {
+  return (
+    ((typeof value === "object" && value !== null) || typeof value === "function") &&
+    "then" in value &&
+    typeof value.then === "function"
+  );
 }
