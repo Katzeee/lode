@@ -1,5 +1,6 @@
 // Purpose: Configures repository lint rules for TypeScript source and tests.
 
+import { appConfig as cairnAppConfig } from "@cairn/lint/eslint";
 import eslint from "@eslint/js";
 import prettier from "eslint-config-prettier";
 import nodeImport from "eslint-plugin-node-import";
@@ -56,6 +57,10 @@ export default tseslint.config(
       "unicorn/consistent-empty-array-spread": "error",
       "max-lines": ["error", { max: 300, skipBlankLines: true, skipComments: true }],
     },
+  },
+  {
+    files: ["apps/desktop/src/renderer/**/*.{ts,tsx}"],
+    ...cairnAppConfig,
   },
   {
     // node:test's `test()` returns a promise its runner awaits. A test file sits beside its module as
