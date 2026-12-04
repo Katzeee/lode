@@ -2,7 +2,7 @@
 
 import { type NodeAddress, type NodeSpace, type Workspace } from "@lode/core";
 import { AppShell, Box, DropdownMenu, Icon, IconButton, Kbd, Text } from "@cairn/ui";
-import { Calendar, Ellipsis, FolderOpen, Hash, Layers, Pin, Plus, Search } from "lucide-react";
+import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
 import { SidebarTreeBranch } from "./sidebar-tree.tsx";
@@ -27,7 +27,12 @@ export function WorkspaceSidebar({
 }: SidebarProps) {
   const { t } = useI18n();
   const root = space?.root;
-  const pinnedEntries = space?.readNavigation("pinned") ?? [];
+  const pinnedEntries = (space?.readNavigation("pinned") ?? []).flatMap(({ reference, target }) =>
+    target === undefined ? [] : [{ reference, target }],
+  );
+  const workspaceAreas = (space?.readNavigation("sidebarAreas") ?? []).flatMap(({ reference, target }) =>
+    target === undefined ? [] : [{ reference, target }],
+  );
   const workspaceMenu = (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
@@ -83,39 +88,31 @@ export function WorkspaceSidebar({
             </Text>
           </Box>
         ) : (
-          pinnedEntries.map(({ reference, target }) =>
-            target === undefined ? undefined : (
-              <SidebarTreeBranch
-                address={reference.node}
-                depth={0}
-                icon={Pin}
-                key={`${reference.workspace}:${reference.node}`}
-                label={plainText(target.header.name)}
-                onSelectNode={(node) => onSelectNode(target.workspace, node)}
-                replica={target.workspace}
-              />
-            ),
-          )
+          pinnedEntries.map(({ reference, target }) => (
+            <SidebarTreeBranch
+              address={reference.node}
+              depth={0}
+              key={`${reference.workspace}:${reference.node}`}
+              label={plainText(target.header.name)}
+              onSelectNode={(node) => onSelectNode(target.workspace, node)}
+              replica={target.workspace}
+            />
+          ))
         )}
       </AppShell.NavGroup>
 
       <AppShell.NavGroup action={workspaceMenu} collapsible label={t("nav.workspaces")}>
-        {space
-          ?.readNavigation("sidebarAreas")
-          .map(({ reference, target }) =>
-            target === undefined ? undefined : (
-              <SidebarTreeBranch
-                address={reference.node}
-                defaultExpanded
-                depth={0}
-                icon={Layers}
-                key={reference.workspace}
-                label={plainText(target.header.name)}
-                onSelectNode={(node) => onSelectNode(target.workspace, node)}
-                replica={target.workspace}
-              />
-            ),
-          )}
+        {workspaceAreas.map(({ reference, target }) => (
+          <SidebarTreeBranch
+            address={reference.node}
+            defaultExpanded
+            depth={0}
+            key={reference.workspace}
+            label={plainText(target.header.name)}
+            onSelectNode={(node) => onSelectNode(target.workspace, node)}
+            replica={target.workspace}
+          />
+        ))}
       </AppShell.NavGroup>
     </AppShell.Navigation>
   );

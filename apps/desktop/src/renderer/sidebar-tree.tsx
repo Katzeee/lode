@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import { addressKey, deleteOccurrence, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
 import { AppShell, DropdownMenu, Icon, IconButton } from "@cairn/ui";
-import { Ellipsis, FileText, Trash2, type LucideIcon } from "lucide-react";
+import { Ellipsis, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -15,7 +15,6 @@ type TreeBranchProps = Readonly<{
   label: string;
   depth: number;
   path?: ReadonlySet<string>;
-  icon?: LucideIcon;
   defaultExpanded?: boolean;
   row?: OutlineRow;
   onSelectNode: (node: NodeAddress) => void;
@@ -27,7 +26,6 @@ export function SidebarTreeBranch({
   label,
   depth,
   path,
-  icon = FileText,
   defaultExpanded,
   row,
   onSelectNode,
@@ -70,7 +68,6 @@ export function SidebarTreeBranch({
       defaultExpanded={defaultExpanded}
       expandLabel={t("outline.expandNode")}
       hasChildren={children.length > 0}
-      icon={icon}
       label={displayLabel}
       onSelect={() => onSelectNode(address)}
     >
