@@ -92,6 +92,11 @@ A test earns its place by guarding what reading the code cannot confirm, such as
 concurrent edits or behavior a dependency upgrade could silently change. It sits beside its module
 as `<module>.test.ts`.
 
+- Do not add brittle frontend UI, CSS, or DOM snapshot tests for layout, styling, or copy. Verify
+  desktop UI changes with `pnpm lint`, `pnpm typecheck`, and visual inspection in Electron.
+- Reserve `pnpm test:desktop` (the full Electron/daemon persistence E2E) for changes to Electron
+  main/IPC, daemon persistence, or editor keyboard/IME routing rather than pure UI iterations.
+
 ## Commits
 
 Commit messages use `type: description` (a prefix, a colon, a space, and a concise description),

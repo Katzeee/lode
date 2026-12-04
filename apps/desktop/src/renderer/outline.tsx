@@ -1,4 +1,4 @@
-// Purpose: Presents Home as an editable outline tree using Cairn Outline and routes keyboard actions to core commands.
+// Purpose: Presents any workspace node as an editable outline tree using Cairn Outline and routes keyboard actions to core commands.
 
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -12,76 +12,47 @@ import {
   mergeForward,
   outdent,
   type NodeAddress,
-  type OutlineNameRun,
-  type OutlineRow,
   type Workspace,
 } from "@lode/core";
-import { Badge, Callout, Outline, Page, PageBar } from "@cairn/ui";
-import { Redo2, Undo2 } from "lucide-react";
+import { Badge, Breadcrumbs, Callout, Outline, Page, PageBar } from "@cairn/ui";
+import { Pin, PinOff, Redo2, Undo2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
 import type { SaveStatus } from "./session.ts";
+import { buildOutlineTree, plainText, type TreeRow } from "./workspace-helpers.ts";
 
-type TreeRow = {
-  line: OutlineRow;
-  key: string;
-  depth: number;
-  grandparent: NodeAddress | undefined;
-  previousSibling: OutlineRow | undefined;
-  expanded: boolean;
-  children: TreeRow[];
-};
+type OutlinePageProps = Readonly<{
+  replica: Workspace;
+  root: NodeAddress;
+  status: SaveStatus;
+  closing: boolean;
+  pinned: boolean;
+  focusRequest?: Readonly<{ key: string; sequence: number }>;
+  onTogglePin: () => void;
+  onOpenNode: (node: NodeAddress) => void;
+  onReturnHome: () => void;
+}>;
 
-function plainText(runs: readonly OutlineNameRun[]): string {
-  return runs.map((run) => run.text).join("");
-}
-
-function buildOutlineTree(
-  replica: Workspace,
-  root: NodeAddress,
-  collapsed: ReadonlySet<string>,
-): { roots: TreeRow[]; visible: TreeRow[] } {
-  const visible: TreeRow[] = [];
-  const path = new Set<string>();
-
-  function visit(parent: NodeAddress, depth: number, grandparent?: NodeAddress): TreeRow[] {
-    const parentKey = addressKey(parent);
-    path.add(parentKey);
-    const lines = replica.readOutline(parent).rows;
-    const rows: TreeRow[] = [];
-    for (const [index, line] of lines.entries()) {
-      const key = addressKey(line.node);
-      const expanded = line.hasChildren && !collapsed.has(key) && !path.has(key);
-      const row: TreeRow = {
-        line,
-        key,
-        depth,
-        grandparent,
-        previousSibling: index > 0 ? lines[index - 1] : undefined,
-        expanded,
-        children: [],
-      };
-      rows.push(row);
-      visible.push(row);
-      if (expanded) {
-        row.children = visit(line.node, depth + 1, parent);
-      }
-    }
-    path.delete(parentKey);
-    return rows;
-  }
-
-  return { roots: visit(root, 0), visible };
-}
-
-export function Home({ replica, status, closing }: { replica: Workspace; status: SaveStatus; closing: boolean }) {
+export function OutlinePage({
+  replica,
+  root,
+  status,
+  closing,
+  pinned,
+  focusRequest,
+  onTogglePin,
+  onOpenNode,
+  onReturnHome,
+}: OutlinePageProps) {
   const { t } = useI18n();
-  const [, revise] = useState(0);
   const [focus, setFocus] = useState<Focus>();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const home = replica.system.home;
 
-  useEffect(() => replica.subscribeChanges(() => revise((revision) => revision + 1)), [replica]);
+  useEffect(() => {
+    if (focusRequest !== undefined) {
+      setFocus({ key: focusRequest.key, offset: 0, sequence: focusRequest.sequence });
+    }
+  }, [focusRequest]);
 
   const directFocus = (node: NodeAddress, offset: number) => {
     setFocus((previous) => ({ key: addressKey(node), offset, sequence: (previous?.sequence ?? 0) + 1 }));
@@ -101,7 +72,7 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
     });
   };
   const add = () => {
-    const node = replica.execute(create, home);
+    const node = replica.execute(create, root);
     if (node !== undefined) {
       directFocus(node, 0);
     }
@@ -124,8 +95,13 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
     }
   };
 
-  const title = plainText(replica.readNodeHeader(home).name);
-  const { roots, visible } = buildOutlineTree(replica, home, collapsed);
+  const rootKey = addressKey(root);
+  const isHome = rootKey === addressKey(replica.system.home);
+  const isSystemContainer =
+    isHome || rootKey === addressKey(replica.system.schema) || rootKey === addressKey(replica.system.trash);
+  const rawTitle = plainText(replica.readNodeHeader(root).name);
+  const title = rawTitle.trim() === "" ? t("nav.untitled") : rawTitle;
+  const { roots, visible } = buildOutlineTree(replica, root, collapsed);
   const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
 
   function act(action: LineAction, row: TreeRow, range: LineRange): void {
@@ -222,23 +198,25 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
       );
     return (
       <Outline.Item
-        key={`${addressKey(line.parent)}/${key}`}
+        bulletLabel={t("outline.openNode")}
         collapseLabel={t("outline.collapseNode")}
         content={
           <LineEditor
-            runs={line.name}
-            focus={focus?.key === key ? focus : undefined}
-            writable={!closing}
+            act={(action, range) => act(action, row, range)}
             edit={(delta) => {
               replica.execute(editLineText, line, delta);
             }}
-            act={(action, range) => act(action, row, range)}
+            focus={focus?.key === key ? focus : undefined}
+            runs={line.name}
+            writable={!closing}
           />
         }
         depth={depth}
         expandLabel={t("outline.expandNode")}
         expanded={expanded}
         hasChildren={line.hasChildren}
+        key={`${addressKey(line.parent)}/${key}`}
+        onBulletClick={() => onOpenNode(line.node)}
         onToggleExpand={line.hasChildren ? () => setExpanded(key, !expanded) : undefined}
         reference={line.link === "reference"}
         trailing={tags}
@@ -250,9 +228,17 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
 
   return (
     <div onKeyDown={keyboardHistory}>
-      <Page.Root id="home" width="standard">
+      <Page.Root width="standard">
         <PageBar.Root titleDisplay="large">
           <PageBar.Title>{title}</PageBar.Title>
+          {!isSystemContainer && (
+            <PageBar.Action
+              icon={pinned ? PinOff : Pin}
+              label={pinned ? t("outline.unpinPage") : t("outline.pinPage")}
+              onSelect={onTogglePin}
+              priority="default"
+            />
+          )}
           <PageBar.Action
             disabled={closing || !replica.canUndo()}
             icon={Undo2}
@@ -269,14 +255,22 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
           />
         </PageBar.Root>
         <Page.Content>
+          {!isHome && (
+            <Breadcrumbs
+              items={[
+                { label: t("nav.home"), onSelect: onReturnHome },
+                { label: title, current: true },
+              ]}
+            />
+          )}
           {!status.connected && (
-            <Callout.Root tone="warning" role="status">
+            <Callout.Root role="status" tone="warning">
               <Callout.Body>
                 <Callout.Text>{t("outline.disconnectedNotice")}</Callout.Text>
               </Callout.Body>
             </Callout.Root>
           )}
-          <Outline.Root busy={closing} label={t("outline.homeRegion")}>
+          <Outline.Root busy={closing} label={isHome ? t("outline.homeRegion") : t("outline.region", title)}>
             {roots.map(renderRow)}
             <Outline.Placeholder disabled={closing} label={t("outline.addNode")} onActivate={add} />
           </Outline.Root>
