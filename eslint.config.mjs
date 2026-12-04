@@ -1,5 +1,6 @@
 // Purpose: Configures repository lint rules for TypeScript source and tests.
 
+import { appConfig as cairnAppConfig } from "@cairn/lint/eslint";
 import eslint from "@eslint/js";
 import prettier from "eslint-config-prettier";
 import nodeImport from "eslint-plugin-node-import";
@@ -13,7 +14,7 @@ export default tseslint.config(
       "**/build/**",
       "**/out/**",
       "**/node_modules/**",
-      "vendor/cairn/**",
+      "deps/cairn/**",
       "_local/**",
       "**/src/gen/**",
       "**/*.config.js",
@@ -55,6 +56,38 @@ export default tseslint.config(
       "unicorn/prefer-ternary": "error",
       "unicorn/consistent-empty-array-spread": "error",
       "max-lines": ["error", { max: 300, skipBlankLines: true, skipComments: true }],
+    },
+  },
+  {
+    files: ["apps/desktop/src/renderer/**/*.{ts,tsx}"],
+    ...cairnAppConfig,
+  },
+  {
+    files: ["apps/desktop/src/renderer/**/*.{ts,tsx}"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector: "JSXText[value=/\\S/]",
+          message: "Do not hardcode UI copy in JSX; read localized strings via useI18n().t(...).",
+        },
+        {
+          selector:
+            "JSXAttribute[name.name=/^(label|title|description|placeholder|aria-label|bulletLabel|expandLabel|collapseLabel|emptyLabel|backLabel)$/][value.type='Literal']",
+          message: "Do not hardcode user-facing JSX props; read localized strings via useI18n().t(...).",
+        },
+        {
+          selector:
+            "JSXAttribute[name.name=/^(label|title|description|placeholder|aria-label|bulletLabel|expandLabel|collapseLabel|emptyLabel|backLabel)$/] > JSXExpressionContainer > Literal[value=/\\S/]",
+          message: "Do not hardcode user-facing JSX props; read localized strings via useI18n().t(...).",
+        },
+        {
+          selector:
+            "JSXAttribute[name.name=/^(label|title|description|placeholder|aria-label|bulletLabel|expandLabel|collapseLabel|emptyLabel|backLabel)$/] > JSXExpressionContainer > TemplateLiteral",
+          message: "Do not hardcode user-facing JSX props; format localized strings via useI18n().t(...).",
+        },
+      ],
     },
   },
   {

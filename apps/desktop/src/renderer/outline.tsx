@@ -1,58 +1,70 @@
-// Purpose: Presents Home as an editable tree and translates outline keyboard actions into core commands.
+// Purpose: Presents any workspace node as an editable outline tree using Cairn Outline and routes keyboard actions to core commands.
 
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   addressKey,
   create,
+  deleteOccurrence,
   editLineText,
   enter,
   indent,
+  mergeBackward,
+  mergeForward,
   outdent,
   type NodeAddress,
-  type OutlineRow,
   type Workspace,
 } from "@lode/core";
-import { Button, Callout, IconButton, Page, PageBar, Text } from "@cairn/ui";
-import { Plus, Redo2, Undo2 } from "lucide-react";
+import { Badge, Breadcrumbs, Callout, Outline, Page, PageBar } from "@cairn/ui";
+import { Pin, PinOff, Redo2, Undo2 } from "lucide-react";
+import { useI18n } from "../i18n/react.tsx";
 import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
 import type { SaveStatus } from "./session.ts";
+import { buildOutlineTree, plainText, type TreeRow } from "./workspace-helpers.ts";
 
-type VisibleRow = {
-  line: OutlineRow;
-  level: number;
-  grandparent: NodeAddress | undefined;
-};
+type OutlinePageProps = Readonly<{
+  replica: Workspace;
+  root: NodeAddress;
+  status: SaveStatus;
+  closing: boolean;
+  pinned: boolean;
+  onTogglePin: () => void;
+  onOpenNode: (node: NodeAddress) => void;
+  onReturnHome: () => void;
+}>;
 
-function visibleRows(replica: Workspace): VisibleRow[] {
-  const rows: VisibleRow[] = [];
-  const path = new Set<string>();
-  function visit(parent: NodeAddress, grandparent?: NodeAddress): void {
-    const key = addressKey(parent);
-    path.add(key);
-    for (const line of replica.readOutline(parent).rows) {
-      rows.push({ line, level: path.size, grandparent });
-      if (line.hasChildren && !path.has(addressKey(line.node))) {
-        visit(line.node, parent);
-      }
-    }
-    path.delete(key);
-  }
-  visit(replica.system.home);
-  return rows;
-}
-
-export function Home({ replica, status, closing }: { replica: Workspace; status: SaveStatus; closing: boolean }) {
-  const [, revise] = useState(0);
+export function OutlinePage({
+  replica,
+  root,
+  status,
+  closing,
+  pinned,
+  onTogglePin,
+  onOpenNode,
+  onReturnHome,
+}: OutlinePageProps) {
+  const { t } = useI18n();
   const [focus, setFocus] = useState<Focus>();
-  const home = replica.system.home;
-
-  useEffect(() => replica.subscribeChanges(() => revise((revision) => revision + 1)), [replica]);
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
 
   const directFocus = (node: NodeAddress, offset: number) => {
     setFocus((previous) => ({ key: addressKey(node), offset, sequence: (previous?.sequence ?? 0) + 1 }));
   };
+  const setExpanded = (key: string, open: boolean) => {
+    setCollapsed((current) => {
+      if (open ? !current.has(key) : current.has(key)) {
+        return current;
+      }
+      const next = new Set(current);
+      if (open) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  };
   const add = () => {
-    const node = replica.execute(create, home);
+    const node = replica.execute(create, root);
     if (node !== undefined) {
       directFocus(node, 0);
     }
@@ -75,11 +87,21 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
     }
   };
 
-  function act(action: LineAction, row: VisibleRow, range: LineRange): void {
-    const { line, grandparent } = row;
+  const rootKey = addressKey(root);
+  const isHome = rootKey === addressKey(replica.system.home);
+  const isSystemContainer =
+    isHome || rootKey === addressKey(replica.system.schema) || rootKey === addressKey(replica.system.trash);
+  const rawTitle = plainText(replica.readNodeHeader(root).name);
+  const title = rawTitle.trim() === "" ? t("nav.untitled") : rawTitle;
+  const { roots, visible } = buildOutlineTree(replica, root, collapsed);
+  const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
+
+  function act(action: LineAction, row: TreeRow, range: LineRange): void {
+    const { line, key, grandparent, previousSibling, expanded } = row;
+    const index = visibleIndex.get(key) ?? -1;
     switch (action) {
       case "enter": {
-        const node = replica.execute(enter, line, range, line.hasChildren);
+        const node = replica.execute(enter, line, range, expanded);
         if (node !== undefined) {
           directFocus(node, 0);
         }
@@ -87,12 +109,64 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
       }
       case "indent":
         if (replica.execute(indent, line)) {
+          if (previousSibling !== undefined) {
+            setExpanded(addressKey(previousSibling.node), true);
+          }
           directFocus(line.node, range.start);
         }
         break;
       case "outdent":
         if (grandparent !== undefined && replica.execute(outdent, line, grandparent)) {
           directFocus(line.node, range.start);
+        }
+        break;
+      case "backspace-start": {
+        const previous = index > 0 ? visible[index - 1] : undefined;
+        if (plainText(line.name) === "" && !line.hasChildren) {
+          const target = previous ?? visible[index + 1];
+          const caret = previous === undefined ? 0 : plainText(previous.line.name).length;
+          if (replica.execute(deleteOccurrence, line) && target !== undefined) {
+            directFocus(target.line.node, caret);
+          }
+          break;
+        }
+        if (previous !== undefined) {
+          const caret = plainText(previous.line.name).length;
+          if (replica.execute(mergeBackward, line, previous.line.node)) {
+            directFocus(previous.line.node, caret);
+          }
+        }
+        break;
+      }
+      case "delete-end": {
+        const next = index >= 0 ? visible[index + 1] : undefined;
+        if (next !== undefined && replica.execute(mergeForward, line, next.line.node, expanded)) {
+          directFocus(line.node, range.start);
+        }
+        break;
+      }
+      case "move-up": {
+        const previous = index > 0 ? visible[index - 1] : undefined;
+        if (previous !== undefined) {
+          directFocus(previous.line.node, range.start);
+        }
+        break;
+      }
+      case "move-down": {
+        const next = index >= 0 ? visible[index + 1] : undefined;
+        if (next !== undefined) {
+          directFocus(next.line.node, range.start);
+        }
+        break;
+      }
+      case "expand":
+        if (line.hasChildren) {
+          setExpanded(key, true);
+        }
+        break;
+      case "collapse":
+        if (line.hasChildren && expanded) {
+          setExpanded(key, false);
         }
         break;
       case "undo":
@@ -102,79 +176,96 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
     }
   }
 
-  const title = replica
-    .readNodeHeader(home)
-    .name.map((run) => run.text)
-    .join("");
-  const rows = visibleRows(replica);
+  function renderRow(row: TreeRow): ReactNode {
+    const { line, key, depth, expanded, children } = row;
+    const tags =
+      line.tags.length === 0 ? undefined : (
+        <>
+          {line.tags.map((tag) => (
+            <Badge key={addressKey(tag.node)} size="sm">
+              {t("outline.tag", plainText(tag.name))}
+            </Badge>
+          ))}
+        </>
+      );
+    return (
+      <Outline.Item
+        bulletLabel={t("outline.openNode")}
+        collapseLabel={t("outline.collapseNode")}
+        content={
+          <LineEditor
+            act={(action, range) => act(action, row, range)}
+            edit={(delta) => {
+              replica.execute(editLineText, line, delta);
+            }}
+            focus={focus?.key === key ? focus : undefined}
+            runs={line.name}
+            writable={!closing}
+          />
+        }
+        depth={depth}
+        expandLabel={t("outline.expandNode")}
+        expanded={expanded}
+        hasChildren={line.hasChildren}
+        key={`${addressKey(line.parent)}/${key}`}
+        onBulletClick={() => onOpenNode(line.node)}
+        onToggleExpand={line.hasChildren ? () => setExpanded(key, !expanded) : undefined}
+        reference={line.link === "reference"}
+        trailing={tags}
+      >
+        {children.length > 0 ? children.map(renderRow) : undefined}
+      </Outline.Item>
+    );
+  }
+
   return (
     <div onKeyDown={keyboardHistory}>
-      <Page.Root id="home" width="standard">
+      <Page.Root width="standard">
         <PageBar.Root titleDisplay="large">
           <PageBar.Title>{title}</PageBar.Title>
+          {!isSystemContainer && (
+            <PageBar.Action
+              icon={pinned ? PinOff : Pin}
+              label={pinned ? t("outline.unpinPage") : t("outline.pinPage")}
+              onSelect={onTogglePin}
+              priority="default"
+            />
+          )}
+          <PageBar.Action
+            disabled={closing || !replica.canUndo()}
+            icon={Undo2}
+            label={t("outline.undo")}
+            onSelect={() => history("undo")}
+            priority="secondary"
+          />
+          <PageBar.Action
+            disabled={closing || !replica.canRedo()}
+            icon={Redo2}
+            label={t("outline.redo")}
+            onSelect={() => history("redo")}
+            priority="secondary"
+          />
         </PageBar.Root>
         <Page.Content>
-          <div className="lode-outline-toolbar">
-            <Button size="sm" variant="secondary" disabled={closing} onClick={add}>
-              <Plus size={14} aria-hidden="true" /> 新建节点
-            </Button>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              aria-label="撤销"
-              disabled={closing || !replica.canUndo()}
-              onClick={() => history("undo")}
-            >
-              <Undo2 size={15} aria-hidden="true" />
-            </IconButton>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              aria-label="重做"
-              disabled={closing || !replica.canRedo()}
-              onClick={() => history("redo")}
-            >
-              <Redo2 size={15} aria-hidden="true" />
-            </IconButton>
-            <div className="lode-save-status" role="status">
-              <Text size="caption" tone="muted">
-                {closing ? "正在关闭工作区…" : !status.connected ? "等待重连" : status.saving ? "保存中…" : "已保存"}
-              </Text>
-            </div>
-          </div>
+          {!isHome && (
+            <Breadcrumbs
+              items={[
+                { label: t("nav.home"), onSelect: onReturnHome },
+                { label: title, current: true },
+              ]}
+            />
+          )}
           {!status.connected && (
-            <Callout.Root tone="warning" role="status">
+            <Callout.Root role="status" tone="warning">
               <Callout.Body>
-                <Callout.Text>后台保存服务已断开，正在重连。此窗口中的编辑会在重连后补存。</Callout.Text>
+                <Callout.Text>{t("outline.disconnectedNotice")}</Callout.Text>
               </Callout.Body>
             </Callout.Root>
           )}
-          <div className="lode-outline" role="list" aria-label="Home 大纲" aria-busy={closing}>
-            {rows.map((row) => {
-              const { line, level } = row;
-              const key = addressKey(line.node);
-              return (
-                <div
-                  key={`${addressKey(line.parent)}/${key}`}
-                  data-depth={level - 1}
-                  className="lode-outline-row"
-                  role="listitem"
-                  style={{ paddingInlineStart: (level - 1) * 24 }}
-                >
-                  <span className="lode-outline-bullet" aria-hidden="true" />
-                  <LineEditor
-                    runs={line.name}
-                    focus={focus?.key === key ? focus : undefined}
-                    writable={!closing}
-                    edit={(delta) => {
-                      replica.execute(editLineText, line, delta);
-                    }}
-                    act={(action, range) => act(action, row, range)}
-                  />
-                </div>
-              );
-            })}
-          </div>
+          <Outline.Root busy={closing} label={isHome ? t("outline.homeRegion") : t("outline.region", title)}>
+            {roots.map(renderRow)}
+            <Outline.Placeholder disabled={closing} label={t("outline.addNode")} onActivate={add} />
+          </Outline.Root>
         </Page.Content>
       </Page.Root>
     </div>

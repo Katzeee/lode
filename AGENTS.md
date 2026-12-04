@@ -46,6 +46,28 @@ a recorded deviation, carries a comment where it is implemented: it names the di
 intentional, states the reference result, and gives the reason for Lode's choice. The test that pins
 the difference names it the same way.
 
+## Desktop UI
+
+`apps/desktop` builds its interface from `@cairn/ui` and `@cairn/design-tokens` in `deps/cairn`;
+keep product-specific styling out of Lode. When a view needs a token, variant, slot, atom, host
+adapter, or theme adjustment that Cairn lacks, add the smallest general capability in `deps/cairn`
+rather than adding custom component CSS or raw visual values in `apps/desktop`.
+
+- Read `deps/cairn/docs/applications.md` when composing desktop pages, navigation, layout, or
+  feedback.
+- Read `deps/cairn/AGENTS.md` when adding or changing a Cairn component, token, theme, or host
+  adapter.
+
+## Localization
+
+Keep all user-facing copy in `apps/desktop/src/i18n/messages/` rather than hardcoding text in
+renderer views, main-process dialogs, window titles, or user-visible errors.
+
+- Add every new message key to `apps/desktop/src/i18n/types.ts` and translate it in every locale
+  catalog (`en.ts`, `zh-CN.ts`), including `cairn` overrides passed to `CairnTheme`.
+- Read copy through `useI18n().t(...)` in renderer components and `createTranslator(...)` in the
+  main process; ESLint rejects hardcoded JSX text and user-facing label props in the renderer.
+
 ## Code comments
 
 - Comments and docstrings explain this project's semantics and design rationale; keep reference-project
@@ -69,6 +91,11 @@ compat shims, alias re-exports, and migration paths have no reader to serve.
 A test earns its place by guarding what reading the code cannot confirm, such as convergence under
 concurrent edits or behavior a dependency upgrade could silently change. It sits beside its module
 as `<module>.test.ts`.
+
+- Do not add brittle frontend UI, CSS, or DOM snapshot tests for layout, styling, or copy. Verify
+  desktop UI changes with `pnpm lint`, `pnpm typecheck`, and visual inspection in Electron.
+- Reserve `pnpm test:desktop` (the full Electron/daemon persistence E2E) for changes to Electron
+  main/IPC, daemon persistence, or editor keyboard/IME routing rather than pure UI iterations.
 
 ## Commits
 

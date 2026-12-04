@@ -4,9 +4,22 @@ import { useLayoutEffect, useRef } from "react";
 import type { OutlineNameRun } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
+import { useI18n } from "../i18n/react.tsx";
 import { lineDelta, lineDocument, lineSchema, type LineDelta } from "./line-document.ts";
 
-export type LineAction = "enter" | "indent" | "outdent" | "undo" | "redo";
+export type LineAction =
+  | "enter"
+  | "indent"
+  | "outdent"
+  | "backspace-start"
+  | "delete-end"
+  | "move-up"
+  | "move-down"
+  | "expand"
+  | "collapse"
+  | "undo"
+  | "redo";
+
 export type LineRange = { start: number; end: number };
 export type Focus = { key: string; offset: number; sequence: number };
 
@@ -19,19 +32,26 @@ type Props = {
 };
 
 export function LineEditor(props: Props) {
+  const { t } = useI18n();
+  const nodeInputLabel = t("outline.nodeInput");
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(null);
-  const current = useRef(props);
-  current.current = props;
+  const current = useRef({ props, nodeInputLabel });
+  current.current = { props, nodeInputLabel };
 
   useLayoutEffect(() => {
     if (host.current === null) {
       return;
     }
     const view = new EditorView(host.current, {
-      state: EditorState.create({ schema: lineSchema, doc: lineDocument(current.current.runs) }),
-      attributes: { role: "textbox", "aria-label": "大纲节点", "aria-multiline": "false", spellcheck: "false" },
-      editable: () => current.current.writable,
+      state: EditorState.create({ schema: lineSchema, doc: lineDocument(current.current.props.runs) }),
+      attributes: {
+        role: "textbox",
+        "aria-label": current.current.nodeInputLabel,
+        "aria-multiline": "false",
+        spellcheck: "false",
+      },
+      editable: () => current.current.props.writable,
       handlePaste: (active, event) => {
         const text = event.clipboardData?.getData("text/plain").replace(/[\r\n\t]+/g, " ");
         if (text !== undefined && text !== "") {
@@ -43,13 +63,13 @@ export function LineEditor(props: Props) {
         if (active.composing || event.isComposing || event.keyCode === 229) {
           return false;
         }
-        const action = lineAction(event);
+        const action = lineAction(active, event);
         if (action === undefined) {
           return false;
         }
-        if (current.current.writable) {
+        if (current.current.props.writable || isNavigationAction(action)) {
           const { from, to } = active.state.selection;
-          current.current.act(action, { start: from - 1, end: to - 1 });
+          current.current.props.act(action, { start: from - 1, end: to - 1 });
         }
         return true;
       },
@@ -59,7 +79,7 @@ export function LineEditor(props: Props) {
         view.updateState(after);
         if (transaction.docChanged) {
           try {
-            current.current.edit(lineDelta(before.doc, after.doc));
+            current.current.props.edit(lineDelta(before.doc, after.doc));
           } catch {
             view.updateState(before);
           }
@@ -78,7 +98,15 @@ export function LineEditor(props: Props) {
     if (view === null) {
       return;
     }
-    view.setProps({ editable: () => props.writable });
+    view.setProps({
+      editable: () => props.writable,
+      attributes: {
+        role: "textbox",
+        "aria-label": nodeInputLabel,
+        "aria-multiline": "false",
+        spellcheck: "false",
+      },
+    });
     const next = lineDocument(props.runs);
     if (!view.composing && !next.eq(view.state.doc)) {
       const end = next.content.size - 1;
@@ -90,7 +118,7 @@ export function LineEditor(props: Props) {
         }),
       );
     }
-  }, [props.runs, props.writable]);
+  }, [props.runs, props.writable, nodeInputLabel]);
 
   useLayoutEffect(() => {
     const view = editor.current;
@@ -104,14 +132,42 @@ export function LineEditor(props: Props) {
   return <div className="lode-line-editor" ref={host} />;
 }
 
-function lineAction(event: KeyboardEvent): LineAction | undefined {
+function isNavigationAction(action: LineAction): boolean {
+  return action === "move-up" || action === "move-down" || action === "expand" || action === "collapse";
+}
+
+function lineAction(view: EditorView, event: KeyboardEvent): LineAction | undefined {
+  const { selection, doc } = view.state;
+  const mod = event.metaKey || event.ctrlKey;
   if (event.key === "Enter") {
     return "enter";
   }
   if (event.key === "Tab") {
     return event.shiftKey ? "outdent" : "indent";
   }
-  if (event.metaKey || event.ctrlKey) {
+  if (event.key === "Backspace" && !mod && !event.altKey && selection.empty && selection.from === 1) {
+    return "backspace-start";
+  }
+  if (event.key === "Delete" && !mod && !event.altKey && selection.empty && selection.to === doc.content.size - 1) {
+    return "delete-end";
+  }
+  if (event.key === "ArrowUp") {
+    if (mod && !event.altKey && !event.shiftKey) {
+      return "collapse";
+    }
+    if (!mod && !event.altKey && !event.shiftKey && view.endOfTextblock("up")) {
+      return "move-up";
+    }
+  }
+  if (event.key === "ArrowDown") {
+    if (mod && !event.altKey && !event.shiftKey) {
+      return "expand";
+    }
+    if (!mod && !event.altKey && !event.shiftKey && view.endOfTextblock("down")) {
+      return "move-down";
+    }
+  }
+  if (mod) {
     const key = event.key.toLowerCase();
     if (key === "z") {
       return event.shiftKey ? "redo" : "undo";
