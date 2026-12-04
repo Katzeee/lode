@@ -9,22 +9,25 @@ import "@cairn/ui/styles.css";
 import "@cairn/ui/themes/patina.css";
 import "./outline.css";
 import type { WorkspaceAction, WorkspaceWindow } from "../bridge.ts";
+import type { Translator } from "../i18n/index.ts";
+import { I18nProvider, useI18n } from "../i18n/react.tsx";
 import { Home } from "./outline.tsx";
 import { WorkspaceSession, type SaveStatus } from "./session.ts";
 
-function connectionState(status: SaveStatus, closing: boolean) {
+function connectionState(status: SaveStatus, closing: boolean, t: Translator) {
   if (closing) {
-    return { tone: "neutral", label: "正在关闭工作区…" } as const;
+    return { tone: "neutral", label: t("status.closing") } as const;
   }
   if (!status.connected) {
-    return { tone: "warning", label: "等待重连" } as const;
+    return { tone: "warning", label: t("status.reconnecting") } as const;
   }
   return status.saving
-    ? ({ tone: "accent", label: "保存中…" } as const)
-    : ({ tone: "success", label: "已保存" } as const);
+    ? ({ tone: "accent", label: t("status.saving") } as const)
+    : ({ tone: "success", label: t("status.saved") } as const);
 }
 
-function App() {
+function DesktopShell() {
+  const { t, cairnMessages } = useI18n();
   const [selection, setSelection] = useState<WorkspaceWindow | null>();
   const [session, setSession] = useState<WorkspaceSession>();
   const [status, setStatus] = useState<SaveStatus>({ connected: true, saving: false });
@@ -77,15 +80,15 @@ function App() {
       </Callout.Body>
     </Callout.Root>
   );
-  const state = connectionState(status, closing);
+  const state = connectionState(status, closing, t);
   return (
-    <CairnTheme>
+    <CairnTheme messages={cairnMessages}>
       {selection === null ? (
         <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
           <AppShell.Main>
             <Page.Root width="full">
               <PageBar.Root>
-                <PageBar.Title>Lode</PageBar.Title>
+                <PageBar.Title>{t("app.name")}</PageBar.Title>
               </PageBar.Root>
               <Flex
                 align="center"
@@ -96,15 +99,15 @@ function App() {
               >
                 <Container size="1">
                   <Flex direction="column" gap="4">
-                    <List.Section description="创建或打开本地工作区。">
+                    <List.Section description={t("chooser.description")}>
                       <List.Item disabled={choosing} icon={Plus} onClick={() => void choose("create-default")}>
-                        新建工作区
+                        {t("chooser.createDefault")}
                       </List.Item>
                       <List.Item disabled={choosing} icon={FolderOpen} onClick={() => void choose("open")}>
-                        打开工作区
+                        {t("chooser.open")}
                       </List.Item>
                       <List.Item disabled={choosing} icon={FolderPlus} onClick={() => void choose("create-in")}>
-                        在指定文件夹新建
+                        {t("chooser.createInFolder")}
                       </List.Item>
                     </List.Section>
                     {report}
@@ -119,20 +122,20 @@ function App() {
           <AppShell.Navigation collapsible>
             <AppShell.NavHeader>
               <Text weight="semibold" truncate>
-                {selection?.name ?? "Lode"}
+                {selection?.name ?? t("app.name")}
               </Text>
             </AppShell.NavHeader>
             <AppShell.NavGroup>
               <AppShell.NavItem active href="#home" icon={House}>
-                Home
+                {t("nav.home")}
               </AppShell.NavItem>
             </AppShell.NavGroup>
             <AppShell.NavGroup placement="end">
               <AppShell.NavAction icon={FolderOpen} disabled={choosing} onClick={() => void choose("open")}>
-                打开工作区
+                {t("nav.openWorkspace")}
               </AppShell.NavAction>
               <AppShell.NavAction icon={Plus} disabled={choosing} onClick={() => void choose("create-in")}>
-                新建工作区
+                {t("nav.createWorkspace")}
               </AppShell.NavAction>
             </AppShell.NavGroup>
             <AppShell.NavFooter>
@@ -148,7 +151,7 @@ function App() {
             ) : (
               error === undefined && (
                 <Box p="5" role="status">
-                  <Text tone="muted">正在打开工作区…</Text>
+                  <Text tone="muted">{t("status.openingWorkspace")}</Text>
                 </Box>
               )
             )}
@@ -156,6 +159,14 @@ function App() {
         </AppShell.Root>
       )}
     </CairnTheme>
+  );
+}
+
+function App() {
+  return (
+    <I18nProvider>
+      <DesktopShell />
+    </I18nProvider>
   );
 }
 

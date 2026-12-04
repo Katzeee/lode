@@ -30,6 +30,7 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
     const nextWindow = application.waitForEvent("window");
     await chooser.getByRole("button", { name: "新建工作区", exact: true }).click();
     const home = await nextWindow;
+    await home.getByRole("button", { name: "隐藏侧边栏" }).waitFor();
     await home.getByRole("button", { name: "新建节点" }).click();
     const path = await until(() => {
       try {
@@ -153,7 +154,7 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
 function launch(profile: string): Promise<ElectronApplication> {
   return _electron.launch({
     executablePath: electron,
-    args: [desktopRoot, `--user-data-dir=${profile}`],
+    args: [desktopRoot, `--user-data-dir=${profile}`, "--lang=zh-CN"],
     timeout: 15_000,
   });
 }
