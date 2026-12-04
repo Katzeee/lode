@@ -47,11 +47,10 @@ export function offersSetAlias(graph: Graph, host: NodeAddress, subject: NodeAdd
  * shows in the host's context and the holder's name is not empty.
  */
 export function namedHolderAt(graph: Graph, host: NodeAddress, subject: NodeAddress): NodeAddress | undefined {
-  if (!isReferenceOrMentionAt(graph, host, subject)) {
-    return undefined;
-  }
   const holder = holderAt(graph, host, subject);
-  return holder !== undefined && hasName(graph, storedNode(holder)) ? holder : undefined;
+  return holder !== undefined && hasName(graph, storedNode(holder)) && isReferenceOrMentionAt(graph, host, subject)
+    ? holder
+    : undefined;
 }
 
 /** Whether Remove alias is offered: where Set alias is, and only while the context shows a named holder. */

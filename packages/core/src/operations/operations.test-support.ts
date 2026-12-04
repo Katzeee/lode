@@ -6,7 +6,6 @@ import { nextCommandId } from "../store/command-id.ts";
 import { GENESIS } from "../store/origins.ts";
 import { support } from "../store/facts.ts";
 import { replica } from "../store/replicas.test-support.ts";
-import { Store } from "../store/store.ts";
 import { genesis } from "../workspace/genesis.ts";
 import { writableName } from "../graph/content.ts";
 import { child, id, replicas, type Replica } from "../graph/graph.test-support.ts";
@@ -22,9 +21,9 @@ const BASE_PEER = 90n;
  * unless `listed` is false; system role names such as `root` name the system nodes.
  */
 export function workspace(nodes: { name: string; parent?: string; listed?: boolean }[], peers = [1n, 2n]): Replica[] {
-  const doc = genesis(DOC);
+  const store = genesis(DOC);
+  const { doc } = store;
   doc.setPeerId(BASE_PEER);
-  const store = new Store(doc);
   const command = nextCommandId(doc);
   for (const { name, parent, listed = true } of nodes) {
     writeAllocation(store, command, [{ id: id(name), parent: parent === undefined ? undefined : id(parent), listed }]);

@@ -41,6 +41,7 @@ export class HolderIndex {
 
   /** Every stored record naming `holder`, live or not. */
   recordsOf(holder: NodeId): HolderRecord[] {
+    this.#store.reads.record(holder, "node");
     return [...(this.#byHolder.get(holder)?.values() ?? [])].flat();
   }
 

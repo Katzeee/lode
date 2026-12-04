@@ -5,19 +5,18 @@ import { test } from "node:test";
 import { isPresent } from "../graph/presence.ts";
 import { SYSTEM_ROLES } from "../graph/system-nodes.ts";
 import { newDocId } from "../store/doc-id.ts";
-import { Store } from "../store/store.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
-import { genesis, readSystemNodes } from "./genesis.ts";
+import { genesis, readGenesis } from "./genesis.ts";
 
 test("independent genesis of one document writes identical bytes and merges to one set", () => {
   const docId = newDocId();
-  const a = genesis(docId);
-  const b = genesis(docId);
+  const store = genesis(docId);
+  const { doc: a } = store;
+  const { doc: b } = genesis(docId);
   deepStrictEqual(a.export({ mode: "snapshot" }), b.export({ mode: "snapshot" }));
 
   a.import(b.export({ mode: "update" }));
-  const store = new Store(a);
-  const system = readSystemNodes(a);
+  const { system } = readGenesis(a);
   const graph = { store, system };
   for (const role of SYSTEM_ROLES) {
     strictEqual(isPresent(graph, system[role]), true, role);
