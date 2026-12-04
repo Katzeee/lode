@@ -1,14 +1,12 @@
-// Purpose: Reads local SQLite snapshots inside the desktop renderer and owns its daemon socket.
+// Purpose: Exposes independent, catalog-authorized SQLite readers and daemon connections to the renderer.
 
-import { setTimeout as delay } from "node:timers/promises";
 import { contextBridge, ipcRenderer } from "electron";
+import type { DocId } from "@lode/core";
 import { DaemonConnection } from "@lode/daemon/client";
+import type { MountedWorkspace } from "@lode/daemon/protocol";
 import { latestSnapshot } from "@lode/store/snapshot";
-import type { Desktop, WorkspaceWindow } from "../bridge.ts";
+import type { Desktop, WorkspaceConnection } from "../bridge.ts";
 
-let selected: WorkspaceWindow | null = null;
-let connection: DaemonConnection | undefined;
-let disconnected: (() => void) | undefined;
 let closing = false;
 let closeListener: (() => void) | undefined;
 
@@ -17,69 +15,77 @@ ipcRenderer.on("workspace:closing", () => {
   closeListener?.();
 });
 
-function directory(): string {
-  if (selected === null) {
-    throw new Error("No workspace is selected");
-  }
-  return selected.directory;
+async function workspaces(): Promise<MountedWorkspace[]> {
+  return (await ipcRenderer.invoke("workspace:list")) as MountedWorkspace[];
 }
 
-async function connect(): Promise<void> {
-  const path = directory();
-  let active: DaemonConnection;
-  try {
-    active = await DaemonConnection.connect(path);
-  } catch {
-    await ipcRenderer.invoke("workspace:start");
-    const deadline = Date.now() + 3500;
-    for (;;) {
+function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
+  let connection: DaemonConnection | undefined;
+  let disconnected: (() => void) | undefined;
+
+  return {
+    snapshot: () => latestSnapshot(workspace.directory),
+    async connect() {
+      const profile = (await ipcRenderer.invoke("workspace:daemon")) as string;
+      const active = await DaemonConnection.connect(profile);
       try {
-        active = await DaemonConnection.connect(path);
-        break;
-      } catch (error) {
-        if (Date.now() >= deadline) {
-          throw error;
+        const response = await active.request({ type: "attach", workspace: workspace.id });
+        if (response.type !== "attached" || response.workspace.directory !== workspace.directory) {
+          throw new Error("The workspace directory binding changed");
         }
-        await delay(75);
+      } catch (error) {
+        active.close();
+        throw error;
       }
-    }
-  }
-  connection?.close();
-  connection = active;
-  active.onDisconnect(() => {
-    if (connection === active) {
+      connection?.close();
+      connection = active;
+      active.onDisconnect(() => {
+        if (connection === active) {
+          connection = undefined;
+          disconnected?.();
+        }
+      });
+    },
+    async request(message) {
+      if (message.type !== "hello" && message.type !== "sync" && message.type !== "release") {
+        throw new Error("A workspace connection only accepts sync requests");
+      }
+      if (connection === undefined) {
+        throw new Error("The workspace daemon is unavailable");
+      }
+      return connection.request(message);
+    },
+    onDisconnect(listener) {
+      disconnected = listener;
+    },
+    disconnect() {
+      const active = connection;
       connection = undefined;
-      disconnected?.();
-    }
-  });
+      active?.close();
+    },
+  };
 }
 
 const desktop: Desktop = {
   async window() {
-    selected = (await ipcRenderer.invoke("workspace:window")) as WorkspaceWindow | null;
-    return selected;
+    return (await ipcRenderer.invoke("workspace:window")) as MountedWorkspace | null;
   },
   async choose(action) {
-    await ipcRenderer.invoke("workspace:choose", action);
+    return (await ipcRenderer.invoke("workspace:choose", action)) as MountedWorkspace | undefined;
+  },
+  workspaces,
+  async workspace(id: DocId) {
+    const workspace = (await workspaces()).find((candidate) => candidate.id === id);
+    if (workspace === undefined) {
+      throw new Error("Workspace is not mounted in this profile");
+    }
+    return workspaceConnection(workspace);
   },
   async remember() {
     await ipcRenderer.invoke("workspace:remember");
   },
-  snapshot: () => latestSnapshot(directory()),
-  connect,
-  async request(message) {
-    if (connection === undefined) {
-      throw new Error("The workspace daemon is unavailable");
-    }
-    return connection.request(message);
-  },
-  onDisconnect(listener) {
-    disconnected = listener;
-  },
-  disconnect() {
-    const active = connection;
-    connection = undefined;
-    active?.close();
+  setTitle(name) {
+    ipcRenderer.send("workspace:title", name);
   },
   onClose(listener) {
     closeListener = listener;

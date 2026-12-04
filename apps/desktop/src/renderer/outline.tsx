@@ -27,7 +27,7 @@ type OutlinePageProps = Readonly<{
   status: SaveStatus;
   closing: boolean;
   pinned: boolean;
-  onTogglePin: () => void;
+  onTogglePin: (() => void) | undefined;
   onOpenNode: (node: NodeAddress) => void;
   onReturnHome: () => void;
 }>;
@@ -93,6 +93,9 @@ export function OutlinePage({
     isHome || rootKey === addressKey(replica.system.schema) || rootKey === addressKey(replica.system.trash);
   const rawTitle = plainText(replica.readNodeHeader(root).name);
   const title = rawTitle.trim() === "" ? t("nav.untitled") : rawTitle;
+  const workspaceName = isHome
+    ? title
+    : plainText(replica.readNodeHeader(replica.system.home).name) || t("nav.untitled");
   const { roots, visible } = buildOutlineTree(replica, root, collapsed);
   const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
 
@@ -223,7 +226,7 @@ export function OutlinePage({
       <Page.Root width="standard">
         <PageBar.Root titleDisplay="large">
           <PageBar.Title>{title}</PageBar.Title>
-          {!isSystemContainer && (
+          {!isSystemContainer && onTogglePin !== undefined && (
             <PageBar.Action
               icon={pinned ? PinOff : Pin}
               label={pinned ? t("outline.unpinPage") : t("outline.pinPage")}
@@ -250,7 +253,7 @@ export function OutlinePage({
           {!isHome && (
             <Breadcrumbs
               items={[
-                { label: t("nav.home"), onSelect: onReturnHome },
+                { label: workspaceName, onSelect: onReturnHome },
                 { label: title, current: true },
               ]}
             />
@@ -262,7 +265,7 @@ export function OutlinePage({
               </Callout.Body>
             </Callout.Root>
           )}
-          <Outline.Root busy={closing} label={isHome ? t("outline.homeRegion") : t("outline.region", title)}>
+          <Outline.Root busy={closing} label={t("outline.region", title)}>
             {roots.map(renderRow)}
             <Outline.Placeholder disabled={closing} label={t("outline.addNode")} onActivate={add} />
           </Outline.Root>

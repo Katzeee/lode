@@ -11,9 +11,16 @@ import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
 import { withCommandScope, type Command } from "./command-scope.ts";
 import { genesis, readGenesis } from "./genesis.ts";
-import { readNodeHeader, readOutline, type NodeHeader, type Outline } from "./outline.ts";
+import { findJournalPart, type JournalGranularity } from "./journal.ts";
+import { canNavigateTo, readNavigation, type NavigationList } from "./navigation.ts";
+import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
 import { Replication, type WorkspaceSnapshot, type WorkspaceUpdate, type WorkspaceVersion } from "./replication.ts";
+import type { NodeReference } from "../store/reference.ts";
+import { searchNodes, type SearchEntry } from "./search.ts";
+import type { NodeId } from "../store/node-id.ts";
+
+type WorkspaceCreation = { name?: string; authority?: PeerLeaseAuthority };
 
 /** One editable replica. Public writes complete atomically for subscribers, including Undo/Redo. */
 export class Workspace {
@@ -45,8 +52,8 @@ export class Workspace {
     }
   }
 
-  static create(peer: bigint, id: DocId = newDocId(), authority: PeerLeaseAuthority = reserveLocalPeer): Workspace {
-    const store = genesis(id);
+  static create(peer: bigint, { name, authority = reserveLocalPeer }: WorkspaceCreation = {}): Workspace {
+    const store = genesis(newDocId(), name);
     try {
       return new Workspace(store, peer, authority);
     } catch (error) {
@@ -78,9 +85,34 @@ export class Workspace {
     return readNodeHeader(this.#graph, address);
   }
 
+  findJournalPart(date: string, granularity?: JournalGranularity): NodeId | undefined {
+    this.#requireCommitted();
+    return findJournalPart(this.#graph, date, granularity);
+  }
+
+  readNavigation(list: NavigationList): NodeReference[] {
+    this.#requireCommitted();
+    return readNavigation(this.#graph, list);
+  }
+
+  canNavigateTo(node: NodeId): boolean {
+    this.#requireCommitted();
+    return canNavigateTo(this.#graph, node);
+  }
+
+  searchNodes(query: string, limit = 30): SearchEntry[] {
+    this.#requireCommitted();
+    return searchNodes(this.#graph, query, limit);
+  }
+
   readOutline(address: NodeAddress): Outline {
     this.#requireCommitted();
     return readOutline(this.#graph, address);
+  }
+
+  readSidebarRows(address: NodeAddress): Outline["rows"] {
+    this.#requireCommitted();
+    return readSidebarRows(this.#graph, address);
   }
 
   /** Reads dependencies now, and calls the listener on subsequent changes that affect that read. */

@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { deserialize } from "node:v8";
 import type { DocId, PeerHistories, WorkspaceSnapshot, WorkspaceVersion } from "@lode/core";
 
-export const schemaVersion = 1;
+export const schemaVersion = 2;
 export const databasePath = (directory: string): string => join(directory, "store.sqlite");
 
 export type StoredSnapshot = {

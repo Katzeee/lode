@@ -1,16 +1,16 @@
 // Purpose: Verifies durable sync, read-only bootstrap, peer reuse and compaction over the local socket.
 
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { Workspace, create, editText, newDocId, type WorkspaceVersion } from "@lode/core";
+import { Workspace, create, editText, findOrCreateJournalPart, newDocId, pin, type WorkspaceVersion } from "@lode/core";
 import { databasePath, latestSnapshot } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
-import { protocolVersion, type Opened } from "./protocol.ts";
+import { protocolVersion, type MountedWorkspace, type Opened } from "./protocol.ts";
 import { serve } from "./serve.ts";
 
 test(
@@ -18,11 +18,13 @@ test(
   { timeout: 20_000 },
   async () => {
     const directory = realpathSync(mkdtempSync(join(tmpdir(), "lode-sync-")));
-    const daemon = serve(directory, { create: true, idleMs: 500 });
+    const daemon = serve(directory, { idleMs: 500 });
     const sockets: DaemonConnection[] = [];
     try {
       const first = await connect(directory);
       sockets.push(first);
+      const workspace = await mount(first, directory, "Testing");
+      await attach(first, workspace);
       await rejects(serve(directory, { idleMs: 10 }), /locked|busy/i);
       const base = latestSnapshot(directory);
       const wrongVersion = { ...base.version, id: newDocId() };
@@ -48,6 +50,7 @@ test(
 
         const other = await connect(directory);
         sockets.push(other);
+        await attach(other, workspace);
         const catchup = await hello(other, base.generation, base.version);
         strictEqual(catchup.lease.peer, 2);
         strictEqual(catchup.updates.length, 1);
@@ -67,6 +70,7 @@ test(
         ok(compacted.generation > base.generation);
         const next = await connect(directory);
         sockets.push(next);
+        await attach(next, workspace);
         const refresh = await next.request({
           type: "hello",
           protocol: protocolVersion,
@@ -106,13 +110,122 @@ test(
   },
 );
 
-async function hello(connection: DaemonConnection, generation: number, version: WorkspaceVersion): Promise<Opened> {
+test("one profile hosts isolated peer leases and recovers both workspaces and their references after restart", async () => {
+  const profile = realpathSync(mkdtempSync(join(tmpdir(), "lode-multiple-")));
+  const aDir = join(profile, "first");
+  const bDir = join(profile, "second");
+  mkdirSync(aDir);
+  mkdirSync(bDir);
+  let daemon = serve(profile, { idleMs: 100 });
+  const sockets: DaemonConnection[] = [];
+  async function connection(): Promise<DaemonConnection> {
+    const socket = await connect(profile);
+    sockets.push(socket);
+    return socket;
+  }
+  try {
+    const first = await connection();
+    const second = await connection();
+    const a = await mount(first, aDir, "Research");
+    const b = await mount(second, bDir, "Writing");
+    await attach(first, a);
+    await attach(second, b);
+    await rejects(first.request({ type: "attach", workspace: b.id }), /already attached/);
+    const aBase = latestSnapshot(aDir);
+    const bBase = latestSnapshot(bDir);
+    const token = crypto.randomUUID();
+    const openedA = await hello(first, aBase.generation, aBase.version, token);
+    const openedB = await hello(second, bBase.generation, bBase.version, token);
+    strictEqual(openedA.lease.peer, 1);
+    strictEqual(openedB.lease.peer, 1);
+
+    const aReplica = Workspace.open(aBase.snapshot, 1n);
+    const bReplica = Workspace.open(bBase.snapshot, 1n);
+    const date = "2026-12-05";
+    const journal = bReplica.execute(findOrCreateJournalPart, date);
+    const target = { workspace: b.id, node: journal };
+    try {
+      aReplica.execute(pin, target);
+      await rejects(first.request({ type: "sync", version: bReplica.version() }), /identity/);
+      strictEqual(
+        (
+          await first.request({
+            type: "sync",
+            version: aReplica.version(),
+            push: aReplica.exportUpdates(openedA.version),
+          })
+        ).type,
+        "ack",
+      );
+      strictEqual(
+        (
+          await second.request({
+            type: "sync",
+            version: bReplica.version(),
+            push: bReplica.exportUpdates(openedB.version),
+          })
+        ).type,
+        "ack",
+      );
+      strictEqual((await first.request({ type: "release" })).type, "released");
+      strictEqual(readState(bDir, 1), "active");
+      strictEqual((await second.request({ type: "release" })).type, "released");
+    } finally {
+      aReplica.close();
+      bReplica.close();
+    }
+    sockets.forEach((socket) => socket.close());
+    await daemon;
+    daemon = serve(profile, { idleMs: 100 });
+
+    const restarted = await connection();
+    deepStrictEqual(await restarted.request({ type: "list" }), { type: "workspaces", workspaces: [a, b] });
+    await attach(restarted, a);
+    const reopenA = Workspace.open(latestSnapshot(aDir).snapshot, 15n);
+    const reopenB = Workspace.open(latestSnapshot(bDir).snapshot, 15n);
+    try {
+      strictEqual(reopenA.readNodeHeader(reopenA.system.home).name[0]?.text, "Research");
+      strictEqual(reopenB.readNodeHeader(reopenB.system.home).name[0]?.text, "Writing");
+      deepStrictEqual(reopenA.readNavigation("pinned"), [target]);
+      deepStrictEqual(reopenB.readNavigation("pinned"), []);
+      strictEqual(reopenB.findJournalPart(date), journal);
+      strictEqual(reopenA.findJournalPart(date), undefined);
+    } finally {
+      reopenA.close();
+      reopenB.close();
+    }
+  } finally {
+    sockets.forEach((socket) => socket.close());
+    await daemon;
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+async function mount(connection: DaemonConnection, directory: string, name: string): Promise<MountedWorkspace> {
+  const response = await connection.request({ type: "mount", directory, create: { name } });
+  ok(response.type === "mounted");
+  return response.workspace;
+}
+
+async function attach(connection: DaemonConnection, workspace: MountedWorkspace): Promise<void> {
+  deepStrictEqual(await connection.request({ type: "attach", workspace: workspace.id }), {
+    type: "attached",
+    workspace,
+  });
+}
+
+async function hello(
+  connection: DaemonConnection,
+  generation: number,
+  version: WorkspaceVersion,
+  token = crypto.randomUUID(),
+): Promise<Opened> {
   const response = await connection.request({
     type: "hello",
     protocol: protocolVersion,
     generation,
     version,
-    token: crypto.randomUUID(),
+    token,
   });
   ok(response.type === "opened");
   return response;

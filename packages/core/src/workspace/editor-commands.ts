@@ -12,6 +12,15 @@ import * as tags from "../commands/tags.ts";
 import * as text from "../commands/text.ts";
 import * as values from "../commands/values.ts";
 import { editorCommand } from "./command-scope.ts";
+import { findOrCreateJournalPart as journalPart } from "./journal.ts";
+import * as navigation from "./navigation.ts";
+
+export const findOrCreateJournalPart = editorCommand(journalPart);
+export const pin = editorCommand(navigation.pin);
+export const unpin = editorCommand(navigation.unpin);
+export const addWorkspaceArea = editorCommand(navigation.addWorkspaceArea);
+export const removeWorkspaceArea = editorCommand(navigation.removeWorkspaceArea);
+export const reorderNavigation = editorCommand(navigation.reorderNavigation);
 
 export const removeAlias = editorCommand(alias.removeAlias);
 export const setAlias = editorCommand(alias.setAlias);

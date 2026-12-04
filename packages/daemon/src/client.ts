@@ -1,7 +1,7 @@
 // Purpose: Connects to the workspace daemon and exchanges one sync request at a time.
 
 import { createConnection, type Socket } from "node:net";
-import { workspaceEndpoint } from "./endpoint.ts";
+import { daemonEndpoint } from "./endpoint.ts";
 import { receive, send } from "./framing.ts";
 import type { Request, Response } from "./protocol.ts";
 
@@ -32,9 +32,9 @@ export class DaemonConnection {
     });
   }
 
-  static connect(directory: string): Promise<DaemonConnection> {
+  static connect(profile: string): Promise<DaemonConnection> {
     return new Promise((resolve, reject) => {
-      const socket = createConnection(workspaceEndpoint(directory));
+      const socket = createConnection(daemonEndpoint(profile));
       const timeout = setTimeout(() => socket.destroy(new Error("The workspace daemon did not respond")), 1000);
       socket.once("error", reject);
       socket.once("close", () => clearTimeout(timeout));

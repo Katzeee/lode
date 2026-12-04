@@ -1,24 +1,26 @@
 // Purpose: Defines the renderer's scoped workspace file, connection and window operations.
 
-import type { Request, Response } from "@lode/daemon/protocol";
+import type { DocId } from "@lode/core";
+import type { MountedWorkspace, Response, WorkspaceRequest } from "@lode/daemon/protocol";
 import type { StoredSnapshot } from "@lode/store/snapshot";
 
 export type WorkspaceAction = "create-default" | "create-in" | "open";
 
-export type WorkspaceWindow = {
-  readonly directory: string;
-  readonly name: string;
+export type WorkspaceConnection = {
+  snapshot(): StoredSnapshot;
+  connect(): Promise<void>;
+  request(message: WorkspaceRequest): Promise<Response>;
+  onDisconnect(listener: () => void): void;
+  disconnect(): void;
 };
 
 export type Desktop = {
-  window(): Promise<WorkspaceWindow | null>;
-  choose(action: WorkspaceAction): Promise<void>;
+  window(): Promise<MountedWorkspace | null>;
+  choose(action: WorkspaceAction): Promise<MountedWorkspace | undefined>;
+  workspaces(): Promise<MountedWorkspace[]>;
+  workspace(id: DocId): Promise<WorkspaceConnection>;
   remember(): Promise<void>;
-  snapshot(): StoredSnapshot;
-  connect(): Promise<void>;
-  request(message: Request): Promise<Response>;
-  onDisconnect(listener: () => void): void;
-  disconnect(): void;
+  setTitle(name: string): void;
   onClose(listener: () => void): void;
   finishClose(): void;
 };

@@ -474,7 +474,7 @@ test("Delete at the end of Home does not absorb Trash or Schema: the root never 
   strictEqual(exec(r!, mergeForward, { parent: id("root"), node: home }, trash, false), false);
   strictEqual(exec(r!, mergeBackward, { parent: id("root"), node: trash }, home), false);
   deepStrictEqual(untouched(r!), before);
-  deepStrictEqual([named(r!, home), listedNodes(r!, id("root"))], ["Home", [home, trash, id("schema")]]);
+  deepStrictEqual([named(r!, home), listedNodes(r!, id("root"))], ["Workspace", [home, trash, id("schema")]]);
 });
 
 test("Backspace onto an empty field line a template slot shows but the parent does not list writes nothing, not even a copy", () => {

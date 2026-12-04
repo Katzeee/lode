@@ -3,7 +3,7 @@
 import { Workspace, type WorkspaceVersion } from "@lode/core";
 import { protocolVersion, type Opened } from "@lode/daemon/protocol";
 import type { StoredSnapshot } from "@lode/store/snapshot";
-import type { Desktop } from "../bridge.ts";
+import type { WorkspaceConnection } from "../bridge.ts";
 
 export type SaveStatus = { connected: boolean; saving: boolean };
 
@@ -12,7 +12,7 @@ const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, 
 
 export class WorkspaceSession {
   readonly replica: Workspace;
-  readonly #desktop: Desktop;
+  readonly #desktop: WorkspaceConnection;
   readonly #peer: number;
   readonly #token: string;
   readonly #observe: (status: SaveStatus) => void;
@@ -26,7 +26,12 @@ export class WorkspaceSession {
   #statusTimer: ReturnType<typeof setTimeout> | undefined;
   #inFlight: Promise<void> | undefined;
 
-  private constructor(replica: Workspace, opened: Opened, desktop: Desktop, observe: (status: SaveStatus) => void) {
+  private constructor(
+    replica: Workspace,
+    opened: Opened,
+    desktop: WorkspaceConnection,
+    observe: (status: SaveStatus) => void,
+  ) {
     this.replica = replica;
     this.#desktop = desktop;
     this.#peer = opened.lease.peer;
@@ -39,7 +44,7 @@ export class WorkspaceSession {
     this.#schedule(650);
   }
 
-  static async open(desktop: Desktop, observe: (status: SaveStatus) => void): Promise<WorkspaceSession> {
+  static async open(desktop: WorkspaceConnection, observe: (status: SaveStatus) => void): Promise<WorkspaceSession> {
     const token = crypto.randomUUID();
     try {
       const { base, opened } = await establish(desktop, token);
@@ -193,7 +198,11 @@ export class WorkspaceSession {
   }
 }
 
-async function establish(desktop: Desktop, token: string, peer?: number): Promise<{ base: Workspace; opened: Opened }> {
+async function establish(
+  desktop: WorkspaceConnection,
+  token: string,
+  peer?: number,
+): Promise<{ base: Workspace; opened: Opened }> {
   await desktop.connect();
   for (let attempt = 0; attempt < 5; attempt++) {
     const stored: StoredSnapshot = desktop.snapshot();

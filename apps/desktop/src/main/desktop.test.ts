@@ -2,7 +2,8 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import type { ChildProcess } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -17,7 +18,7 @@ const electron = createRequire(import.meta.url)("electron") as string;
 const undo = process.platform === "darwin" ? "Meta+z" : "Control+z";
 const redo = process.platform === "darwin" ? "Meta+Shift+z" : "Control+Shift+z";
 
-test("Home edits and recovers a killed daemon, then reopens the saved outline", { timeout: 150_000 }, async () => {
+test("a profile saves, recovers a killed daemon and mounts two workspaces in one window", { timeout: 150_000 }, async () => {
   const profile = mkdtempSync(join(tmpdir(), "lode-desktop-"));
   const knownDaemons: number[] = [];
   let application: ElectronApplication | undefined;
@@ -27,7 +28,7 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
     applicationProcess = application.process();
     await watchSpawn(application);
     const chooser = await application.firstWindow();
-    const nextWindow = application.waitForEvent("window");
+    const nextWindow = application.waitForEvent("window", { timeout: 10_000 });
     await chooser.getByRole("button", { name: "新建工作区", exact: true }).click();
     const home = await nextWindow;
     await home.getByRole("button", { name: "隐藏侧边栏" }).waitFor();
@@ -108,8 +109,9 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
       ["中文", 1],
     ]);
 
+    const counterBeforeCrash = Number(leased(path, 1)?.counter);
     process.kill(secondPid, "SIGKILL");
-    await reopened.getByText(/后台保存服务已断开/).waitFor();
+    await reopened.getByText(/后台保存服务已断开/).waitFor({ timeout: 10_000 });
     await reopened.keyboard.insertText("离线😀");
     await expectOutline(reopened, [
       ["English", 0],
@@ -121,7 +123,8 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
     });
     knownDaemons.push(restartedPid);
     await until(() => (leased(path, 1)?.state === "retired" ? true : undefined), 10_000);
-    await until(() => (Number(leased(path, 2)?.counter) > 0 ? true : undefined), 10_000);
+    await until(() => (Number(leased(path, 1)?.counter) > counterBeforeCrash ? true : undefined), 10_000);
+    strictEqual(leased(path, 2), undefined);
     strictEqual(leased(path, 1)?.state, "retired");
     await closeWindow(application, reopened);
 
@@ -133,8 +136,25 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
       ["中文离线😀", 1],
     ]);
     strictEqual(leased(path, 2)?.state, "active");
+    const secondPath = join(profile, "Second");
+    mkdirSync(secondPath);
+    await watchSpawn(application);
+    await application.evaluate(({ dialog }, directory) => {
+      dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [directory] });
+    }, secondPath);
+    await recovered.getByRole("button", { name: "工作区菜单" }).click({ timeout: 10_000 });
+    await recovered.getByRole("menuitem", { name: "新建工作区…" }).click({ timeout: 10_000 });
+    await recovered.getByRole("list", { name: "Second 大纲" }).waitFor({ timeout: 10_000 });
+    strictEqual(application.windows().length, 1);
+    strictEqual(await latestDaemonPid(application), undefined);
+    strictEqual(leased(path, 2)?.state, "active");
+    strictEqual(leased(secondPath, 1)?.state, "active");
+    await recovered.getByRole("button", { name: "新建节点" }).click();
+    await recovered.keyboard.insertText("独立工作区");
+    await expectOutline(recovered, [["独立工作区", 0]], "Second");
     await closeWindow(application, recovered);
     strictEqual(leased(path, 2)?.state, "reusable");
+    strictEqual(leased(secondPath, 1)?.state, "reusable");
   } finally {
     if (application !== undefined && applicationProcess?.exitCode === null && applicationProcess.signalCode === null) {
       await Promise.race([application.close().catch(() => {}), delay(2500, undefined, { ref: false })]);
@@ -147,7 +167,7 @@ test("Home edits and recovers a killed daemon, then reopens the saved outline", 
         process.kill(pid, "SIGKILL");
       }
     }
-    rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   }
 });
 
@@ -185,10 +205,10 @@ function daemonPid(application: ElectronApplication): Promise<number> {
 }
 
 async function closeWindow(application: ElectronApplication, page: Page): Promise<void> {
-  const closed = page.waitForEvent("close");
-  await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.close());
-  await closed;
-  await application.close();
+  const child = application.process();
+  const closed = page.waitForEvent("close", { timeout: 10_000 });
+  await Promise.all([application.evaluate(({ app }) => app.quit()), closed]);
+  await until(() => (child.exitCode === 0 ? true : undefined), 10_000);
 }
 
 function leased(path: string, peer: number) {
@@ -200,8 +220,8 @@ function leased(path: string, peer: number) {
   }
 }
 
-async function expectOutline(page: Page, expected: [string, number][]): Promise<void> {
-  const rows = page.getByRole("list", { name: "Home 大纲" }).getByRole("listitem");
+async function expectOutline(page: Page, expected: [string, number][], workspace = "Workspace"): Promise<void> {
+  const rows = page.getByRole("list", { name: `${workspace} 大纲` }).getByRole("listitem");
   const actual = () =>
     rows.evaluateAll((elements) =>
       elements.map((element) => [

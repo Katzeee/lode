@@ -44,7 +44,7 @@ const reserveTestPeer = makeTestLease(leaseHome);
 after(() => rmSync(leaseHome, { recursive: true }));
 
 function workspace(t: TestContext): Workspace {
-  const replica = Workspace.create(1n, undefined, reserveTestPeer);
+  const replica = Workspace.create(1n, { authority: reserveTestPeer });
   t.after(() => replica.close());
   return replica;
 }

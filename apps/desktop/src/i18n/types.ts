@@ -19,16 +19,11 @@ export type MessageCatalog = Readonly<{
     "nav.workspaceMenu": string;
     "nav.search": string;
     "nav.searchShortcut": string;
-    "nav.home": string;
     "nav.today": string;
     "nav.supertags": string;
-    "nav.schema": string;
     "nav.pinned": string;
     "nav.pinnedEmpty": string;
     "nav.workspaces": string;
-    "nav.recents": string;
-    "nav.recentsEmpty": string;
-    "nav.trash": string;
     "nav.untitled": string;
     "nav.nodeActions": string;
     "nav.deleteNode": string;
@@ -47,7 +42,6 @@ export type MessageCatalog = Readonly<{
     "outline.pinPage": string;
     "outline.unpinPage": string;
     "outline.disconnectedNotice": string;
-    "outline.homeRegion": string;
     "outline.region": (title: string) => string;
     "outline.addNode": string;
     "outline.expandNode": string;
