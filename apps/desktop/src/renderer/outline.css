@@ -1,15 +1,5 @@
-/* Purpose: Lays out the Home document, its editable indentation and workspace chooser. */
+/* Purpose: Lays out the editable Home outline tree using Cairn semantic tokens. */
 
-.lode-outline-toolbar,
-.lode-chooser-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--cairn-space-2);
-}
-.lode-save-status {
-  margin-inline-start: auto;
-}
 .lode-outline-row {
   display: flex;
   align-items: baseline;
@@ -48,12 +38,4 @@
 .lode-inline-anchor,
 .lode-inline-link {
   color: var(--cairn-color-link);
-}
-.lode-chooser {
-  display: grid;
-  gap: var(--cairn-space-4);
-  padding-block: clamp(var(--cairn-space-8), 16vh, calc(var(--cairn-space-9) * 2));
-}
-.lode-window-status {
-  padding: var(--cairn-page-inset);
 }

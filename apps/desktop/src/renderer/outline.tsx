@@ -12,7 +12,7 @@ import {
   type OutlineRow,
   type Workspace,
 } from "@lode/core";
-import { Button, Callout, IconButton, Page, PageBar, Text } from "@cairn/ui";
+import { Callout, Page, PageBar } from "@cairn/ui";
 import { Plus, Redo2, Undo2 } from "lucide-react";
 import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
 import type { SaveStatus } from "./session.ts";
@@ -112,36 +112,21 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
       <Page.Root id="home" width="standard">
         <PageBar.Root titleDisplay="large">
           <PageBar.Title>{title}</PageBar.Title>
+          <PageBar.Action
+            icon={Undo2}
+            label="撤销"
+            disabled={closing || !replica.canUndo()}
+            onSelect={() => history("undo")}
+          />
+          <PageBar.Action
+            icon={Redo2}
+            label="重做"
+            disabled={closing || !replica.canRedo()}
+            onSelect={() => history("redo")}
+          />
+          <PageBar.Action icon={Plus} label="新建节点" disabled={closing} onSelect={add} priority="primary" />
         </PageBar.Root>
         <Page.Content>
-          <div className="lode-outline-toolbar">
-            <Button size="sm" variant="secondary" disabled={closing} onClick={add}>
-              <Plus size={14} aria-hidden="true" /> 新建节点
-            </Button>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              aria-label="撤销"
-              disabled={closing || !replica.canUndo()}
-              onClick={() => history("undo")}
-            >
-              <Undo2 size={15} aria-hidden="true" />
-            </IconButton>
-            <IconButton
-              size="sm"
-              variant="ghost"
-              aria-label="重做"
-              disabled={closing || !replica.canRedo()}
-              onClick={() => history("redo")}
-            >
-              <Redo2 size={15} aria-hidden="true" />
-            </IconButton>
-            <div className="lode-save-status" role="status">
-              <Text size="caption" tone="muted">
-                {closing ? "正在关闭工作区…" : !status.connected ? "等待重连" : status.saving ? "保存中…" : "已保存"}
-              </Text>
-            </div>
-          </div>
           {!status.connected && (
             <Callout.Root tone="warning" role="status">
               <Callout.Body>

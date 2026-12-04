@@ -2,14 +2,27 @@
 
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { AppShell, Button, CairnTheme, Callout, Heading, Page, Text } from "@cairn/ui";
-import { FolderOpen, House, Plus } from "lucide-react";
+import { electronDragRegion } from "@cairn/host-electron";
+import { AppShell, Box, CairnTheme, Callout, Container, Flex, List, Page, PageBar, Status, Text } from "@cairn/ui";
+import { FolderOpen, FolderPlus, House, Plus } from "lucide-react";
 import "@cairn/ui/styles.css";
 import "@cairn/ui/themes/patina.css";
 import "./outline.css";
 import type { WorkspaceAction, WorkspaceWindow } from "../bridge.ts";
 import { Home } from "./outline.tsx";
 import { WorkspaceSession, type SaveStatus } from "./session.ts";
+
+function connectionState(status: SaveStatus, closing: boolean) {
+  if (closing) {
+    return { tone: "neutral", label: "正在关闭工作区…" } as const;
+  }
+  if (!status.connected) {
+    return { tone: "warning", label: "等待重连" } as const;
+  }
+  return status.saving
+    ? ({ tone: "accent", label: "保存中…" } as const)
+    : ({ tone: "success", label: "已保存" } as const);
+}
 
 function App() {
   const [selection, setSelection] = useState<WorkspaceWindow | null>();
@@ -64,36 +77,46 @@ function App() {
       </Callout.Body>
     </Callout.Root>
   );
+  const state = connectionState(status, closing);
   return (
     <CairnTheme>
       {selection === null ? (
-        <Page.Root width="reading">
-          <Page.Content>
-            <section className="lode-chooser">
-              <Heading as="h1" size="display">
-                Lode
-              </Heading>
-              <Text as="p" tone="muted">
-                创建或打开本地工作区。
-              </Text>
-              <div className="lode-chooser-actions">
-                <Button disabled={choosing} onClick={() => void choose("create-default")}>
-                  新建工作区
-                </Button>
-                <Button disabled={choosing} variant="secondary" onClick={() => void choose("open")}>
-                  打开工作区
-                </Button>
-                <Button disabled={choosing} variant="ghost" onClick={() => void choose("create-in")}>
-                  在指定文件夹新建
-                </Button>
-              </div>
-              {report}
-            </section>
-          </Page.Content>
-        </Page.Root>
+        <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
+          <AppShell.Main>
+            <Page.Root width="full">
+              <PageBar.Root>
+                <PageBar.Title>Lode</PageBar.Title>
+              </PageBar.Root>
+              <Flex
+                align="center"
+                justify="center"
+                minHeight="calc(100dvh - var(--cairn-titlebar-height))"
+                px="5"
+                py="7"
+              >
+                <Container size="1">
+                  <Flex direction="column" gap="4">
+                    <List.Section description="创建或打开本地工作区。">
+                      <List.Item disabled={choosing} icon={Plus} onClick={() => void choose("create-default")}>
+                        新建工作区
+                      </List.Item>
+                      <List.Item disabled={choosing} icon={FolderOpen} onClick={() => void choose("open")}>
+                        打开工作区
+                      </List.Item>
+                      <List.Item disabled={choosing} icon={FolderPlus} onClick={() => void choose("create-in")}>
+                        在指定文件夹新建
+                      </List.Item>
+                    </List.Section>
+                    {report}
+                  </Flex>
+                </Container>
+              </Flex>
+            </Page.Root>
+          </AppShell.Main>
+        </AppShell.Root>
       ) : (
-        <AppShell.Root scroll="panes">
-          <AppShell.Navigation>
+        <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
+          <AppShell.Navigation collapsible>
             <AppShell.NavHeader>
               <Text weight="semibold" truncate>
                 {selection?.name ?? "Lode"}
@@ -112,16 +135,21 @@ function App() {
                 新建工作区
               </AppShell.NavAction>
             </AppShell.NavGroup>
+            <AppShell.NavFooter>
+              <Status role="status" tone={state.tone}>
+                {state.label}
+              </Status>
+            </AppShell.NavFooter>
           </AppShell.Navigation>
           <AppShell.Main>
-            {error !== undefined && <div className="lode-window-status">{report}</div>}
+            {error !== undefined && <Box p="5">{report}</Box>}
             {session !== undefined ? (
               <Home replica={session.replica} status={status} closing={closing} />
             ) : (
               error === undefined && (
-                <div className="lode-window-status" role="status">
+                <Box p="5" role="status">
                   <Text tone="muted">正在打开工作区…</Text>
-                </div>
+                </Box>
               )
             )}
           </AppShell.Main>
