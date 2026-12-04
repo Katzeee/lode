@@ -1,6 +1,6 @@
 // Purpose: Presents any workspace node as an editable outline tree using Cairn Outline and routes keyboard actions to core commands.
 
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   addressKey,
   create,
@@ -27,7 +27,6 @@ type OutlinePageProps = Readonly<{
   status: SaveStatus;
   closing: boolean;
   pinned: boolean;
-  focusRequest?: Readonly<{ key: string; sequence: number }>;
   onTogglePin: () => void;
   onOpenNode: (node: NodeAddress) => void;
   onReturnHome: () => void;
@@ -39,7 +38,6 @@ export function OutlinePage({
   status,
   closing,
   pinned,
-  focusRequest,
   onTogglePin,
   onOpenNode,
   onReturnHome,
@@ -47,12 +45,6 @@ export function OutlinePage({
   const { t } = useI18n();
   const [focus, setFocus] = useState<Focus>();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-
-  useEffect(() => {
-    if (focusRequest !== undefined) {
-      setFocus({ key: focusRequest.key, offset: 0, sequence: focusRequest.sequence });
-    }
-  }, [focusRequest]);
 
   const directFocus = (node: NodeAddress, offset: number) => {
     setFocus((previous) => ({ key: addressKey(node), offset, sequence: (previous?.sequence ?? 0) + 1 }));
