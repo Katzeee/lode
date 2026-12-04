@@ -10,11 +10,11 @@ import { ownerOf } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
 import { support } from "../store/facts.ts";
-import { inlineMentions, nameText, runs, writeMention } from "../store/text.ts";
+import { inlineMentions, nameText, runs } from "../store/text.ts";
 import { nameAs } from "../projection/projection.test-support.ts";
 import { listAll } from "../operations/materialize/materialize.test-support.ts";
 import { workspace } from "../operations/operations.test-support.ts";
-import { associate, exec, named, version } from "./commands.test-support.ts";
+import { associate, exec, named, version, writeName } from "./commands.test-support.ts";
 import { deleteText, unlink } from "./inline.ts";
 
 const H = id("H");
@@ -23,24 +23,6 @@ const K = id("K");
 const P = id("P");
 const trash = id("trash");
 const ANCHOR = "￼";
-
-/** Writes `parts` as the host's name: text runs, and `@X` for a mention of node X. */
-function writeName(r: Replica, host: string, parts: string[]): void {
-  command(r, [], (cmd) => {
-    const text = nameText(r.store, id(host));
-    let index = 0;
-    for (const part of parts) {
-      if (part.startsWith("@")) {
-        writeMention(text, index, id(part.slice(1)));
-        index += 1;
-      } else {
-        text.insert(index, part);
-        index += part.length;
-      }
-    }
-    support.write(r.store, id(host), cmd);
-  });
-}
 
 /** H's name is `parts`; S is named "Target" and owned by `owner`; H's holder K for S is named `alias` unless empty. */
 function hosted(
