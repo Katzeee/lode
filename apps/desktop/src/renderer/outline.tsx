@@ -18,6 +18,7 @@ import {
 } from "@lode/core";
 import { Badge, Callout, Outline, Page, PageBar } from "@cairn/ui";
 import { Redo2, Undo2 } from "lucide-react";
+import { useI18n } from "../i18n/react.tsx";
 import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
 import type { SaveStatus } from "./session.ts";
 
@@ -74,6 +75,7 @@ function buildOutlineTree(
 }
 
 export function Home({ replica, status, closing }: { replica: Workspace; status: SaveStatus; closing: boolean }) {
+  const { t } = useI18n();
   const [, revise] = useState(0);
   const [focus, setFocus] = useState<Focus>();
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
@@ -213,7 +215,7 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
         <>
           {line.tags.map((tag) => (
             <Badge key={addressKey(tag.node)} size="sm">
-              #{plainText(tag.name)}
+              {t("outline.tag", plainText(tag.name))}
             </Badge>
           ))}
         </>
@@ -221,7 +223,7 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
     return (
       <Outline.Item
         key={`${addressKey(line.parent)}/${key}`}
-        collapseLabel="折叠节点"
+        collapseLabel={t("outline.collapseNode")}
         content={
           <LineEditor
             runs={line.name}
@@ -234,7 +236,7 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
           />
         }
         depth={depth}
-        expandLabel="展开节点"
+        expandLabel={t("outline.expandNode")}
         expanded={expanded}
         hasChildren={line.hasChildren}
         onToggleExpand={line.hasChildren ? () => setExpanded(key, !expanded) : undefined}
@@ -254,14 +256,14 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
           <PageBar.Action
             disabled={closing || !replica.canUndo()}
             icon={Undo2}
-            label="撤销"
+            label={t("outline.undo")}
             onSelect={() => history("undo")}
             priority="secondary"
           />
           <PageBar.Action
             disabled={closing || !replica.canRedo()}
             icon={Redo2}
-            label="重做"
+            label={t("outline.redo")}
             onSelect={() => history("redo")}
             priority="secondary"
           />
@@ -270,13 +272,13 @@ export function Home({ replica, status, closing }: { replica: Workspace; status:
           {!status.connected && (
             <Callout.Root tone="warning" role="status">
               <Callout.Body>
-                <Callout.Text>后台保存服务已断开，正在重连。此窗口中的编辑会在重连后补存。</Callout.Text>
+                <Callout.Text>{t("outline.disconnectedNotice")}</Callout.Text>
               </Callout.Body>
             </Callout.Root>
           )}
-          <Outline.Root busy={closing} label="Home 大纲">
+          <Outline.Root busy={closing} label={t("outline.homeRegion")}>
             {roots.map(renderRow)}
-            <Outline.Placeholder disabled={closing} label="新建节点" onActivate={add} />
+            <Outline.Placeholder disabled={closing} label={t("outline.addNode")} onActivate={add} />
           </Outline.Root>
         </Page.Content>
       </Page.Root>

@@ -7,10 +7,15 @@ import { BrowserWindow, app, dialog, ipcMain, nativeTheme, type WebContents } fr
 import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
 import { databasePath } from "@lode/store/snapshot";
 import type { WorkspaceAction, WorkspaceWindow } from "../bridge.ts";
+import { createTranslator, resolveLocale, type Translator } from "../i18n/index.ts";
 
 type OpenWindow = { window: BrowserWindow; workspace: WorkspaceWindow | null; create: boolean };
 const windows = new Map<number, OpenWindow>();
 let quitting = false;
+
+function translator(): Translator {
+  return createTranslator(resolveLocale([app.getLocale(), ...app.getPreferredSystemLanguages()]));
+}
 
 function openWindow(workspace: WorkspaceWindow | null, create = false): void {
   const existing = [...windows.values()].find((entry) => entry.workspace?.directory === workspace?.directory);
@@ -19,8 +24,9 @@ function openWindow(workspace: WorkspaceWindow | null, create = false): void {
     existing.window.focus();
     return;
   }
+  const t = translator();
   const window = new BrowserWindow({
-    title: workspace === null ? "Lode" : `${workspace.name} · Lode`,
+    title: workspace === null ? t("app.name") : t("window.title", workspace.name),
     width: 1080,
     height: 760,
     minWidth: 520,
@@ -61,9 +67,10 @@ function entry(sender: WebContents): OpenWindow {
 }
 
 function selectDirectory(directory: string, create: boolean): void {
+  const t = translator();
   directory = realpathSync(directory);
   if (existsSync(databasePath(directory)) === create) {
-    throw new Error(create ? "此文件夹已包含 Lode 工作区。" : "此文件夹没有 Lode 工作区。");
+    throw new Error(create ? t("error.workspaceAlreadyExists") : t("error.workspaceNotFound"));
   }
   openWindow({ directory, name: basename(directory) || directory }, create);
 }
@@ -108,8 +115,9 @@ function registerHandlers(): void {
     if (action === "create-default") {
       selectDirectory(defaultDirectory(), true);
     } else if (action === "open" || action === "create-in") {
+      const t = translator();
       const result = await dialog.showOpenDialog(origin.window, {
-        title: action === "open" ? "打开 Lode 工作区" : "选择工作区文件夹",
+        title: action === "open" ? t("dialog.openWorkspaceTitle") : t("dialog.selectWorkspaceFolderTitle"),
         properties: ["openDirectory", "createDirectory"],
       });
       if (result.canceled || result.filePaths[0] === undefined) {

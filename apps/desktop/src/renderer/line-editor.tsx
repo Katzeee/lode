@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef } from "react";
 import type { OutlineNameRun } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
+import { useI18n } from "../i18n/react.tsx";
 import { lineDelta, lineDocument, lineSchema, type LineDelta } from "./line-document.ts";
 
 export type LineAction =
@@ -31,19 +32,26 @@ type Props = {
 };
 
 export function LineEditor(props: Props) {
+  const { t } = useI18n();
+  const nodeInputLabel = t("outline.nodeInput");
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(null);
-  const current = useRef(props);
-  current.current = props;
+  const current = useRef({ props, nodeInputLabel });
+  current.current = { props, nodeInputLabel };
 
   useLayoutEffect(() => {
     if (host.current === null) {
       return;
     }
     const view = new EditorView(host.current, {
-      state: EditorState.create({ schema: lineSchema, doc: lineDocument(current.current.runs) }),
-      attributes: { role: "textbox", "aria-label": "大纲节点", "aria-multiline": "false", spellcheck: "false" },
-      editable: () => current.current.writable,
+      state: EditorState.create({ schema: lineSchema, doc: lineDocument(current.current.props.runs) }),
+      attributes: {
+        role: "textbox",
+        "aria-label": current.current.nodeInputLabel,
+        "aria-multiline": "false",
+        spellcheck: "false",
+      },
+      editable: () => current.current.props.writable,
       handlePaste: (active, event) => {
         const text = event.clipboardData?.getData("text/plain").replace(/[\r\n\t]+/g, " ");
         if (text !== undefined && text !== "") {
@@ -59,9 +67,9 @@ export function LineEditor(props: Props) {
         if (action === undefined) {
           return false;
         }
-        if (current.current.writable || isNavigationAction(action)) {
+        if (current.current.props.writable || isNavigationAction(action)) {
           const { from, to } = active.state.selection;
-          current.current.act(action, { start: from - 1, end: to - 1 });
+          current.current.props.act(action, { start: from - 1, end: to - 1 });
         }
         return true;
       },
@@ -71,7 +79,7 @@ export function LineEditor(props: Props) {
         view.updateState(after);
         if (transaction.docChanged) {
           try {
-            current.current.edit(lineDelta(before.doc, after.doc));
+            current.current.props.edit(lineDelta(before.doc, after.doc));
           } catch {
             view.updateState(before);
           }
@@ -90,7 +98,15 @@ export function LineEditor(props: Props) {
     if (view === null) {
       return;
     }
-    view.setProps({ editable: () => props.writable });
+    view.setProps({
+      editable: () => props.writable,
+      attributes: {
+        role: "textbox",
+        "aria-label": nodeInputLabel,
+        "aria-multiline": "false",
+        spellcheck: "false",
+      },
+    });
     const next = lineDocument(props.runs);
     if (!view.composing && !next.eq(view.state.doc)) {
       const end = next.content.size - 1;
@@ -102,7 +118,7 @@ export function LineEditor(props: Props) {
         }),
       );
     }
-  }, [props.runs, props.writable]);
+  }, [props.runs, props.writable, nodeInputLabel]);
 
   useLayoutEffect(() => {
     const view = editor.current;

@@ -58,6 +58,16 @@ rather than adding custom component CSS or raw visual values in `apps/desktop`.
 - Read `deps/cairn/AGENTS.md` when adding or changing a Cairn component, token, theme, or host
   adapter.
 
+## Localization
+
+Keep all user-facing copy in `apps/desktop/src/i18n/messages/` rather than hardcoding text in
+renderer views, main-process dialogs, window titles, or user-visible errors.
+
+- Add every new message key to `apps/desktop/src/i18n/types.ts` and translate it in every locale
+  catalog (`en.ts`, `zh-CN.ts`), including `cairn` overrides passed to `CairnTheme`.
+- Read copy through `useI18n().t(...)` in renderer components and `createTranslator(...)` in the
+  main process; ESLint rejects hardcoded JSX text and user-facing label props in the renderer.
+
 ## Code comments
 
 - Comments and docstrings explain this project's semantics and design rationale; keep reference-project

@@ -9,7 +9,7 @@
     "lint": "eslint . --no-error-on-unmatched-pattern && stylelint \"apps/desktop/src/**/*.css\"",
     "lint:fix": "eslint . --fix --no-error-on-unmatched-pattern && stylelint \"apps/desktop/src/**/*.css\"",
     "typecheck": "pnpm --filter \"./packages/*\" --filter \"./apps/*\" --no-bail exec tsc -p tsconfig.json",
-    "test": "node --test \"packages/*/src/**/*.test.ts\" \"apps/desktop/src/renderer/**/*.test.ts\"",
+    "test": "node --test \"packages/*/src/**/*.test.ts\" \"apps/desktop/src/i18n/**/*.test.ts\" \"apps/desktop/src/renderer/**/*.test.ts\"",
     "verify": "pnpm lint && pnpm typecheck && pnpm test",
     "build:cairn": "pnpm --filter @cairn/design-tokens build && pnpm --filter @cairn/ui build",
     "build:desktop": "pnpm build:cairn && pnpm --filter @lode/desktop build",
