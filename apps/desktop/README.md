@@ -5,12 +5,11 @@ Run from the Lode repository root with Node 24 or later and the pnpm version in 
 ```sh
 git submodule update --init --recursive
 pnpm install
-pnpm setup:desktop
 pnpm build:desktop
 pnpm start:desktop
 ```
 
-Cairn lives at `vendor/cairn` and owns the Patina styles, typography, and shared components. To work on both repositories, run `pnpm dev:desktop` and edit Cairn in its submodule. Run `pnpm build:cairn` in another terminal to refresh the linked components and styles. Vite picks up the rebuilt renderer assets. Changes to Electron main, preload or daemon code require restarting `pnpm dev:desktop`.
+Cairn lives at `deps/cairn` and owns the Patina styles, typography, and shared components. Its packages join this pnpm workspace, so `pnpm install` installs everything once. To work on both repositories, run `pnpm dev:desktop` and edit Cairn in its submodule. Run `pnpm build:cairn` in another terminal to refresh the linked components and styles. Vite picks up the rebuilt renderer assets. Changes to Electron main, preload or daemon code require restarting `pnpm dev:desktop`.
 
 Create a workspace in the app's default data directory or choose a folder. Launch with `pnpm start:desktop -- --workspace=<absolute-directory>` to open an existing workspace directly. Starting Lode without a path reopens the most recent workspace.
 

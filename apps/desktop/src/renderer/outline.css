@@ -1,36 +1,11 @@
-/* Purpose: Lays out the editable Home outline tree using Cairn semantic tokens. */
+/* Purpose: Resets ProseMirror inline editor presentation inside Cairn Outline rows. */
 
-.lode-outline-row {
-  display: flex;
-  align-items: baseline;
-  gap: var(--cairn-space-3);
-  min-block-size: var(--cairn-control-height-md);
-}
-.lode-outline-bullet {
-  flex: 0 0 auto;
-  inline-size: calc(var(--cairn-space-1) * 1.5);
-  block-size: calc(var(--cairn-space-1) * 1.5);
-  align-self: flex-start;
-  margin-block-start: calc((var(--cairn-control-height-md) - var(--cairn-space-1) * 1.5) / 2);
-  border-radius: var(--cairn-radius-pill);
-  background: var(--cairn-color-text-muted);
-}
-.lode-line-editor {
-  flex: 1;
-  min-inline-size: 0;
-  font: var(--cairn-weight-regular) var(--cairn-text-body-large-size) / var(--cairn-text-body-large-line-height)
-    var(--cairn-font-interface);
-}
 .lode-line-editor .ProseMirror {
-  min-block-size: var(--cairn-control-height-md);
-  padding: var(--cairn-space-1) var(--cairn-space-2);
-  border-radius: var(--cairn-radius-item);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: break-spaces;
+  overflow-wrap: break-word;
 }
 .lode-line-editor .ProseMirror:focus {
-  outline: var(--cairn-focus-outline);
-  box-shadow: var(--cairn-focus-shadow-inset);
+  outline: none;
 }
 .lode-line-editor .ProseMirror p {
   margin: 0;
