@@ -11,7 +11,7 @@ import { history } from "../history/history.test-support.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { sync } from "../store/replicas.test-support.ts";
 import { tag } from "../tags/tags.test-support.ts";
-import { isProjected, type NodeAddress } from "../projection/address.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { children, field, template } from "../projection/projection.test-support.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -343,6 +343,60 @@ test("intentional difference: Backspace on a projected line directly under its i
   strictEqual(exec(r, mergeForward, { parent: home, node: I }, at(I, "Alpha"), true), false);
   strictEqual(exec(r, mergeForward, { parent: I, node: at(I, "Alpha") }, at(I, "Beta"), false), false);
   deepStrictEqual(untouched(r), before);
+});
+
+test("a shared field definition a template owns is not renamed by Backspace into it under an instance: the instance does not list it, and the definition serves every instance", () => {
+  const [r] = outline([
+    { name: "I", parent: "home" },
+    { name: "J", parent: "home" },
+    { name: "tail", parent: "I", text: "tail" },
+  ]);
+  template(r!, "A");
+  children(r!, "A", "FieldName");
+  tag(r!, "FieldName", ["fieldDefinition"]);
+  tag(r!, "I", ["A"]);
+  tag(r!, "J", ["A"]);
+  const before = untouched(r!);
+  strictEqual(exec(r!, mergeBackward, { parent: I, node: id("tail") }, id("FieldName")), false);
+  deepStrictEqual(untouched(r!), before);
+  deepStrictEqual(
+    [
+      named(r!, id("FieldName")),
+      outlineLines(r!, id("J")).map((line) => named(r!, storedNode(line.node))),
+      listedNodes(r!, I),
+      named(r!, id("tail")),
+      ownerOf(r!, id("tail")),
+    ],
+    ["FieldName", ["FieldName"], [id("tail")], "tail", I],
+  );
+});
+
+test("Delete at the end of a collapsed projected line writes nothing instead of materializing it to swallow the next local line; expanded, it still absorbs a simple first child", () => {
+  const r = instance(["Src"], [{ name: "W", text: "wf" }]);
+  const before = untouched(r);
+  strictEqual(exec(r, mergeForward, { parent: I, node: at(I, "Src") }, id("W"), false), false);
+  deepStrictEqual(untouched(r), before);
+  deepStrictEqual(
+    [listedNodes(r, I), isProjected(resolveAddress(r, at(I, "Src"))), named(r, id("W")), ownerOf(r, id("W"))],
+    [[id("W")], true, "wf", I],
+  );
+  children(r, "Src", "kid");
+  strictEqual(exec(r, mergeForward, { parent: I, node: at(I, "Src") }, at(I, "kid", "Src"), true), true);
+  const copy = copyOf(r, at(I, "Src"));
+  deepStrictEqual(
+    [named(r, copy), listedNodes(r, copy), listedNodes(r, I).length, listedNodes(r, I).includes(id("W"))],
+    ["Srckid", [], 2, true],
+  );
+});
+
+test("intentional difference: Delete at the end of a materialized template line absorbs the line shown below it even when the copy is stored after that line (the reference system reads the parent's stored next child)", () => {
+  const r = instance(["Src"], [{ name: "tail", text: "tail" }]);
+  exec(r, editText, at(I, "Src"), typed("!", 3));
+  const copy = copyOf(r, at(I, "Src"));
+  strictEqual(exec(r, mergeForward, { parent: I, node: copy }, id("tail"), false), true);
+  deepStrictEqual([named(r, copy), ownerOf(r, id("tail")), listedNodes(r, I)], ["Src!tail", trash, [copy]]);
+  history(r).undo();
+  deepStrictEqual([named(r, copy), ownerOf(r, id("tail")), listedNodes(r, I).length], ["Src!", I, 2]);
 });
 
 test("a projected line under a projected parent merges both ways once its root materializes", () => {
