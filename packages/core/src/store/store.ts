@@ -1,12 +1,12 @@
 // Purpose: Provides workspace storage access to the document and its ownership and holder indexes.
 
 import { LoroDoc } from "loro-crdt";
+import { ReadDependencies } from "./dependencies.ts";
 import { HolderIndex } from "./holder-index.ts";
+import { NODE_TREE } from "./locator.ts";
 import type { NodeId } from "./node-id.ts";
 import { Ownership } from "./ownership.ts";
 import { configureText } from "./text.ts";
-
-const TREE = "nodes";
 
 /**
  * One workspace document as storage: the Loro document and its derived indexes. Only `store/` knows
@@ -16,12 +16,13 @@ const TREE = "nodes";
  */
 export class Store {
   readonly doc: LoroDoc;
+  readonly reads = new ReadDependencies();
   readonly ownership: Ownership;
   readonly holders: HolderIndex;
 
   constructor(doc: LoroDoc) {
     this.doc = doc;
-    this.ownership = new Ownership(doc, doc.getTree(TREE));
+    this.ownership = new Ownership(doc, doc.getTree(NODE_TREE), this.reads);
     this.holders = new HolderIndex(this, doc);
   }
 

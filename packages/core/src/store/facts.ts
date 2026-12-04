@@ -36,6 +36,10 @@ import type { Store } from "./store.ts";
  */
 
 const FACTS = "node:";
+const DESCRIPTION = "description";
+const NAME_BASE = "nameBase";
+const NAME_SEEDED = "nameSeeded";
+const REAL = "real|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -61,6 +65,10 @@ export function factsHost(container: string): NodeId | undefined {
   return container.startsWith(FACTS) ? (container.slice(FACTS.length) as NodeId) : undefined;
 }
 
+export function isBodyFact(key: string): boolean {
+  return key === DESCRIPTION || key === NAME_BASE || key === NAME_SEEDED || key.startsWith(REAL);
+}
+
 type CreationFact<T> = {
   read(store: Store, id: NodeId): T | undefined;
   /** Sets the fact in the facts map a creation writes. */
@@ -83,10 +91,10 @@ function creationFact<T extends Value>(key: string, stores: (value: T) => boolea
 export const creation = {
   kind: creationFact<Kind>("kind"),
   tupleDefinitionId: creationFact<NodeId>("tupleDefinitionId"),
-  description: creationFact<string>("description", (value) => value !== ""),
+  description: creationFact<string>(DESCRIPTION, (value) => value !== ""),
   sourceId: creationFact<NodeId>("sourceId"),
   /** The copied name a derived copy reads until its text is first written, marks included. */
-  nameBase: creationFact<Delta<string>[]>("nameBase"),
+  nameBase: creationFact<Delta<string>[]>(NAME_BASE),
 };
 
 type ValueOf<F> = F extends CreationFact<infer T> ? T : never;
@@ -124,7 +132,7 @@ function latch(key: string): Latch {
  * Whether the name text has been seeded from `nameBase`; from then on the text is the name. Make-real
  * sets none: `real` carries the name state of a node made real.
  */
-export const nameSeeded = latch("nameSeeded");
+export const nameSeeded = latch(NAME_SEEDED);
 
 /** The candidate order of writers: numeric, so peer 9 comes before peer 10. */
 function comparePeers(a: PeerID, b: PeerID): number {
@@ -183,7 +191,7 @@ export const support = peerContribution("sup|", (command) => command, anyWriter)
  * never changes, so writing a key that is already there is no Loro operation and leaves the key with
  * the command that wrote it.
  */
-export const real = peerContribution("real|", () => true, anyWriter);
+export const real = peerContribution(REAL, () => true, anyWriter);
 
 /**
  * The kind a role setter assigned. The setter writes only when the node reads no kind, so every key
