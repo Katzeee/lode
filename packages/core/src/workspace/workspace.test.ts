@@ -1,12 +1,14 @@
 // Purpose: Guards committed workspace notifications, live outline reads and replica convergence through the editor entry point.
 
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, test, type TestContext } from "node:test";
 import { Worker } from "node:worker_threads";
 import { LoroDoc } from "loro-crdt";
+import { editText as modelEditText } from "../commands/text.ts";
 import { writableName } from "../graph/content.ts";
 import {
   addTag,
@@ -22,17 +24,19 @@ import {
   setAlias,
   unlink,
   Workspace,
+  type CommandScope,
   type NodeAddress,
   type NodeChanges,
   type NodeId,
   type Outline,
+  type WorkspaceSnapshot,
   type WorkspaceUpdate,
   type WorkspaceVersion,
 } from "../index.ts";
 import { listUnder } from "../operations/listing.ts";
-import type { Writer } from "../operations/writer.ts";
 import { newNodeId } from "../store/node-id.ts";
 import { writeMention } from "../store/text.ts";
+import { editorCommand } from "./command-scope.ts";
 
 before(() => {
   const home = mkdtempSync(join(tmpdir(), "lode-workspace-test-"));
@@ -130,7 +134,7 @@ test("moving an original refreshes both parents, including when promotion change
   deepStrictEqual(aLeft.map(names), [[]]);
   deepStrictEqual(aRight.map(names), [["Child"]]);
 
-  a.execute(listUnder, child, left);
+  a.execute(editorCommand(listUnder), child, left);
   const b = fork(t, a);
   const bLeft = observe(b, left).views;
   const bRight = observe(b, right).views;
@@ -244,20 +248,22 @@ test("a late competing association replaces its visible candidate and Undo revea
   const a = workspace(t);
   const host = namedChild(a, a.system.home, "Host");
   const subject = namedChild(a, a.system.home, "Subject");
-  a.execute(listUnder, subject, host);
+  a.execute(editorCommand(listUnder), subject, host);
   const b = fork(t, a);
   const observeHost = observe(a, host).views;
   const changes: NodeChanges[] = [];
   a.subscribeChanges((change) => changes.push(change));
   const addCandidate = (replica: Workspace, name: string) =>
-    replica.execute((writer) => {
-      const holder = name as NodeId;
-      writer.create(
-        [{ id: holder, parent: host, listed: false }],
-        [{ host, relation: { type: "assoc", subject, holder } }],
-      );
-      editText(writer, holder, [{ insert: name }]);
-    });
+    replica.execute(
+      editorCommand((writer) => {
+        const holder = name as NodeId;
+        writer.create(
+          [{ id: holder, parent: host, listed: false }],
+          [{ host, relation: { type: "assoc", subject, holder } }],
+        );
+        modelEditText(writer, holder, [{ insert: name }]);
+      }),
+    );
   addCandidate(a, "Z alias");
   addCandidate(b, "A alias");
   send(b, a);
@@ -275,14 +281,16 @@ test("removing and re-adding a template field updates its empty projection and p
   ok(template);
   const definition = namedChild(a, a.system.schema, "Field");
   const addField = () =>
-    a.execute((writer) => {
-      const tuple = newNodeId();
-      writer.create([
-        { id: tuple, parent: template, listed: true, kind: "tuple", tupleDefinitionId: definition },
-        { id: newNodeId(), parent: tuple, listed: true },
-      ]);
-      return tuple;
-    });
+    a.execute(
+      editorCommand((writer) => {
+        const tuple = newNodeId();
+        writer.create([
+          { id: tuple, parent: template, listed: true, kind: "tuple", tupleDefinitionId: definition },
+          { id: newNodeId(), parent: tuple, listed: true },
+        ]);
+        return tuple;
+      }),
+    );
   const original = addField();
   const projected = a.readOutline(edited).rows[0]?.node;
   ok(projected && isProjected(projected));
@@ -315,13 +323,15 @@ test("concurrent deletion of the last two values refreshes the input slot, which
   const tuple = newNodeId();
   const v1 = newNodeId();
   const v2 = newNodeId();
-  a.execute((writer) => {
-    writer.create([
-      { id: tuple, parent: a.system.home, listed: true, kind: "tuple", tupleDefinitionId: field },
-      { id: v1, parent: tuple, listed: true },
-      { id: v2, parent: tuple, listed: true },
-    ]);
-  });
+  a.execute(
+    editorCommand((writer) => {
+      writer.create([
+        { id: tuple, parent: a.system.home, listed: true, kind: "tuple", tupleDefinitionId: field },
+        { id: v1, parent: tuple, listed: true },
+        { id: v2, parent: tuple, listed: true },
+      ]);
+    }),
+  );
   const b = fork(t, a);
   const { views } = observe(a, tuple);
   strictEqual(a.execute(deleteOccurrence, { parent: tuple, node: v1 }), true);
@@ -382,30 +392,72 @@ test(
     strictEqual(stale.error.includes("missing history"), true, stale.error);
     const reopened = await editFromWorker(latest, b.version());
     ok("update" in reopened);
-    b.importUpdates(reopened);
+    b.importUpdates(reopened.update);
     deepStrictEqual(names(b.readOutline(b.system.home)), ["Main", "Worker"]);
   },
 );
 
-type WorkerEdit = WorkspaceUpdate | { error: string };
+test(
+  "independent lease directories reject conflicting peer histories before Loro can discard overlapping counters",
+  { timeout: 10_000 },
+  async (t) => {
+    const a = workspace(t);
+    const relay = fork(t, a);
+    const initial = a.snapshot();
+    const common = a.version();
+    const separateHome = mkdtempSync(join(tmpdir(), "lode-peer-test-"));
+    t.after(() => rmSync(separateHome, { recursive: true }));
+    const pending = editFromProcess(initial, common, separateHome);
+    namedChild(a, a.system.home, "Main A");
+    const remote = await pending;
+    ok("update" in remote, "error" in remote ? remote.error : undefined);
+    const { views } = observe(a, a.system.home);
+    const before = a.version();
+    deepStrictEqual(before.version, remote.version.version);
+    throws(() => a.exportUpdates(remote.version), /conflicting replica histories for peer 1/);
+    throws(() => a.importUpdates(remote.update), /conflicting replica histories for peer 1/);
+    deepStrictEqual(a.version(), before);
+    deepStrictEqual(names(a.readOutline(a.system.home)), ["Main A"]);
+    strictEqual(views.length, 0);
 
-function editFromWorker(snapshot: Uint8Array, since: WorkspaceVersion): Promise<WorkerEdit> {
-  const source = `
-    const { parentPort, workerData } = require("node:worker_threads");
-    (async () => {
-      const { Workspace, create, editText } = await import(workerData.entry);
+    relay.importUpdates(remote.update);
+    deepStrictEqual(names(relay.readOutline(relay.system.home)), ["Worker"]);
+    const forwarded = relay.exportUpdates(common);
+    throws(() => a.importUpdates(forwarded), /conflicting replica histories for peer 1/);
+    const inherited = await editFromProcess(a.snapshot(), common, separateHome);
+    ok("error" in inherited);
+    strictEqual(inherited.error.includes("different replica lease"), true, inherited.error);
+  },
+);
+
+type WorkerEdit = { update: WorkspaceUpdate; version: WorkspaceVersion } | { error: string };
+
+const runReplica = `
+    async ({ entry, snapshot, since }) => {
+      const { Workspace, create, editText } = await import(entry);
       let replica;
       try {
-        replica = Workspace.open(workerData.snapshot, 1n);
-        const node = replica.execute(create, replica.system.home);
-        replica.execute(editText, node, [{ insert: "Worker" }]);
-        parentPort.postMessage(replica.exportUpdates(workerData.since));
+        replica = Workspace.open(snapshot, 1n);
+        replica.execute((scope) => {
+          const node = create(scope, replica.system.home);
+          editText(scope, node, [{ insert: "Worker" }]);
+        });
+        return { update: replica.exportUpdates(since), version: replica.version() };
       } catch (error) {
-        parentPort.postMessage({ error: error.message });
+        return { error: error.message };
       } finally {
         replica?.close();
       }
-    })().catch((error) => { throw error; });
+    }
+`;
+
+function editFromWorker(snapshot: WorkspaceSnapshot, since: WorkspaceVersion): Promise<WorkerEdit> {
+  const source = `
+    const { parentPort, workerData } = require("node:worker_threads");
+    (${runReplica})(workerData).then(
+      (result) => parentPort.postMessage(result),
+      (error) => { throw error; },
+    );
   `;
   return new Promise((resolve, reject) => {
     const worker = new Worker(source, {
@@ -427,7 +479,36 @@ function editFromWorker(snapshot: Uint8Array, since: WorkspaceVersion): Promise<
   });
 }
 
-test("async continuations and previously captured writer methods cannot write outside the history boundary", async (t) => {
+function editFromProcess(snapshot: WorkspaceSnapshot, since: WorkspaceVersion, home: string): Promise<WorkerEdit> {
+  const source = `
+    process.once("message", async (input) => {
+      process.send(await (${runReplica})(input));
+      process.disconnect();
+    });
+  `;
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, ["-e", source], {
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+      serialization: "advanced",
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+    });
+    let result: WorkerEdit | undefined;
+    child.once("message", (message: WorkerEdit) => {
+      result = message;
+    });
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      if (code === 0 && result !== undefined) {
+        resolve(result);
+      } else {
+        reject(new Error(`replica process exited with code ${code} without a successful response`));
+      }
+    });
+    child.send({ entry: new URL("../index.ts", import.meta.url).href, snapshot, since });
+  });
+}
+
+test("editor callbacks cannot obtain a document and their command scope expires on return or rejection", async (t) => {
   const a = workspace(t);
   const { home } = a.system;
   const changes = observe(a, home).views;
@@ -435,10 +516,10 @@ test("async continuations and previously captured writer methods cannot write ou
   const attempted = Promise.withResolvers<void>();
   throws(() => {
     // @ts-expect-error The command type excludes promises. Exercise the runtime guard for JS callers too.
-    void a.execute(async (writer: Writer) => {
+    void a.execute(async (scope: CommandScope) => {
       await resume.promise;
       try {
-        create(writer, home);
+        create(scope, home);
       } finally {
         attempted.resolve();
       }
@@ -446,8 +527,12 @@ test("async continuations and previously captured writer methods cannot write ou
   }, /must finish synchronously/);
   resume.resolve();
   await attempted.promise;
-  const write = a.execute((writer) => writer.create);
-  throws(() => write([{ id: newNodeId(), parent: home, listed: true }]), /writer has expired/);
+  const write = a.execute((scope) => {
+    // @ts-expect-error Model writers and their writable containers are private to the implementation.
+    strictEqual(scope.graph, undefined);
+    return () => create(scope, home);
+  });
+  throws(write, /command scope has expired/);
   strictEqual(a.canUndo(), false);
   strictEqual(changes.length, 0);
   namedChild(a, home, "Next");
@@ -459,11 +544,13 @@ test("withdrawing the last support of a descendant also notifies the ancestor wh
   const { home } = a.system;
   const parent = newNodeId();
   const child = newNodeId();
-  a.execute((writer) =>
-    writer.create([
-      { id: parent, parent: home, listed: true },
-      { id: child, parent, listed: true },
-    ]),
+  a.execute(
+    editorCommand((writer) =>
+      writer.create([
+        { id: parent, parent: home, listed: true },
+        { id: child, parent, listed: true },
+      ]),
+    ),
   );
   const b = fork(t, a);
   b.execute(editText, child, [{ insert: "Supported by B" }]);
@@ -490,10 +577,12 @@ test("inline targets outside the outline and their aliases refresh captions with
   const { home, schema } = a.system;
   const host = namedChild(a, home, "See ");
   const target = namedChild(a, schema, "Target");
-  a.execute((writer) => {
-    writer.touch(host);
-    writeMention(writableName(writer.graph, host), 4, target);
-  });
+  a.execute(
+    editorCommand((writer) => {
+      writer.touch(host);
+      writeMention(writableName(writer.graph, host), 4, target);
+    }),
+  );
   const { views } = observe(a, home);
   a.execute(editText, target, [{ insert: "New " }]);
   strictEqual(a.execute(setAlias, host, target, "Caption"), true);
@@ -512,12 +601,14 @@ test("editing an outline field row renames the shared definition and Undo restor
   const other = namedChild(a, home, "Other");
   const definition = namedChild(a, schema, "Field");
   const tuple = newNodeId();
-  a.execute((writer) =>
-    writer.create([
-      { id: tuple, parent: home, listed: true, kind: "tuple", tupleDefinitionId: definition },
-      { id: newNodeId(), parent: tuple, listed: true },
-      { id: newNodeId(), parent: other, listed: true, kind: "tuple", tupleDefinitionId: definition },
-    ]),
+  a.execute(
+    editorCommand((writer) =>
+      writer.create([
+        { id: tuple, parent: home, listed: true, kind: "tuple", tupleDefinitionId: definition },
+        { id: newNodeId(), parent: tuple, listed: true },
+        { id: newNodeId(), parent: other, listed: true, kind: "tuple", tupleDefinitionId: definition },
+      ]),
+    ),
   );
   const row = a.readOutline(home).rows.find(({ node }) => node === tuple);
   ok(row);

@@ -1,7 +1,6 @@
 // Purpose: Composes the editor's workspace reads, commands, history, notifications and replica lifecycle.
 
-import { VersionVector, type ImportStatus, type UndoManager } from "loro-crdt";
-import { runCommand, type Command } from "../commands/run.ts";
+import type { ImportStatus, UndoManager } from "loro-crdt";
 import { Notifications, type ChangeListener } from "../events/notifications.ts";
 import type { Graph } from "../graph/graph.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
@@ -10,12 +9,10 @@ import type { NodeAddress } from "../projection/address.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
 import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
+import { withCommandScope, type Command } from "./command-scope.ts";
 import { genesis, readGenesis } from "./genesis.ts";
 import { readOutline, type Outline } from "./outline.ts";
-import { reservePeer } from "./peers.ts";
-
-export type WorkspaceVersion = { readonly id: DocId; readonly version: Uint8Array };
-export type WorkspaceUpdate = { readonly id: DocId; readonly update: Uint8Array };
+import { Replication, type WorkspaceSnapshot, type WorkspaceUpdate, type WorkspaceVersion } from "./replication.ts";
 
 /** One editable replica. Public writes complete atomically for subscribers, including Undo/Redo. */
 export class Workspace {
@@ -25,15 +22,15 @@ export class Workspace {
   readonly #history: History;
   readonly #undo: UndoManager;
   readonly #notifications: Notifications;
-  readonly #releasePeer: () => void;
+  readonly #replication: Replication;
   #closed = false;
 
-  private constructor(store: Store, peer: bigint) {
+  private constructor(store: Store, peer: bigint, origins: WorkspaceSnapshot["origins"]) {
     const { id, system } = readGenesis(store.doc);
     this.id = id;
     this.system = system;
     this.#graph = { store, system };
-    this.#releasePeer = reservePeer(store.doc, id, peer);
+    this.#replication = new Replication(store.doc, id, peer, origins);
     let undo: UndoManager | undefined;
     try {
       undo = newUndoManager(store.doc);
@@ -41,7 +38,7 @@ export class Workspace {
       this.#history = new History(this.#graph, undo);
       this.#notifications = new Notifications(store);
     } catch (error) {
-      this.#releasePeer();
+      this.#replication.close();
       undo?.free();
       throw error;
     }
@@ -50,21 +47,21 @@ export class Workspace {
   static create(peer: bigint, id: DocId = newDocId()): Workspace {
     const store = genesis(id);
     try {
-      return new Workspace(store, peer);
+      return new Workspace(store, peer, {});
     } catch (error) {
       store.close();
       throw error;
     }
   }
 
-  /** Opens a full snapshot. A reused peer must open history that includes its previous writes. */
-  static open(snapshot: Uint8Array, peer: bigint): Workspace {
+  /** Opens a full snapshot. A reused peer must load its previous history under the same lease. */
+  static open(snapshot: WorkspaceSnapshot, peer: bigint): Workspace {
     const doc = Store.newDoc();
     let store: Store | undefined;
     try {
-      doc.import(snapshot);
+      doc.import(snapshot.bytes);
       store = new Store(doc);
-      return new Workspace(store, peer);
+      return new Workspace(store, peer, snapshot.origins);
     } catch (error) {
       if (store === undefined) {
         doc.free();
@@ -98,7 +95,9 @@ export class Workspace {
     ...args: Args
   ): Result {
     this.#requireOpen();
-    return this.#notifications.run(() => runCommand(this.#history, command, ...args));
+    return this.#notifications.run(() =>
+      this.#history.command((writer) => withCommandScope(writer, (scope) => command(scope, ...args))),
+    );
   }
 
   canUndo(): boolean {
@@ -121,42 +120,30 @@ export class Workspace {
     return this.#notifications.run(() => this.#history.redo());
   }
 
-  snapshot(): Uint8Array {
+  snapshot(): WorkspaceSnapshot {
     this.#requireCommitted();
-    return this.#graph.store.doc.export({ mode: "snapshot" });
+    return this.#replication.snapshot();
   }
 
   version(): WorkspaceVersion {
     this.#requireCommitted();
-    const version = this.#graph.store.doc.oplogVersion();
-    try {
-      return { id: this.id, version: version.encode() };
-    } finally {
-      version.free();
-    }
+    return this.#replication.version();
   }
 
   exportUpdates(since: WorkspaceVersion): WorkspaceUpdate {
     this.#requireCommitted();
-    this.#requireSameWorkspace(since.id);
-    const from = VersionVector.decode(since.version);
-    try {
-      return { id: this.id, update: this.#graph.store.doc.export({ mode: "update", from }) };
-    } finally {
-      from.free();
-    }
+    return this.#replication.exportUpdates(since);
   }
 
   importUpdates(update: WorkspaceUpdate): ImportStatus {
     this.#requireOpen();
-    this.#requireSameWorkspace(update.id);
-    return this.#notifications.run(() => this.#graph.store.doc.import(update.update));
+    return this.#notifications.run(() => this.#replication.importUpdates(update));
   }
 
   close(): void {
     if (!this.#closed) {
       this.#notifications.requireIdle();
-      this.#releasePeer();
+      this.#replication.close();
       this.#notifications.close();
       this.#undo.free();
       this.#graph.store.close();
@@ -173,11 +160,5 @@ export class Workspace {
   #requireCommitted(): void {
     this.#requireOpen();
     this.#notifications.requireCommitted();
-  }
-
-  #requireSameWorkspace(id: DocId): void {
-    if (id !== this.id) {
-      throw new Error("updates can only be exchanged between replicas of the same workspace");
-    }
   }
 }
