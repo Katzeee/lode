@@ -10,7 +10,8 @@
     "test:e2e": "node --test src/main/desktop.test.ts"
   },
   "dependencies": {
-    "@cairn/ui": "link:../../vendor/cairn/packages/ui",
+    "@cairn/host-electron": "workspace:*",
+    "@cairn/ui": "workspace:*",
     "@lode/core": "workspace:*",
     "@lode/daemon": "workspace:*",
     "@lode/store": "workspace:*",
