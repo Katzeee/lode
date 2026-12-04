@@ -143,7 +143,7 @@ export function inlineAt(graph: Graph, address: NodeAddress): NodeAddress[] {
 export function nameKey(graph: Graph, address: NodeAddress): string {
   address = resolveAddress(graph, address);
   return runs(nameOf(graph, storedNode(address)))
-    .map((run) => markup(run, (target) => addressKey(mapTarget(graph, address, target))))
+    .map((run) => markup(run, (target) => addressKey(inlineTargetAt(graph, address, target))))
     .join("");
 }
 
@@ -168,9 +168,10 @@ function escape(text: string): string {
 }
 
 /** A stored inline target as a projected node reads it: mapped through each layer's boundary. */
-function mapTarget(graph: Graph, address: NodeAddress, target: NodeId): NodeAddress {
+export function inlineTargetAt(graph: Graph, address: NodeAddress, target: NodeId): NodeAddress {
+  address = resolveAddress(graph, address);
   return isProjected(address)
-    ? throughBoundary(graph, contextOf(address), mapTarget(graph, address.source, target))
+    ? throughBoundary(graph, contextOf(address), inlineTargetAt(graph, address.source, target))
     : target;
 }
 
