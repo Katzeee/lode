@@ -13,6 +13,7 @@ export default tseslint.config(
       "**/build/**",
       "**/out/**",
       "**/node_modules/**",
+      "vendor/cairn/**",
       "_local/**",
       "**/src/gen/**",
       "**/*.config.js",

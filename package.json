@@ -9,8 +9,14 @@
     "lint": "eslint . --no-error-on-unmatched-pattern",
     "lint:fix": "eslint . --fix --no-error-on-unmatched-pattern",
     "typecheck": "pnpm -r --no-bail exec tsc -p tsconfig.json",
-    "test": "node --test \"packages/*/src/**/*.test.ts\"",
+    "test": "node --test \"packages/*/src/**/*.test.ts\" \"apps/desktop/src/renderer/**/*.test.ts\"",
     "verify": "pnpm lint && pnpm typecheck && pnpm test",
+    "setup:desktop": "npm --prefix vendor/cairn ci",
+    "build:cairn": "npm --prefix vendor/cairn run build --workspace=@cairn/design-tokens && npm --prefix vendor/cairn run build --workspace=@cairn/ui",
+    "build:desktop": "pnpm build:cairn && pnpm --filter @lode/desktop build",
+    "dev:desktop": "pnpm build:cairn && pnpm --filter @lode/desktop dev",
+    "start:desktop": "pnpm --filter @lode/desktop start",
+    "test:desktop": "pnpm --filter @lode/desktop test:e2e",
     "prepare": "husky"
   },
   "lint-staged": {

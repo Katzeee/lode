@@ -4,5 +4,9 @@ packages:
 
 engineStrict: true
 
+allowBuilds:
+  electron: true
+  esbuild: true
+
 minimumReleaseAgeExclude:
   - loro-crdt@1.17.1

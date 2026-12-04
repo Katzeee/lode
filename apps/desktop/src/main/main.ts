@@ -1,0 +1,193 @@
+// Purpose: Opens one desktop window per workspace and launches its independent daemon on demand.
+
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { BrowserWindow, app, dialog, ipcMain, type WebContents } from "electron";
+import { databasePath } from "@lode/store/snapshot";
+import type { WorkspaceAction, WorkspaceWindow } from "../bridge.ts";
+
+type OpenWindow = { window: BrowserWindow; workspace: WorkspaceWindow | null; create: boolean };
+const windows = new Map<number, OpenWindow>();
+let quitting = false;
+
+function openWindow(workspace: WorkspaceWindow | null, create = false): void {
+  const existing = [...windows.values()].find((entry) => entry.workspace?.directory === workspace?.directory);
+  if (existing !== undefined) {
+    existing.window.restore();
+    existing.window.focus();
+    return;
+  }
+  const window = new BrowserWindow({
+    title: workspace === null ? "Lode" : `${workspace.name} · Lode`,
+    width: 1080,
+    height: 760,
+    minWidth: 520,
+    minHeight: 440,
+    webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: false },
+  });
+  window.setMenu(null);
+  const id = window.webContents.id;
+  windows.set(id, { window, workspace, create });
+  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.on("will-navigate", (event) => event.preventDefault());
+  let flushing = false;
+  window.on("close", (event) => {
+    if (workspace !== null && !window.webContents.isDestroyed() && !window.webContents.isCrashed()) {
+      event.preventDefault();
+      if (!flushing) {
+        flushing = true;
+        window.webContents.send("workspace:closing");
+      }
+    }
+  });
+  window.on("closed", () => windows.delete(id));
+  if (process.env.LODE_RENDERER_URL !== undefined) {
+    void window.loadURL(process.env.LODE_RENDERER_URL);
+  } else {
+    void window.loadFile(join(__dirname, "renderer", "index.html"));
+  }
+}
+
+function entry(sender: WebContents): OpenWindow {
+  const value = windows.get(sender.id);
+  if (value === undefined) {
+    throw new Error("Unknown workspace window");
+  }
+  return value;
+}
+
+function selectDirectory(directory: string, create: boolean): void {
+  directory = realpathSync(directory);
+  if (existsSync(databasePath(directory)) === create) {
+    throw new Error(create ? "此文件夹已包含 Lode 工作区。" : "此文件夹没有 Lode 工作区。");
+  }
+  openWindow({ directory, name: basename(directory) || directory }, create);
+}
+
+function defaultDirectory(): string {
+  const root = join(app.getPath("userData"), "workspaces");
+  mkdirSync(root, { recursive: true });
+  for (let index = 1; ; index++) {
+    const directory = join(root, index === 1 ? "Workspace" : `Workspace ${index}`);
+    try {
+      mkdirSync(directory);
+      return directory;
+    } catch (error) {
+      if (!existsSync(directory)) {
+        throw error;
+      }
+    }
+  }
+}
+
+function recentFile(): string {
+  return join(app.getPath("userData"), "last-workspace");
+}
+
+function launch(directory?: string): void {
+  try {
+    directory ??= existsSync(recentFile()) ? readFileSync(recentFile(), "utf8") : undefined;
+    if (directory !== undefined) {
+      selectDirectory(directory, false);
+      return;
+    }
+  } catch (error) {
+    process.stderr.write(`${String(error)}\n`);
+  }
+  openWindow(null);
+}
+
+function registerHandlers(): void {
+  ipcMain.handle("workspace:window", ({ sender }) => entry(sender).workspace);
+  ipcMain.handle("workspace:choose", async ({ sender }, action: WorkspaceAction) => {
+    const origin = entry(sender);
+    if (action === "create-default") {
+      selectDirectory(defaultDirectory(), true);
+    } else if (action === "open" || action === "create-in") {
+      const result = await dialog.showOpenDialog(origin.window, {
+        title: action === "open" ? "打开 Lode 工作区" : "选择工作区文件夹",
+        properties: ["openDirectory", "createDirectory"],
+      });
+      if (result.canceled || result.filePaths[0] === undefined) {
+        return;
+      }
+      selectDirectory(result.filePaths[0], action === "create-in");
+    } else {
+      throw new Error("Unknown workspace action");
+    }
+    if (origin.workspace === null) {
+      origin.window.close();
+    }
+  });
+
+  ipcMain.handle("workspace:remember", ({ sender }) => {
+    const value = entry(sender);
+    value.create = false;
+    if (value.workspace !== null) {
+      const path = recentFile();
+      writeFileSync(`${path}.tmp`, value.workspace.directory);
+      renameSync(`${path}.tmp`, path);
+    }
+  });
+
+  ipcMain.handle("workspace:start", ({ sender }) => {
+    const { workspace, create } = entry(sender);
+    if (workspace === null) {
+      throw new Error("No workspace is selected");
+    }
+    const daemon = spawn(
+      process.execPath,
+      [join(__dirname, "daemon.cjs"), workspace.directory, create ? "create" : "open"],
+      { env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, detached: true, windowsHide: true, stdio: "ignore" },
+    );
+    daemon.on("error", (error) => process.stderr.write(`${String(error)}\n`));
+    daemon.unref();
+  });
+
+  ipcMain.on("workspace:closed", ({ sender }) => entry(sender).window.destroy());
+}
+
+function pathArgument(argv: string[]): string | undefined {
+  return argv.find((argument) => argument.startsWith("--workspace="))?.slice("--workspace=".length);
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on("second-instance", (_, argv) => {
+    const directory = pathArgument(argv);
+    if (directory !== undefined) {
+      launch(directory);
+      return;
+    }
+    const existing = [...windows.values()].at(-1);
+    if (existing === undefined) {
+      launch();
+    } else {
+      existing.window.restore();
+      existing.window.focus();
+    }
+  });
+  app.on("open-file", (event, path) => {
+    event.preventDefault();
+    void app.whenReady().then(() => launch(path));
+  });
+  app.on("activate", () => {
+    if (windows.size === 0) {
+      launch();
+    }
+  });
+  app.on("before-quit", () => {
+    quitting = true;
+  });
+  app.on("window-all-closed", () => {
+    if (quitting || process.platform !== "darwin") {
+      app.quit();
+    }
+  });
+  void app.whenReady().then(() => {
+    registerHandlers();
+    launch(pathArgument(process.argv));
+  });
+}

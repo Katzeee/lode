@@ -1,0 +1,18 @@
+{
+  "name": "@lode/daemon",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./client": "./src/client.ts",
+    "./protocol": "./src/protocol.ts",
+    "./serve": "./src/serve.ts"
+  },
+  "dependencies": {
+    "@lode/core": "workspace:*",
+    "@lode/store": "workspace:*",
+    "loro-crdt": "^1.17.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0"
+  }
+}

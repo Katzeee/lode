@@ -1,0 +1,15 @@
+{
+  "name": "@lode/store",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/store.ts",
+    "./snapshot": "./src/snapshot.ts"
+  },
+  "dependencies": {
+    "@lode/core": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0"
+  }
+}

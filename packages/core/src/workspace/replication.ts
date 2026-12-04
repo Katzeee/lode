@@ -1,11 +1,10 @@
 // Purpose: Exchanges Loro updates, rejects divergent peer histories and restores pending frames from snapshots.
 
-import { randomUUID } from "node:crypto";
 import { VersionVector, type ImportStatus, type LoroDoc } from "loro-crdt";
 import type { DocId } from "../store/doc-id.ts";
 import { readHistories, samePrefix, type PeerHistories, type PeerHistory } from "./peer-history.ts";
 import { PendingUpdates, readUpdate, type PeerCounters, type UpdateFrame } from "./pending-updates.ts";
-import { reservePeer, type PeerLease } from "./peers.ts";
+import { reservePeer, type PeerLease, type PeerLeaseAuthority } from "./peers.ts";
 
 type HistoryMetadata = { readonly histories: PeerHistories };
 export type WorkspaceSnapshot = HistoryMetadata & {
@@ -22,9 +21,9 @@ export class Replication {
   readonly #lease: PeerLease;
   readonly #known: Map<string, PeerHistory>;
   readonly #pending = new PendingUpdates();
-  readonly #session = randomUUID();
+  readonly #session = crypto.randomUUID();
 
-  constructor(doc: LoroDoc, id: DocId, peer: bigint, snapshot?: WorkspaceSnapshot) {
+  constructor(doc: LoroDoc, id: DocId, peer: bigint, authority: PeerLeaseAuthority, snapshot?: WorkspaceSnapshot) {
     this.#doc = doc;
     this.#id = id;
     this.#peer = `${peer}`;
@@ -35,7 +34,7 @@ export class Replication {
       requireCoverage(frame.end, this.#known);
       this.#apply(frame);
     }
-    this.#lease = reservePeer(doc, id, peer, this.#known.get(this.#peer));
+    this.#lease = reservePeer(doc, id, peer, this.#known.get(this.#peer), authority);
   }
 
   snapshot(): WorkspaceSnapshot {

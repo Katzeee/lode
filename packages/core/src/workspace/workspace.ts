@@ -11,7 +11,8 @@ import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
 import { withCommandScope, type Command } from "./command-scope.ts";
 import { genesis, readGenesis } from "./genesis.ts";
-import { readOutline, type Outline } from "./outline.ts";
+import { readNodeHeader, readOutline, type NodeHeader, type Outline } from "./outline.ts";
+import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
 import { Replication, type WorkspaceSnapshot, type WorkspaceUpdate, type WorkspaceVersion } from "./replication.ts";
 
 /** One editable replica. Public writes complete atomically for subscribers, including Undo/Redo. */
@@ -25,12 +26,12 @@ export class Workspace {
   readonly #replication: Replication;
   #closed = false;
 
-  private constructor(store: Store, peer: bigint, snapshot?: WorkspaceSnapshot) {
+  private constructor(store: Store, peer: bigint, authority: PeerLeaseAuthority, snapshot?: WorkspaceSnapshot) {
     const { id, system } = readGenesis(store.doc);
     this.id = id;
     this.system = system;
     this.#graph = { store, system };
-    this.#replication = new Replication(store.doc, id, peer, snapshot);
+    this.#replication = new Replication(store.doc, id, peer, authority, snapshot);
     let undo: UndoManager | undefined;
     try {
       undo = newUndoManager(store.doc);
@@ -44,10 +45,10 @@ export class Workspace {
     }
   }
 
-  static create(peer: bigint, id: DocId = newDocId()): Workspace {
+  static create(peer: bigint, id: DocId = newDocId(), authority: PeerLeaseAuthority = reserveLocalPeer): Workspace {
     const store = genesis(id);
     try {
-      return new Workspace(store, peer);
+      return new Workspace(store, peer, authority);
     } catch (error) {
       store.close();
       throw error;
@@ -55,13 +56,13 @@ export class Workspace {
   }
 
   /** Opens a full snapshot. A reused peer must load its previous history under the same lease. */
-  static open(snapshot: WorkspaceSnapshot, peer: bigint): Workspace {
+  static open(snapshot: WorkspaceSnapshot, peer: bigint, authority: PeerLeaseAuthority = reserveLocalPeer): Workspace {
     const doc = Store.newDoc();
     let store: Store | undefined;
     try {
       doc.import(snapshot.bytes);
       store = new Store(doc);
-      return new Workspace(store, peer, snapshot);
+      return new Workspace(store, peer, authority, snapshot);
     } catch (error) {
       if (store === undefined) {
         doc.free();
@@ -70,6 +71,11 @@ export class Workspace {
       }
       throw error;
     }
+  }
+
+  readNodeHeader(address: NodeAddress): NodeHeader {
+    this.#requireCommitted();
+    return readNodeHeader(this.#graph, address);
   }
 
   readOutline(address: NodeAddress): Outline {

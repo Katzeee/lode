@@ -1,6 +1,5 @@
 // Purpose: Retains unapplied Loro update bytes across snapshots until their dependencies arrive.
 
-import { createHash } from "node:crypto";
 import { decodeImportBlobMeta, type PeerID } from "loro-crdt";
 
 export type PeerCounters = ReadonlyMap<PeerID, number>;
@@ -20,25 +19,27 @@ export function readUpdate(bytes: Uint8Array): UpdateFrame {
 }
 
 export class PendingUpdates {
-  readonly #frames = new Map<string, UpdateFrame>();
+  readonly #frames = new Set<UpdateFrame>();
 
   /** Keeps a frame while any part is still missing from the document's applied history. */
   remember(frame: UpdateFrame, applied: PeerCounters): void {
-    if (!covers(applied, frame.end)) {
-      const key = createHash("sha256").update(frame.bytes).digest("hex");
-      if (!this.#frames.has(key)) {
-        this.#frames.set(key, { ...frame, bytes: new Uint8Array(frame.bytes) });
+    for (const kept of this.#frames) {
+      if (covers(applied, kept.end)) {
+        this.#frames.delete(kept);
       }
     }
-    for (const [key, kept] of this.#frames) {
-      if (covers(applied, kept.end)) {
-        this.#frames.delete(key);
-      }
+    if (
+      !covers(applied, frame.end) &&
+      ![...this.#frames].some(
+        ({ bytes }) => bytes.length === frame.bytes.length && bytes.every((byte, index) => byte === frame.bytes[index]),
+      )
+    ) {
+      this.#frames.add({ ...frame, bytes: new Uint8Array(frame.bytes) });
     }
   }
 
   snapshot(): Uint8Array[] {
-    return [...this.#frames.values()].map(({ bytes }) => bytes.slice());
+    return [...this.#frames].map(({ bytes }) => bytes.slice());
   }
 }
 
