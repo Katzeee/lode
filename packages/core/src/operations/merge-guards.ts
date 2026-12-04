@@ -56,11 +56,10 @@ export function canTakeLine(graph: Graph, parent: NodeAddress, node: NodeAddress
   );
 }
 
-/** One line `into` may name above a line: the line, the outline parent it shows under, and its link there. */
+/** One line `into` may name above a line: the line and the outline parent it shows under. */
 export type LineAbove = {
   readonly node: NodeAddress;
   readonly parent?: NodeAddress;
-  readonly link: OutlineLine["link"];
 };
 
 /**
@@ -90,7 +89,7 @@ export function lineAbove(
     return undefined;
   }
   if (index === 0) {
-    return sameAddress(target, context) ? { node: context, link: "original" } : undefined;
+    return sameAddress(target, context) ? { node: context } : undefined;
   }
   const seen = new Set<NodeId>();
   for (
@@ -99,7 +98,7 @@ export function lineAbove(
     line = outlineLines(graph, line.node).at(-1)
   ) {
     if (sameAddress(line.node, target)) {
-      return { node: line.node, parent: line.parent, link: line.link };
+      return { node: line.node, parent: line.parent };
     }
     const storedHere = storedNode(line.node);
     if (seen.has(storedHere)) {
@@ -172,7 +171,7 @@ export function backwardMerge(
   ) {
     return undefined;
   }
-  const wrap = above.parent !== undefined && above.link === "reference";
+  const wrap = above.parent !== undefined && !sameAddress(ownerAt(graph, target), above.parent);
   if (wrap && !canWrapReference(graph, above.parent, target)) {
     return undefined;
   }
@@ -203,6 +202,10 @@ export type ForwardMerge = {
  *
  * Intentional difference from the reference system: with n expanded and a first child that is not
  * simple, it absorbs n's next sibling, a line not shown below the caret. Here that writes nothing.
+ *
+ * Intentional difference from the reference system, collapsed: the next line is the one shown below in
+ * the parent's outline once the parent lists n, so a materialized copy stored after an earlier sibling
+ * still absorbs it; the reference reads the parent's stored next child and writes nothing there.
  */
 export function forwardMerge(
   graph: Graph,
@@ -227,7 +230,10 @@ export function forwardMerge(
   if (expanded && children.length > 0) {
     const first = children[0]!;
     plan = isSimpleAt(graph, first.node) ? { absorbed: first.node, from: subject, contributes: "text" } : undefined;
-  } else {
+  } else if (listingHolds(graph, context, subject)) {
+    // The parent must list the line, so a projection it only shows has no next line here. Unlike the
+    // reference, which reads the parent's stored next child, the line taken is the one shown below in
+    // the outline: a materialized copy stored after an earlier sibling still absorbs that line.
     const lines = outlineLines(graph, context);
     const next = lines[lines.findIndex((line) => sameAddress(line.node, subject)) + 1];
     plan =
