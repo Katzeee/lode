@@ -43,6 +43,8 @@ export const enMessages: MessageCatalog = {
     "search.title": "Search workspace",
     "search.placeholder": "Search nodes or tags…",
     "search.empty": "No matching nodes found.",
+    "search.waiting": "Updating the search index…",
+    "search.unavailable": "Search is temporarily unavailable.",
     "status.openingWorkspace": "Opening workspace…",
     "recovery.errorTitle": "Unable to save changes",
     "recovery.errorDescription":

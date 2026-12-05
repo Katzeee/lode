@@ -93,7 +93,7 @@ function outlinedIndex(graph: Writer["graph"], parent: NodeAddress, position?: n
  * "insert before this node" with a visible line standing for nothing until its copy exists. `moved`
  * leaves both the outline and the listing first, since a reorder lands in the list without it.
  */
-function visiblePositionAt(
+export function visiblePositionAt(
   graph: Writer["graph"],
   parent: NodeAddress,
   position?: number,

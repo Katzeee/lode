@@ -1,0 +1,76 @@
+// Purpose: Reads committed workspace history and builds or queries its disposable index off the sync thread.
+
+import { join } from "node:path";
+import { parentPort, workerData } from "node:worker_threads";
+import { Workspace, type DocId, type WorkspaceVersion } from "@lode/core";
+import { readWorkspaceHistory } from "@lode/store/snapshot";
+import type { SearchRequest, SearchResult } from "./protocol.ts";
+import { SearchIndex } from "./search-index.ts";
+
+export type SearchWorkerRequest = { kind: "refresh" } | { kind: "query"; id: number; request: SearchRequest };
+export type SearchWorkerResponse =
+  | { kind: "indexed"; version: WorkspaceVersion }
+  | { kind: "failed" }
+  | { kind: "result"; id: number; result: SearchResult };
+
+const port = parentPort;
+if (port === null) {
+  throw new Error("The index must run in a worker thread");
+}
+const { directory, id } = workerData as { directory: string; id: DocId };
+const searchPeer = 0xffff_ffff_ffff_fffdn;
+let workspace: Workspace | undefined;
+let cursor: { generation: number; sequence: number } | undefined;
+let index: SearchIndex | undefined;
+let version: WorkspaceVersion | undefined;
+
+function publish(response: SearchWorkerResponse): void {
+  port!.postMessage(response);
+}
+
+port.on("message", (message: SearchWorkerRequest) => {
+  if (message.kind === "query") {
+    try {
+      const result: SearchResult =
+        version === undefined || index === undefined
+          ? { status: "unavailable" }
+          : { status: "ready", version, entries: index.search(message.request) };
+      publish({ kind: "result", id: message.id, result });
+    } catch {
+      reset();
+      publish({ kind: "failed" });
+      publish({ kind: "result", id: message.id, result: { status: "unavailable" } });
+    }
+    return;
+  }
+  try {
+    const history = readWorkspaceHistory(directory, id, cursor);
+    if (history.base !== undefined) {
+      workspace?.close();
+      workspace = undefined;
+      workspace = Workspace.open(history.base.snapshot, searchPeer);
+    }
+    if (workspace === undefined) {
+      throw new Error("The search replica has no durable base");
+    }
+    for (const frame of history.updates) {
+      workspace.importUpdates(frame);
+    }
+    cursor = { generation: history.generation, sequence: history.sequence };
+    index ??= new SearchIndex(join(directory, "index.sqlite"));
+    version = index.advance(workspace);
+    publish({ kind: "indexed", version });
+  } catch {
+    reset();
+    publish({ kind: "failed" });
+  }
+});
+
+function reset(): void {
+  workspace?.close();
+  index?.close();
+  workspace = undefined;
+  index = undefined;
+  cursor = undefined;
+  version = undefined;
+}

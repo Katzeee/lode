@@ -51,6 +51,7 @@ function recordOwnership(store: Store, position: TreeID, oldParent: TreeID | und
     return;
   }
   recordChange(changes, node, "node");
+  recordChange(changes, node, "owner");
   // A new incarnation can change the canonical owner without a move of the previous incarnation.
   const parents = ownership.incarnationParents(node);
   if (oldParent !== undefined) {
@@ -67,6 +68,7 @@ function recordOwnership(store: Store, position: TreeID, oldParent: TreeID | und
 function recordFacts(store: Store, host: NodeId, keys: readonly string[], changes: ChangeSet): void {
   recordChange(changes, host, "node");
   if (keys.some(isSupportFact)) {
+    recordChange(changes, host, "support");
     recordInheritedPresence(store, store.ownership.physicalOwner(host), changes);
   }
   for (const key of keys) {

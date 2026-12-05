@@ -1,7 +1,7 @@
 // Purpose: Defines the renderer's scoped workspace file, connection, recovery, and window operations.
 
 import type { DocId } from "@lode/core";
-import type { MountedWorkspace, Response, WorkspaceRequest } from "@lode/daemon/protocol";
+import type { MountedWorkspace, Response, SearchRequest, SearchResult, WorkspaceRequest } from "@lode/daemon/protocol";
 import type { StoredSnapshot } from "@lode/store/snapshot";
 
 export type WorkspaceAction = "create-default" | "create-in" | "open";
@@ -17,6 +17,8 @@ export type WorkspaceConnection = {
   snapshot(): StoredSnapshot;
   connect(): Promise<void>;
   request(message: WorkspaceRequest): Promise<Response>;
+  search(id: string, request: SearchRequest): Promise<SearchResult>;
+  cancelSearch(id: string): void;
   onDisconnect(listener: () => void): void;
   disconnect(): void;
 };

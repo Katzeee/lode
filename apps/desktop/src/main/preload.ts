@@ -25,11 +25,13 @@ async function workspaces(): Promise<MountedWorkspace[]> {
 function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
   let connection: DaemonConnection | undefined;
   let disconnected: (() => void) | undefined;
+  let profile: string | undefined;
+  const searches = new Map<string, AbortController>();
 
   return {
     snapshot: () => latestSnapshot(workspace.directory),
     async connect() {
-      const profile = (await ipcRenderer.invoke("workspace:daemon")) as string;
+      profile = (await ipcRenderer.invoke("workspace:daemon")) as string;
       const active = await DaemonConnection.connect(profile);
       try {
         const response = await active.request({ type: "attach", workspace: workspace.id });
@@ -57,6 +59,38 @@ function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
         throw new Error("The workspace daemon is unavailable");
       }
       return connection.request(message);
+    },
+    async search(id, request) {
+      if (
+        profile === undefined ||
+        searches.size >= 8 ||
+        searches.has(id) ||
+        (request.type !== "searchNodes" && request.type !== "searchTags")
+      ) {
+        return { status: "unavailable" };
+      }
+      const controller = new AbortController();
+      searches.set(id, controller);
+      let query: DaemonConnection | undefined;
+      const cancel = () => query?.close();
+      try {
+        query = await DaemonConnection.connect(profile);
+        if (controller.signal.aborted) {
+          return { status: "unavailable" };
+        }
+        controller.signal.addEventListener("abort", cancel, { once: true });
+        const response = await query.request({ ...request, workspace: workspace.id });
+        return response.type === "searchResult" ? response.result : { status: "unavailable" };
+      } catch {
+        return { status: "unavailable" };
+      } finally {
+        controller.signal.removeEventListener("abort", cancel);
+        query?.close();
+        searches.delete(id);
+      }
+    },
+    cancelSearch(id) {
+      searches.get(id)?.abort();
     },
     onDisconnect(listener) {
       disconnected = listener;

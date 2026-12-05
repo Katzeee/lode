@@ -194,7 +194,16 @@ function peerContribution<A extends unknown[], V extends Value, R>(
  * Whether some command supports the node, its peer's key holding that peer's latest supporting command.
  * Rewriting the value a key already holds is no Loro operation, so a command counts only through its own id.
  */
-export const support = peerContribution(SUPPORT, (command) => command, anyWriter);
+const supportContribution = peerContribution(SUPPORT, (command) => command, anyWriter);
+export const support = {
+  read(store: Store, id: NodeId): boolean {
+    store.reads.record(id, "support");
+    return supportContribution.read(store, id);
+  },
+  write(store: Store, id: NodeId, command: CommandId): void {
+    supportContribution.write(store, id, command);
+  },
+};
 
 /**
  * Whether the node reads real: some peer stored its read state while it was not present. The value

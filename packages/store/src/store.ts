@@ -6,7 +6,7 @@ import { serialize } from "node:v8";
 import type { DocId, PeerHistories, Workspace, WorkspaceUpdate } from "@lode/core";
 import { PeerLeases, type Lease } from "./leases.ts";
 import { schema } from "./schema.ts";
-import { blob, databasePath, readSnapshot, schemaVersion, type StoredSnapshot } from "./snapshot.ts";
+import { blob, databasePath, readSnapshot, readUpdates, schemaVersion, type StoredSnapshot } from "./snapshot.ts";
 
 export type { Lease } from "./leases.ts";
 
@@ -61,14 +61,7 @@ export class WorkspaceStore {
   }
 
   updates(): WorkspaceUpdate[] {
-    return this.#db
-      .prepare("SELECT bytes, histories FROM updates ORDER BY seq")
-      .all()
-      .map((row) => ({
-        id: this.id,
-        update: blob(row.bytes),
-        histories: JSON.parse(String(row.histories)) as PeerHistories,
-      }));
+    return readUpdates(this.#db, this.id);
   }
 
   append(update: WorkspaceUpdate, lease: Lease, history: NonNullable<PeerHistories[string]>): void {

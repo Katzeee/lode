@@ -21,6 +21,8 @@ function fakeDaemon() {
   let disconnectListener: (() => void) | undefined;
 
   const connection: WorkspaceConnection = {
+    search: () => Promise.resolve({ status: "unavailable" }),
+    cancelSearch() {},
     snapshot: () => stored,
     connect() {
       if (!online) {
