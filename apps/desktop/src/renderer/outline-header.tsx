@@ -1,4 +1,4 @@
-// Purpose: Renders the outline page bar with click-to-edit node title, journal period controls, pin toggle, and history actions.
+// Purpose: Renders the outline page bar with editable non-journal title and the below-title DateNavigator strip for journal nodes.
 
 import { useEffect, useState } from "react";
 import {
@@ -6,12 +6,13 @@ import {
   editText,
   findOrCreateAdjacentJournalPart,
   isProjected,
+  sameAddress,
   type NodeAddress,
   type NodeId,
   type OutlineNameRun,
   type Workspace,
 } from "@lode/core";
-import { PageBar } from "@cairn/ui";
+import { Button, Flex, Icon, IconButton, PageBar, Tooltip } from "@cairn/ui";
 import { Calendar, ChevronLeft, ChevronRight, Pin, PinOff, Redo2, Undo2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { formatJournalDate, isCustomJournalName, journalNavigationLabels, todayIsoDate } from "./journal-format.ts";
@@ -97,27 +98,18 @@ type OutlinePageBarProps = Readonly<{
   closing: boolean;
   pinned: boolean;
   onTogglePin: (() => void) | undefined;
-  onOpenNode: (node: NodeAddress) => void;
-  onOpenToday: () => void;
   onHistory: (action: "undo" | "redo") => void;
 }>;
 
-export function OutlinePageBar({
-  replica,
-  root,
-  title,
-  closing,
-  pinned,
-  onTogglePin,
-  onOpenNode,
-  onOpenToday,
-  onHistory,
-}: OutlinePageBarProps) {
+export function OutlinePageBar({ replica, root, title, closing, pinned, onTogglePin, onHistory }: OutlinePageBarProps) {
   const { locale, t } = useI18n();
   const rootKey = addressKey(root);
   const isHome = rootKey === addressKey(replica.system.home);
   const isReadOnlyContainer =
     rootKey === addressKey(replica.system.schema) || rootKey === addressKey(replica.system.trash);
+  const isJournalContainer = replica
+    .readOutline(replica.system.home)
+    .rows.some((row) => sameAddress(row.node, root) && row.kind === "journal");
   const isSystemContainer = isHome || isReadOnlyContainer;
   const header = replica.readNodeHeader(root);
   const journalDate = replica.readJournalDate(root);
@@ -132,15 +124,9 @@ export function OutlinePageBar({
         : isToday
           ? t("journal.today")
           : undefined;
-  const journalLabels = journalDate === undefined ? undefined : journalNavigationLabels(journalDate.granularity, t);
-  const editableNode = !isProjected(root) && !isReadOnlyContainer ? root : undefined;
-
-  const stepJournal = (offset: -1 | 1) => {
-    const target = replica.execute(findOrCreateAdjacentJournalPart, root, offset);
-    if (target !== undefined) {
-      onOpenNode(target);
-    }
-  };
+  // Lock title editing on Calendar and date nodes to match the reference system's computed-name lock.
+  const editableNode =
+    !isProjected(root) && !isReadOnlyContainer && !isJournalContainer && journalDate === undefined ? root : undefined;
 
   return (
     <PageBar.Root titleDisplay="large">
@@ -155,33 +141,6 @@ export function OutlinePageBar({
         />
       </PageBar.Title>
       {journalSubtitle !== undefined && <PageBar.Subtitle>{journalSubtitle}</PageBar.Subtitle>}
-      {journalLabels !== undefined && (
-        <>
-          <PageBar.Action
-            disabled={closing}
-            icon={ChevronLeft}
-            label={journalLabels.previous}
-            onSelect={() => stepJournal(-1)}
-            priority="default"
-          />
-          <PageBar.Action
-            disabled={closing}
-            icon={ChevronRight}
-            label={journalLabels.next}
-            onSelect={() => stepJournal(1)}
-            priority="default"
-          />
-          {!isToday && (
-            <PageBar.Action
-              disabled={closing}
-              icon={Calendar}
-              label={t("journal.goToToday")}
-              onSelect={onOpenToday}
-              priority="default"
-            />
-          )}
-        </>
-      )}
       {!isSystemContainer && onTogglePin !== undefined && (
         <PageBar.Action
           icon={pinned ? PinOff : Pin}
@@ -205,5 +164,61 @@ export function OutlinePageBar({
         priority="secondary"
       />
     </PageBar.Root>
+  );
+}
+
+type JournalNavigatorProps = Readonly<{
+  replica: Workspace;
+  root: NodeAddress;
+  closing: boolean;
+  onOpenNode: (node: NodeAddress) => void;
+  onOpenToday: () => void;
+}>;
+
+export function JournalNavigator({ replica, root, closing, onOpenNode, onOpenToday }: JournalNavigatorProps) {
+  const { t } = useI18n();
+  const journalDate = replica.readJournalDate(root);
+  if (journalDate === undefined) {
+    return null;
+  }
+  const labels = journalNavigationLabels(journalDate.granularity, t);
+  const stepJournal = (offset: -1 | 1) => {
+    const target = replica.execute(findOrCreateAdjacentJournalPart, root, offset);
+    if (target !== undefined) {
+      onOpenNode(target);
+    }
+  };
+
+  return (
+    <Flex align="center" gap="1">
+      <Tooltip content={labels.previous}>
+        <IconButton
+          aria-label={labels.previous}
+          disabled={closing}
+          onClick={() => stepJournal(-1)}
+          size="sm"
+          variant="secondary"
+        >
+          <Icon glyph={ChevronLeft} size="sm" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip content={labels.next}>
+        <IconButton
+          aria-label={labels.next}
+          disabled={closing}
+          onClick={() => stepJournal(1)}
+          size="sm"
+          variant="secondary"
+        >
+          <Icon glyph={ChevronRight} size="sm" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip content={t("journal.goToToday")}>
+        <Button disabled={closing} onClick={onOpenToday} size="sm" variant="secondary">
+          <Icon glyph={Calendar} size="sm" />
+          {t("journal.today")}
+        </Button>
+      </Tooltip>
+    </Flex>
   );
 }

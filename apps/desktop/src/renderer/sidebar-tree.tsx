@@ -6,8 +6,13 @@ import { AppShell, DropdownMenu, Icon, IconButton } from "@cairn/ui";
 import { Ellipsis, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
+import { plainText } from "./workspace-helpers.ts";
 
 const maxTreeDepth = 4;
+
+function isEmptySidebarNode(child: OutlineRow): boolean {
+  return plainText(child.name).trim() === "" && !child.hasChildren && child.tags.length === 0;
+}
 
 type TreeBranchProps = Readonly<{
   replica: Workspace;
@@ -40,7 +45,9 @@ export function SidebarTreeBranch({
   nextPath.add(key);
   const children =
     depth < maxTreeDepth
-      ? replica.readSidebarRows(address).filter((child) => !nextPath.has(addressKey(child.node)))
+      ? replica
+          .readSidebarRows(address)
+          .filter((child) => !nextPath.has(addressKey(child.node)) && !isEmptySidebarNode(child))
       : [];
   const displayLabel = label.trim() === "" ? t("nav.untitled") : label;
   const actions =

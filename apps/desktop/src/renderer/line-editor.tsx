@@ -29,8 +29,9 @@ type Props = {
   focus: Focus | undefined;
   writable: boolean;
   label?: string;
+  deferDuringComposition?: boolean;
   onBlur?: () => void;
-  edit: (delta: LineDelta[]) => void;
+  edit: (delta: LineDelta[], caret: number) => void;
   act: (action: LineAction, range: LineRange) => void;
 };
 
@@ -46,6 +47,7 @@ export function LineEditor(props: Props) {
     if (host.current === null) {
       return;
     }
+    const emptyDoc = lineDocument([]);
     const view = new EditorView(host.current, {
       state: EditorState.create({ schema: lineSchema, doc: lineDocument(current.current.props.runs) }),
       attributes: {
@@ -58,6 +60,17 @@ export function LineEditor(props: Props) {
       handleDOMEvents: {
         blur: () => {
           current.current.props.onBlur?.();
+          return false;
+        },
+        compositionend: (active) => {
+          if (current.current.props.deferDuringComposition) {
+            queueMicrotask(() => {
+              const delta = lineDelta(emptyDoc, active.state.doc);
+              if (delta.length > 0) {
+                current.current.props.edit(delta, Math.max(0, active.state.selection.head - 1));
+              }
+            });
+          }
           return false;
         },
       },
@@ -87,8 +100,11 @@ export function LineEditor(props: Props) {
         const after = before.apply(transaction);
         view.updateState(after);
         if (transaction.docChanged) {
+          if (current.current.props.deferDuringComposition && view.composing) {
+            return;
+          }
           try {
-            current.current.props.edit(lineDelta(before.doc, after.doc));
+            current.current.props.edit(lineDelta(before.doc, after.doc), Math.max(0, after.selection.head - 1));
           } catch {
             view.updateState(before);
           }
