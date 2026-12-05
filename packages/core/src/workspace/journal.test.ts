@@ -6,9 +6,11 @@ import {
   Workspace,
   create,
   deleteOccurrence,
+  editLineText,
   editText,
   findOrCreateAdjacentJournalPart,
   findOrCreateJournalPart,
+  mergeBackward,
   shiftJournalDate,
   type NodeId,
 } from "../index.ts";
@@ -75,6 +77,36 @@ test("intentional deviation: the reference uses the day's ISO week-year for a mo
   strictEqual(months.name[0]?.text, "Months");
   strictEqual(workspace.readOutline(months.node).rows[0]?.node, first);
   deepStrictEqual(workspace.readJournalDate(first), { date, granularity: "month" });
+});
+
+test("locked Calendar name and child input capabilities stay independent after snapshot reopen", (t) => {
+  using workspace = replica();
+  const week = workspace.execute(findOrCreateJournalPart, date, "week");
+  const year = workspace.findJournalPart(date, "year")!;
+  const reopened = Workspace.open(workspace.snapshot(), 2n);
+  t.after(() => reopened.close());
+  const row = reopened.readOutline(year).rows.find((entry) => entry.node === week)!;
+  strictEqual(row.hasChildren, false);
+  strictEqual(row.offersChildInput, true);
+  strictEqual(row.canEditName, false);
+  strictEqual(reopened.readNodeHeader(week).canEditName, false);
+  deepStrictEqual(reopened.readOutline(week).rows, []);
+
+  const before = reopened.version();
+  strictEqual(reopened.execute(editText, week, [{ insert: "Changed " }]), undefined);
+  strictEqual(reopened.execute(editLineText, row, [{ insert: "Changed " }]), undefined);
+  deepStrictEqual(reopened.version(), before);
+
+  const child = reopened.execute(create, week)!;
+  reopened.execute(editText, child, [{ insert: "Weekly note" }]);
+  strictEqual(reopened.execute(mergeBackward, { parent: week, node: child }, week), false);
+  reopened.execute(deleteOccurrence, { parent: week, node: child });
+  const trash = reopened.readOutline(reopened.system.trash);
+  strictEqual(trash.offersChildInput, false);
+  strictEqual(trash.rows.find((entry) => entry.node === child)?.canEditName, true);
+  strictEqual(trash.rows.find((entry) => entry.node === child)?.offersChildInput, true);
+  reopened.execute(editText, child, [{ insert: "Still editable: " }]);
+  strictEqual(reopened.readNodeHeader(child).name[0]?.text, "Still editable: Weekly note");
 });
 
 test("intentional deviation: the reference matches period titles, but a renamed Lode period keeps its structured date and lookup", (t) => {

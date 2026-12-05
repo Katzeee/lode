@@ -83,6 +83,7 @@ export function OutlinePage(props: OutlinePageProps) {
   };
 
   const title = nodeDisplayLabel(replica, root, locale, t);
+  const journalDate = replica.readJournalDate(root);
   const ancestors = [...replica.readAncestors(root)].reverse();
   const isTrashRoot = sameAddress(root, replica.system.trash);
   const trashAncestorIndex = ancestors.findIndex((ancestor) => sameAddress(ancestor, replica.system.trash));
@@ -102,11 +103,12 @@ export function OutlinePage(props: OutlinePageProps) {
           ...ancestors.map((ancestor) => ({
             label: nodeDisplayLabel(replica, ancestor, locale, t, "compact"),
             onSelect: () => onOpenNode(ancestor),
+            current: false,
           })),
-          { label: title, current: true },
+          ...(journalDate === undefined ? [{ label: title, current: true }] : []),
         ];
 
-  const { roots, visible } = buildOutlineTree(replica, root, expandedOverrides);
+  const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, expandedOverrides);
   const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
   const actionContext = {
     replica,
@@ -167,11 +169,6 @@ export function OutlinePage(props: OutlinePageProps) {
   };
 
   function renderPlaceholder(parent: NodeAddress): ReactNode {
-    // Match the reference system: suppress the trailing empty input row on the Trash root itself,
-    // while keeping trashed nodes and their children editable.
-    if (sameAddress(parent, replica.system.trash)) {
-      return null;
-    }
     if (draftParent !== undefined && sameAddress(draftParent, parent)) {
       const key = draftFocusKey(parent);
       return (
@@ -261,7 +258,7 @@ export function OutlinePage(props: OutlinePageProps) {
                   row={row}
                 />
               ))}
-              {renderPlaceholder(root)}
+              {offersChildInput && renderPlaceholder(root)}
             </Outline.Root>
           )}
         </Page.Content>

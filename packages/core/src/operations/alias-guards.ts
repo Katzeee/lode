@@ -12,7 +12,7 @@ import { holderAt, isReferenceOrMentionAt, namedHolderAt } from "../projection/h
 import { inlineTargetAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { endOf } from "./command-guards.ts";
-import { isSpecialRootNode, stored, type End } from "./guards.ts";
+import { canEditName, stored, type End } from "./guards.ts";
 
 /**
  * A system node holds no association: the reference system keeps the definitions in a read-only file of
@@ -94,7 +94,7 @@ export function mentionAt(
 export function canUnlink(graph: Graph, host: NodeAddress, nameStart: number, nameEnd: number): boolean {
   const context = resolveAddress(graph, host);
   return (
-    !stored(endOf(context), (id) => isSystemNode(graph.system, id) || isSpecialRootNode(graph, id)) &&
+    canEditName(graph, endOf(context)) &&
     kindAt(graph, context) !== "tuple" &&
     mentionAt(graph, context, nameStart, nameEnd) !== undefined
   );

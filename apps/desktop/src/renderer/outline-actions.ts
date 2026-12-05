@@ -129,12 +129,12 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       break;
     }
     case "expand":
-      if (line.hasChildren) {
+      if (row.canExpand) {
         setExpanded(key, true);
       }
       break;
     case "collapse":
-      if (line.hasChildren && expanded) {
+      if (expanded) {
         setExpanded(key, false);
       }
       break;

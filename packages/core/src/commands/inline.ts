@@ -13,7 +13,9 @@ import { mentionCaption } from "../projection/line-text.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { canUnlink } from "../operations/alias-guards.ts";
 import { removeAliasAt } from "../operations/alias.ts";
+import { endOf } from "../operations/command-guards.ts";
 import { deleteMe } from "../operations/delete.ts";
+import { canEditName } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { inlineRangeForWrite, type InlineRange } from "./address.ts";
 import { applied } from "./text.ts";
@@ -30,6 +32,9 @@ const FORMATS: readonly Format[] = ["bold", "italic", "strike", "code"];
 export function deleteText(writer: Writer, range: InlineRange): NodeAddress | undefined {
   const { graph } = writer;
   const host = resolveAddress(graph, range.host);
+  if (!canEditName(graph, endOf(host))) {
+    return undefined;
+  }
   if (range.start > range.end || range.end > nameLength(nameOf(graph, storedNode(host)))) {
     throw new Error("the range lies outside the host's name");
   }
@@ -57,8 +62,8 @@ export function deleteText(writer: Writer, range: InlineRange): NodeAddress | un
 
 /**
  * Unlinks the mention at `range`, one mention anchor of the host's name, keeping its text, as one
- * command. Refused, before any materialization, for a range that is not one mention, and for a system
- * host, Trash, Schema or a tuple. The mention becomes the caption it shows, as plain text with the
+ * command. Refused, before any materialization, for a range that is not one mention, for a locked
+ * name, or for a tuple. The mention becomes the caption it shows, as plain text with the
  * mention's own formatting: the host's alias for the target when its holder is named, else the target's
  * name, nested mentions flattened. Then, if the host neither mentions nor lists the target any more, the
  * pair's alias is removed, and a target the host owns is deleted from it unless another node referenced

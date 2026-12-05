@@ -5,17 +5,14 @@ import {
   addressKey,
   editText,
   findOrCreateAdjacentJournalPart,
-  isProjected,
-  sameAddress,
   type NodeAddress,
-  type NodeId,
   type OutlineNameRun,
   type Workspace,
 } from "@lode/core";
 import { Box, Button, ContextMenu, Flex, Icon, IconButton, PageBar, Text, Tooltip } from "@cairn/ui";
 import { Calendar, ChevronLeft, ChevronRight, Redo2, Undo2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { formatJournalDate, isCustomJournalName, isUntitledNode, journalNavigationLabels } from "./journal-format.ts";
+import { isCustomJournalName, isUntitledNode, journalNavigationLabels } from "./journal-format.ts";
 import { formatShortcut } from "./keybindings.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { PinMenuItem, type PinFor } from "./node-menu.tsx";
@@ -23,7 +20,7 @@ import { plainText } from "./workspace-helpers.ts";
 
 type EditablePageTitleProps = Readonly<{
   replica: Workspace;
-  node: NodeId | undefined;
+  node: NodeAddress;
   runs: readonly OutlineNameRun[];
   displayTitle: string;
   untitled: boolean;
@@ -50,14 +47,14 @@ function EditablePageTitle({
 
   const renderedTitle = untitled ? <Text tone="subtle">{displayTitle}</Text> : displayTitle;
 
-  if (node === undefined || !writable) {
-    return <>{renderedTitle}</>;
+  if (!writable) {
+    return <LineEditor focus={undefined} runs={[{ text: displayTitle }]} writable={false} />;
   }
 
   const startEditing = () => {
     setEditing(true);
     setFocus((previous) => ({
-      key: node,
+      key: addressKey(node),
       offset: plainText(runs).length,
       sequence: (previous?.sequence ?? 0) + 1,
     }));
@@ -119,23 +116,10 @@ type OutlinePageBarProps = Readonly<{
 }>;
 
 export function OutlinePageBar({ replica, root, title, closing, pinFor, banner, onHistory }: OutlinePageBarProps) {
-  const { locale, t } = useI18n();
-  const rootKey = addressKey(root);
-  const isReadOnlyContainer =
-    rootKey === addressKey(replica.system.schema) || rootKey === addressKey(replica.system.trash);
-  const isJournalContainer = replica
-    .readOutline(replica.system.home)
-    .rows.some((row) => sameAddress(row.node, root) && row.kind === "journal");
+  const { t } = useI18n();
   const header = replica.readNodeHeader(root);
   const journalDate = replica.readJournalDate(root);
-  const journalSubtitle =
-    journalDate !== undefined && isCustomJournalName(journalDate, plainText(header.name))
-      ? formatJournalDate(journalDate, locale, t)
-      : undefined;
-  // Lock title editing on Schema, Trash root, Calendar, and journal date nodes to match the reference system;
-  // regular nodes inside Trash remain editable just like active nodes.
-  const editableNode =
-    !isProjected(root) && !isReadOnlyContainer && !isJournalContainer && journalDate === undefined ? root : undefined;
+  const hasFormattedDate = journalDate !== undefined && !isCustomJournalName(journalDate, plainText(header.name));
   const untitled = isUntitledNode(replica, root);
   const pinAction = pinFor(replica, root);
   const contextMenu = (
@@ -171,15 +155,14 @@ export function OutlinePageBar({ replica, root, title, closing, pinFor, banner, 
       <PageBar.Title contextMenu={contextMenu}>
         <EditablePageTitle
           displayTitle={title}
-          node={editableNode}
+          node={root}
           onHistory={onHistory}
           replica={replica}
           runs={header.name}
           untitled={untitled}
-          writable={!closing}
+          writable={!closing && header.canEditName && !hasFormattedDate}
         />
       </PageBar.Title>
-      {journalSubtitle !== undefined && <PageBar.Subtitle>{journalSubtitle}</PageBar.Subtitle>}
     </PageBar.Root>
   );
 }

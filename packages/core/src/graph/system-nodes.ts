@@ -47,6 +47,8 @@ export function journalRoot(system: SystemNodes): NodeId {
   return `${system.home}:journal` as NodeId;
 }
 
+export const JOURNAL_MONTHS_KEY = "months";
+
 export function isNavigationContainer(system: SystemNodes, id: NodeId): boolean {
   return id === system.pins || id === system.pinned || id === system.sidebarAreas;
 }

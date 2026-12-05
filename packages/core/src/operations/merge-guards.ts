@@ -3,7 +3,6 @@
 import { nameOf } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { descriptionRead } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { nameLength } from "../store/text.ts";
 import { sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
@@ -14,7 +13,7 @@ import { childrenOf, inlineAt, isTupleAt, kindAt, ownerAt } from "../projection/
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, templateAt } from "../projection/tag-reads.ts";
 import { endOf, followingHolder, lineAt, listingHolds, movesIntoItself } from "./command-guards.ts";
-import { canDelete, canList, canRemoveChild, COPY, protectsOwnerIdentity, stored } from "./guards.ts";
+import { canDelete, canEditName, canList, canRemoveChild, COPY, protectsOwnerIdentity } from "./guards.ts";
 
 /**
  * A simple line, the only kind whose text merges into another: no kind, description, children or tag
@@ -130,7 +129,7 @@ export type BackwardMerge =
  * 3. an empty `into` other than the parent is deleted from its outline parent instead, as Delete does,
  *    a field tuple included; an empty parent is not merged into;
  * 4. a structural tuple `into` (so the first value of a field, whose `into` is the tuple), a nameless n
- *    or `into`, and a system `into` are refused;
+ *    or `into`, and a locked `into` name are refused;
  * 5. n must come off its parent (`canTakeLine`), and a reference `into` other than the parent must be
  *    wrappable in place (`canWrapReference`).
  *
@@ -166,7 +165,7 @@ export function backwardMerge(
     isTupleAt(graph, target) ||
     !hasNameAt(graph, subject) ||
     !hasNameAt(graph, target) ||
-    stored(endOf(target), (id) => isSystemNode(graph.system, id)) ||
+    !canEditName(graph, endOf(target)) ||
     !canTakeLine(graph, context, subject)
   ) {
     return undefined;
@@ -194,7 +193,7 @@ export type ForwardMerge = {
 /**
  * What Delete at the end of `node` under `parent` does with `below` named as the line shown below the
  * caret, or undefined when it writes nothing. n must be a named line that is not a field tuple's label,
- * a system node, or a field definition shown in a tuple. Shown expanded with outline children, the line
+ * a locked name, or a field definition shown in a tuple. Shown expanded with outline children, the line
  * below is n's first child, absorbed only when simple, as its text. Otherwise it is n's next line in the
  * parent's outline: a reference contributes a mention of its target, simple or not, and keeps its
  * inline-owned targets and holders; an owned line contributes its text only when simple. The absorbed
@@ -219,7 +218,7 @@ export function forwardMerge(
   if (
     lineAt(graph, context, subject) === undefined ||
     kindAt(graph, subject) === "tuple" ||
-    stored(endOf(subject), (id) => isSystemNode(graph.system, id)) ||
+    !canEditName(graph, endOf(subject)) ||
     !hasNameAt(graph, subject) ||
     (isFieldDefinitionAt(graph, subject) && kindAt(graph, context) === "tuple")
   ) {
