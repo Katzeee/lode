@@ -27,8 +27,8 @@ export function buildOutlineTree(
     const rows: TreeRow[] = [];
     for (const [index, line] of lines.entries()) {
       const key = addressKey(line.node);
-      const defaultExpanded = line.kind !== "journal";
-      const expanded = line.hasChildren && (expandedOverrides.get(key) ?? defaultExpanded) && !path.has(key);
+      const defaultExpanded = line.hasChildren && line.kind !== "journal";
+      const expanded = (expandedOverrides.get(key) ?? defaultExpanded) && !path.has(key);
       const row: TreeRow = {
         line,
         key,
@@ -40,7 +40,7 @@ export function buildOutlineTree(
       };
       rows.push(row);
       visible.push(row);
-      if (expanded) {
+      if (expanded && line.hasChildren) {
         row.children = visit(line.node, depth + 1, parent);
       }
     }

@@ -29,11 +29,28 @@ type Props = {
   focus: Focus | undefined;
   writable: boolean;
   label?: string;
+  placeholder?: string;
   deferDuringComposition?: boolean;
   onBlur?: () => void;
   edit: (delta: LineDelta[], caret: number) => void;
   act: (action: LineAction, range: LineRange) => void;
 };
+
+function editorAttributes(label: string, placeholder: string | undefined, empty: boolean): Record<string, string> {
+  const attributes: Record<string, string> = {
+    role: "textbox",
+    "aria-label": label,
+    "aria-multiline": "false",
+    spellcheck: "false",
+  };
+  if (placeholder !== undefined) {
+    attributes["data-placeholder"] = placeholder;
+  }
+  if (empty) {
+    attributes["data-empty"] = "true";
+  }
+  return attributes;
+}
 
 export function LineEditor(props: Props) {
   const { t } = useI18n();
@@ -48,14 +65,14 @@ export function LineEditor(props: Props) {
       return;
     }
     const emptyDoc = lineDocument([]);
+    const initialDoc = lineDocument(current.current.props.runs);
     const view = new EditorView(host.current, {
-      state: EditorState.create({ schema: lineSchema, doc: lineDocument(current.current.props.runs) }),
-      attributes: {
-        role: "textbox",
-        "aria-label": current.current.nodeInputLabel,
-        "aria-multiline": "false",
-        spellcheck: "false",
-      },
+      state: EditorState.create({ schema: lineSchema, doc: initialDoc }),
+      attributes: editorAttributes(
+        current.current.nodeInputLabel,
+        current.current.props.placeholder,
+        initialDoc.content.size <= 2,
+      ),
       editable: () => current.current.props.writable,
       handleDOMEvents: {
         blur: () => {
@@ -99,6 +116,11 @@ export function LineEditor(props: Props) {
         const before = view.state;
         const after = before.apply(transaction);
         view.updateState(after);
+        if (after.doc.content.size <= 2) {
+          view.dom.dataset.empty = "true";
+        } else {
+          delete view.dom.dataset.empty;
+        }
         if (transaction.docChanged) {
           if (current.current.props.deferDuringComposition && view.composing) {
             return;
@@ -123,16 +145,12 @@ export function LineEditor(props: Props) {
     if (view === null) {
       return;
     }
+    const next = lineDocument(props.runs);
+    const activeDoc = !view.composing && !next.eq(view.state.doc) ? next : view.state.doc;
     view.setProps({
       editable: () => props.writable,
-      attributes: {
-        role: "textbox",
-        "aria-label": nodeInputLabel,
-        "aria-multiline": "false",
-        spellcheck: "false",
-      },
+      attributes: editorAttributes(nodeInputLabel, props.placeholder, activeDoc.content.size <= 2),
     });
-    const next = lineDocument(props.runs);
     if (!view.composing && !next.eq(view.state.doc)) {
       const end = next.content.size - 1;
       const { anchor, head } = view.state.selection;
@@ -143,7 +161,7 @@ export function LineEditor(props: Props) {
         }),
       );
     }
-  }, [props.runs, props.writable, nodeInputLabel]);
+  }, [props.runs, props.writable, props.placeholder, nodeInputLabel]);
 
   useLayoutEffect(() => {
     const view = editor.current;

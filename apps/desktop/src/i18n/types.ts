@@ -50,6 +50,7 @@ export type MessageCatalog = Readonly<{
     "outline.collapseNode": string;
     "outline.openNode": string;
     "outline.nodeInput": string;
+    "outline.emptyHint": string;
     "outline.tag": (name: string) => string;
     "journal.today": string;
     "journal.goToToday": string;
