@@ -1,4 +1,4 @@
-/* Purpose: Resets ProseMirror inline editor presentation and focus-delayed empty hint inside Cairn Outline rows. */
+/* Purpose: Resets ProseMirror inline editor presentation, inline formatting marks, and focus-delayed empty hint inside Cairn Outline rows. */
 
 .lode-line-editor .ProseMirror {
   position: relative;
@@ -11,6 +11,16 @@
 }
 .lode-line-editor .ProseMirror p {
   margin: 0;
+}
+.lode-line-editor .ProseMirror strong {
+  font-weight: var(--cairn-weight-semibold);
+}
+.lode-line-editor .ProseMirror code {
+  padding-inline: var(--cairn-space-1);
+  border-radius: var(--cairn-radius-indicator);
+  background-color: var(--cairn-color-surface-muted);
+  font-family: var(--cairn-font-code);
+  font-size: var(--cairn-text-code-size);
 }
 .lode-line-editor .ProseMirror[data-placeholder][data-empty="true"]::before {
   position: absolute;

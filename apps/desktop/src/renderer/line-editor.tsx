@@ -1,28 +1,25 @@
-// Purpose: Runs a single ProseMirror row and routes completed edits and structural keys to the outline.
+// Purpose: Runs a single ProseMirror row with IME-buffered CRDT commits, inline formatting, goal-column positioning, and outline key routing.
 
 import { useLayoutEffect, useRef } from "react";
 import type { OutlineNameRun } from "@lode/core";
+import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { useI18n } from "../i18n/react.tsx";
-import { lineDelta, lineDocument, lineSchema, type LineDelta } from "./line-document.ts";
+import { lineDelta, lineDocument, lineSchema, toggleFormatTransaction, type LineDelta } from "./line-document.ts";
+import { formatShortcut, isNavigationAction, lineAction, type LineAction } from "./line-shortcuts.ts";
 
-export type LineAction =
-  | "enter"
-  | "escape"
-  | "indent"
-  | "outdent"
-  | "backspace-start"
-  | "delete-end"
-  | "move-up"
-  | "move-down"
-  | "expand"
-  | "collapse"
-  | "undo"
-  | "redo";
+export type { LineAction } from "./line-shortcuts.ts";
 
-export type LineRange = { start: number; end: number };
-export type Focus = { key: string; offset: number; sequence: number };
+export type LineRange = { start: number; end: number; caretX?: number };
+export type Focus = {
+  key: string;
+  offset: number;
+  end?: number;
+  targetX?: number;
+  fromDirection?: "up" | "down";
+  sequence: number;
+};
 
 type Props = {
   runs: readonly OutlineNameRun[];
@@ -30,8 +27,8 @@ type Props = {
   writable: boolean;
   label?: string;
   placeholder?: string;
-  deferDuringComposition?: boolean;
   onBlur?: () => void;
+  onResetGoal?: () => void;
   edit: (delta: LineDelta[], caret: number) => void;
   act: (action: LineAction, range: LineRange) => void;
 };
@@ -57,6 +54,11 @@ export function LineEditor(props: Props) {
   const nodeInputLabel = props.label ?? t("outline.nodeInput");
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(null);
+  const composition = useRef<{
+    phase: "idle" | "composing" | "ending";
+    baseline: PMNode | null;
+    timer: ReturnType<typeof setTimeout> | undefined;
+  }>({ phase: "idle", baseline: null, timer: undefined });
   const current = useRef({ props, nodeInputLabel });
   current.current = { props, nodeInputLabel };
 
@@ -64,7 +66,49 @@ export function LineEditor(props: Props) {
     if (host.current === null) {
       return;
     }
-    const emptyDoc = lineDocument([]);
+    const ime = composition.current;
+    const clearFlushTimer = () => {
+      if (ime.timer !== undefined) {
+        clearTimeout(ime.timer);
+        ime.timer = undefined;
+      }
+    };
+    const flushComposition = (active: EditorView) => {
+      clearFlushTimer();
+      const baseline = ime.baseline;
+      ime.phase = "idle";
+      ime.baseline = null;
+      if (baseline === null) {
+        return;
+      }
+      const delta = lineDelta(baseline, active.state.doc);
+      if (delta.length === 0) {
+        return;
+      }
+      try {
+        current.current.props.onResetGoal?.();
+        current.current.props.edit(delta, Math.max(0, active.state.selection.head - 1));
+      } catch {
+        const end = baseline.content.size - 1;
+        const head = Math.min(active.state.selection.head, end);
+        active.updateState(EditorState.create({ doc: baseline, selection: TextSelection.create(baseline, head) }));
+      }
+    };
+    const scheduleFlush = (active: EditorView, delayMs: number) => {
+      clearFlushTimer();
+      ime.timer = setTimeout(() => {
+        ime.timer = undefined;
+        if (ime.phase !== "ending") {
+          return;
+        }
+        if (active.composing) {
+          scheduleFlush(active, 15);
+        } else {
+          flushComposition(active);
+        }
+      }, delayMs);
+    };
+
     const initialDoc = lineDocument(current.current.props.runs);
     const view = new EditorView(host.current, {
       state: EditorState.create({ schema: lineSchema, doc: initialDoc }),
@@ -75,18 +119,31 @@ export function LineEditor(props: Props) {
       ),
       editable: () => current.current.props.writable,
       handleDOMEvents: {
-        blur: () => {
+        mousedown: () => {
+          current.current.props.onResetGoal?.();
+          return false;
+        },
+        blur: (active) => {
+          if (ime.phase !== "idle") {
+            flushComposition(active);
+          }
           current.current.props.onBlur?.();
           return false;
         },
+        compositionstart: (active) => {
+          if (ime.phase === "ending") {
+            flushComposition(active);
+          }
+          clearFlushTimer();
+          ime.phase = "composing";
+          ime.baseline ??= active.state.doc;
+          return false;
+        },
         compositionend: (active) => {
-          if (current.current.props.deferDuringComposition) {
-            queueMicrotask(() => {
-              const delta = lineDelta(emptyDoc, active.state.doc);
-              if (delta.length > 0) {
-                current.current.props.edit(delta, Math.max(0, active.state.selection.head - 1));
-              }
-            });
+          if (ime.phase !== "idle") {
+            ime.phase = "ending";
+            // ProseMirror schedules endComposition 20ms after compositionend; flush once it finishes.
+            scheduleFlush(active, 25);
           }
           return false;
         },
@@ -102,13 +159,37 @@ export function LineEditor(props: Props) {
         if (active.composing || event.isComposing || event.keyCode === 229) {
           return false;
         }
+        if (ime.phase === "ending") {
+          flushComposition(active);
+        }
+        if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+          current.current.props.onResetGoal?.();
+        }
+        const format = formatShortcut(active, event);
+        if (format !== undefined) {
+          if (current.current.props.writable) {
+            const tr = toggleFormatTransaction(active.state, format);
+            if (tr !== undefined) {
+              active.dispatch(tr);
+            }
+          }
+          return true;
+        }
         const action = lineAction(active, event);
         if (action === undefined) {
           return false;
         }
         if (current.current.props.writable || isNavigationAction(action)) {
-          const { from, to } = active.state.selection;
-          current.current.props.act(action, { start: from - 1, end: to - 1 });
+          const { from, to, head } = active.state.selection;
+          let caretX: number | undefined;
+          if (action === "move-up" || action === "move-down") {
+            try {
+              caretX = active.coordsAtPos(head).left;
+            } catch {
+              caretX = undefined;
+            }
+          }
+          current.current.props.act(action, { start: from - 1, end: to - 1, caretX });
         }
         return true;
       },
@@ -122,10 +203,16 @@ export function LineEditor(props: Props) {
           delete view.dom.dataset.empty;
         }
         if (transaction.docChanged) {
-          if (current.current.props.deferDuringComposition && view.composing) {
+          if (view.composing || ime.phase === "composing") {
+            ime.baseline ??= before.doc;
+            return;
+          }
+          if (ime.phase === "ending") {
+            flushComposition(view);
             return;
           }
           try {
+            current.current.props.onResetGoal?.();
             current.current.props.edit(lineDelta(before.doc, after.doc), Math.max(0, after.selection.head - 1));
           } catch {
             view.updateState(before);
@@ -135,6 +222,9 @@ export function LineEditor(props: Props) {
     });
     editor.current = view;
     return () => {
+      clearFlushTimer();
+      ime.phase = "idle";
+      ime.baseline = null;
       editor.current = null;
       view.destroy();
     };
@@ -145,19 +235,21 @@ export function LineEditor(props: Props) {
     if (view === null) {
       return;
     }
+    const composing = view.composing || composition.current.phase !== "idle";
     const next = lineDocument(props.runs);
-    const activeDoc = !view.composing && !next.eq(view.state.doc) ? next : view.state.doc;
+    const activeDoc = !composing && !next.eq(view.state.doc) ? next : view.state.doc;
     view.setProps({
       editable: () => props.writable,
       attributes: editorAttributes(nodeInputLabel, props.placeholder, activeDoc.content.size <= 2),
     });
-    if (!view.composing && !next.eq(view.state.doc)) {
+    if (!composing && !next.eq(view.state.doc)) {
       const end = next.content.size - 1;
       const { anchor, head } = view.state.selection;
       view.updateState(
         EditorState.create({
           doc: next,
           selection: TextSelection.create(next, Math.min(anchor, end), Math.min(head, end)),
+          storedMarks: view.state.storedMarks,
         }),
       );
     }
@@ -165,62 +257,32 @@ export function LineEditor(props: Props) {
 
   useLayoutEffect(() => {
     const view = editor.current;
-    if (view !== null && props.focus !== undefined) {
-      view.focus();
-      const position = Math.min(props.focus.offset + 1, view.state.doc.content.size - 1);
-      view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, position)));
+    if (view === null || props.focus === undefined) {
+      return;
     }
+    view.focus();
+    const maxPos = Math.max(1, view.state.doc.content.size - 1);
+    let anchorPos = Math.min(Math.max(1, props.focus.offset + 1), maxPos);
+    let headPos = props.focus.end === undefined ? anchorPos : Math.min(Math.max(1, props.focus.end + 1), maxPos);
+    if (props.focus.targetX !== undefined && maxPos > 1) {
+      try {
+        const edgePos = props.focus.fromDirection === "up" ? maxPos : 1;
+        const edgeCoords = view.coordsAtPos(edgePos);
+        const targetY = (edgeCoords.top + edgeCoords.bottom) / 2;
+        const resolved = view.posAtCoords({ left: props.focus.targetX, top: targetY });
+        if (resolved !== null) {
+          const clamped = Math.min(Math.max(1, resolved.pos), maxPos);
+          anchorPos = clamped;
+          headPos = clamped;
+        }
+      } catch {
+        // Fall back to character offset when coordinates are unavailable.
+      }
+    }
+    view.dispatch(
+      view.state.tr.setSelection(TextSelection.create(view.state.doc, anchorPos, headPos)).scrollIntoView(),
+    );
   }, [props.focus]);
 
   return <div className="lode-line-editor" ref={host} />;
-}
-
-function isNavigationAction(action: LineAction): boolean {
-  return action === "move-up" || action === "move-down" || action === "expand" || action === "collapse";
-}
-
-function lineAction(view: EditorView, event: KeyboardEvent): LineAction | undefined {
-  const { selection, doc } = view.state;
-  const mod = event.metaKey || event.ctrlKey;
-  if (event.key === "Enter") {
-    return "enter";
-  }
-  if (event.key === "Escape") {
-    return "escape";
-  }
-  if (event.key === "Tab") {
-    return event.shiftKey ? "outdent" : "indent";
-  }
-  if (event.key === "Backspace" && !mod && !event.altKey && selection.empty && selection.from === 1) {
-    return "backspace-start";
-  }
-  if (event.key === "Delete" && !mod && !event.altKey && selection.empty && selection.to === doc.content.size - 1) {
-    return "delete-end";
-  }
-  if (event.key === "ArrowUp") {
-    if (mod && !event.altKey && !event.shiftKey) {
-      return "collapse";
-    }
-    if (!mod && !event.altKey && !event.shiftKey && view.endOfTextblock("up")) {
-      return "move-up";
-    }
-  }
-  if (event.key === "ArrowDown") {
-    if (mod && !event.altKey && !event.shiftKey) {
-      return "expand";
-    }
-    if (!mod && !event.altKey && !event.shiftKey && view.endOfTextblock("down")) {
-      return "move-down";
-    }
-  }
-  if (mod) {
-    const key = event.key.toLowerCase();
-    if (key === "z") {
-      return event.shiftKey ? "redo" : "undo";
-    }
-    if (key === "y") {
-      return "redo";
-    }
-  }
-  return undefined;
 }

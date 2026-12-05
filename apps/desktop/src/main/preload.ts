@@ -1,18 +1,21 @@
-// Purpose: Exposes independent, catalog-authorized SQLite readers and daemon connections to the renderer.
+// Purpose: Exposes independent, catalog-authorized SQLite readers, daemon connections, and recovery helpers to the renderer.
 
 import { contextBridge, ipcRenderer } from "electron";
 import type { DocId } from "@lode/core";
 import { DaemonConnection } from "@lode/daemon/client";
 import type { MountedWorkspace } from "@lode/daemon/protocol";
 import { latestSnapshot } from "@lode/store/snapshot";
-import type { Desktop, WorkspaceConnection } from "../bridge.ts";
+import type { Desktop, ExportSnapshotResult, WindowStartup, WorkspaceConnection } from "../bridge.ts";
 
-let closing = false;
+let pendingClose = false;
 let closeListener: (() => void) | undefined;
 
 ipcRenderer.on("workspace:closing", () => {
-  closing = true;
-  closeListener?.();
+  if (closeListener !== undefined) {
+    closeListener();
+  } else {
+    pendingClose = true;
+  }
 });
 
 async function workspaces(): Promise<MountedWorkspace[]> {
@@ -68,7 +71,7 @@ function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
 
 const desktop: Desktop = {
   async window() {
-    return (await ipcRenderer.invoke("workspace:window")) as MountedWorkspace | null;
+    return (await ipcRenderer.invoke("workspace:window")) as WindowStartup;
   },
   async choose(action) {
     return (await ipcRenderer.invoke("workspace:choose", action)) as MountedWorkspace | undefined;
@@ -89,12 +92,22 @@ const desktop: Desktop = {
   },
   onClose(listener) {
     closeListener = listener;
-    if (closing) {
+    if (pendingClose) {
+      pendingClose = false;
       listener();
     }
   },
+  cancelClose() {
+    ipcRenderer.send("workspace:cancel-close");
+  },
   finishClose() {
     ipcRenderer.send("workspace:closed");
+  },
+  async exportSnapshot(defaultFilename, content) {
+    return (await ipcRenderer.invoke("workspace:export-snapshot", defaultFilename, content)) as ExportSnapshotResult;
+  },
+  async openWorkspaceFolder(directory) {
+    await ipcRenderer.invoke("workspace:open-folder", directory);
   },
 };
 

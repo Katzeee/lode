@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DocId } from "@lode/core";
-import { latestSnapshot } from "@lode/store/snapshot";
+import { verifyStoredWorkspace } from "@lode/store/snapshot";
 import { lock } from "./lock.ts";
 import type { MountedWorkspace, Mount } from "./protocol.ts";
 import { Authority } from "./replica.ts";
@@ -82,7 +82,7 @@ export class WorkspaceHost {
     let authority: Authority | undefined;
     try {
       if (create === undefined || expected !== undefined) {
-        const id = latestSnapshot(directory).version.id;
+        const id = verifyStoredWorkspace(directory).version.id;
         if (expected !== undefined && expected !== id) {
           throw new Error("The mounted directory now contains a different workspace");
         }

@@ -6,6 +6,8 @@ export type TreeRow = {
   line: OutlineRow;
   key: string;
   depth: number;
+  siblingIndex: number;
+  siblingCount: number;
   grandparent: NodeAddress | undefined;
   previousSibling: OutlineRow | undefined;
   expanded: boolean;
@@ -33,6 +35,8 @@ export function buildOutlineTree(
         line,
         key,
         depth,
+        siblingIndex: index,
+        siblingCount: lines.length,
         grandparent,
         previousSibling: index > 0 ? lines[index - 1] : undefined,
         expanded,

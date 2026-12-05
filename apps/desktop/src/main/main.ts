@@ -1,17 +1,17 @@
-// Purpose: Opens workspace windows and authorizes their access to the profile daemon.
+// Purpose: Opens workspace windows, authorizes profile daemon access, and handles recovery and close IPC.
 
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { BrowserWindow, app, dialog, ipcMain, nativeTheme, type WebContents } from "electron";
+import { BrowserWindow, app, dialog, ipcMain, nativeTheme, shell, type WebContents } from "electron";
 import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
 import { databasePath } from "@lode/store/snapshot";
 import type { MountedWorkspace, Mount } from "@lode/daemon/protocol";
-import type { WorkspaceAction } from "../bridge.ts";
+import type { ExportSnapshotResult, WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { createTranslator, resolveLocale, type Translator } from "../i18n/index.ts";
 import { catalogRequest, ensureDaemon } from "./daemon-process.ts";
 
 type Selection = { directory: string; create?: Mount["create"] };
-type OpenWindow = { window: BrowserWindow; workspace: Selection | null };
+type OpenWindow = { window: BrowserWindow; workspace: Selection | null; flushing: boolean; corrupted: boolean };
 const windows = new Map<number, OpenWindow>();
 let quitting = false;
 
@@ -41,15 +41,20 @@ function openWindow(workspace: Selection | null): void {
   window.setMenu(null);
   bindElectronWindowChrome(window, { theme: "patina", nativeTheme });
   const id = window.webContents.id;
-  windows.set(id, { window, workspace });
+  const record: OpenWindow = { window, workspace, flushing: false, corrupted: false };
+  windows.set(id, record);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
-  let flushing = false;
   window.on("close", (event) => {
-    if (workspace !== null && !window.webContents.isDestroyed() && !window.webContents.isCrashed()) {
+    if (
+      record.workspace !== null &&
+      !record.corrupted &&
+      !window.webContents.isDestroyed() &&
+      !window.webContents.isCrashed()
+    ) {
       event.preventDefault();
-      if (!flushing) {
-        flushing = true;
+      if (!record.flushing) {
+        record.flushing = true;
         window.webContents.send("workspace:closing");
       }
     }
@@ -82,7 +87,7 @@ function selectDirectory(directory: string, create: boolean): Selection {
 async function mount(selection: Selection): Promise<MountedWorkspace> {
   const response = await catalogRequest({ type: "mount", ...selection });
   if (response.type !== "mounted") {
-    throw new Error("The daemon did not mount the workspace");
+    throw new Error(response.type === "error" ? response.message : "The daemon did not mount the workspace");
   }
   return response.workspace;
 }
@@ -121,10 +126,28 @@ function launch(directory?: string): void {
 }
 
 function registerHandlers(): void {
-  ipcMain.handle("workspace:window", async ({ sender }) => {
-    const { workspace } = entry(sender);
-    return workspace === null ? null : mount(workspace);
+  ipcMain.handle("workspace:window", async ({ sender }): Promise<WindowStartup> => {
+    const origin = entry(sender);
+    if (origin.workspace === null) {
+      return { kind: "chooser" };
+    }
+    try {
+      const workspace = await mount(origin.workspace);
+      origin.corrupted = false;
+      return { kind: "workspace", workspace };
+    } catch (error) {
+      if (origin.workspace.create === undefined && existsSync(databasePath(origin.workspace.directory))) {
+        origin.corrupted = true;
+        return {
+          kind: "corrupted",
+          directory: origin.workspace.directory,
+          message: error instanceof Error ? error.message : String(error),
+        };
+      }
+      throw error;
+    }
   });
+
   ipcMain.handle("workspace:choose", async ({ sender }, action: WorkspaceAction) => {
     const origin = entry(sender);
     let selected: Selection;
@@ -143,9 +166,9 @@ function registerHandlers(): void {
     } else {
       throw new Error("Unknown workspace action");
     }
-    if (origin.workspace === null) {
+    if (origin.workspace === null || origin.corrupted) {
       openWindow(selected);
-      origin.window.close();
+      origin.window.destroy();
       return;
     }
     return mount(selected);
@@ -179,8 +202,43 @@ function registerHandlers(): void {
     return response.workspaces;
   });
 
+  ipcMain.handle(
+    "workspace:export-snapshot",
+    async ({ sender }, defaultFilename: string, content: string): Promise<ExportSnapshotResult> => {
+      const origin = entry(sender);
+      const t = translator();
+      const result = await dialog.showSaveDialog(origin.window, {
+        title: t("recovery.exportDialogTitle"),
+        defaultPath: defaultFilename,
+        filters: [{ name: "Lode Snapshot", extensions: ["lode-snapshot"] }],
+      });
+      if (result.canceled || result.filePath === undefined) {
+        return { saved: false };
+      }
+      const target = result.filePath.endsWith(".lode-snapshot") ? result.filePath : `${result.filePath}.lode-snapshot`;
+      const tmp = `${target}.tmp`;
+      writeFileSync(tmp, content, "utf8");
+      renameSync(tmp, target);
+      return { saved: true, path: target };
+    },
+  );
+
+  ipcMain.handle("workspace:open-folder", async ({ sender }, directory: string) => {
+    entry(sender);
+    if (!existsSync(directory)) {
+      throw new Error("Workspace folder does not exist");
+    }
+    const error = await shell.openPath(directory);
+    if (error !== "") {
+      throw new Error(error);
+    }
+  });
+
   ipcMain.on("workspace:title", ({ sender }, name: string) => {
     entry(sender).window.setTitle(translator()("window.title", name));
+  });
+  ipcMain.on("workspace:cancel-close", ({ sender }) => {
+    entry(sender).flushing = false;
   });
   ipcMain.on("workspace:closed", ({ sender }) => entry(sender).window.destroy());
 }

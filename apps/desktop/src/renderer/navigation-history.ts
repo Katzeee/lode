@@ -1,0 +1,108 @@
+// Purpose: Tracks per-window browsing history for back and forward navigation across workspaces and nodes.
+
+import { sameAddress, type DocId, type NodeAddress } from "@lode/core";
+
+export type HistoryEntry = Readonly<{
+  workspaceId: DocId;
+  node: NodeAddress;
+}>;
+
+export type NavigationHistoryState = Readonly<{
+  entries: readonly HistoryEntry[];
+  index: number;
+}>;
+
+const MAX_HISTORY_ENTRIES = 200;
+
+export function sameHistoryEntry(a: HistoryEntry, b: HistoryEntry): boolean {
+  return a.workspaceId === b.workspaceId && sameAddress(a.node, b.node);
+}
+
+export function initialHistory(entry: HistoryEntry): NavigationHistoryState {
+  return { entries: [entry], index: 0 };
+}
+
+export function pushHistory(state: NavigationHistoryState | undefined, entry: HistoryEntry): NavigationHistoryState {
+  if (state === undefined || state.entries.length === 0) {
+    return initialHistory(entry);
+  }
+  const current = state.entries[state.index];
+  if (current !== undefined && sameHistoryEntry(current, entry)) {
+    return state;
+  }
+  const prefix = state.entries.slice(0, state.index + 1);
+  const next = [...prefix, entry];
+  const overflow = Math.max(0, next.length - MAX_HISTORY_ENTRIES);
+  const trimmed = overflow > 0 ? next.slice(overflow) : next;
+  return { entries: trimmed, index: trimmed.length - 1 };
+}
+
+export function replaceCurrentHistory(
+  state: NavigationHistoryState | undefined,
+  entry: HistoryEntry,
+): NavigationHistoryState {
+  if (state === undefined || state.entries.length === 0) {
+    return initialHistory(entry);
+  }
+  const current = state.entries[state.index];
+  if (current !== undefined && sameHistoryEntry(current, entry)) {
+    return state;
+  }
+  const entries = [...state.entries];
+  entries[state.index] = entry;
+  return { entries, index: state.index };
+}
+
+export function findBackIndex(
+  state: NavigationHistoryState | undefined,
+  isValid: (entry: HistoryEntry) => boolean,
+): number {
+  if (state === undefined) {
+    return -1;
+  }
+  for (let i = state.index - 1; i >= 0; i--) {
+    const candidate = state.entries[i];
+    if (candidate !== undefined && isValid(candidate)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function findForwardIndex(
+  state: NavigationHistoryState | undefined,
+  isValid: (entry: HistoryEntry) => boolean,
+): number {
+  if (state === undefined) {
+    return -1;
+  }
+  for (let i = state.index + 1; i < state.entries.length; i++) {
+    const candidate = state.entries[i];
+    if (candidate !== undefined && isValid(candidate)) {
+      return i;
+    }
+  }
+  return -1;
+}
+
+export function stepHistory(
+  state: NavigationHistoryState | undefined,
+  direction: "back" | "forward",
+  isValid: (entry: HistoryEntry) => boolean,
+): { state: NavigationHistoryState; entry: HistoryEntry } | undefined {
+  if (state === undefined) {
+    return undefined;
+  }
+  const targetIndex = direction === "back" ? findBackIndex(state, isValid) : findForwardIndex(state, isValid);
+  if (targetIndex < 0) {
+    return undefined;
+  }
+  const entry = state.entries[targetIndex];
+  if (entry === undefined) {
+    return undefined;
+  }
+  return {
+    state: { entries: state.entries, index: targetIndex },
+    entry,
+  };
+}

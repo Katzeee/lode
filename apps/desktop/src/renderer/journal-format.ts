@@ -1,6 +1,6 @@
 // Purpose: Formats structured journal dates into localized display labels while respecting user-renamed journal nodes.
 
-import type { JournalDate, JournalGranularity, NodeAddress, Workspace } from "@lode/core";
+import { sameAddress, type JournalDate, type JournalGranularity, type NodeAddress, type Workspace } from "@lode/core";
 import type { Locale, Translator } from "../i18n/types.ts";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -78,6 +78,9 @@ export function nodeDisplayLabel(
   t: Translator,
   style: "full" | "compact" = "full",
 ): string {
+  if (sameAddress(address, replica.system.trash)) {
+    return t("nav.trash");
+  }
   const raw = plainText(replica.readNodeHeader(address).name);
   const journal = replica.readJournalDate(address);
   if (journal !== undefined && !isCustomJournalName(journal, raw)) {
