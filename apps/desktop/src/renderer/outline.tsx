@@ -1,4 +1,4 @@
-// Purpose: Presents any workspace node as an editable outline tree using Cairn Outline and routes keyboard actions to core commands.
+// Purpose: Presents any workspace node as an editable outline tree with real breadcrumbs and keyboard routing.
 
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import {
@@ -14,10 +14,11 @@ import {
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
-import { Badge, Breadcrumbs, Callout, Outline, Page, PageBar } from "@cairn/ui";
-import { Pin, PinOff, Redo2, Undo2 } from "lucide-react";
+import { Badge, Breadcrumbs, Callout, Outline, Page } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import { nodeDisplayLabel } from "./journal-format.ts";
 import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
+import { OutlinePageBar } from "./outline-header.tsx";
 import type { SaveStatus } from "./session.ts";
 import { buildOutlineTree, plainText, type TreeRow } from "./workspace-helpers.ts";
 
@@ -29,7 +30,7 @@ type OutlinePageProps = Readonly<{
   pinned: boolean;
   onTogglePin: (() => void) | undefined;
   onOpenNode: (node: NodeAddress) => void;
-  onReturnHome: () => void;
+  onOpenToday: () => void;
 }>;
 
 export function OutlinePage({
@@ -40,26 +41,22 @@ export function OutlinePage({
   pinned,
   onTogglePin,
   onOpenNode,
-  onReturnHome,
+  onOpenToday,
 }: OutlinePageProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [focus, setFocus] = useState<Focus>();
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedOverrides, setExpandedOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
 
   const directFocus = (node: NodeAddress, offset: number) => {
     setFocus((previous) => ({ key: addressKey(node), offset, sequence: (previous?.sequence ?? 0) + 1 }));
   };
   const setExpanded = (key: string, open: boolean) => {
-    setCollapsed((current) => {
-      if (open ? !current.has(key) : current.has(key)) {
+    setExpandedOverrides((current) => {
+      if (current.get(key) === open) {
         return current;
       }
-      const next = new Set(current);
-      if (open) {
-        next.delete(key);
-      } else {
-        next.add(key);
-      }
+      const next = new Map(current);
+      next.set(key, open);
       return next;
     });
   };
@@ -87,16 +84,20 @@ export function OutlinePage({
     }
   };
 
-  const rootKey = addressKey(root);
-  const isHome = rootKey === addressKey(replica.system.home);
-  const isSystemContainer =
-    isHome || rootKey === addressKey(replica.system.schema) || rootKey === addressKey(replica.system.trash);
-  const rawTitle = plainText(replica.readNodeHeader(root).name);
-  const title = rawTitle.trim() === "" ? t("nav.untitled") : rawTitle;
-  const workspaceName = isHome
-    ? title
-    : plainText(replica.readNodeHeader(replica.system.home).name) || t("nav.untitled");
-  const { roots, visible } = buildOutlineTree(replica, root, collapsed);
+  const title = nodeDisplayLabel(replica, root, locale, t);
+  const ancestors = [...replica.readAncestors(root)].reverse();
+  const breadcrumbItems =
+    ancestors.length === 0
+      ? []
+      : [
+          ...ancestors.map((ancestor) => ({
+            label: nodeDisplayLabel(replica, ancestor, locale, t, "compact"),
+            onSelect: () => onOpenNode(ancestor),
+          })),
+          { label: title, current: true },
+        ];
+
+  const { roots, visible } = buildOutlineTree(replica, root, expandedOverrides);
   const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
 
   function act(action: LineAction, row: TreeRow, range: LineRange): void {
@@ -110,6 +111,8 @@ export function OutlinePage({
         }
         break;
       }
+      case "escape":
+        break;
       case "indent":
         if (replica.execute(indent, line)) {
           if (previousSibling !== undefined) {
@@ -211,7 +214,7 @@ export function OutlinePage({
         expanded={expanded}
         hasChildren={line.hasChildren}
         key={`${addressKey(line.parent)}/${key}`}
-        onBulletClick={() => onOpenNode(line.node)}
+        onBulletClick={() => (line.kind === "journal" ? onOpenToday() : onOpenNode(line.node))}
         onToggleExpand={line.hasChildren ? () => setExpanded(key, !expanded) : undefined}
         reference={line.link === "reference"}
         trailing={tags}
@@ -224,40 +227,19 @@ export function OutlinePage({
   return (
     <div onKeyDown={keyboardHistory}>
       <Page.Root width="standard">
-        <PageBar.Root titleDisplay="large">
-          <PageBar.Title>{title}</PageBar.Title>
-          {!isSystemContainer && onTogglePin !== undefined && (
-            <PageBar.Action
-              icon={pinned ? PinOff : Pin}
-              label={pinned ? t("outline.unpinPage") : t("outline.pinPage")}
-              onSelect={onTogglePin}
-              priority="default"
-            />
-          )}
-          <PageBar.Action
-            disabled={closing || !replica.canUndo()}
-            icon={Undo2}
-            label={t("outline.undo")}
-            onSelect={() => history("undo")}
-            priority="secondary"
-          />
-          <PageBar.Action
-            disabled={closing || !replica.canRedo()}
-            icon={Redo2}
-            label={t("outline.redo")}
-            onSelect={() => history("redo")}
-            priority="secondary"
-          />
-        </PageBar.Root>
+        <OutlinePageBar
+          closing={closing}
+          onHistory={history}
+          onOpenNode={onOpenNode}
+          onOpenToday={onOpenToday}
+          onTogglePin={onTogglePin}
+          pinned={pinned}
+          replica={replica}
+          root={root}
+          title={title}
+        />
         <Page.Content>
-          {!isHome && (
-            <Breadcrumbs
-              items={[
-                { label: workspaceName, onSelect: onReturnHome },
-                { label: title, current: true },
-              ]}
-            />
-          )}
+          {breadcrumbItems.length > 0 && <Breadcrumbs items={breadcrumbItems} />}
           {!status.connected && (
             <Callout.Root role="status" tone="warning">
               <Callout.Body>

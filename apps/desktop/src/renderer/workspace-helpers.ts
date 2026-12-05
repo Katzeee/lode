@@ -15,7 +15,7 @@ export type TreeRow = {
 export function buildOutlineTree(
   replica: Workspace,
   root: NodeAddress,
-  collapsed: ReadonlySet<string>,
+  expandedOverrides: ReadonlyMap<string, boolean>,
 ): { roots: TreeRow[]; visible: TreeRow[] } {
   const visible: TreeRow[] = [];
   const path = new Set<string>();
@@ -27,7 +27,8 @@ export function buildOutlineTree(
     const rows: TreeRow[] = [];
     for (const [index, line] of lines.entries()) {
       const key = addressKey(line.node);
-      const expanded = line.hasChildren && !collapsed.has(key) && !path.has(key);
+      const defaultExpanded = line.kind !== "journal";
+      const expanded = line.hasChildren && (expandedOverrides.get(key) ?? defaultExpanded) && !path.has(key);
       const row: TreeRow = {
         line,
         key,

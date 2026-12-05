@@ -3,6 +3,7 @@
 .lode-line-editor .ProseMirror {
   white-space: break-spaces;
   overflow-wrap: break-word;
+  user-select: text;
 }
 .lode-line-editor .ProseMirror:focus {
   outline: none;

@@ -1,11 +1,11 @@
-// Purpose: Renders recursive expandable sidebar tree nodes as button rows with a Delete-only ellipsis menu.
+// Purpose: Renders recursive expandable sidebar tree nodes as button rows with journal jump and Delete-only node menu.
 
 import type { ReactNode } from "react";
 import { addressKey, deleteOccurrence, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
 import { AppShell, DropdownMenu, Icon, IconButton } from "@cairn/ui";
-import { Ellipsis, Trash2 } from "lucide-react";
+import { Ellipsis, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { plainText } from "./workspace-helpers.ts";
+import { nodeDisplayLabel } from "./journal-format.ts";
 
 const maxTreeDepth = 4;
 
@@ -18,6 +18,8 @@ type TreeBranchProps = Readonly<{
   defaultExpanded?: boolean;
   row?: OutlineRow;
   onSelectNode: (node: NodeAddress) => void;
+  onOpenToday?: () => void;
+  onRemoveWorkspace?: () => void;
 }>;
 
 export function SidebarTreeBranch({
@@ -29,8 +31,10 @@ export function SidebarTreeBranch({
   defaultExpanded,
   row,
   onSelectNode,
+  onOpenToday,
+  onRemoveWorkspace,
 }: TreeBranchProps): ReactNode {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const key = addressKey(address);
   const nextPath = new Set(path);
   nextPath.add(key);
@@ -40,7 +44,7 @@ export function SidebarTreeBranch({
       : [];
   const displayLabel = label.trim() === "" ? t("nav.untitled") : label;
   const actions =
-    row === undefined ? undefined : (
+    row !== undefined ? (
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
           <IconButton aria-label={t("nav.nodeActions")} size="sm" variant="ghost">
@@ -59,7 +63,21 @@ export function SidebarTreeBranch({
           </DropdownMenu.Item>
         </DropdownMenu.Content>
       </DropdownMenu.Root>
-    );
+    ) : onRemoveWorkspace !== undefined ? (
+      <DropdownMenu.Root>
+        <DropdownMenu.Trigger>
+          <IconButton aria-label={t("nav.workspaceMenu")} size="sm" variant="ghost">
+            <Icon glyph={Ellipsis} size="xs" />
+          </IconButton>
+        </DropdownMenu.Trigger>
+        <DropdownMenu.Content align="end">
+          <DropdownMenu.Item onSelect={onRemoveWorkspace}>
+            <Icon glyph={X} size="sm" />
+            {t("nav.removeWorkspace")}
+          </DropdownMenu.Item>
+        </DropdownMenu.Content>
+      </DropdownMenu.Root>
+    ) : undefined;
 
   return (
     <AppShell.NavNode
@@ -69,7 +87,7 @@ export function SidebarTreeBranch({
       expandLabel={t("outline.expandNode")}
       hasChildren={children.length > 0}
       label={displayLabel}
-      onSelect={() => onSelectNode(address)}
+      onSelect={() => (row?.kind === "journal" && onOpenToday !== undefined ? onOpenToday() : onSelectNode(address))}
     >
       {children.length > 0
         ? children.map((child) => (
@@ -77,7 +95,8 @@ export function SidebarTreeBranch({
               address={child.node}
               depth={depth + 1}
               key={`${addressKey(child.node)}-${String(depth + 1)}`}
-              label={plainText(child.name)}
+              label={nodeDisplayLabel(replica, child.node, locale, t, "compact")}
+              onOpenToday={onOpenToday}
               onSelectNode={onSelectNode}
               path={nextPath}
               replica={replica}
