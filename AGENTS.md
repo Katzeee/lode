@@ -21,9 +21,12 @@ adding an abstraction or removing one.
 
 ## Reference alignment
 
-Match the reference system's observable serial behaviour; give concurrent-only states explicit Lode
-policies; treat its implementation mechanisms as replaceable, and justify any copied mechanism by the
-observable effect it produces. Before reproducing anything, classify each requirement, with evidence:
+Before designing or implementing any feature—domain model, command, persistence, or UI—inspect the
+reference system's actual implementation or capture evidence first rather than guessing and
+reconciling differences afterward. Match its observable serial behaviour; give concurrent-only
+states explicit Lode policies; treat its implementation mechanisms as replaceable, and justify any
+copied mechanism by the observable effect it produces. Before reproducing anything, classify each
+requirement, with evidence:
 
 - **Observable (A)**: what one user's sequential operations show in the UI or an export. Match it. It
   counts as observable only with evidence that a serial path reaches it (an export, a reproducible UI
