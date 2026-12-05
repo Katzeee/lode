@@ -15,6 +15,8 @@ type OpenWindow = { window: BrowserWindow; workspace: Selection | null };
 const windows = new Map<number, OpenWindow>();
 let quitting = false;
 
+app.setName("Lode");
+
 function translator(): Translator {
   return createTranslator(resolveLocale([app.getLocale(), ...app.getPreferredSystemLanguages()]));
 }

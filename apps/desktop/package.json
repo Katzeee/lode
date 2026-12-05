@@ -1,5 +1,6 @@
 {
   "name": "@lode/desktop",
+  "productName": "Lode",
   "private": true,
   "type": "module",
   "main": "./dist/main.cjs",
