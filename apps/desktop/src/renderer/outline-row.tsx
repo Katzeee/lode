@@ -1,12 +1,13 @@
-// Purpose: Renders a single editable outline row (including Trash items with context-menu restore and Trash-specific placeholders) with inline tags and nested children.
+// Purpose: Renders an editable outline row, its contextual commands, inline tags, and nested children.
 
 import type { ReactNode } from "react";
 import { addressKey, editLineText, type NodeAddress, type Workspace } from "@lode/core";
 import { Badge, ContextMenu, Icon, Outline } from "@cairn/ui";
-import { RotateCcw } from "lucide-react";
+import { ArrowUpRight, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
 import { LineEditor, type Focus } from "./line-editor.tsx";
+import { DeleteOccurrenceItem, PinMenuItem, type PinFor } from "./node-menu.tsx";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
 import { plainText, type TreeRow } from "./workspace-helpers.ts";
 
@@ -16,6 +17,7 @@ type OutlineRowProps = Readonly<{
   focus: Focus | undefined;
   closing: boolean;
   isTrashRoot: boolean;
+  pinFor: PinFor;
   actionContext: ActionContext;
   onResetGoal: () => void;
   onOpenNode: (node: NodeAddress) => void;
@@ -30,6 +32,7 @@ export function OutlineRow({
   focus,
   closing,
   isTrashRoot,
+  pinFor,
   actionContext,
   onResetGoal,
   onOpenNode,
@@ -78,20 +81,35 @@ export function OutlineRow({
     />
   );
 
-  const content = isTopTrashItem ? (
-    <ContextMenu.Root>
-      <ContextMenu.Trigger>
-        <div>{editor}</div>
-      </ContextMenu.Trigger>
-      <ContextMenu.Content>
+  const pinAction = pinFor(replica, line.node);
+  const contextMenu = (
+    <>
+      <ContextMenu.Item onSelect={() => onOpenNode(line.node)}>
+        <Icon glyph={ArrowUpRight} size="sm" />
+        {t("outline.openNode")}
+      </ContextMenu.Item>
+      {line.hasChildren && (
+        <ContextMenu.Item onSelect={() => onToggleExpand(key, !expanded)}>
+          <Icon glyph={expanded ? ChevronRight : ChevronDown} size="sm" />
+          {expanded ? t("outline.collapseNode") : t("outline.expandNode")}
+        </ContextMenu.Item>
+      )}
+      {pinAction !== undefined && <PinMenuItem action={pinAction} disabled={closing} />}
+      {(isTopTrashItem || line.canDelete) && <ContextMenu.Separator />}
+      {isTopTrashItem && (
         <ContextMenu.Item disabled={closing} onSelect={() => onRestoreFromTrash(line.node)}>
           <Icon glyph={RotateCcw} size="sm" />
           {t("trash.restoreToHome")}
         </ContextMenu.Item>
-      </ContextMenu.Content>
-    </ContextMenu.Root>
-  ) : (
-    editor
+      )}
+      {line.canDelete && (
+        <DeleteOccurrenceItem
+          disabled={closing}
+          onSelect={() => runOutlineAction("delete-node", row, { start: 0, end: 0 }, actionContext)}
+          reference={line.link === "reference"}
+        />
+      )}
+    </>
   );
 
   const childContent =
@@ -107,6 +125,7 @@ export function OutlineRow({
             onResetGoal={onResetGoal}
             onRestoreFromTrash={onRestoreFromTrash}
             onToggleExpand={onToggleExpand}
+            pinFor={pinFor}
             renderPlaceholder={renderPlaceholder}
             replica={replica}
             row={child}
@@ -120,7 +139,8 @@ export function OutlineRow({
     <Outline.Item
       bulletLabel={t("outline.openNode")}
       collapseLabel={t("outline.collapseNode")}
-      content={content}
+      content={editor}
+      contextMenu={contextMenu}
       depth={depth}
       empty={isEmptyRow}
       expandLabel={t("outline.expandNode")}

@@ -1,12 +1,13 @@
 // Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, and Trash entry.
 
 import { sameAddress, type DocId, type NodeAddress, type NodeSpace, type Workspace } from "@lode/core";
-import { AppShell, Box, DropdownMenu, Icon, IconButton, Kbd, Text } from "@cairn/ui";
+import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
 import { formatShortcut } from "./keybindings.ts";
 import { nodeDisplayLabel } from "./journal-format.ts";
+import type { PinFor } from "./node-menu.tsx";
 import { SidebarTreeBranch } from "./sidebar-tree.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -15,6 +16,8 @@ type SidebarProps = Readonly<{
   activeWorkspace: Workspace | undefined;
   activeNode: NodeAddress | undefined;
   choosing: boolean;
+  closing: boolean;
+  pinFor: PinFor;
   onChooseWorkspace: (action: WorkspaceAction) => void;
   onRemoveWorkspace: (workspace: DocId) => void;
   onOpenSearch: () => void;
@@ -22,11 +25,22 @@ type SidebarProps = Readonly<{
   onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
 }>;
 
+function shortcutMenu(label: string, glyph: IconGlyph, onSelect: () => void) {
+  return (
+    <ContextMenu.Item onSelect={onSelect}>
+      <Icon glyph={glyph} size="sm" />
+      {label}
+    </ContextMenu.Item>
+  );
+}
+
 export function WorkspaceSidebar({
   space,
   activeWorkspace,
   activeNode,
   choosing,
+  closing,
+  pinFor,
   onChooseWorkspace,
   onRemoveWorkspace,
   onOpenSearch,
@@ -42,6 +56,17 @@ export function WorkspaceSidebar({
     targetWorkspace !== undefined && activeNode !== undefined && sameAddress(activeNode, targetWorkspace.system.trash);
   const isSchemaActive =
     targetWorkspace !== undefined && activeNode !== undefined && sameAddress(activeNode, targetWorkspace.system.schema);
+  const openToday = () => onOpenToday();
+  const openSchema = () => {
+    if (targetWorkspace !== undefined) {
+      onSelectNode(targetWorkspace, targetWorkspace.system.schema);
+    }
+  };
+  const openTrash = () => {
+    if (targetWorkspace !== undefined) {
+      onSelectNode(targetWorkspace, targetWorkspace.system.trash);
+    }
+  };
   const pinnedEntries = (space?.readNavigation("pinned") ?? []).flatMap(({ reference, target }) =>
     target === undefined ? [] : [{ reference, target }],
   );
@@ -72,6 +97,7 @@ export function WorkspaceSidebar({
     <AppShell.Navigation collapsible>
       <AppShell.NavGroup>
         <AppShell.NavAction
+          contextMenu={space === undefined ? undefined : shortcutMenu(t("nav.search"), Search, onOpenSearch)}
           disabled={space === undefined}
           icon={Search}
           onClick={onOpenSearch}
@@ -79,18 +105,24 @@ export function WorkspaceSidebar({
         >
           {t("nav.search")}
         </AppShell.NavAction>
-        <AppShell.NavAction disabled={space === undefined} icon={Calendar} onClick={() => onOpenToday()}>
+        <AppShell.NavAction
+          contextMenu={space === undefined ? undefined : shortcutMenu(t("journal.goToToday"), Calendar, openToday)}
+          disabled={space === undefined}
+          icon={Calendar}
+          onClick={openToday}
+        >
           {t("nav.today")}
         </AppShell.NavAction>
         <AppShell.NavAction
           active={isSchemaActive}
+          contextMenu={
+            space === undefined
+              ? undefined
+              : shortcutMenu(t("nav.openDestination", t("nav.supertags")), Hash, openSchema)
+          }
           disabled={space === undefined}
           icon={Hash}
-          onClick={() => {
-            if (targetWorkspace !== undefined) {
-              onSelectNode(targetWorkspace, targetWorkspace.system.schema);
-            }
-          }}
+          onClick={openSchema}
         >
           {t("nav.supertags")}
         </AppShell.NavAction>
@@ -107,11 +139,13 @@ export function WorkspaceSidebar({
           pinnedEntries.map(({ reference, target }) => (
             <SidebarTreeBranch
               address={reference.node}
+              closing={closing}
               depth={0}
               key={`${reference.workspace}:${reference.node}`}
               label={nodeDisplayLabel(target.workspace, reference.node, locale, t, "compact")}
               onOpenToday={() => onOpenToday(target.workspace)}
               onSelectNode={(node) => onSelectNode(target.workspace, node)}
+              pinFor={pinFor}
               replica={target.workspace}
             />
           ))
@@ -122,6 +156,7 @@ export function WorkspaceSidebar({
         {workspaceAreas.map(({ reference, target }) => (
           <SidebarTreeBranch
             address={reference.node}
+            closing={closing}
             defaultExpanded
             depth={0}
             key={reference.workspace}
@@ -133,6 +168,7 @@ export function WorkspaceSidebar({
                 : undefined
             }
             onSelectNode={(node) => onSelectNode(target.workspace, node)}
+            pinFor={pinFor}
             replica={target.workspace}
           />
         ))}
@@ -142,13 +178,14 @@ export function WorkspaceSidebar({
         <AppShell.NavAction
           active={isTrashActive}
           badge={trashCount}
+          contextMenu={
+            targetWorkspace === undefined
+              ? undefined
+              : shortcutMenu(t("nav.openDestination", t("nav.trash")), Trash2, openTrash)
+          }
           disabled={targetWorkspace === undefined}
           icon={Trash2}
-          onClick={() => {
-            if (targetWorkspace !== undefined) {
-              onSelectNode(targetWorkspace, targetWorkspace.system.trash);
-            }
-          }}
+          onClick={openTrash}
         >
           {t("nav.trash")}
         </AppShell.NavAction>

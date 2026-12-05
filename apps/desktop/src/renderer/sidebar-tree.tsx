@@ -1,11 +1,12 @@
-// Purpose: Renders recursive expandable sidebar tree nodes as button rows with journal jump and Delete-only node menu.
+// Purpose: Renders expandable sidebar rows with navigation and menus scoped to each entry.
 
 import type { ReactNode } from "react";
 import { addressKey, deleteOccurrence, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
-import { AppShell, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
-import { Ellipsis, Trash2, X } from "lucide-react";
+import { AppShell, ContextMenu, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
+import { ArrowUpRight, Ellipsis, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
+import { DeleteOccurrenceItem, PinMenuItem, type PinFor } from "./node-menu.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
 const maxTreeDepth = 4;
@@ -19,6 +20,8 @@ type TreeBranchProps = Readonly<{
   address: NodeAddress;
   label: string;
   depth: number;
+  closing: boolean;
+  pinFor: PinFor;
   path?: ReadonlySet<string>;
   defaultExpanded?: boolean;
   row?: OutlineRow;
@@ -32,6 +35,8 @@ export function SidebarTreeBranch({
   address,
   label,
   depth,
+  closing,
+  pinFor,
   path,
   defaultExpanded,
   row,
@@ -51,39 +56,45 @@ export function SidebarTreeBranch({
       : [];
   const untitled = isUntitledNode(replica, address) || label.trim() === "";
   const displayLabel = untitled ? <Text tone="subtle">{t("nav.untitled")}</Text> : label;
+  const select = () => (row?.kind === "journal" && onOpenToday !== undefined ? onOpenToday() : onSelectNode(address));
+  const pinAction = pinFor(replica, address);
+  const remove =
+    row?.canDelete === true ? (
+      <DeleteOccurrenceItem
+        disabled={closing}
+        onSelect={() => replica.execute(deleteOccurrence, row)}
+        reference={row.link === "reference"}
+      />
+    ) : onRemoveWorkspace === undefined ? undefined : (
+      <ContextMenu.Item disabled={closing} onSelect={onRemoveWorkspace}>
+        <Icon glyph={X} size="sm" />
+        {t("nav.removeWorkspace")}
+      </ContextMenu.Item>
+    );
+  const menuItems = (
+    <>
+      <ContextMenu.Item onSelect={select}>
+        <Icon glyph={ArrowUpRight} size="sm" />
+        {t("outline.openNode")}
+      </ContextMenu.Item>
+      {pinAction !== undefined && <PinMenuItem action={pinAction} disabled={closing} />}
+      {remove !== undefined && (
+        <>
+          <ContextMenu.Separator />
+          {remove}
+        </>
+      )}
+    </>
+  );
   const actions =
-    row !== undefined ? (
+    remove !== undefined || pinAction?.pinned === true ? (
       <DropdownMenu.Root>
         <DropdownMenu.Trigger>
           <IconButton aria-label={t("nav.nodeActions")} size="sm" variant="ghost">
             <Icon glyph={Ellipsis} size="xs" />
           </IconButton>
         </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end">
-          <DropdownMenu.Item
-            onSelect={() => {
-              replica.execute(deleteOccurrence, row);
-            }}
-            variant="destructive"
-          >
-            <Icon glyph={Trash2} size="sm" />
-            {t("nav.deleteNode")}
-          </DropdownMenu.Item>
-        </DropdownMenu.Content>
-      </DropdownMenu.Root>
-    ) : onRemoveWorkspace !== undefined ? (
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger>
-          <IconButton aria-label={t("nav.workspaceMenu")} size="sm" variant="ghost">
-            <Icon glyph={Ellipsis} size="xs" />
-          </IconButton>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="end">
-          <DropdownMenu.Item onSelect={onRemoveWorkspace}>
-            <Icon glyph={X} size="sm" />
-            {t("nav.removeWorkspace")}
-          </DropdownMenu.Item>
-        </DropdownMenu.Content>
+        <DropdownMenu.Content align="end">{menuItems}</DropdownMenu.Content>
       </DropdownMenu.Root>
     ) : undefined;
 
@@ -91,22 +102,25 @@ export function SidebarTreeBranch({
     <AppShell.NavNode
       actions={actions}
       collapseLabel={t("outline.collapseNode")}
+      contextMenu={menuItems}
       defaultExpanded={defaultExpanded}
       expandLabel={t("outline.expandNode")}
       hasChildren={children.length > 0}
       label={displayLabel}
-      onSelect={() => (row?.kind === "journal" && onOpenToday !== undefined ? onOpenToday() : onSelectNode(address))}
+      onSelect={select}
     >
       {children.length > 0
         ? children.map((child) => (
             <SidebarTreeBranch
               address={child.node}
+              closing={closing}
               depth={depth + 1}
               key={`${addressKey(child.node)}-${String(depth + 1)}`}
               label={nodeDisplayLabel(replica, child.node, locale, t, "compact")}
               onOpenToday={onOpenToday}
               onSelectNode={onSelectNode}
               path={nextPath}
+              pinFor={pinFor}
               replica={replica}
               row={child}
             />
