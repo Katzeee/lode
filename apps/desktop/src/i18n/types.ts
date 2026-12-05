@@ -28,7 +28,7 @@ export type MessageCatalog = Readonly<{
     "nav.workspaces": string;
     "nav.untitled": string;
     "nav.nodeActions": string;
-    "nav.deleteNode": string;
+    "nav.openDestination": (destination: string) => string;
     "nav.removeWorkspace": string;
     "nav.openWorkspace": string;
     "nav.createWorkspace": string;
@@ -68,6 +68,8 @@ export type MessageCatalog = Readonly<{
     "outline.pinPage": string;
     "outline.unpinPage": string;
     "outline.editTitle": string;
+    "outline.deleteNode": string;
+    "outline.removeReference": string;
     "outline.disconnectedNotice": string;
     "outline.region": (title: string) => string;
     "outline.addNode": string;

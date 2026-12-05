@@ -138,7 +138,12 @@ export function followingHolder(graph: Graph, source: NodeAddress, node: NodeAdd
 export function canDeleteOccurrence(graph: Graph, node: NodeAddress, parent: NodeAddress): boolean {
   const subject = resolveAddress(graph, node);
   const host = resolveAddress(graph, parent);
-  return shownUnder(graph, host, subject) && canDelete(graph, endOf(subject), endOf(host));
+  return shownUnder(graph, host, subject) && canDeleteOutlineLine(graph, subject, host);
+}
+
+/** Applies the delete guard to resolved addresses already known to form an outline line. */
+export function canDeleteOutlineLine(graph: Graph, node: NodeAddress, parent: NodeAddress): boolean {
+  return canDelete(graph, endOf(node), endOf(parent));
 }
 
 /**

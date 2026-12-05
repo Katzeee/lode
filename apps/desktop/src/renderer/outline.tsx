@@ -8,6 +8,7 @@ import { nodeDisplayLabel } from "./journal-format.ts";
 import { matchCommand } from "./keybindings.ts";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
+import type { PinFor } from "./node-menu.tsx";
 import { JournalNavigator, OutlinePageBar } from "./outline-header.tsx";
 import { OutlineRow } from "./outline-row.tsx";
 import { EmptyTrashView, SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
@@ -21,9 +22,8 @@ type OutlinePageProps = Readonly<{
   root: NodeAddress;
   status: SaveStatus;
   closing: boolean;
-  pinned: boolean;
+  pinFor: PinFor;
   onZoomOut: () => void;
-  onTogglePin: (() => void) | undefined;
   onOpenNode: (node: NodeAddress) => void;
   onOpenToday: () => void;
   onRetrySync: () => void;
@@ -31,19 +31,8 @@ type OutlinePageProps = Readonly<{
 }>;
 
 export function OutlinePage(props: OutlinePageProps) {
-  const {
-    replica,
-    root,
-    status,
-    closing,
-    pinned,
-    onZoomOut,
-    onTogglePin,
-    onOpenNode,
-    onOpenToday,
-    onRetrySync,
-    onExportSnapshot,
-  } = props;
+  const { replica, root, status, closing, pinFor, onZoomOut, onOpenNode, onOpenToday, onRetrySync, onExportSnapshot } =
+    props;
   const { locale, t } = useI18n();
   const [focus, setFocus] = useState<Focus>();
   const [draftParent, setDraftParent] = useState<NodeAddress>();
@@ -237,8 +226,7 @@ export function OutlinePage(props: OutlinePageProps) {
           banner={pageBanner}
           closing={closing}
           onHistory={history}
-          onTogglePin={onTogglePin}
-          pinned={pinned}
+          pinFor={pinFor}
           replica={replica}
           root={root}
           title={title}
@@ -267,6 +255,7 @@ export function OutlinePage(props: OutlinePageProps) {
                   onResetGoal={resetGoal}
                   onRestoreFromTrash={restoreFromTrash}
                   onToggleExpand={setExpanded}
+                  pinFor={pinFor}
                   renderPlaceholder={renderPlaceholder}
                   replica={replica}
                   row={row}

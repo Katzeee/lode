@@ -12,8 +12,8 @@ import {
   type OutlineNameRun,
   type Workspace,
 } from "@lode/core";
-import { Button, Flex, Icon, IconButton, PageBar, Text, Tooltip } from "@cairn/ui";
-import { Calendar, ChevronLeft, ChevronRight, Pin, PinOff, Redo2, Undo2 } from "lucide-react";
+import { Box, Button, ContextMenu, Flex, Icon, IconButton, PageBar, Text, Tooltip } from "@cairn/ui";
+import { Calendar, ChevronLeft, ChevronRight, Redo2, Undo2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import {
   formatJournalDate,
@@ -22,7 +22,9 @@ import {
   journalNavigationLabels,
   todayIsoDate,
 } from "./journal-format.ts";
+import { formatShortcut } from "./keybindings.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
+import { PinMenuItem, type PinFor } from "./node-menu.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
 type EditablePageTitleProps = Readonly<{
@@ -93,7 +95,9 @@ function EditablePageTitle({
   }
 
   return (
-    <span
+    <Box
+      as="span"
+      display="block"
       onClick={startEditing}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -106,7 +110,7 @@ function EditablePageTitle({
       title={t("outline.editTitle")}
     >
       {renderedTitle}
-    </span>
+    </Box>
   );
 }
 
@@ -115,32 +119,19 @@ type OutlinePageBarProps = Readonly<{
   root: NodeAddress;
   title: string;
   closing: boolean;
-  pinned: boolean;
+  pinFor: PinFor;
   banner?: ReactNode;
-  onTogglePin: (() => void) | undefined;
   onHistory: (action: "undo" | "redo") => void;
 }>;
 
-export function OutlinePageBar({
-  replica,
-  root,
-  title,
-  closing,
-  pinned,
-  banner,
-  onTogglePin,
-  onHistory,
-}: OutlinePageBarProps) {
+export function OutlinePageBar({ replica, root, title, closing, pinFor, banner, onHistory }: OutlinePageBarProps) {
   const { locale, t } = useI18n();
   const rootKey = addressKey(root);
-  const isHome = rootKey === addressKey(replica.system.home);
   const isReadOnlyContainer =
     rootKey === addressKey(replica.system.schema) || rootKey === addressKey(replica.system.trash);
   const isJournalContainer = replica
     .readOutline(replica.system.home)
     .rows.some((row) => sameAddress(row.node, root) && row.kind === "journal");
-  const isInTrash = replica.readAncestors(root).some((ancestor) => sameAddress(ancestor, replica.system.trash));
-  const isSystemContainer = isHome || isReadOnlyContainer || isInTrash;
   const header = replica.readNodeHeader(root);
   const journalDate = replica.readJournalDate(root);
   const isToday = journalDate?.granularity === "day" && journalDate.date === todayIsoDate();
@@ -159,11 +150,38 @@ export function OutlinePageBar({
   const editableNode =
     !isProjected(root) && !isReadOnlyContainer && !isJournalContainer && journalDate === undefined ? root : undefined;
   const untitled = isUntitledNode(replica, root);
+  const pinAction = pinFor(replica, root);
+  const contextMenu = (
+    <>
+      {pinAction !== undefined && (
+        <>
+          <PinMenuItem action={pinAction} disabled={closing} />
+          <ContextMenu.Separator />
+        </>
+      )}
+      <ContextMenu.Item
+        disabled={closing || !replica.canUndo()}
+        onSelect={() => onHistory("undo")}
+        shortcut={formatShortcut("outline.undo")}
+      >
+        <Icon glyph={Undo2} size="sm" />
+        {t("outline.undo")}
+      </ContextMenu.Item>
+      <ContextMenu.Item
+        disabled={closing || !replica.canRedo()}
+        onSelect={() => onHistory("redo")}
+        shortcut={formatShortcut("outline.redo")}
+      >
+        <Icon glyph={Redo2} size="sm" />
+        {t("outline.redo")}
+      </ContextMenu.Item>
+    </>
+  );
 
   return (
     <PageBar.Root titleDisplay="large">
       {banner !== undefined && <PageBar.Banner>{banner}</PageBar.Banner>}
-      <PageBar.Title>
+      <PageBar.Title contextMenu={contextMenu}>
         <EditablePageTitle
           displayTitle={title}
           node={editableNode}
@@ -175,28 +193,6 @@ export function OutlinePageBar({
         />
       </PageBar.Title>
       {journalSubtitle !== undefined && <PageBar.Subtitle>{journalSubtitle}</PageBar.Subtitle>}
-      {!isSystemContainer && onTogglePin !== undefined && (
-        <PageBar.Action
-          icon={pinned ? PinOff : Pin}
-          label={pinned ? t("outline.unpinPage") : t("outline.pinPage")}
-          onSelect={onTogglePin}
-          priority="default"
-        />
-      )}
-      <PageBar.Action
-        disabled={closing || !replica.canUndo()}
-        icon={Undo2}
-        label={t("outline.undo")}
-        onSelect={() => onHistory("undo")}
-        priority="secondary"
-      />
-      <PageBar.Action
-        disabled={closing || !replica.canRedo()}
-        icon={Redo2}
-        label={t("outline.redo")}
-        onSelect={() => onHistory("redo")}
-        priority="secondary"
-      />
     </PageBar.Root>
   );
 }

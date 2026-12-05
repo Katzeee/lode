@@ -2,15 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import {
-  addWorkspaceArea,
-  findOrCreateJournalPart,
-  isProjected,
-  pin,
-  removeWorkspaceArea,
-  unpin,
-  type Workspace,
-} from "@lode/core";
+import { addWorkspaceArea, findOrCreateJournalPart, removeWorkspaceArea, type Workspace } from "@lode/core";
 import { electronDragRegion } from "@cairn/host-electron";
 import { AppShell, Box, CairnTheme, Callout, Text, ToastProvider, toast } from "@cairn/ui";
 import "@cairn/ui/styles.css";
@@ -20,6 +12,7 @@ import type { WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { I18nProvider, useI18n } from "../i18n/react.tsx";
 import { serializeEmergencySnapshot } from "./emergency-snapshot.ts";
 import { todayIsoDate } from "./journal-format.ts";
+import { createPinFor } from "./node-menu.tsx";
 import { OutlinePage } from "./outline.tsx";
 import { CloseTimeoutDialog, CorruptedWorkspaceView, WorkspaceChooserView } from "./recovery-views.tsx";
 import { SearchDialog } from "./search-dialog.tsx";
@@ -129,13 +122,7 @@ function DesktopShell() {
     }
   }, [desktop, problem, sessions, areaIds]);
 
-  const activeReference =
-    view === undefined || isProjected(view.node) ? undefined : { workspace: view.workspace.id, node: view.node };
-  const pinned =
-    activeReference !== undefined &&
-    root
-      ?.readNavigation("pinned")
-      .some((ref) => ref.workspace === activeReference.workspace && ref.node === activeReference.node);
+  const pinFor = createPinFor(root);
 
   const openToday = (targetWorkspace?: Workspace) => {
     const workspace = targetWorkspace ?? view?.workspace ?? root;
@@ -222,11 +209,13 @@ function DesktopShell() {
               activeNode={view?.node}
               activeWorkspace={view?.workspace}
               choosing={choosing}
+              closing={closing}
               onChooseWorkspace={(action) => void choose(action)}
               onOpenSearch={() => setSearchOpen(true)}
               onOpenToday={openToday}
               onRemoveWorkspace={(workspace) => sessions?.space.root.execute(removeWorkspaceArea, workspace)}
               onSelectNode={selectNode}
+              pinFor={pinFor}
               space={sessions?.space}
             />
             <AppShell.Main>
@@ -239,13 +228,8 @@ function DesktopShell() {
                   onOpenNode={(node) => selectNode(view.workspace, node)}
                   onOpenToday={() => openToday(view.workspace)}
                   onRetrySync={() => sessions.retryAll()}
-                  onTogglePin={
-                    activeReference === undefined
-                      ? undefined
-                      : () => sessions.space.root.execute(pinned ? unpin : pin, activeReference)
-                  }
                   onZoomOut={zoomOutOrBack}
-                  pinned={pinned ?? false}
+                  pinFor={pinFor}
                   replica={view.workspace}
                   root={view.node}
                   status={sessions.status}

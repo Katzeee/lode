@@ -3,6 +3,7 @@
 import type { Graph } from "../graph/graph.ts";
 import { descriptionRead } from "../graph/presence.ts";
 import { isInputPosition, valueSlots } from "../graph/tuples.ts";
+import { canDeleteOutlineLine } from "../operations/command-guards.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { lineTextTarget, outlineName, type OutlineNameRun } from "../projection/line-text.ts";
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
@@ -22,6 +23,7 @@ export type OutlineRow = OutlineLine &
     kind: Kind | undefined;
     definition: NodeAddress | undefined;
     hasChildren: boolean;
+    canDelete: boolean;
   };
 
 /** A single outline level. An input is addressed by its field because it has no node of its own. */
@@ -56,6 +58,7 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
       kind: kindAt(graph, target),
       definition,
       hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
+      canDelete: canDeleteOutlineLine(graph, target, node),
     };
   });
   return { node, rows, input: hasValueInput(graph, node) ? { tuple: node } : undefined };
