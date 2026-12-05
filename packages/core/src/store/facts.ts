@@ -1,6 +1,7 @@
 // Purpose: Declares every fact a node's facts map holds by its concurrency shape, and is the only module that reads or writes that map.
 
 import type { Delta, LoroMap, PeerID, Value } from "loro-crdt";
+import type { JournalDate } from "../journal/date.ts";
 import { peerOf, type CommandId } from "./command-id.ts";
 import type { Kind } from "./kinds.ts";
 import type { NodeId } from "./node-id.ts";
@@ -37,6 +38,7 @@ import type { Store } from "./store.ts";
 
 const FACTS = "node:";
 const DESCRIPTION = "description";
+const JOURNAL_DATE = "journalDate";
 const NAME_BASE = "nameBase";
 const NAME_SEEDED = "nameSeeded";
 const REAL = "real|";
@@ -67,7 +69,9 @@ export function factsHost(container: string): NodeId | undefined {
 }
 
 export function isBodyFact(key: string): boolean {
-  return key === DESCRIPTION || key === NAME_BASE || key === NAME_SEEDED || key.startsWith(REAL);
+  return (
+    key === DESCRIPTION || key === JOURNAL_DATE || key === NAME_BASE || key === NAME_SEEDED || key.startsWith(REAL)
+  );
 }
 
 export function isSupportFact(key: string): boolean {
@@ -97,6 +101,7 @@ export const creation = {
   kind: creationFact<Kind>("kind"),
   tupleDefinitionId: creationFact<NodeId>("tupleDefinitionId"),
   description: creationFact<string>(DESCRIPTION, (value) => value !== ""),
+  journalDate: creationFact<JournalDate>(JOURNAL_DATE),
   sourceId: creationFact<NodeId>("sourceId"),
   /** The copied name a derived copy reads until its text is first written, marks included. */
   nameBase: creationFact<Delta<string>[]>(NAME_BASE),

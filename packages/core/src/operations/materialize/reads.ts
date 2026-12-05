@@ -3,7 +3,7 @@
 import type { Delta } from "loro-crdt";
 import { nameOf } from "../../graph/content.ts";
 import type { Graph } from "../../graph/graph.ts";
-import { descriptionRead } from "../../graph/presence.ts";
+import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import type { CreationFacts } from "../../store/facts.ts";
 import { isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
@@ -32,6 +32,7 @@ export type ProjectionReads = {
   readonly owner: NodeAddress | undefined;
   readonly kind: CreationFacts["kind"];
   readonly description: string | undefined;
+  readonly journalDate: CreationFacts["journalDate"];
   readonly sourceId: NodeId;
   /** The copied name's runs, each mention with the address its target reads as when the name is mapped. */
   readonly name: readonly { run: Delta<string>; target?: NodeAddress }[];
@@ -55,6 +56,7 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     owner: ownerAt(graph, address),
     kind: kindAt(graph, address),
     description: descriptionRead(graph, storedNode(address)),
+    journalDate: journalDateRead(graph, storedNode(address)),
     sourceId: isProjected(source) ? storedNode(source) : source,
     name: nameOf(graph, storedNode(address)).map((run) => {
       const ref = run.attributes?.ref;
@@ -88,6 +90,7 @@ export function creationFacts(
     kind: reads.kind,
     tupleDefinitionId: reads.definition === undefined ? undefined : idOf(reads.definition),
     description: reads.description,
+    journalDate: reads.journalDate,
     sourceId: reads.sourceId,
     nameBase: name.length > 0 ? name : undefined,
   };

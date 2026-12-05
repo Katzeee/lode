@@ -5,13 +5,16 @@ import { Notifications, type ChangeListener } from "../events/notifications.ts";
 import type { Graph } from "../graph/graph.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
+import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import type { NodeAddress } from "../projection/address.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
 import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
+import { readAncestors } from "./ancestors.ts";
 import { withCommandScope, type Command } from "./command-scope.ts";
 import { genesis, readGenesis } from "./genesis.ts";
-import { findJournalPart, type JournalGranularity } from "./journal.ts";
+import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
+import { readJournalDefaultTags } from "./journal-defaults.ts";
 import { canNavigateTo, readNavigation, type NavigationList } from "./navigation.ts";
 import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
@@ -83,6 +86,36 @@ export class Workspace {
   readNodeHeader(address: NodeAddress): NodeHeader {
     this.#requireCommitted();
     return readNodeHeader(this.#graph, address);
+  }
+
+  /**
+   * Physical owners, nearest first, excluding the subject and stopping at Home, Schema, Trash or
+   * the workspace root. After deletion this can lead to Trash. Keep the last path for former owners.
+   */
+  readAncestors(address: NodeAddress): NodeId[] {
+    this.#requireCommitted();
+    return readAncestors(this.#graph, address);
+  }
+
+  readJournalDate(address: NodeAddress): JournalDate | undefined {
+    this.#requireCommitted();
+    return readJournalDate(this.#graph, address);
+  }
+
+  adjacentJournalDate(address: NodeAddress, offset: number): JournalDate | undefined {
+    this.#requireCommitted();
+    return adjacentJournalDate(this.#graph, address, offset);
+  }
+
+  findAdjacentJournalPart(address: NodeAddress, offset: number): NodeId | undefined {
+    this.#requireCommitted();
+    return findAdjacentJournalPart(this.#graph, address, offset);
+  }
+
+  /** Configured refs in application order, including refs whose target no longer holds the role. */
+  readJournalDefaultTags(granularity: JournalGranularity): NodeId[] {
+    this.#requireCommitted();
+    return readJournalDefaultTags(this.#graph, granularity);
   }
 
   findJournalPart(date: string, granularity?: JournalGranularity): NodeId | undefined {

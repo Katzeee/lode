@@ -2,6 +2,14 @@
 
 import type { DocId } from "../store/doc-id.ts";
 import type { NodeId } from "../store/node-id.ts";
+import type { JournalGranularity } from "../journal/date.ts";
+
+export const JOURNAL_DEFAULT_ROLES = {
+  year: "journalYearDefaults",
+  month: "journalMonthDefaults",
+  week: "journalWeekDefaults",
+  day: "journalDayDefaults",
+} as const satisfies Record<JournalGranularity, string>;
 
 /**
  * System roles are identities, not kinds. Containers hold the outline, deleted originals and
@@ -17,6 +25,7 @@ export const SYSTEM_ROLES = [
   "pins",
   "pinned",
   "sidebarAreas",
+  ...Object.values(JOURNAL_DEFAULT_ROLES),
   "supertag",
   "fieldDefinition",
   "options",
@@ -51,9 +60,8 @@ export function isJournalRoot(system: SystemNodes, id: NodeId): boolean {
 const CONTAINER_ROLES: readonly SystemRole[] = ["root", "home", "trash", "schema", "pins", "pinned", "sidebarAreas"];
 
 /**
- * A system node in the reference system's sense: a definition role, or a node genesis derives from one
- * (its metanode and tag application, `<role id>:…`). The reference system keeps these in a separate
- * system file; the workspace's containers are not among them.
+ * A node reserved for model operations: a definition role, its derived metadata, or a journal
+ * settings list. The workspace's outline containers have their own guards.
  */
 export function isSystemNode(system: SystemNodes, id: NodeId): boolean {
   return SYSTEM_ROLES.some(

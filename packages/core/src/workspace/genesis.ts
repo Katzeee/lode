@@ -1,7 +1,7 @@
 // Purpose: Writes a workspace's system nodes identically on every replica, so merging yields one set.
 
 import type { LoroDoc } from "loro-crdt";
-import { systemNodes, type SystemNodes, type SystemRole } from "../graph/system-nodes.ts";
+import { JOURNAL_DEFAULT_ROLES, systemNodes, type SystemNodes, type SystemRole } from "../graph/system-nodes.ts";
 import { writeAllocation } from "../store/allocate.ts";
 import { nextCommandId, type CommandId } from "../store/command-id.ts";
 import { applicationId, metanodeId } from "../store/derived-id.ts";
@@ -42,6 +42,7 @@ const SPECS: readonly SystemSpec[] = [
   { role: "pins", parent: "root" },
   { role: "pinned", parent: "pins", listed: true, name: "Pinned" },
   { role: "sidebarAreas", parent: "root" },
+  ...Object.values(JOURNAL_DEFAULT_ROLES).map((role): SystemSpec => ({ role, parent: "root" })),
   { role: "supertag", parent: "root", kind: "tagDef", name: "supertag", tag: "supertag" },
   { role: "fieldDefinition", parent: "root", kind: "tagDef", name: "field definition", tag: "supertag" },
   { role: "options", parent: "root", name: "options", tag: "fieldDefinition" },
