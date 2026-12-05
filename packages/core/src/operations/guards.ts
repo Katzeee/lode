@@ -1,8 +1,14 @@
-// Purpose: Decides which owner changes, child removals and deletions the workspace's structure allows.
+// Purpose: Decides which name edits and structural writes the workspace allows.
 
 import type { Graph } from "../graph/graph.ts";
-import { ownerOf } from "../graph/presence.ts";
-import { isJournalRoot, isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
+import { journalDateRead, ownerOf } from "../graph/presence.ts";
+import {
+  isJournalRoot,
+  isNavigationContainer,
+  isSystemNode,
+  journalRoot,
+  JOURNAL_MONTHS_KEY,
+} from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
 
 /**
@@ -22,6 +28,27 @@ export function stored(end: End | undefined, test: (id: NodeId) => boolean): boo
 /** Trash and Schema: the root's special nodes, which stay under the root and listed by it. */
 export function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
   return id === graph.system.trash || id === graph.system.schema;
+}
+
+/** Whether an address accepts writes to its name, independent of its child listing. */
+export function canEditName(graph: Graph, node: End): boolean {
+  const { system } = graph;
+  return !stored(node, (id) => {
+    if (isSystemNode(system, id) || isSpecialRootNode(graph, id) || isJournalRoot(system, id)) {
+      return true;
+    }
+    const calendar = journalRoot(system);
+    if (!id.startsWith(`${calendar}:`) && !id.startsWith(`${calendar}#`)) {
+      return false;
+    }
+    const date = journalDateRead(graph, id);
+    if (date !== undefined) {
+      return date.granularity !== "day";
+    }
+    // Months has a derived identity, but carries no date of its own.
+    const separator = id.lastIndexOf(":");
+    return id.slice(separator + 1).split("#")[0] === JOURNAL_MONTHS_KEY;
+  });
 }
 
 /**

@@ -5,7 +5,6 @@ import { nameOf } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes, lists } from "../graph/occurrences.ts";
 import { kindRead, ownerOf } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { inlineMentions, nameLength, sliceName } from "../store/text.ts";
 import { sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
@@ -15,7 +14,7 @@ import { childrenOf, definitionAt, kindAt, ownerAt, sourceAt } from "../projecti
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt } from "../projection/tag-reads.ts";
 import { endOf, lineAt } from "./command-guards.ts";
-import { canChangeOwner, canDelete, canList, stored } from "./guards.ts";
+import { canChangeOwner, canDelete, canEditName, canList } from "./guards.ts";
 
 /** A range of a line's name, in UTF-16 code units of that name, `end` exclusive. */
 export type NameRange = { readonly start: number; readonly end: number };
@@ -124,7 +123,7 @@ function isBlank(text: readonly { insert?: unknown }[]): boolean {
 
 /**
  * Split refusals: a child of the workspace root, a line under `parent` that `parent` does not own and
- * shows collapsed (a reference, including a shared field definition a template owns), a system node, and
+ * shows collapsed (a reference, including a shared field definition a template owns), a locked name, and
  * a field tuple, whose label and title do not split. The listing r goes into must accept it: n's own
  * when the line shows expanded, else the parent's.
  *
@@ -137,7 +136,7 @@ export function canSplit(graph: Graph, line: OutlineLine, expanded: boolean): bo
   return (
     parent !== graph.system.root &&
     (sameAddress(ownerAt(graph, node), parent) || expanded) &&
-    !stored(endOf(node), (id) => isSystemNode(graph.system, id)) &&
+    canEditName(graph, endOf(node)) &&
     kindAt(graph, node) !== "tuple" &&
     canList(graph, endOf(expanded ? node : parent))
   );

@@ -7,6 +7,8 @@ import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { ANCHOR, configureText, nameLength } from "../store/text.ts";
 import { lineTextTarget } from "../projection/line-text.ts";
+import { endOf } from "../operations/command-guards.ts";
+import { canEditName } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
 import { removeAliasFor, storedHolder } from "./alias.ts";
@@ -27,6 +29,9 @@ export function editText(
   edit: readonly Delta<string>[],
 ): NodeAddress | undefined {
   const current = resolveAddress(writer.graph, address);
+  if (!canEditName(writer.graph, endOf(current))) {
+    return undefined;
+  }
   if (!changesText(writer, current, edit)) {
     return current;
   }

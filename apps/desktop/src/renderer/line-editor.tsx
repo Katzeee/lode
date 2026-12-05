@@ -30,20 +30,20 @@ type Props = {
   immediatePlaceholder?: boolean;
   onBlur?: () => void;
   onResetGoal?: () => void;
-  edit: (delta: LineDelta[], caret: number) => void;
-  act: (action: LineAction, range: LineRange) => void;
+  edit?: (delta: LineDelta[], caret: number) => void;
+  act?: (action: LineAction, range: LineRange) => void;
 };
 
 function editorAttributes(
   label: string,
-  placeholder: string | undefined,
-  immediatePlaceholder: boolean,
+  { placeholder, immediatePlaceholder, writable }: Props,
   empty: boolean,
 ): Record<string, string> {
   const attributes: Record<string, string> = {
     role: "textbox",
     "aria-label": label,
     "aria-multiline": "false",
+    "aria-readonly": String(!writable),
     spellcheck: "false",
   };
   if (placeholder !== undefined) {
@@ -96,7 +96,7 @@ export function LineEditor(props: Props) {
       }
       try {
         current.current.props.onResetGoal?.();
-        current.current.props.edit(delta, Math.max(0, active.state.selection.head - 1));
+        current.current.props.edit?.(delta, Math.max(0, active.state.selection.head - 1));
       } catch {
         const end = baseline.content.size - 1;
         const head = Math.min(active.state.selection.head, end);
@@ -121,14 +121,16 @@ export function LineEditor(props: Props) {
     const initialDoc = lineDocument(current.current.props.runs);
     const view = new EditorView(host.current, {
       state: EditorState.create({ schema: lineSchema, doc: initialDoc }),
-      attributes: editorAttributes(
-        current.current.nodeInputLabel,
-        current.current.props.placeholder,
-        current.current.props.immediatePlaceholder === true,
-        initialDoc.content.size <= 2,
-      ),
-      editable: () => current.current.props.writable,
+      attributes: editorAttributes(current.current.nodeInputLabel, current.current.props, initialDoc.content.size <= 2),
+      // Keep the browser's caret and selection on a locked name.
       handleDOMEvents: {
+        beforeinput: (_active, event) => {
+          if (current.current.props.writable) {
+            return false;
+          }
+          event.preventDefault();
+          return true;
+        },
         mousedown: () => {
           current.current.props.onResetGoal?.();
           return false;
@@ -141,6 +143,9 @@ export function LineEditor(props: Props) {
           return false;
         },
         compositionstart: (active) => {
+          if (!current.current.props.writable) {
+            return false;
+          }
           if (ime.phase === "ending") {
             flushComposition(active);
           }
@@ -186,7 +191,7 @@ export function LineEditor(props: Props) {
           return true;
         }
         const action = lineAction(active, event);
-        if (action === undefined) {
+        if (action === undefined || (!current.current.props.writable && (action === "undo" || action === "redo"))) {
           return false;
         }
         if (current.current.props.writable || isNavigationAction(action)) {
@@ -199,12 +204,16 @@ export function LineEditor(props: Props) {
               caretX = undefined;
             }
           }
-          current.current.props.act(action, { start: from - 1, end: to - 1, caretX });
+          current.current.props.act?.(action, { start: from - 1, end: to - 1, caretX });
         }
         return true;
       },
       dispatchTransaction: (transaction) => {
         const before = view.state;
+        if (transaction.docChanged && !current.current.props.writable) {
+          view.updateState(before);
+          return;
+        }
         const after = before.apply(transaction);
         view.updateState(after);
         if (after.doc.content.size <= 2) {
@@ -223,7 +232,7 @@ export function LineEditor(props: Props) {
           }
           try {
             current.current.props.onResetGoal?.();
-            current.current.props.edit(lineDelta(before.doc, after.doc), Math.max(0, after.selection.head - 1));
+            current.current.props.edit?.(lineDelta(before.doc, after.doc), Math.max(0, after.selection.head - 1));
           } catch {
             view.updateState(before);
           }
@@ -249,13 +258,7 @@ export function LineEditor(props: Props) {
     const next = lineDocument(props.runs);
     const activeDoc = !composing && !next.eq(view.state.doc) ? next : view.state.doc;
     view.setProps({
-      editable: () => props.writable,
-      attributes: editorAttributes(
-        nodeInputLabel,
-        props.placeholder,
-        props.immediatePlaceholder === true,
-        activeDoc.content.size <= 2,
-      ),
+      attributes: editorAttributes(nodeInputLabel, props, activeDoc.content.size <= 2),
     });
     if (!composing && !next.eq(view.state.doc)) {
       const end = next.content.size - 1;

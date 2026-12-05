@@ -5,7 +5,7 @@ import { addressKey, editLineText, type NodeAddress, type Workspace } from "@lod
 import { Badge, ContextMenu, Icon, Outline } from "@cairn/ui";
 import { ArrowUpRight, ChevronDown, ChevronRight, RotateCcw } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { nodeDisplayLabel } from "./journal-format.ts";
+import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { LineEditor, type Focus } from "./line-editor.tsx";
 import { DeleteOccurrenceItem, PinMenuItem, type PinFor } from "./node-menu.tsx";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
@@ -41,12 +41,16 @@ export function OutlineRow({
   renderPlaceholder,
 }: OutlineRowProps): ReactNode {
   const { locale, t } = useI18n();
-  const { line, key, depth, expanded, children } = row;
-  const isJournalNode = line.kind === "journal" || line.kind === "journalPart";
-  const isUnnamed = !isJournalNode && plainText(line.name).trim() === "";
+  const { line, key, depth, canExpand, expanded, children } = row;
+  const journalDate = line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined;
+  const rawName = plainText(line.name);
+  const isUnnamed = journalDate === undefined && rawName.trim() === "";
   const isEmptyRow = isUnnamed && !line.hasChildren && line.tags.length === 0;
-  const rowRuns =
-    line.kind === "journalPart" ? [{ text: nodeDisplayLabel(replica, line.node, locale, t, "compact") }] : line.name;
+  const formattedDate =
+    journalDate !== undefined && !isCustomJournalName(journalDate, rawName)
+      ? formatJournalDate(journalDate, locale, t, "compact")
+      : undefined;
+  const rowRuns = formattedDate === undefined ? line.name : [{ text: formattedDate }];
   const isTopTrashItem = isTrashRoot && depth === 0;
 
   const trailing =
@@ -60,13 +64,11 @@ export function OutlineRow({
       </>
     );
 
-  const placeholder = isJournalNode
-    ? undefined
-    : isTopTrashItem
-      ? line.hasChildren
-        ? t("trash.nodeWithChildren")
-        : t("trash.emptyNode")
-      : t("outline.emptyHint");
+  const placeholder = isTopTrashItem
+    ? line.hasChildren
+      ? t("trash.nodeWithChildren")
+      : t("trash.emptyNode")
+    : t("outline.emptyHint");
 
   const editor = (
     <LineEditor
@@ -77,7 +79,7 @@ export function OutlineRow({
       onResetGoal={onResetGoal}
       placeholder={placeholder}
       runs={rowRuns}
-      writable={!closing && !isJournalNode}
+      writable={!closing && line.canEditName && formattedDate === undefined}
     />
   );
 
@@ -88,7 +90,7 @@ export function OutlineRow({
         <Icon glyph={ArrowUpRight} size="sm" />
         {t("outline.openNode")}
       </ContextMenu.Item>
-      {line.hasChildren && (
+      {canExpand && (
         <ContextMenu.Item onSelect={() => onToggleExpand(key, !expanded)}>
           <Icon glyph={expanded ? ChevronRight : ChevronDown} size="sm" />
           {expanded ? t("outline.collapseNode") : t("outline.expandNode")}
@@ -131,7 +133,7 @@ export function OutlineRow({
             row={child}
           />
         ))
-      : expanded && !isJournalNode
+      : expanded && line.offersChildInput
         ? renderPlaceholder(line.node)
         : undefined;
 
@@ -147,7 +149,7 @@ export function OutlineRow({
       expanded={expanded}
       hasChildren={line.hasChildren}
       onBulletClick={() => onOpenNode(line.node)}
-      onToggleExpand={!isJournalNode || line.hasChildren ? () => onToggleExpand(key, !expanded) : undefined}
+      onToggleExpand={canExpand ? () => onToggleExpand(key, !expanded) : undefined}
       reference={line.link === "reference"}
       trailing={trailing}
     >

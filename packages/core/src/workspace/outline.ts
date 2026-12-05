@@ -3,8 +3,9 @@
 import type { Graph } from "../graph/graph.ts";
 import { descriptionRead } from "../graph/presence.ts";
 import { isInputPosition, valueSlots } from "../graph/tuples.ts";
-import { canDeleteOutlineLine } from "../operations/command-guards.ts";
-import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { canDeleteOutlineLine, endOf } from "../operations/command-guards.ts";
+import { canEditName, canList } from "../operations/guards.ts";
+import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { lineTextTarget, outlineName, type OutlineNameRun } from "../projection/line-text.ts";
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
 import { childrenOf, definitionAt, kindAt } from "../projection/readers.ts";
@@ -14,6 +15,7 @@ import type { Kind } from "../store/kinds.ts";
 
 export type NodeHeader = {
   name: OutlineNameRun[];
+  canEditName: boolean;
   description: string | undefined;
   tags: { node: NodeAddress; name: OutlineNameRun[] }[];
 };
@@ -23,6 +25,7 @@ export type OutlineRow = OutlineLine &
     kind: Kind | undefined;
     definition: NodeAddress | undefined;
     hasChildren: boolean;
+    offersChildInput: boolean;
     canDelete: boolean;
   };
 
@@ -30,6 +33,7 @@ export type OutlineRow = OutlineLine &
 export type Outline = {
   node: NodeAddress;
   rows: OutlineRow[];
+  offersChildInput: boolean;
   input: { tuple: NodeAddress } | undefined;
 };
 
@@ -41,6 +45,7 @@ export function readNodeHeader(graph: Graph, address: NodeAddress): NodeHeader {
 function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHeader {
   return {
     name: outlineName(graph, label),
+    canEditName: canEditName(graph, endOf(resolveAddress(graph, label))),
     description: descriptionRead(graph, storedNode(node)),
     tags: tagBadgesAt(graph, node).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
   };
@@ -58,10 +63,20 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
       kind: kindAt(graph, target),
       definition,
       hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
+      offersChildInput: offersChildInput(graph, target),
       canDelete: canDeleteOutlineLine(graph, target, node),
     };
   });
-  return { node, rows, input: hasValueInput(graph, node) ? { tuple: node } : undefined };
+  return {
+    node,
+    rows,
+    offersChildInput: offersChildInput(graph, node),
+    input: hasValueInput(graph, node) ? { tuple: node } : undefined,
+  };
+}
+
+function offersChildInput(graph: Graph, node: NodeAddress): boolean {
+  return !sameAddress(node, graph.system.trash) && canList(graph, endOf(node));
 }
 
 export function readSidebarRows(graph: Graph, address: NodeAddress): OutlineRow[] {

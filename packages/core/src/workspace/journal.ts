@@ -2,7 +2,7 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { isPresent, journalDateRead } from "../graph/presence.ts";
-import { journalRoot } from "../graph/system-nodes.ts";
+import { JOURNAL_MONTHS_KEY, journalRoot } from "../graph/system-nodes.ts";
 import {
   isoWeek,
   isoYearStart,
@@ -125,7 +125,7 @@ function journalPath(date: string, granularity: JournalGranularity): Part[] {
     case "month": {
       const month = date.slice(0, 7);
       path.push(
-        { key: "months", name: "Months", kind: undefined },
+        { key: JOURNAL_MONTHS_KEY, name: "Months", kind: undefined },
         { key: `month:${month}`, name: month, kind: "journalPart", journalDate: { date: `${month}-01`, granularity } },
       );
       break;
