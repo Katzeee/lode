@@ -18,7 +18,6 @@ export type MessageCatalog = Readonly<{
     "error.workspaceNotFound": string;
     "nav.workspaceMenu": string;
     "nav.search": string;
-    "nav.searchShortcut": string;
     "nav.today": string;
     "nav.supertags": string;
     "nav.trash": string;
@@ -34,11 +33,14 @@ export type MessageCatalog = Readonly<{
     "nav.openWorkspace": string;
     "nav.createWorkspace": string;
     "trash.restore": string;
+    "trash.restoreToHome": string;
     "trash.restoredToast": string;
     "trash.emptyTitle": string;
     "trash.emptyDescription": string;
-    "trash.itemInTrashTitle": string;
-    "trash.itemInTrashDescription": string;
+    "trash.emptyNode": string;
+    "trash.headerTitle": string;
+    "trash.headerDescription": string;
+    "trash.itemInTrashNotice": string;
     "search.title": string;
     "search.placeholder": string;
     "search.empty": string;

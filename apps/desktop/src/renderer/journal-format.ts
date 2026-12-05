@@ -71,6 +71,18 @@ export function isCustomJournalName(journal: JournalDate, rawName: string): bool
   return trimmed !== "" && trimmed !== canonicalJournalName(journal);
 }
 
+export function isUntitledNode(replica: Workspace, address: NodeAddress): boolean {
+  if (
+    sameAddress(address, replica.system.trash) ||
+    sameAddress(address, replica.system.home) ||
+    sameAddress(address, replica.system.schema)
+  ) {
+    return false;
+  }
+  const raw = plainText(replica.readNodeHeader(address).name);
+  return replica.readJournalDate(address) === undefined && raw.trim() === "";
+}
+
 export function nodeDisplayLabel(
   replica: Workspace,
   address: NodeAddress,

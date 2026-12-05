@@ -27,13 +27,19 @@ type Props = {
   writable: boolean;
   label?: string;
   placeholder?: string;
+  immediatePlaceholder?: boolean;
   onBlur?: () => void;
   onResetGoal?: () => void;
   edit: (delta: LineDelta[], caret: number) => void;
   act: (action: LineAction, range: LineRange) => void;
 };
 
-function editorAttributes(label: string, placeholder: string | undefined, empty: boolean): Record<string, string> {
+function editorAttributes(
+  label: string,
+  placeholder: string | undefined,
+  immediatePlaceholder: boolean,
+  empty: boolean,
+): Record<string, string> {
   const attributes: Record<string, string> = {
     role: "textbox",
     "aria-label": label,
@@ -42,6 +48,9 @@ function editorAttributes(label: string, placeholder: string | undefined, empty:
   };
   if (placeholder !== undefined) {
     attributes["data-placeholder"] = placeholder;
+  }
+  if (immediatePlaceholder) {
+    attributes["data-placeholder-immediate"] = "true";
   }
   if (empty) {
     attributes["data-empty"] = "true";
@@ -115,6 +124,7 @@ export function LineEditor(props: Props) {
       attributes: editorAttributes(
         current.current.nodeInputLabel,
         current.current.props.placeholder,
+        current.current.props.immediatePlaceholder === true,
         initialDoc.content.size <= 2,
       ),
       editable: () => current.current.props.writable,
@@ -240,7 +250,12 @@ export function LineEditor(props: Props) {
     const activeDoc = !composing && !next.eq(view.state.doc) ? next : view.state.doc;
     view.setProps({
       editable: () => props.writable,
-      attributes: editorAttributes(nodeInputLabel, props.placeholder, activeDoc.content.size <= 2),
+      attributes: editorAttributes(
+        nodeInputLabel,
+        props.placeholder,
+        props.immediatePlaceholder === true,
+        activeDoc.content.size <= 2,
+      ),
     });
     if (!composing && !next.eq(view.state.doc)) {
       const end = next.content.size - 1;
@@ -253,7 +268,7 @@ export function LineEditor(props: Props) {
         }),
       );
     }
-  }, [props.runs, props.writable, props.placeholder, nodeInputLabel]);
+  }, [props.runs, props.writable, props.placeholder, props.immediatePlaceholder, nodeInputLabel]);
 
   useLayoutEffect(() => {
     const view = editor.current;

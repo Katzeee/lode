@@ -12,10 +12,16 @@ import {
   type OutlineNameRun,
   type Workspace,
 } from "@lode/core";
-import { Button, Flex, Icon, IconButton, PageBar, Tooltip } from "@cairn/ui";
-import { ArrowLeft, ArrowRight, Calendar, ChevronLeft, ChevronRight, Pin, PinOff, Redo2, Undo2 } from "lucide-react";
+import { Button, Flex, Icon, IconButton, PageBar, Text, Tooltip } from "@cairn/ui";
+import { Calendar, ChevronLeft, ChevronRight, Pin, PinOff, Redo2, Undo2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { formatJournalDate, isCustomJournalName, journalNavigationLabels, todayIsoDate } from "./journal-format.ts";
+import {
+  formatJournalDate,
+  isCustomJournalName,
+  isUntitledNode,
+  journalNavigationLabels,
+  todayIsoDate,
+} from "./journal-format.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -24,11 +30,20 @@ type EditablePageTitleProps = Readonly<{
   node: NodeId | undefined;
   runs: readonly OutlineNameRun[];
   displayTitle: string;
+  untitled: boolean;
   writable: boolean;
   onHistory: (action: "undo" | "redo") => void;
 }>;
 
-function EditablePageTitle({ replica, node, runs, displayTitle, writable, onHistory }: EditablePageTitleProps) {
+function EditablePageTitle({
+  replica,
+  node,
+  runs,
+  displayTitle,
+  untitled,
+  writable,
+  onHistory,
+}: EditablePageTitleProps) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [focus, setFocus] = useState<Focus>();
@@ -37,8 +52,10 @@ function EditablePageTitle({ replica, node, runs, displayTitle, writable, onHist
     setEditing(false);
   }, [replica, node]);
 
+  const renderedTitle = untitled ? <Text tone="subtle">{displayTitle}</Text> : displayTitle;
+
   if (node === undefined || !writable) {
-    return <>{displayTitle}</>;
+    return <>{renderedTitle}</>;
   }
 
   const startEditing = () => {
@@ -65,8 +82,10 @@ function EditablePageTitle({ replica, node, runs, displayTitle, writable, onHist
           replica.execute(editText, node, delta);
         }}
         focus={focus}
+        immediatePlaceholder
         label={t("outline.editTitle")}
         onBlur={() => setEditing(false)}
+        placeholder={t("nav.untitled")}
         runs={runs}
         writable={writable}
       />
@@ -86,7 +105,7 @@ function EditablePageTitle({ replica, node, runs, displayTitle, writable, onHist
       tabIndex={0}
       title={t("outline.editTitle")}
     >
-      {displayTitle}
+      {renderedTitle}
     </span>
   );
 }
@@ -146,9 +165,19 @@ export function OutlinePageBar({
     !isProjected(root) && !isReadOnlyContainer && !isInTrash && !isJournalContainer && journalDate === undefined
       ? root
       : undefined;
+  const untitled = isUntitledNode(replica, root);
 
   return (
     <PageBar.Root titleDisplay="large">
+      <PageBar.History
+        backLabel={t("nav.back")}
+        canBack={canGoBack}
+        canForward={canGoForward}
+        disabled={closing}
+        forwardLabel={t("nav.forward")}
+        onBack={onGoBack}
+        onForward={onGoForward}
+      />
       <PageBar.Title>
         <EditablePageTitle
           displayTitle={title}
@@ -156,24 +185,11 @@ export function OutlinePageBar({
           onHistory={onHistory}
           replica={replica}
           runs={header.name}
+          untitled={untitled}
           writable={!closing}
         />
       </PageBar.Title>
       {journalSubtitle !== undefined && <PageBar.Subtitle>{journalSubtitle}</PageBar.Subtitle>}
-      <PageBar.Action
-        disabled={closing || !canGoBack}
-        icon={ArrowLeft}
-        label={t("nav.back")}
-        onSelect={onGoBack}
-        priority="default"
-      />
-      <PageBar.Action
-        disabled={closing || !canGoForward}
-        icon={ArrowRight}
-        label={t("nav.forward")}
-        onSelect={onGoForward}
-        priority="default"
-      />
       {!isSystemContainer && onTogglePin !== undefined && (
         <PageBar.Action
           icon={pinned ? PinOff : Pin}

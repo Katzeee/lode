@@ -2,10 +2,10 @@
 
 import type { ReactNode } from "react";
 import { addressKey, deleteOccurrence, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
-import { AppShell, DropdownMenu, Icon, IconButton } from "@cairn/ui";
+import { AppShell, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
 import { Ellipsis, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { nodeDisplayLabel } from "./journal-format.ts";
+import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 const maxTreeDepth = 4;
@@ -49,7 +49,8 @@ export function SidebarTreeBranch({
           .readSidebarRows(address)
           .filter((child) => !nextPath.has(addressKey(child.node)) && !isEmptySidebarNode(child))
       : [];
-  const displayLabel = label.trim() === "" ? t("nav.untitled") : label;
+  const untitled = isUntitledNode(replica, address) || label.trim() === "";
+  const displayLabel = untitled ? <Text tone="subtle">{t("nav.untitled")}</Text> : label;
   const actions =
     row !== undefined ? (
       <DropdownMenu.Root>

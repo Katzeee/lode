@@ -34,6 +34,10 @@
 .lode-line-editor .ProseMirror[data-placeholder][data-empty="true"]:focus::before {
   animation: lode-placeholder-fade-in var(--cairn-duration-standard) var(--cairn-ease-standard) 1s forwards;
 }
+.lode-line-editor .ProseMirror[data-placeholder][data-placeholder-immediate="true"][data-empty="true"]::before {
+  opacity: 1;
+  animation: none;
+}
 @keyframes lode-placeholder-fade-in {
   from {
     opacity: 0;

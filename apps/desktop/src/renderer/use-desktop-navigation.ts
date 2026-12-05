@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isProjected, sameAddress, type DocId, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
-import { isMac } from "./line-shortcuts.ts";
+import { matchCommand } from "./keybindings.ts";
 import {
   findBackIndex,
   findForwardIndex,
@@ -85,32 +85,16 @@ export function useDesktopNavigation(
       if (event.defaultPrevented || event.isComposing) {
         return;
       }
-      const mod = event.ctrlKey || event.metaKey;
-      if (mod && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
+      const command = matchCommand(event, "global");
+      if (command === "nav.search") {
         event.preventDefault();
         onToggleSearch();
-      } else if (!isMac && event.altKey && !mod && !event.shiftKey && event.key === "ArrowLeft") {
+      } else if (command === "nav.back") {
         event.preventDefault();
         zoomOutOrBack();
-      } else if (!isMac && event.altKey && !mod && !event.shiftKey && event.key === "ArrowRight") {
+      } else if (command === "nav.forward") {
         event.preventDefault();
         stepNav("forward");
-      } else if (
-        isMac &&
-        event.metaKey &&
-        !event.ctrlKey &&
-        !event.altKey &&
-        !event.shiftKey &&
-        (event.key === "[" || event.key === ",")
-      ) {
-        event.preventDefault();
-        zoomOutOrBack();
-      } else if (isMac && event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey && event.key === "]") {
-        event.preventDefault();
-        stepNav("forward");
-      } else if (!isMac && event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === ",") {
-        event.preventDefault();
-        zoomOutOrBack();
       }
     };
     const onMouseUp = (event: MouseEvent) => {
