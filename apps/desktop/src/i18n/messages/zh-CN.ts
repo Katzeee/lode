@@ -48,6 +48,7 @@ export const zhCNMessages: MessageCatalog = {
     "outline.collapseNode": "折叠节点",
     "outline.openNode": "打开节点",
     "outline.nodeInput": "大纲节点",
+    "outline.emptyHint": "输入内容…",
     "outline.tag": (name) => `#${name}`,
     "journal.today": "今天",
     "journal.goToToday": "回到今天",

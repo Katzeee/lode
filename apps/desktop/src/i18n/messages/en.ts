@@ -49,6 +49,7 @@ export const enMessages: MessageCatalog = {
     "outline.collapseNode": "Collapse node",
     "outline.openNode": "Open node",
     "outline.nodeInput": "Outline node",
+    "outline.emptyHint": "Type something…",
     "outline.tag": (name) => `#${name}`,
     "journal.today": "Today",
     "journal.goToToday": "Go to Today",
