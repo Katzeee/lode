@@ -1,14 +1,18 @@
 // Purpose: Renders the workspace chooser, workspace navigation and the active outline.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   addWorkspaceArea,
   findOrCreateJournalPart,
   isProjected,
   pin,
+  removeWorkspaceArea,
+  sameAddress,
   unpin,
+  type DocId,
   type NodeAddress,
+  type NodeId,
   type Workspace,
 } from "@lode/core";
 import type { MountedWorkspace } from "@lode/daemon/protocol";
@@ -20,6 +24,7 @@ import "@cairn/ui/themes/patina.css";
 import "./outline.css";
 import type { WorkspaceAction } from "../bridge.ts";
 import { I18nProvider, useI18n } from "../i18n/react.tsx";
+import { todayIsoDate } from "./journal-format.ts";
 import { OutlinePage } from "./outline.tsx";
 import { SearchDialog } from "./search-dialog.tsx";
 import { WorkspaceSidebar } from "./sidebar.tsx";
@@ -27,6 +32,7 @@ import { plainText } from "./workspace-helpers.ts";
 import { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type ActiveView = { workspace: Workspace; node: NodeAddress };
+type CachedPath = Readonly<{ workspace: DocId; node: NodeAddress; ancestors: readonly NodeId[] }>;
 
 function DesktopShell() {
   const { t, cairnMessages } = useI18n();
@@ -37,7 +43,8 @@ function DesktopShell() {
   const [choosing, setChoosing] = useState(false);
   const [view, setView] = useState<ActiveView>();
   const [searchOpen, setSearchOpen] = useState(false);
-  const [, revise] = useState(0);
+  const [revision, revise] = useState(0);
+  const lastPath = useRef<CachedPath | undefined>(undefined);
   const desktop = window.lode;
 
   const problem = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
@@ -48,7 +55,7 @@ function DesktopShell() {
       .then(async (selected) => {
         setSelection(selected);
         if (selected !== null) {
-          const live = await WorkspaceSessions.open(desktop, selected.id, () => revise((revision) => revision + 1));
+          const live = await WorkspaceSessions.open(desktop, selected.id, () => revise((count) => count + 1));
           setSessions(live);
           setView({ workspace: live.space.root, node: live.space.root.system.home });
           await desktop.remember().catch(problem);
@@ -103,6 +110,34 @@ function DesktopShell() {
     }
   }, [desktop, sessions, areaIds]);
 
+  useEffect(() => {
+    if (sessions === undefined || view === undefined) {
+      return;
+    }
+    const areaSet = new Set(sessions.space.root.readNavigation("sidebarAreas").map((reference) => reference.workspace));
+    if (!areaSet.has(view.workspace.id)) {
+      setView({ workspace: sessions.space.root, node: sessions.space.root.system.home });
+      return;
+    }
+    if (isProjected(view.node) || view.node === view.workspace.system.trash) {
+      return;
+    }
+    if (view.workspace.canNavigateTo(view.node)) {
+      lastPath.current = {
+        workspace: view.workspace.id,
+        node: view.node,
+        ancestors: view.workspace.readAncestors(view.node),
+      };
+      return;
+    }
+    const cached = lastPath.current;
+    const fallback =
+      cached !== undefined && cached.workspace === view.workspace.id && sameAddress(cached.node, view.node)
+        ? (cached.ancestors.find((ancestor) => view.workspace.canNavigateTo(ancestor)) ?? view.workspace.system.home)
+        : view.workspace.system.home;
+    setView({ workspace: view.workspace, node: fallback });
+  }, [sessions, view, revision]);
+
   const selectNode = (workspace: Workspace, node: NodeAddress) => setView({ workspace, node });
   const activeReference =
     view === undefined || isProjected(view.node) ? undefined : { workspace: view.workspace.id, node: view.node };
@@ -114,12 +149,15 @@ function DesktopShell() {
         (reference) => reference.workspace === activeReference.workspace && reference.node === activeReference.node,
       );
 
-  const openToday = () => {
-    const workspace = view?.workspace;
+  const openToday = (targetWorkspace?: Workspace) => {
+    const workspace = targetWorkspace ?? view?.workspace ?? root;
     if (workspace !== undefined) {
-      const date = new Date().toLocaleDateString("sv-SE");
-      selectNode(workspace, workspace.execute(findOrCreateJournalPart, date));
+      selectNode(workspace, workspace.execute(findOrCreateJournalPart, todayIsoDate()));
     }
+  };
+
+  const removeWorkspace = (workspace: DocId) => {
+    sessions?.space.root.execute(removeWorkspaceArea, workspace);
   };
 
   async function choose(action: WorkspaceAction): Promise<void> {
@@ -189,10 +227,12 @@ function DesktopShell() {
       ) : (
         <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
           <WorkspaceSidebar
+            activeWorkspace={view?.workspace}
             choosing={choosing}
             onChooseWorkspace={(action) => void choose(action)}
             onOpenSearch={() => setSearchOpen(true)}
             onOpenToday={openToday}
+            onRemoveWorkspace={removeWorkspace}
             onSelectNode={selectNode}
             space={sessions?.space}
           />
@@ -203,7 +243,7 @@ function DesktopShell() {
                 closing={closing}
                 key={view.workspace.id}
                 onOpenNode={(node) => selectNode(view.workspace, node)}
-                onReturnHome={() => selectNode(view.workspace, view.workspace.system.home)}
+                onOpenToday={() => openToday(view.workspace)}
                 onTogglePin={
                   activeReference === undefined
                     ? undefined

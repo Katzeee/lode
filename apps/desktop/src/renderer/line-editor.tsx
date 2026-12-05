@@ -9,6 +9,7 @@ import { lineDelta, lineDocument, lineSchema, type LineDelta } from "./line-docu
 
 export type LineAction =
   | "enter"
+  | "escape"
   | "indent"
   | "outdent"
   | "backspace-start"
@@ -27,13 +28,15 @@ type Props = {
   runs: readonly OutlineNameRun[];
   focus: Focus | undefined;
   writable: boolean;
+  label?: string;
+  onBlur?: () => void;
   edit: (delta: LineDelta[]) => void;
   act: (action: LineAction, range: LineRange) => void;
 };
 
 export function LineEditor(props: Props) {
   const { t } = useI18n();
-  const nodeInputLabel = t("outline.nodeInput");
+  const nodeInputLabel = props.label ?? t("outline.nodeInput");
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(null);
   const current = useRef({ props, nodeInputLabel });
@@ -52,6 +55,12 @@ export function LineEditor(props: Props) {
         spellcheck: "false",
       },
       editable: () => current.current.props.writable,
+      handleDOMEvents: {
+        blur: () => {
+          current.current.props.onBlur?.();
+          return false;
+        },
+      },
       handlePaste: (active, event) => {
         const text = event.clipboardData?.getData("text/plain").replace(/[\r\n\t]+/g, " ");
         if (text !== undefined && text !== "") {
@@ -141,6 +150,9 @@ function lineAction(view: EditorView, event: KeyboardEvent): LineAction | undefi
   const mod = event.metaKey || event.ctrlKey;
   if (event.key === "Enter") {
     return "enter";
+  }
+  if (event.key === "Escape") {
+    return "escape";
   }
   if (event.key === "Tab") {
     return event.shiftKey ? "outdent" : "indent";

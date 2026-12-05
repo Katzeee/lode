@@ -27,6 +27,7 @@ export type MessageCatalog = Readonly<{
     "nav.untitled": string;
     "nav.nodeActions": string;
     "nav.deleteNode": string;
+    "nav.removeWorkspace": string;
     "nav.openWorkspace": string;
     "nav.createWorkspace": string;
     "search.title": string;
@@ -41,6 +42,7 @@ export type MessageCatalog = Readonly<{
     "outline.redo": string;
     "outline.pinPage": string;
     "outline.unpinPage": string;
+    "outline.editTitle": string;
     "outline.disconnectedNotice": string;
     "outline.region": (title: string) => string;
     "outline.addNode": string;
@@ -49,6 +51,18 @@ export type MessageCatalog = Readonly<{
     "outline.openNode": string;
     "outline.nodeInput": string;
     "outline.tag": (name: string) => string;
+    "journal.today": string;
+    "journal.goToToday": string;
+    "journal.previousDay": string;
+    "journal.nextDay": string;
+    "journal.previousWeek": string;
+    "journal.nextWeek": string;
+    "journal.previousMonth": string;
+    "journal.nextMonth": string;
+    "journal.previousYear": string;
+    "journal.nextYear": string;
+    "journal.weekLabel": (week: number, year: number) => string;
+    "journal.weekShort": (week: number) => string;
   }>;
   cairn: CairnMessages;
 }>;

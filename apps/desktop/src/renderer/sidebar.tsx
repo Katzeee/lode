@@ -1,32 +1,38 @@
 // Purpose: Renders the workspace sidebar with button-only primary entries, collapsible Pinned list, and hierarchical Workspaces tree.
 
-import { type NodeAddress, type NodeSpace, type Workspace } from "@lode/core";
+import { type DocId, type NodeAddress, type NodeSpace, type Workspace } from "@lode/core";
 import { AppShell, Box, DropdownMenu, Icon, IconButton, Kbd, Text } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
+import { nodeDisplayLabel } from "./journal-format.ts";
 import { SidebarTreeBranch } from "./sidebar-tree.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
 type SidebarProps = Readonly<{
   space: NodeSpace | undefined;
+  activeWorkspace: Workspace | undefined;
   choosing: boolean;
   onChooseWorkspace: (action: WorkspaceAction) => void;
+  onRemoveWorkspace: (workspace: DocId) => void;
   onOpenSearch: () => void;
-  onOpenToday: () => void;
+  onOpenToday: (workspace?: Workspace) => void;
   onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
 }>;
 
 export function WorkspaceSidebar({
   space,
+  activeWorkspace,
   choosing,
   onChooseWorkspace,
+  onRemoveWorkspace,
   onOpenSearch,
   onOpenToday,
   onSelectNode,
 }: SidebarProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const root = space?.root;
+  const targetWorkspace = activeWorkspace ?? root;
   const pinnedEntries = (space?.readNavigation("pinned") ?? []).flatMap(({ reference, target }) =>
     target === undefined ? [] : [{ reference, target }],
   );
@@ -64,15 +70,15 @@ export function WorkspaceSidebar({
         >
           {t("nav.search")}
         </AppShell.NavAction>
-        <AppShell.NavAction disabled={space === undefined} icon={Calendar} onClick={onOpenToday}>
+        <AppShell.NavAction disabled={space === undefined} icon={Calendar} onClick={() => onOpenToday()}>
           {t("nav.today")}
         </AppShell.NavAction>
         <AppShell.NavAction
           disabled={space === undefined}
           icon={Hash}
           onClick={() => {
-            if (root !== undefined) {
-              onSelectNode(root, root.system.schema);
+            if (targetWorkspace !== undefined) {
+              onSelectNode(targetWorkspace, targetWorkspace.system.schema);
             }
           }}
         >
@@ -93,7 +99,8 @@ export function WorkspaceSidebar({
               address={reference.node}
               depth={0}
               key={`${reference.workspace}:${reference.node}`}
-              label={plainText(target.header.name)}
+              label={nodeDisplayLabel(target.workspace, reference.node, locale, t, "compact")}
+              onOpenToday={() => onOpenToday(target.workspace)}
               onSelectNode={(node) => onSelectNode(target.workspace, node)}
               replica={target.workspace}
             />
@@ -109,6 +116,12 @@ export function WorkspaceSidebar({
             depth={0}
             key={reference.workspace}
             label={plainText(target.header.name)}
+            onOpenToday={() => onOpenToday(target.workspace)}
+            onRemoveWorkspace={
+              root !== undefined && reference.workspace !== root.id
+                ? () => onRemoveWorkspace(reference.workspace)
+                : undefined
+            }
             onSelectNode={(node) => onSelectNode(target.workspace, node)}
             replica={target.workspace}
           />
