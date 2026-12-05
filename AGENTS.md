@@ -46,6 +46,10 @@ a recorded deviation, carries a comment where it is implemented: it names the di
 intentional, states the reference result, and gives the reason for Lode's choice. The test that pins
 the difference names it the same way.
 
+When work in any layer surfaces a mismatch between Lode's domain model and the reference system's
+observable behaviour, stop and report it immediately so the domain model is realigned at the root
+rather than patched around in upper layers.
+
 ## Desktop UI
 
 `apps/desktop` builds its interface from `@cairn/ui` and `@cairn/design-tokens` in `deps/cairn`;
