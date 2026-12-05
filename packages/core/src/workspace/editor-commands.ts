@@ -12,10 +12,14 @@ import * as tags from "../commands/tags.ts";
 import * as text from "../commands/text.ts";
 import * as values from "../commands/values.ts";
 import { editorCommand } from "./command-scope.ts";
-import { findOrCreateJournalPart as journalPart } from "./journal.ts";
+import * as journal from "./journal.ts";
+import * as journalDefaults from "./journal-defaults.ts";
 import * as navigation from "./navigation.ts";
 
-export const findOrCreateJournalPart = editorCommand(journalPart);
+export const findOrCreateJournalPart = editorCommand(journal.findOrCreateJournalPart);
+export const findOrCreateAdjacentJournalPart = editorCommand(journal.findOrCreateAdjacentJournalPart);
+export const addJournalDefaultTag = editorCommand(journalDefaults.addJournalDefaultTag);
+export const removeJournalDefaultTag = editorCommand(journalDefaults.removeJournalDefaultTag);
 export const pin = editorCommand(navigation.pin);
 export const unpin = editorCommand(navigation.unpin);
 export const addWorkspaceArea = editorCommand(navigation.addWorkspaceArea);

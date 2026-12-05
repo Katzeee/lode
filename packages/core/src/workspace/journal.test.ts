@@ -2,7 +2,16 @@
 
 import { deepStrictEqual, notStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, create, deleteOccurrence, editText, findOrCreateJournalPart, type NodeId } from "../index.ts";
+import {
+  Workspace,
+  create,
+  deleteOccurrence,
+  editText,
+  findOrCreateAdjacentJournalPart,
+  findOrCreateJournalPart,
+  shiftJournalDate,
+  type NodeId,
+} from "../index.ts";
 
 const date = "2021-01-01";
 
@@ -34,12 +43,23 @@ test("Today creates an ISO week-year → week → day outline and the sidebar le
     ],
   );
   strictEqual(daily.node, day);
+  deepStrictEqual(
+    [calendar, year, week, daily].map(({ node }) => workspace.readJournalDate(node)),
+    [
+      undefined,
+      { date: "2019-12-30", granularity: "year" },
+      { date: "2020-12-28", granularity: "week" },
+      { date, granularity: "day" },
+    ],
+  );
   strictEqual(workspace.execute(deleteOccurrence, calendar), false);
   strictEqual(workspace.undo(), true);
   strictEqual(workspace.findJournalPart(date), undefined);
+  strictEqual(workspace.readJournalDate(day), undefined);
   strictEqual(workspace.readOutline(home).rows.length, 1);
   strictEqual(workspace.redo(), true);
   strictEqual(workspace.findJournalPart(date), day);
+  deepStrictEqual(workspace.readJournalDate(day), { date, granularity: "day" });
 
   strictEqual(workspace.execute(deleteOccurrence, daily), true);
   strictEqual(workspace.findJournalPart(date), undefined);
@@ -54,6 +74,43 @@ test("intentional deviation: the reference uses the day's ISO week-year for a mo
   const months = workspace.readOutline(year).rows[0]!;
   strictEqual(months.name[0]?.text, "Months");
   strictEqual(workspace.readOutline(months.node).rows[0]?.node, first);
+  deepStrictEqual(workspace.readJournalDate(first), { date, granularity: "month" });
+});
+
+test("intentional deviation: the reference matches period titles, but a renamed Lode period keeps its structured date and lookup", (t) => {
+  using workspace = replica();
+  const day = workspace.execute(findOrCreateJournalPart, date);
+  const title = workspace.readNodeHeader(day).name[0]!.text;
+  workspace.execute(editText, day, [{ delete: title.length }, { insert: "New year notes" }]);
+  strictEqual(workspace.readNodeHeader(day).name[0]?.text, "New year notes");
+  strictEqual(workspace.findJournalPart(date), day);
+  strictEqual(workspace.findAdjacentJournalPart(day, 1), undefined);
+  const before = workspace.version();
+  const previous = { date: "2020-12-31", granularity: "day" };
+  deepStrictEqual(workspace.adjacentJournalDate(day, -1), previous);
+  deepStrictEqual(workspace.version(), before);
+  const note = workspace.execute(findOrCreateAdjacentJournalPart, day, -1)!;
+  strictEqual(workspace.findAdjacentJournalPart(day, -1), note);
+  deepStrictEqual(workspace.readJournalDate(note), previous);
+  strictEqual(workspace.execute(findOrCreateAdjacentJournalPart, workspace.system.home, 1), undefined);
+  ok(workspace.undo());
+  strictEqual(workspace.findAdjacentJournalPart(day, -1), undefined);
+  ok(workspace.redo());
+
+  const reopened = Workspace.open(workspace.snapshot(), 2n);
+  t.after(() => reopened.close());
+  deepStrictEqual(reopened.readJournalDate(day), { date, granularity: "day" });
+  strictEqual(reopened.findAdjacentJournalPart(day, -1), note);
+});
+
+test("period arithmetic handles leap days, short months, and ISO week-year rollovers", () => {
+  deepStrictEqual(shiftJournalDate("2024-02-28", "day", 1), { date: "2024-02-29", granularity: "day" });
+  deepStrictEqual(shiftJournalDate("2024-01-31", "month", 1), { date: "2024-02-01", granularity: "month" });
+  deepStrictEqual(shiftJournalDate(date, "week", 1), { date: "2021-01-04", granularity: "week" });
+  deepStrictEqual(shiftJournalDate(date, "year", 1), { date: "2021-01-04", granularity: "year" });
+  deepStrictEqual(shiftJournalDate("2021-01-04", "year", -1), { date: "2019-12-30", granularity: "year" });
+  throws(() => shiftJournalDate(date, "day", 0.5), /safe integer/);
+  throws(() => shiftJournalDate("0001-01-01", "day", -1), /outside years/);
 });
 
 test("concurrent Today creation keeps one date label, both edits and the remaining replica's support after undo", () => {
@@ -70,6 +127,7 @@ test("concurrent Today creation keeps one date label, both edits and the remaini
   b.importUpdates(aChanges);
   strictEqual(a.readNodeHeader(day).name[0]?.text, "2021-01-01 - Friday");
   deepStrictEqual(a.readOutline(day), b.readOutline(day));
+  deepStrictEqual(a.readJournalDate(day), b.readJournalDate(day));
   deepStrictEqual(
     a
       .readOutline(day)
@@ -83,6 +141,7 @@ test("concurrent Today creation keeps one date label, both edits and the remaini
   b.importUpdates(a.exportUpdates(b.version()));
   strictEqual(a.findJournalPart(date), day);
   strictEqual(b.findJournalPart(date), day);
+  deepStrictEqual(b.readJournalDate(day), { date, granularity: "day" });
   deepStrictEqual(a.readOutline(day), b.readOutline(day));
 });
 

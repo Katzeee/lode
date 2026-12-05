@@ -1,6 +1,7 @@
 // Purpose: Decides whether a node is present and reads the facts presence gates, such as its owner and kind.
 
 import { creation, real, roleKind, support } from "../store/facts.ts";
+import type { JournalDate } from "../journal/date.ts";
 import type { Kind } from "../store/kinds.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "./graph.ts";
@@ -83,6 +84,10 @@ export function tupleDefinitionRead(graph: Graph, id: NodeId): NodeId | undefine
 
 export function descriptionRead(graph: Graph, id: NodeId): string | undefined {
   return creationFactsRead(graph, id) ? creation.description.read(graph.store, id) : undefined;
+}
+
+export function journalDateRead(graph: Graph, id: NodeId): JournalDate | undefined {
+  return creationFactsRead(graph, id) ? creation.journalDate.read(graph.store, id) : undefined;
 }
 
 /** The source stays readable after an undone creation: the reference system keeps it then too. */

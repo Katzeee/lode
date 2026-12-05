@@ -10,7 +10,7 @@ export { newDocId, type DocId } from "./store/doc-id.ts";
 export type { NodeId } from "./store/node-id.ts";
 export type { Command, CommandScope } from "./workspace/command-scope.ts";
 export * from "./workspace/editor-commands.ts";
-export type { JournalGranularity } from "./workspace/journal.ts";
+export { shiftJournalDate, type JournalDate, type JournalGranularity } from "./journal/date.ts";
 export type { NavigationList } from "./workspace/navigation.ts";
 export { NodeSpace } from "./workspace/node-space.ts";
 export type { PeerHistories, PeerHistory } from "./workspace/peer-history.ts";

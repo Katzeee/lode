@@ -7,7 +7,17 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
-import { Workspace, create, editText, findOrCreateJournalPart, newDocId, pin, type WorkspaceVersion } from "@lode/core";
+import {
+  Workspace,
+  addJournalDefaultTag,
+  create,
+  createAndApplyTag,
+  editText,
+  findOrCreateJournalPart,
+  newDocId,
+  pin,
+  type WorkspaceVersion,
+} from "@lode/core";
 import { databasePath, latestSnapshot } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
 import { protocolVersion, type MountedWorkspace, type Opened } from "./protocol.ts";
@@ -142,6 +152,10 @@ test("one profile hosts isolated peer leases and recovers both workspaces and th
     const aReplica = Workspace.open(aBase.snapshot, 1n);
     const bReplica = Workspace.open(bBase.snapshot, 1n);
     const date = "2026-12-05";
+    const seed = bReplica.execute(create, bReplica.system.home)!;
+    const defaultTag = bReplica.execute(createAndApplyTag, [seed], "Daily");
+    ok(defaultTag);
+    ok(bReplica.execute(addJournalDefaultTag, "day", defaultTag));
     const journal = bReplica.execute(findOrCreateJournalPart, date);
     const target = { workspace: b.id, node: journal };
     try {
@@ -189,6 +203,13 @@ test("one profile hosts isolated peer leases and recovers both workspaces and th
       deepStrictEqual(reopenA.readNavigation("pinned"), [target]);
       deepStrictEqual(reopenB.readNavigation("pinned"), []);
       strictEqual(reopenB.findJournalPart(date), journal);
+      deepStrictEqual(reopenB.readJournalDate(journal), { date, granularity: "day" });
+      deepStrictEqual(reopenB.readJournalDefaultTags("day"), [defaultTag]);
+      deepStrictEqual(reopenA.readJournalDefaultTags("day"), []);
+      deepStrictEqual(
+        reopenB.readNodeHeader(journal).tags.map(({ node }) => node),
+        [defaultTag],
+      );
       strictEqual(reopenA.findJournalPart(date), undefined);
     } finally {
       reopenA.close();
