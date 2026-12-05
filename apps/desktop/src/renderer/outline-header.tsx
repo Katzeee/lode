@@ -15,13 +15,7 @@ import {
 import { Box, Button, ContextMenu, Flex, Icon, IconButton, PageBar, Text, Tooltip } from "@cairn/ui";
 import { Calendar, ChevronLeft, ChevronRight, Redo2, Undo2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import {
-  formatJournalDate,
-  isCustomJournalName,
-  isUntitledNode,
-  journalNavigationLabels,
-  todayIsoDate,
-} from "./journal-format.ts";
+import { formatJournalDate, isCustomJournalName, isUntitledNode, journalNavigationLabels } from "./journal-format.ts";
 import { formatShortcut } from "./keybindings.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { PinMenuItem, type PinFor } from "./node-menu.tsx";
@@ -134,17 +128,10 @@ export function OutlinePageBar({ replica, root, title, closing, pinFor, banner, 
     .rows.some((row) => sameAddress(row.node, root) && row.kind === "journal");
   const header = replica.readNodeHeader(root);
   const journalDate = replica.readJournalDate(root);
-  const isToday = journalDate?.granularity === "day" && journalDate.date === todayIsoDate();
   const journalSubtitle =
-    journalDate === undefined
-      ? undefined
-      : isCustomJournalName(journalDate, plainText(header.name))
-        ? isToday
-          ? `${formatJournalDate(journalDate, locale, t)} · ${t("journal.today")}`
-          : formatJournalDate(journalDate, locale, t)
-        : isToday
-          ? t("journal.today")
-          : undefined;
+    journalDate !== undefined && isCustomJournalName(journalDate, plainText(header.name))
+      ? formatJournalDate(journalDate, locale, t)
+      : undefined;
   // Lock title editing on Schema, Trash root, Calendar, and journal date nodes to match the reference system;
   // regular nodes inside Trash remain editable just like active nodes.
   const editableNode =
