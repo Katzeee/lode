@@ -56,9 +56,12 @@ rather than patched around in upper layers.
 ## Desktop UI
 
 `apps/desktop` builds its interface from `@cairn/ui` and `@cairn/design-tokens` in `deps/cairn`;
-keep product-specific styling out of Lode. When a view needs a token, variant, slot, atom, host
-adapter, or theme adjustment that Cairn lacks, add the smallest general capability in `deps/cairn`
-rather than adding custom component CSS or raw visual values in `apps/desktop`.
+keep product-specific styling out of Lode. Follow Cairn's visual language (Patina theme and window
+chrome) for presentation, while aligning outline, sidebar, and node interaction behaviour to the
+reference system rather than copying its visual chrome or icons. When a view needs a token,
+variant, slot, atom, host adapter, or theme adjustment that Cairn lacks, add the smallest general
+capability in `deps/cairn` rather than adding custom component CSS or raw visual values in
+`apps/desktop`.
 
 - Read `deps/cairn/docs/applications.md` when composing desktop pages, navigation, layout, or
   feedback.
