@@ -1,6 +1,6 @@
 // Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, and Trash entry.
 
-import { sameAddress, type DocId, type NodeAddress, type NodeSpace, type Workspace } from "@lode/core";
+import type { DocId, NodeAddress, NodeSpace, Workspace } from "@lode/core";
 import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
@@ -14,7 +14,6 @@ import { plainText } from "./workspace-helpers.ts";
 type SidebarProps = Readonly<{
   space: NodeSpace | undefined;
   activeWorkspace: Workspace | undefined;
-  activeNode: NodeAddress | undefined;
   choosing: boolean;
   closing: boolean;
   pinFor: PinFor;
@@ -37,7 +36,6 @@ function shortcutMenu(label: string, glyph: IconGlyph, onSelect: () => void) {
 export function WorkspaceSidebar({
   space,
   activeWorkspace,
-  activeNode,
   choosing,
   closing,
   pinFor,
@@ -52,10 +50,6 @@ export function WorkspaceSidebar({
   const targetWorkspace = activeWorkspace ?? root;
   const trashCount =
     targetWorkspace === undefined ? 0 : targetWorkspace.readOutline(targetWorkspace.system.trash).rows.length;
-  const isTrashActive =
-    targetWorkspace !== undefined && activeNode !== undefined && sameAddress(activeNode, targetWorkspace.system.trash);
-  const isSchemaActive =
-    targetWorkspace !== undefined && activeNode !== undefined && sameAddress(activeNode, targetWorkspace.system.schema);
   const openToday = () => onOpenToday();
   const openSchema = () => {
     if (targetWorkspace !== undefined) {
@@ -114,7 +108,6 @@ export function WorkspaceSidebar({
           {t("nav.today")}
         </AppShell.NavAction>
         <AppShell.NavAction
-          active={isSchemaActive}
           contextMenu={
             space === undefined
               ? undefined
@@ -176,7 +169,6 @@ export function WorkspaceSidebar({
 
       <AppShell.NavGroup placement="end">
         <AppShell.NavAction
-          active={isTrashActive}
           badge={trashCount}
           contextMenu={
             targetWorkspace === undefined

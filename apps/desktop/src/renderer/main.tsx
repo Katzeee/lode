@@ -206,7 +206,6 @@ function DesktopShell() {
               onForward={goForward}
             />
             <WorkspaceSidebar
-              activeNode={view?.node}
               activeWorkspace={view?.workspace}
               choosing={choosing}
               closing={closing}
