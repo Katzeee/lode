@@ -5,6 +5,7 @@ import { AppShell, Box, DropdownMenu, Icon, IconButton, Kbd, Status, Text } from
 import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
+import { formatShortcut } from "./keybindings.ts";
 import { nodeDisplayLabel } from "./journal-format.ts";
 import type { SaveStatus } from "./session.ts";
 import { SidebarTreeBranch } from "./sidebar-tree.tsx";
@@ -99,7 +100,7 @@ export function WorkspaceSidebar({
           disabled={space === undefined}
           icon={Search}
           onClick={onOpenSearch}
-          trailing={<Kbd>{t("nav.searchShortcut")}</Kbd>}
+          trailing={<Kbd>{formatShortcut("nav.search")}</Kbd>}
         >
           {t("nav.search")}
         </AppShell.NavAction>

@@ -205,16 +205,27 @@ export function SyncRecoveryBanner({ status, onRetrySync, onExportSnapshot }: Sy
   return null;
 }
 
+export function TrashRootBanner() {
+  const { t } = useI18n();
+  return (
+    <Callout.Root role="status" tone="danger">
+      <Callout.Body>
+        <Callout.Title>{t("trash.headerTitle")}</Callout.Title>
+        <Callout.Text>{t("trash.headerDescription")}</Callout.Text>
+      </Callout.Body>
+    </Callout.Root>
+  );
+}
+
 export function TrashedItemBanner({ closing, onRestore }: Readonly<{ closing: boolean; onRestore: () => void }>) {
   const { t } = useI18n();
   return (
-    <Callout.Root role="status" tone="warning">
+    <Callout.Root role="status" tone="danger">
       <Callout.Icon>
         <Icon glyph={Trash2} size="sm" />
       </Callout.Icon>
       <Callout.Body>
-        <Callout.Title>{t("trash.itemInTrashTitle")}</Callout.Title>
-        <Callout.Text>{t("trash.itemInTrashDescription")}</Callout.Text>
+        <Callout.Text>{t("trash.itemInTrashNotice")}</Callout.Text>
       </Callout.Body>
       <Callout.Actions>
         <Callout.Action

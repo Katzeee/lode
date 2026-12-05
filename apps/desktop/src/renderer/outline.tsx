@@ -1,27 +1,18 @@
 // Purpose: Presents any workspace node (including Trash) as an editable or read-only outline with goal-column navigation and recovery banners.
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import {
-  addressKey,
-  create,
-  editLineText,
-  editText,
-  move,
-  sameAddress,
-  type NodeAddress,
-  type Workspace,
-} from "@lode/core";
-import { Badge, Breadcrumbs, Button, Icon, Outline, Page, toast } from "@cairn/ui";
-import { RotateCcw } from "lucide-react";
+import { addressKey, create, editText, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
+import { Breadcrumbs, Outline, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
+import { matchCommand } from "./keybindings.ts";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
-import { runOutlineAction } from "./outline-actions.ts";
 import { JournalNavigator, OutlinePageBar } from "./outline-header.tsx";
-import { EmptyTrashView, SyncRecoveryBanner, TrashedItemBanner } from "./recovery-views.tsx";
+import { OutlineRow } from "./outline-row.tsx";
+import { EmptyTrashView, SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
 import type { SaveStatus } from "./session.ts";
-import { buildOutlineTree, plainText, type TreeRow } from "./workspace-helpers.ts";
+import { buildOutlineTree, plainText } from "./workspace-helpers.ts";
 
 const draftFocusKey = (parent: NodeAddress): string => `__lode_draft__:${addressKey(parent)}`;
 
@@ -100,13 +91,13 @@ export function OutlinePage(props: OutlinePageProps) {
   };
   const history = (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo());
   const keyboardHistory = (event: KeyboardEvent) => {
-    if (closing || event.defaultPrevented || event.nativeEvent.isComposing || !(event.ctrlKey || event.metaKey)) {
+    if (closing || event.defaultPrevented || event.nativeEvent.isComposing) {
       return;
     }
-    const key = event.key.toLowerCase();
-    if (key === "z" || key === "y") {
+    const command = matchCommand(event, "outline");
+    if (command === "outline.undo" || command === "outline.redo") {
       event.preventDefault();
-      history(key === "y" || event.shiftKey ? "redo" : "undo");
+      history(command === "outline.undo" ? "undo" : "redo");
     }
   };
 
@@ -223,68 +214,6 @@ export function OutlinePage(props: OutlinePageProps) {
     );
   }
 
-  function renderRow(row: TreeRow): ReactNode {
-    const { line, key, depth, expanded, children } = row;
-    const isJournalNode = line.kind === "journal" || line.kind === "journalPart";
-    const isEmptyRow =
-      !isJournalNode && plainText(line.name).trim() === "" && !line.hasChildren && line.tags.length === 0;
-    const rowRuns =
-      line.kind === "journalPart" ? [{ text: nodeDisplayLabel(replica, line.node, locale, t, "compact") }] : line.name;
-    const restoreAction =
-      isTrashRoot && depth === 0 ? (
-        <Button disabled={closing} onClick={() => restoreFromTrash(line.node)} size="sm" variant="secondary">
-          <Icon glyph={RotateCcw} size="sm" />
-          {t("trash.restore")}
-        </Button>
-      ) : undefined;
-    const trailing =
-      line.tags.length === 0 && restoreAction === undefined ? undefined : (
-        <>
-          {line.tags.map((tag) => (
-            <Badge key={addressKey(tag.node)} size="sm">
-              {t("outline.tag", plainText(tag.name))}
-            </Badge>
-          ))}
-          {restoreAction}
-        </>
-      );
-    const childContent =
-      children.length > 0
-        ? children.map(renderRow)
-        : expanded && !isJournalNode && !isReadOnlyTree
-          ? renderPlaceholder(line.node)
-          : undefined;
-    return (
-      <Outline.Item
-        bulletLabel={t("outline.openNode")}
-        collapseLabel={t("outline.collapseNode")}
-        content={
-          <LineEditor
-            act={(action, range) => runOutlineAction(action, row, range, actionContext)}
-            edit={(delta) => replica.execute(editLineText, line, delta)}
-            focus={focus?.key === key ? focus : undefined}
-            onResetGoal={resetGoal}
-            placeholder={isJournalNode || isReadOnlyTree ? undefined : t("outline.emptyHint")}
-            runs={rowRuns}
-            writable={!closing && !isJournalNode && !isReadOnlyTree}
-          />
-        }
-        depth={depth}
-        empty={isEmptyRow}
-        expandLabel={t("outline.expandNode")}
-        expanded={expanded}
-        hasChildren={line.hasChildren}
-        key={`${addressKey(line.parent)}/${key}`}
-        onBulletClick={() => onOpenNode(line.node)}
-        onToggleExpand={!isJournalNode || line.hasChildren ? () => setExpanded(key, !expanded) : undefined}
-        reference={line.link === "reference"}
-        trailing={trailing}
-      >
-        {childContent}
-      </Outline.Item>
-    );
-  }
-
   return (
     <div onKeyDown={keyboardHistory}>
       <Page.Root width="standard">
@@ -311,6 +240,7 @@ export function OutlinePage(props: OutlinePageProps) {
           />
           {breadcrumbItems.length > 0 && <Breadcrumbs items={breadcrumbItems} />}
           <SyncRecoveryBanner onExportSnapshot={onExportSnapshot} onRetrySync={onRetrySync} status={status} />
+          {isTrashRoot && roots.length > 0 && <TrashRootBanner />}
           {isInsideTrash && topTrashedNode !== undefined && (
             <TrashedItemBanner closing={closing} onRestore={() => restoreFromTrash(topTrashedNode)} />
           )}
@@ -318,7 +248,23 @@ export function OutlinePage(props: OutlinePageProps) {
             <EmptyTrashView />
           ) : (
             <Outline.Root busy={closing} label={t("outline.region", title)}>
-              {roots.map(renderRow)}
+              {roots.map((row) => (
+                <OutlineRow
+                  actionContext={actionContext}
+                  closing={closing}
+                  focus={focus}
+                  isReadOnlyTree={isReadOnlyTree}
+                  isTrashRoot={isTrashRoot}
+                  key={`${addressKey(row.line.parent)}/${row.key}`}
+                  onOpenNode={onOpenNode}
+                  onResetGoal={resetGoal}
+                  onRestoreFromTrash={restoreFromTrash}
+                  onToggleExpand={setExpanded}
+                  renderPlaceholder={renderPlaceholder}
+                  replica={replica}
+                  row={row}
+                />
+              ))}
               {renderPlaceholder(root)}
             </Outline.Root>
           )}

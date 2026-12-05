@@ -83,7 +83,7 @@ export function SearchDialog({ open, onOpenChange, space, onSelectNode }: Search
                         ) : undefined
                       }
                     >
-                      {entry.name.trim() === "" ? t("nav.untitled") : entry.name}
+                      {entry.name.trim() === "" ? <Text tone="subtle">{t("nav.untitled")}</Text> : entry.name}
                     </List.Item>
                   );
                 })}

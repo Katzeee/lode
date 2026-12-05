@@ -1,6 +1,7 @@
-// Purpose: Resolves ProseMirror keyboard events into inline format marks and outline structural actions.
+// Purpose: Maps declarative keybinding commands into ProseMirror inline format marks and outline structural actions.
 
 import type { EditorView } from "prosemirror-view";
+import { matchCommand, type CommandId } from "./keybindings.ts";
 import type { FormatMark } from "./line-document.ts";
 
 export type LineAction =
@@ -22,7 +23,32 @@ export type LineAction =
   | "undo"
   | "redo";
 
-export const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
+const FORMAT_COMMANDS: Readonly<Partial<Record<CommandId, FormatMark>>> = {
+  "format.bold": "bold",
+  "format.italic": "italic",
+  "format.strike": "strike",
+  "format.code": "code",
+};
+
+const OUTLINE_COMMANDS: Readonly<Partial<Record<CommandId, LineAction>>> = {
+  "outline.enter": "enter",
+  "outline.escape": "escape",
+  "outline.indent": "indent",
+  "outline.outdent": "outdent",
+  "outline.deleteNode": "delete-node",
+  "outline.backspaceStart": "backspace-start",
+  "outline.deleteEnd": "delete-end",
+  "outline.moveRowUp": "move-row-up",
+  "outline.moveRowDown": "move-row-down",
+  "outline.collapse": "collapse",
+  "outline.expand": "expand",
+  "outline.moveUp": "move-up",
+  "outline.moveDown": "move-down",
+  "nav.zoomIn": "zoom-in",
+  "nav.zoomOut": "zoom-out",
+  "outline.undo": "undo",
+  "outline.redo": "redo",
+};
 
 export function isNavigationAction(action: LineAction): boolean {
   return (
@@ -36,103 +62,35 @@ export function isNavigationAction(action: LineAction): boolean {
 }
 
 export function formatShortcut(view: EditorView, event: KeyboardEvent): FormatMark | undefined {
-  const mod = event.metaKey || event.ctrlKey;
-  const key = event.key.toLowerCase();
-  if (mod && !event.altKey) {
-    if (!event.shiftKey && key === "b") {
-      return "bold";
-    }
-    if (!event.shiftKey && key === "i") {
-      return "italic";
-    }
-    if (event.shiftKey && key === "x") {
-      return "strike";
-    }
-    if (!event.shiftKey && (key === "e" || key === "`" || event.code === "Backquote")) {
-      return "code";
-    }
+  const command = matchCommand(event, "format");
+  if (command !== undefined) {
+    return FORMAT_COMMANDS[command];
   }
-  return !mod && !event.altKey && !event.shiftKey && event.key === "`" && !view.state.selection.empty
-    ? "code"
-    : undefined;
+  const plainBacktick =
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    !event.shiftKey &&
+    event.key === "`" &&
+    !view.state.selection.empty;
+  return plainBacktick ? "code" : undefined;
 }
 
 export function lineAction(view: EditorView, event: KeyboardEvent): LineAction | undefined {
+  const command = matchCommand(event, "outline");
+  const action = command === undefined ? undefined : OUTLINE_COMMANDS[command];
+  if (action === undefined) {
+    return undefined;
+  }
   const { selection, doc } = view.state;
-  const mod = event.metaKey || event.ctrlKey;
-  if (event.key === "Enter" && !mod && !event.altKey) {
-    return "enter";
+  if (action === "backspace-start" && (!selection.empty || selection.from !== 1)) {
+    return undefined;
   }
-  if (event.key === "Escape") {
-    return "escape";
+  if (action === "delete-end" && (!selection.empty || selection.to !== doc.content.size - 1)) {
+    return undefined;
   }
-  if (event.key === "Tab" && !mod && !event.altKey) {
-    return event.shiftKey ? "outdent" : "indent";
+  if (action === "move-up" && !view.endOfTextblock("up")) {
+    return undefined;
   }
-  if (event.key === "Backspace") {
-    if (mod && event.shiftKey && !event.altKey) {
-      return "delete-node";
-    }
-    if (!mod && !event.altKey && !event.shiftKey && selection.empty && selection.from === 1) {
-      return "backspace-start";
-    }
-  }
-  if (
-    event.key === "Delete" &&
-    !mod &&
-    !event.altKey &&
-    !event.shiftKey &&
-    selection.empty &&
-    selection.to === doc.content.size - 1
-  ) {
-    return "delete-end";
-  }
-  if (event.key === "ArrowUp") {
-    if ((mod && event.shiftKey && !event.altKey) || (!mod && event.altKey && event.shiftKey)) {
-      return "move-row-up";
-    }
-    if (mod && !event.altKey && !event.shiftKey) {
-      return "collapse";
-    }
-    if (!mod && !event.altKey && !event.shiftKey && view.endOfTextblock("up")) {
-      return "move-up";
-    }
-  }
-  if (event.key === "ArrowDown") {
-    if ((mod && event.shiftKey && !event.altKey) || (!mod && event.altKey && event.shiftKey)) {
-      return "move-row-down";
-    }
-    if (mod && !event.altKey && !event.shiftKey) {
-      return "expand";
-    }
-    if (!mod && !event.altKey && !event.shiftKey && view.endOfTextblock("down")) {
-      return "move-down";
-    }
-  }
-  if (!isMac && event.altKey && !mod && !event.shiftKey) {
-    if (event.key === "ArrowRight") {
-      return "zoom-in";
-    }
-    if (event.key === "ArrowLeft") {
-      return "zoom-out";
-    }
-  }
-  if (mod && !event.altKey && !event.shiftKey) {
-    if (event.key === ".") {
-      return "zoom-in";
-    }
-    if (event.key === ",") {
-      return "zoom-out";
-    }
-  }
-  if (mod && !event.altKey) {
-    const key = event.key.toLowerCase();
-    if (key === "z") {
-      return event.shiftKey ? "redo" : "undo";
-    }
-    if (key === "y" && !event.shiftKey) {
-      return "redo";
-    }
-  }
-  return undefined;
+  return action === "move-down" && !view.endOfTextblock("down") ? undefined : action;
 }
