@@ -1,6 +1,6 @@
-// Purpose: Renders the workspace chooser, workspace navigation and the active outline.
+// Purpose: Coordinates workspace lifecycle, session mounting, emergency snapshot export, and desktop shell rendering.
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   addWorkspaceArea,
@@ -8,69 +8,102 @@ import {
   isProjected,
   pin,
   removeWorkspaceArea,
-  sameAddress,
   unpin,
-  type DocId,
-  type NodeAddress,
-  type NodeId,
   type Workspace,
 } from "@lode/core";
-import type { MountedWorkspace } from "@lode/daemon/protocol";
 import { electronDragRegion } from "@cairn/host-electron";
-import { AppShell, Box, CairnTheme, Callout, Container, Flex, List, Page, PageBar, Text } from "@cairn/ui";
-import { FolderOpen, FolderPlus, Plus } from "lucide-react";
+import { AppShell, Box, CairnTheme, Callout, Text, ToastProvider, toast } from "@cairn/ui";
 import "@cairn/ui/styles.css";
 import "@cairn/ui/themes/patina.css";
 import "./outline.css";
-import type { WorkspaceAction } from "../bridge.ts";
+import type { WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { I18nProvider, useI18n } from "../i18n/react.tsx";
+import { serializeEmergencySnapshot } from "./emergency-snapshot.ts";
 import { todayIsoDate } from "./journal-format.ts";
 import { OutlinePage } from "./outline.tsx";
+import { CloseTimeoutDialog, CorruptedWorkspaceView, WorkspaceChooserView } from "./recovery-views.tsx";
 import { SearchDialog } from "./search-dialog.tsx";
 import { WorkspaceSidebar } from "./sidebar.tsx";
+import { useDesktopNavigation } from "./use-desktop-navigation.ts";
 import { plainText } from "./workspace-helpers.ts";
 import { WorkspaceSessions } from "./workspace-sessions.ts";
 
-type ActiveView = { workspace: Workspace; node: NodeAddress };
-type CachedPath = Readonly<{ workspace: DocId; node: NodeAddress; ancestors: readonly NodeId[] }>;
+const CLOSE_FLUSH_TIMEOUT_MS = 2500;
 
 function DesktopShell() {
   const { t, cairnMessages } = useI18n();
-  const [selection, setSelection] = useState<MountedWorkspace | null>();
+  const [startup, setStartup] = useState<WindowStartup>();
   const [sessions, setSessions] = useState<WorkspaceSessions>();
   const [closing, setClosing] = useState(false);
+  const [closeTimeoutOpen, setCloseTimeoutOpen] = useState(false);
+  const [closeRetrying, setCloseRetrying] = useState(false);
   const [error, setError] = useState<string>();
   const [choosing, setChoosing] = useState(false);
-  const [view, setView] = useState<ActiveView>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [revision, revise] = useState(0);
-  const lastPath = useRef<CachedPath | undefined>(undefined);
+  const sessionsRef = useRef<WorkspaceSessions | undefined>(undefined);
+  const startupPromiseRef = useRef<Promise<WorkspaceSessions | undefined> | undefined>(undefined);
+  const closeAttemptRef = useRef(0);
   const desktop = window.lode;
 
-  const problem = (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason));
+  sessionsRef.current = sessions;
+  const problem = useCallback((reason: unknown) => {
+    setError(reason instanceof Error ? reason.message : String(reason));
+  }, []);
+  const toggleSearch = useCallback(() => setSearchOpen((open) => !open), []);
+  const { view, canGoBack, canGoForward, initializeView, selectNode, goBack, goForward, zoomOutOrBack } =
+    useDesktopNavigation(sessions, revision, toggleSearch);
+
+  const attemptWindowClose = useCallback(async () => {
+    const attempt = ++closeAttemptRef.current;
+    setClosing(true);
+    try {
+      const live = sessionsRef.current ?? (await startupPromiseRef.current?.catch(() => undefined));
+      if (attempt !== closeAttemptRef.current) {
+        return;
+      }
+      if (live === undefined || (await live.attemptClose(CLOSE_FLUSH_TIMEOUT_MS))) {
+        if (attempt === closeAttemptRef.current) {
+          setCloseTimeoutOpen(false);
+          desktop.finishClose();
+        }
+        return;
+      }
+      if (attempt === closeAttemptRef.current) {
+        setClosing(false);
+        setCloseRetrying(false);
+        setCloseTimeoutOpen(true);
+      }
+    } catch (reason) {
+      if (attempt === closeAttemptRef.current) {
+        setClosing(false);
+        setCloseRetrying(false);
+        setCloseTimeoutOpen(true);
+        problem(reason);
+      }
+    }
+  }, [desktop, problem]);
 
   useEffect(() => {
-    const startup = desktop
+    startupPromiseRef.current = desktop
       .window()
-      .then(async (selected) => {
-        setSelection(selected);
-        if (selected !== null) {
-          const live = await WorkspaceSessions.open(desktop, selected.id, () => revise((count) => count + 1));
-          setSessions(live);
-          setView({ workspace: live.space.root, node: live.space.root.system.home });
-          await desktop.remember().catch(problem);
-          return live;
+      .then(async (result) => {
+        setStartup(result);
+        if (result.kind !== "workspace") {
+          return undefined;
         }
+        const live = await WorkspaceSessions.open(desktop, result.workspace.id, () => revise((count) => count + 1));
+        setSessions(live);
+        initializeView(live.space.root, live.space.root.system.home);
+        await desktop.remember().catch(problem);
+        return live;
       })
-      .catch(problem);
-    desktop.onClose(() => {
-      setClosing(true);
-      void (async () => {
-        await (await startup)?.close();
-        desktop.finishClose();
-      })().catch(problem);
-    });
-  }, [desktop]);
+      .catch((reason) => {
+        problem(reason);
+        return undefined;
+      });
+    desktop.onClose(() => void attemptWindowClose());
+  }, [attemptWindowClose, desktop, initializeView, problem]);
 
   const root = sessions?.space.root;
   const rootName = root === undefined ? undefined : plainText(root.readNodeHeader(root.system.home).name);
@@ -79,20 +112,6 @@ function DesktopShell() {
       desktop.setTitle(rootName);
     }
   }, [desktop, rootName]);
-
-  useEffect(() => {
-    if (sessions === undefined) {
-      return;
-    }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchOpen((open) => !open);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [sessions]);
 
   const areaIds = root
     ?.readNavigation("sidebarAreas")
@@ -108,56 +127,21 @@ function DesktopShell() {
         )
         .catch(problem);
     }
-  }, [desktop, sessions, areaIds]);
+  }, [desktop, problem, sessions, areaIds]);
 
-  useEffect(() => {
-    if (sessions === undefined || view === undefined) {
-      return;
-    }
-    const areaSet = new Set(sessions.space.root.readNavigation("sidebarAreas").map((reference) => reference.workspace));
-    if (!areaSet.has(view.workspace.id)) {
-      setView({ workspace: sessions.space.root, node: sessions.space.root.system.home });
-      return;
-    }
-    if (isProjected(view.node) || view.node === view.workspace.system.trash) {
-      return;
-    }
-    if (view.workspace.canNavigateTo(view.node)) {
-      lastPath.current = {
-        workspace: view.workspace.id,
-        node: view.node,
-        ancestors: view.workspace.readAncestors(view.node),
-      };
-      return;
-    }
-    const cached = lastPath.current;
-    const fallback =
-      cached !== undefined && cached.workspace === view.workspace.id && sameAddress(cached.node, view.node)
-        ? (cached.ancestors.find((ancestor) => view.workspace.canNavigateTo(ancestor)) ?? view.workspace.system.home)
-        : view.workspace.system.home;
-    setView({ workspace: view.workspace, node: fallback });
-  }, [sessions, view, revision]);
-
-  const selectNode = (workspace: Workspace, node: NodeAddress) => setView({ workspace, node });
   const activeReference =
     view === undefined || isProjected(view.node) ? undefined : { workspace: view.workspace.id, node: view.node };
   const pinned =
     activeReference !== undefined &&
     root
       ?.readNavigation("pinned")
-      .some(
-        (reference) => reference.workspace === activeReference.workspace && reference.node === activeReference.node,
-      );
+      .some((ref) => ref.workspace === activeReference.workspace && ref.node === activeReference.node);
 
   const openToday = (targetWorkspace?: Workspace) => {
     const workspace = targetWorkspace ?? view?.workspace ?? root;
     if (workspace !== undefined) {
       selectNode(workspace, workspace.execute(findOrCreateJournalPart, todayIsoDate()));
     }
-  };
-
-  const removeWorkspace = (workspace: DocId) => {
-    sessions?.space.root.execute(removeWorkspaceArea, workspace);
   };
 
   async function choose(action: WorkspaceAction): Promise<void> {
@@ -180,6 +164,28 @@ function DesktopShell() {
     }
   }
 
+  async function exportEmergencySnapshot(): Promise<void> {
+    const workspace = view?.workspace ?? root;
+    if (workspace === undefined) {
+      return;
+    }
+    try {
+      const name = plainText(workspace.readNodeHeader(workspace.system.home).name).trim() || "workspace";
+      const safeName = name.replace(/[<>:"/\\|?*]+/g, "-");
+      const filename = `${safeName}-${new Date().toISOString().replace(/[:.]/g, "-")}.lode-snapshot`;
+      const result = await desktop.exportSnapshot(filename, serializeEmergencySnapshot(workspace, name));
+      if (result.saved) {
+        toast({
+          title: t("recovery.exportSuccessTitle"),
+          description: t("recovery.exportSuccessDescription", result.path),
+          tone: "success",
+        });
+      }
+    } catch (reason) {
+      problem(reason);
+    }
+  }
+
   const report = error !== undefined && (
     <Callout.Root role="alert" tone="danger">
       <Callout.Body>
@@ -190,98 +196,104 @@ function DesktopShell() {
 
   return (
     <CairnTheme messages={cairnMessages}>
-      {selection === null ? (
-        <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
-          <AppShell.Main>
-            <Page.Root width="full">
-              <PageBar.Root>
-                <PageBar.Title>{t("app.name")}</PageBar.Title>
-              </PageBar.Root>
-              <Flex
-                align="center"
-                justify="center"
-                minHeight="calc(100dvh - var(--cairn-titlebar-height))"
-                px="5"
-                py="7"
-              >
-                <Container size="1">
-                  <Flex direction="column" gap="4">
-                    <List.Section description={t("chooser.description")}>
-                      <List.Item disabled={choosing} icon={Plus} onClick={() => void choose("create-default")}>
-                        {t("chooser.createDefault")}
-                      </List.Item>
-                      <List.Item disabled={choosing} icon={FolderOpen} onClick={() => void choose("open")}>
-                        {t("chooser.open")}
-                      </List.Item>
-                      <List.Item disabled={choosing} icon={FolderPlus} onClick={() => void choose("create-in")}>
-                        {t("chooser.createInFolder")}
-                      </List.Item>
-                    </List.Section>
-                    {report}
-                  </Flex>
-                </Container>
-              </Flex>
-            </Page.Root>
-          </AppShell.Main>
-        </AppShell.Root>
-      ) : (
-        <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
-          <WorkspaceSidebar
-            activeWorkspace={view?.workspace}
+      <ToastProvider>
+        {startup?.kind === "chooser" ? (
+          <WorkspaceChooserView choosing={choosing} onChoose={(action) => void choose(action)} report={report} />
+        ) : startup?.kind === "corrupted" ? (
+          <CorruptedWorkspaceView
             choosing={choosing}
-            onChooseWorkspace={(action) => void choose(action)}
-            onOpenSearch={() => setSearchOpen(true)}
-            onOpenToday={openToday}
-            onRemoveWorkspace={removeWorkspace}
-            onSelectNode={selectNode}
-            space={sessions?.space}
+            directory={startup.directory}
+            onChooseAnother={() => void choose("open")}
+            onOpenFolder={() => void desktop.openWorkspaceFolder(startup.directory).catch(problem)}
+            report={report}
           />
-          <AppShell.Main>
-            {error !== undefined && <Box p="5">{report}</Box>}
-            {sessions !== undefined && view !== undefined ? (
-              <OutlinePage
-                closing={closing}
-                key={view.workspace.id}
-                onOpenNode={(node) => selectNode(view.workspace, node)}
-                onOpenToday={() => openToday(view.workspace)}
-                onTogglePin={
-                  activeReference === undefined
-                    ? undefined
-                    : () => sessions.space.root.execute(pinned ? unpin : pin, activeReference)
-                }
-                pinned={pinned ?? false}
-                replica={view.workspace}
-                root={view.node}
-                status={sessions.status}
-              />
-            ) : (
-              error === undefined && (
-                <Box p="5" role="status">
-                  <Text tone="muted">{t("status.openingWorkspace")}</Text>
-                </Box>
-              )
-            )}
-          </AppShell.Main>
-          {sessions !== undefined && (
-            <SearchDialog
-              onOpenChange={setSearchOpen}
+        ) : (
+          <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
+            <WorkspaceSidebar
+              activeNode={view?.node}
+              activeWorkspace={view?.workspace}
+              choosing={choosing}
+              closing={closing}
+              onChooseWorkspace={(action) => void choose(action)}
+              onOpenSearch={() => setSearchOpen(true)}
+              onOpenToday={openToday}
+              onRemoveWorkspace={(workspace) => sessions?.space.root.execute(removeWorkspaceArea, workspace)}
               onSelectNode={selectNode}
-              open={searchOpen}
-              space={sessions.space}
+              space={sessions?.space}
+              status={sessions?.status}
             />
-          )}
-        </AppShell.Root>
-      )}
+            <AppShell.Main>
+              {error !== undefined && <Box p="5">{report}</Box>}
+              {sessions !== undefined && view !== undefined ? (
+                <OutlinePage
+                  canGoBack={canGoBack}
+                  canGoForward={canGoForward}
+                  closing={closing}
+                  key={view.workspace.id}
+                  onExportSnapshot={() => void exportEmergencySnapshot()}
+                  onGoBack={goBack}
+                  onGoForward={goForward}
+                  onOpenNode={(node) => selectNode(view.workspace, node)}
+                  onOpenToday={() => openToday(view.workspace)}
+                  onRetrySync={() => sessions.retryAll()}
+                  onTogglePin={
+                    activeReference === undefined
+                      ? undefined
+                      : () => sessions.space.root.execute(pinned ? unpin : pin, activeReference)
+                  }
+                  onZoomOut={zoomOutOrBack}
+                  pinned={pinned ?? false}
+                  replica={view.workspace}
+                  root={view.node}
+                  status={sessions.status}
+                />
+              ) : (
+                error === undefined && (
+                  <Box p="5" role="status">
+                    <Text tone="muted">{t("status.openingWorkspace")}</Text>
+                  </Box>
+                )
+              )}
+            </AppShell.Main>
+            {sessions !== undefined && (
+              <SearchDialog
+                onOpenChange={setSearchOpen}
+                onSelectNode={selectNode}
+                open={searchOpen}
+                space={sessions.space}
+              />
+            )}
+            <CloseTimeoutDialog
+              onCancel={() => {
+                closeAttemptRef.current += 1;
+                setCloseTimeoutOpen(false);
+                setCloseRetrying(false);
+                setClosing(false);
+                desktop.cancelClose();
+              }}
+              onExportSnapshot={() => void exportEmergencySnapshot()}
+              onForceQuit={() => {
+                closeAttemptRef.current += 1;
+                setCloseTimeoutOpen(false);
+                sessionsRef.current?.forceClose();
+                desktop.finishClose();
+              }}
+              onRetry={() => {
+                setCloseRetrying(true);
+                void attemptWindowClose();
+              }}
+              open={closeTimeoutOpen}
+              retrying={closeRetrying}
+            />
+          </AppShell.Root>
+        )}
+      </ToastProvider>
     </CairnTheme>
   );
 }
 
-function App() {
-  return (
-    <I18nProvider>
-      <DesktopShell />
-    </I18nProvider>
-  );
-}
-
-createRoot(document.querySelector("#root")!).render(<App />);
+createRoot(document.querySelector("#root")!).render(
+  <I18nProvider>
+    <DesktopShell />
+  </I18nProvider>,
+);

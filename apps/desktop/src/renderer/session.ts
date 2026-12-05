@@ -1,13 +1,21 @@
-// Purpose: Maintains the editable browser replica through saving, daemon restarts and clean close.
+// Purpose: Maintains the editable browser replica through saving, failure escalation, daemon restarts, and bounded close flushing.
 
 import { Workspace, type WorkspaceVersion } from "@lode/core";
-import { protocolVersion, type Opened } from "@lode/daemon/protocol";
-import type { StoredSnapshot } from "@lode/store/snapshot";
+import type { Opened } from "@lode/daemon/protocol";
 import type { WorkspaceConnection } from "../bridge.ts";
+import { establishSession, raceWithTimeout } from "./session-handshake.ts";
 
-export type SaveStatus = { connected: boolean; saving: boolean };
+export type SaveStatus = Readonly<{
+  connected: boolean;
+  saving: boolean;
+  pendingChanges: boolean;
+  consecutiveFailures: number;
+  failed: boolean;
+  lastError?: string;
+}>;
 
-const readerPeer = 0xffff_ffff_ffff_fffen;
+export const PERSISTENT_FAILURE_THRESHOLD = 3;
+
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export class WorkspaceSession {
@@ -19,12 +27,17 @@ export class WorkspaceSession {
   readonly #stopChanges: () => void;
   #durable: WorkspaceVersion;
   #connected = true;
-  #closing = false;
+  #flushing = false;
+  #finalized = false;
+  #released = false;
   #retryDelay = 350;
+  #consecutiveFailures = 0;
+  #lastError: string | undefined;
   #syncTimer: ReturnType<typeof setTimeout> | undefined;
   #dirtySince: number | undefined;
   #statusTimer: ReturnType<typeof setTimeout> | undefined;
   #inFlight: Promise<void> | undefined;
+  #nextSync = 0;
 
   private constructor(
     replica: Workspace,
@@ -47,7 +60,7 @@ export class WorkspaceSession {
   static async open(desktop: WorkspaceConnection, observe: (status: SaveStatus) => void): Promise<WorkspaceSession> {
     const token = crypto.randomUUID();
     try {
-      const { base, opened } = await establish(desktop, token);
+      const { base, opened } = await establishSession(desktop, token);
       try {
         const replica = Workspace.open(base.snapshot(), BigInt(opened.lease.peer), () => ({
           previous: opened.lease.previous,
@@ -63,35 +76,87 @@ export class WorkspaceSession {
     }
   }
 
-  async close(): Promise<void> {
-    this.#closing = true;
+  retryNow(): void {
+    if (this.#finalized || this.#flushing) {
+      return;
+    }
+    this.#retryDelay = 350;
+    if (this.#inFlight === undefined) {
+      clearTimeout(this.#syncTimer);
+      this.#syncTimer = undefined;
+      this.#inFlight = this.#step();
+    }
+  }
+
+  /** Flushes pending updates and releases the peer lease before `deadlineMs`, leaving state open on timeout. */
+  async flushForClose(deadlineMs: number): Promise<boolean> {
+    if (this.#finalized || this.#released) {
+      return true;
+    }
+    this.#flushing = true;
     clearTimeout(this.#syncTimer);
+    this.#syncTimer = undefined;
     clearTimeout(this.#statusTimer);
-    await this.#inFlight;
-    for (;;) {
-      try {
+    try {
+      for (;;) {
+        const remaining = deadlineMs - Date.now();
+        if (remaining <= 0) {
+          return !this.#dirty() && !this.#connected;
+        }
+        if (this.#inFlight !== undefined && !(await raceWithTimeout(this.#inFlight, remaining))) {
+          return false;
+        }
         if (!this.#connected && !this.#dirty()) {
-          break;
+          return true;
         }
-        if (!this.#connected) {
-          await this.#reconnect();
+        try {
+          if (!this.#connected && !(await raceWithTimeout(this.#reconnect(), Math.max(1, deadlineMs - Date.now())))) {
+            return false;
+          }
+          if (this.#dirty() && !(await raceWithTimeout(this.#sync(), Math.max(1, deadlineMs - Date.now())))) {
+            return false;
+          }
+          if (!this.#dirty()) {
+            const released = await raceWithTimeout(this.#releaseLease(), Math.max(1, deadlineMs - Date.now()));
+            if (!released) {
+              return false;
+            }
+            this.#released = true;
+            return true;
+          }
+        } catch (error) {
+          this.#recordFailure(error);
+          const pause = Math.min(250, Math.max(0, deadlineMs - Date.now()));
+          if (pause <= 0) {
+            return false;
+          }
+          await wait(pause);
         }
-        if (this.#dirty()) {
-          await this.#sync();
-        }
-        const released = await this.#desktop.request({ type: "release" });
-        if (released.type !== "released") {
-          throw new Error("Workspace lease release was not confirmed");
-        }
-        break;
-      } catch {
-        this.#lostConnection();
-        await wait(this.#retryDelay);
+      }
+    } finally {
+      this.#flushing = false;
+      if (!this.#finalized && !this.#released) {
+        this.#schedule(this.#connected ? (this.#dirty() ? 80 : 650) : this.#retryDelay);
       }
     }
+  }
+
+  finalizeClose(): void {
+    if (this.#finalized) {
+      return;
+    }
+    this.#finalized = true;
+    this.#flushing = false;
+    clearTimeout(this.#syncTimer);
+    clearTimeout(this.#statusTimer);
     this.#stopChanges();
     this.#desktop.disconnect();
     this.replica.close();
+  }
+
+  async close(): Promise<void> {
+    await this.flushForClose(Number.POSITIVE_INFINITY);
+    this.finalizeClose();
   }
 
   #localCounter(version: WorkspaceVersion): number {
@@ -103,20 +168,21 @@ export class WorkspaceSession {
   }
 
   #changed(): void {
-    if (this.#closing || !this.#dirty()) {
+    if (this.#finalized || !this.#dirty()) {
       return;
     }
     if (this.#dirtySince === undefined) {
       this.#dirtySince = performance.now();
       this.#statusTimer = setTimeout(() => this.#publish(), 305);
     }
-    if (this.#connected && this.#inFlight === undefined) {
+    this.#publish();
+    if (!this.#flushing && this.#connected && this.#inFlight === undefined) {
       this.#schedule(80, true);
     }
   }
 
   #schedule(ms: number, urgent = false): void {
-    if (this.#closing) {
+    if (this.#finalized || this.#flushing) {
       return;
     }
     if (urgent && this.#syncTimer !== undefined && this.#nextSync - performance.now() <= ms) {
@@ -130,30 +196,35 @@ export class WorkspaceSession {
     }, ms);
   }
 
-  #nextSync = 0;
-
   async #step(): Promise<void> {
     try {
       if (!this.#connected) {
         await this.#reconnect();
       }
       await this.#sync();
-    } catch {
-      this.#lostConnection();
+    } catch (error) {
+      this.#recordFailure(error);
       this.#retryDelay = Math.min(3500, this.#retryDelay * 2);
     } finally {
       this.#inFlight = undefined;
-      this.#schedule(this.#connected ? (this.#dirty() ? 80 : 650) : this.#retryDelay);
+      if (!this.#finalized && !this.#flushing) {
+        this.#schedule(this.#connected ? (this.#dirty() ? 80 : 650) : this.#retryDelay);
+      }
     }
   }
 
   async #reconnect(): Promise<void> {
-    const { base, opened } = await establish(this.#desktop, this.#token, this.#peer);
+    const { base, opened } = await establishSession(this.#desktop, this.#token, this.#peer);
     try {
+      if (this.#finalized) {
+        return;
+      }
       this.replica.importUpdates(base.exportUpdates(this.replica.version()));
       this.#durable = opened.version;
       this.#connected = true;
       this.#retryDelay = 350;
+      this.#consecutiveFailures = 0;
+      this.#lastError = undefined;
       this.#publish();
     } finally {
       base.close();
@@ -168,12 +239,17 @@ export class WorkspaceSession {
       push: this.#dirty(local) ? this.replica.exportUpdates(this.#durable) : undefined,
     });
     if (response.type !== "ack") {
-      throw new Error("Workspace sync was not acknowledged");
+      throw new Error(response.type === "error" ? response.message : "Workspace sync was not acknowledged");
+    }
+    if (this.#finalized) {
+      return;
     }
     if (response.pull !== undefined) {
       this.replica.importUpdates(response.pull);
     }
     this.#durable = response.version;
+    this.#consecutiveFailures = 0;
+    this.#lastError = undefined;
     if (!this.#dirty()) {
       this.#dirtySince = undefined;
       clearTimeout(this.#statusTimer);
@@ -181,55 +257,39 @@ export class WorkspaceSession {
     this.#publish();
   }
 
+  async #releaseLease(): Promise<void> {
+    const response = await this.#desktop.request({ type: "release" });
+    if (response.type !== "released") {
+      throw new Error("Workspace lease release was not confirmed");
+    }
+  }
+
+  #recordFailure(error: unknown): void {
+    this.#consecutiveFailures += 1;
+    this.#lastError = error instanceof Error ? error.message : String(error);
+    this.#lostConnection();
+  }
+
   #lostConnection(): void {
     this.#desktop.disconnect();
     this.#connected = false;
     this.#publish();
-    if (this.#inFlight === undefined) {
+    if (!this.#finalized && !this.#flushing && this.#inFlight === undefined) {
       this.#schedule(this.#retryDelay);
     }
   }
 
   #publish(): void {
+    if (this.#finalized) {
+      return;
+    }
     this.#observe({
       connected: this.#connected,
       saving: this.#dirtySince !== undefined && performance.now() - this.#dirtySince >= 300,
+      pendingChanges: this.#dirty(),
+      consecutiveFailures: this.#consecutiveFailures,
+      failed: this.#consecutiveFailures >= PERSISTENT_FAILURE_THRESHOLD,
+      lastError: this.#lastError,
     });
   }
-}
-
-async function establish(
-  desktop: WorkspaceConnection,
-  token: string,
-  peer?: number,
-): Promise<{ base: Workspace; opened: Opened }> {
-  await desktop.connect();
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const stored: StoredSnapshot = desktop.snapshot();
-    const opened = await desktop.request({
-      type: "hello",
-      protocol: protocolVersion,
-      generation: stored.generation,
-      version: stored.version,
-      token,
-      peer,
-    });
-    if (opened.type === "refresh") {
-      continue;
-    }
-    if (opened.type !== "opened") {
-      throw new Error("The daemon did not grant a workspace lease");
-    }
-    const base = Workspace.open(stored.snapshot, readerPeer);
-    try {
-      for (const frame of opened.updates) {
-        base.importUpdates(frame);
-      }
-      return { base, opened };
-    } catch (error) {
-      base.close();
-      throw error;
-    }
-  }
-  throw new Error("The workspace snapshot changed repeatedly while opening");
 }

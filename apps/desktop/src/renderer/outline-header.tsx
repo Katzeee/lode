@@ -13,7 +13,7 @@ import {
   type Workspace,
 } from "@lode/core";
 import { Button, Flex, Icon, IconButton, PageBar, Tooltip } from "@cairn/ui";
-import { Calendar, ChevronLeft, ChevronRight, Pin, PinOff, Redo2, Undo2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, Calendar, ChevronLeft, ChevronRight, Pin, PinOff, Redo2, Undo2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { formatJournalDate, isCustomJournalName, journalNavigationLabels, todayIsoDate } from "./journal-format.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
@@ -75,7 +75,6 @@ function EditablePageTitle({ replica, node, runs, displayTitle, writable, onHist
 
   return (
     <span
-      aria-label={t("outline.editTitle")}
       onClick={startEditing}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
@@ -85,6 +84,7 @@ function EditablePageTitle({ replica, node, runs, displayTitle, writable, onHist
       }}
       role="button"
       tabIndex={0}
+      title={t("outline.editTitle")}
     >
       {displayTitle}
     </span>
@@ -97,11 +97,27 @@ type OutlinePageBarProps = Readonly<{
   title: string;
   closing: boolean;
   pinned: boolean;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  onGoBack: () => void;
+  onGoForward: () => void;
   onTogglePin: (() => void) | undefined;
   onHistory: (action: "undo" | "redo") => void;
 }>;
 
-export function OutlinePageBar({ replica, root, title, closing, pinned, onTogglePin, onHistory }: OutlinePageBarProps) {
+export function OutlinePageBar({
+  replica,
+  root,
+  title,
+  closing,
+  pinned,
+  canGoBack,
+  canGoForward,
+  onGoBack,
+  onGoForward,
+  onTogglePin,
+  onHistory,
+}: OutlinePageBarProps) {
   const { locale, t } = useI18n();
   const rootKey = addressKey(root);
   const isHome = rootKey === addressKey(replica.system.home);
@@ -110,7 +126,8 @@ export function OutlinePageBar({ replica, root, title, closing, pinned, onToggle
   const isJournalContainer = replica
     .readOutline(replica.system.home)
     .rows.some((row) => sameAddress(row.node, root) && row.kind === "journal");
-  const isSystemContainer = isHome || isReadOnlyContainer;
+  const isInTrash = replica.readAncestors(root).some((ancestor) => sameAddress(ancestor, replica.system.trash));
+  const isSystemContainer = isHome || isReadOnlyContainer || isInTrash;
   const header = replica.readNodeHeader(root);
   const journalDate = replica.readJournalDate(root);
   const isToday = journalDate?.granularity === "day" && journalDate.date === todayIsoDate();
@@ -124,9 +141,11 @@ export function OutlinePageBar({ replica, root, title, closing, pinned, onToggle
         : isToday
           ? t("journal.today")
           : undefined;
-  // Lock title editing on Calendar and date nodes to match the reference system's computed-name lock.
+  // Lock title editing on Calendar, date, and trashed nodes to match the reference system.
   const editableNode =
-    !isProjected(root) && !isReadOnlyContainer && !isJournalContainer && journalDate === undefined ? root : undefined;
+    !isProjected(root) && !isReadOnlyContainer && !isInTrash && !isJournalContainer && journalDate === undefined
+      ? root
+      : undefined;
 
   return (
     <PageBar.Root titleDisplay="large">
@@ -141,6 +160,20 @@ export function OutlinePageBar({ replica, root, title, closing, pinned, onToggle
         />
       </PageBar.Title>
       {journalSubtitle !== undefined && <PageBar.Subtitle>{journalSubtitle}</PageBar.Subtitle>}
+      <PageBar.Action
+        disabled={closing || !canGoBack}
+        icon={ArrowLeft}
+        label={t("nav.back")}
+        onSelect={onGoBack}
+        priority="default"
+      />
+      <PageBar.Action
+        disabled={closing || !canGoForward}
+        icon={ArrowRight}
+        label={t("nav.forward")}
+        onSelect={onGoForward}
+        priority="default"
+      />
       {!isSystemContainer && onTogglePin !== undefined && (
         <PageBar.Action
           icon={pinned ? PinOff : Pin}

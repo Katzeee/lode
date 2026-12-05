@@ -1,4 +1,4 @@
-// Purpose: Owns the independent workspace sessions a desktop window mounts into one node space.
+// Purpose: Owns the independent workspace sessions a desktop window mounts into one node space, including bounded close flushing and manual retry.
 
 import { NodeSpace, type DocId } from "@lode/core";
 import type { Desktop } from "../bridge.ts";
@@ -11,7 +11,7 @@ export class WorkspaceSessions {
   readonly #status = new Map<DocId, SaveStatus>();
   readonly #sessions = new Map<DocId, Promise<WorkspaceSession>>();
   readonly #subscriptions: (() => void)[] = [];
-  #closing = false;
+  #finalized = false;
 
   private constructor(desktop: Desktop, root: WorkspaceSession, changed: () => void) {
     this.#desktop = desktop;
@@ -39,11 +39,20 @@ export class WorkspaceSessions {
 
   get status(): SaveStatus {
     const values = [...this.#status.values()];
-    return { connected: values.every((status) => status.connected), saving: values.some((status) => status.saving) };
+    const consecutiveFailures = values.reduce((max, item) => Math.max(max, item.consecutiveFailures), 0);
+    const lastError = values.find((item) => item.lastError !== undefined)?.lastError;
+    return {
+      connected: values.every((item) => item.connected),
+      saving: values.some((item) => item.saving),
+      pendingChanges: values.some((item) => item.pendingChanges),
+      consecutiveFailures,
+      failed: values.some((item) => item.failed),
+      lastError,
+    };
   }
 
   async mount(id: DocId): Promise<void> {
-    if (this.#closing) {
+    if (this.#finalized) {
       return;
     }
     let pending = this.#sessions.get(id);
@@ -54,23 +63,54 @@ export class WorkspaceSessions {
     await pending;
   }
 
-  async close(): Promise<void> {
-    this.#closing = true;
+  retryAll(): void {
+    if (this.#finalized) {
+      return;
+    }
+    for (const pending of this.#sessions.values()) {
+      void pending.then((session) => session.retryNow()).catch(() => {});
+    }
+  }
+
+  /**
+   * Waits up to `timeoutMs` for all mounted workspaces to flush pending updates and release leases.
+   * Returns true if every workspace closed cleanly, or false if the timeout expired with unsaved work.
+   */
+  async attemptClose(timeoutMs = 2500): Promise<boolean> {
+    if (this.#finalized) {
+      return true;
+    }
+    const deadline = Date.now() + timeoutMs;
+    const results = await Promise.all(
+      [...this.#sessions.values()].map(async (pending) => {
+        const session = await pending.catch(() => undefined);
+        return session === undefined ? true : session.flushForClose(deadline);
+      }),
+    );
+    if (results.every(Boolean)) {
+      this.forceClose();
+      return true;
+    }
+    return false;
+  }
+
+  forceClose(): void {
+    if (this.#finalized) {
+      return;
+    }
+    this.#finalized = true;
     for (const unsubscribe of this.#subscriptions) {
       unsubscribe();
     }
-    await Promise.all(
-      [...this.#sessions.values()].map(async (pending) => {
-        const session = await pending.catch(() => undefined);
-        await session?.close();
-      }),
-    );
+    for (const pending of this.#sessions.values()) {
+      void pending.then((session) => session.finalizeClose()).catch(() => {});
+    }
   }
 
   async #open(id: DocId): Promise<WorkspaceSession> {
     try {
       const session = await WorkspaceSession.open(await this.#desktop.workspace(id), (next) => this.#observe(id, next));
-      if (!this.#closing) {
+      if (!this.#finalized) {
         this.space.mount(session.replica);
         this.#watch(session);
         this.#changed();
@@ -89,7 +129,7 @@ export class WorkspaceSessions {
 
   #observe(id: DocId, next: SaveStatus): void {
     this.#status.set(id, next);
-    if (!this.#closing) {
+    if (!this.#finalized) {
       this.#changed();
     }
   }
