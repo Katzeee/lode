@@ -209,30 +209,33 @@ function DesktopShell() {
           />
         ) : (
           <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
+            <AppShell.History
+              backLabel={t("nav.back")}
+              canBack={canGoBack}
+              canForward={canGoForward}
+              disabled={closing}
+              forwardLabel={t("nav.forward")}
+              onBack={goBack}
+              onForward={goForward}
+            />
             <WorkspaceSidebar
               activeNode={view?.node}
               activeWorkspace={view?.workspace}
               choosing={choosing}
-              closing={closing}
               onChooseWorkspace={(action) => void choose(action)}
               onOpenSearch={() => setSearchOpen(true)}
               onOpenToday={openToday}
               onRemoveWorkspace={(workspace) => sessions?.space.root.execute(removeWorkspaceArea, workspace)}
               onSelectNode={selectNode}
               space={sessions?.space}
-              status={sessions?.status}
             />
             <AppShell.Main>
               {error !== undefined && <Box p="5">{report}</Box>}
               {sessions !== undefined && view !== undefined ? (
                 <OutlinePage
-                  canGoBack={canGoBack}
-                  canGoForward={canGoForward}
                   closing={closing}
                   key={view.workspace.id}
                   onExportSnapshot={() => void exportEmergencySnapshot()}
-                  onGoBack={goBack}
-                  onGoForward={goForward}
                   onOpenNode={(node) => selectNode(view.workspace, node)}
                   onOpenToday={() => openToday(view.workspace)}
                   onRetrySync={() => sessions.retryAll()}

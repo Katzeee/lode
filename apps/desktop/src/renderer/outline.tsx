@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { addressKey, create, editText, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
-import { Breadcrumbs, Outline, Page, toast } from "@cairn/ui";
+import { Breadcrumbs, Flex, Outline, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
 import { matchCommand } from "./keybindings.ts";
@@ -22,10 +22,6 @@ type OutlinePageProps = Readonly<{
   status: SaveStatus;
   closing: boolean;
   pinned: boolean;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  onGoBack: () => void;
-  onGoForward: () => void;
   onZoomOut: () => void;
   onTogglePin: (() => void) | undefined;
   onOpenNode: (node: NodeAddress) => void;
@@ -41,10 +37,6 @@ export function OutlinePage(props: OutlinePageProps) {
     status,
     closing,
     pinned,
-    canGoBack,
-    canGoForward,
-    onGoBack,
-    onGoForward,
     onZoomOut,
     onTogglePin,
     onOpenNode,
@@ -106,7 +98,6 @@ export function OutlinePage(props: OutlinePageProps) {
   const isTrashRoot = sameAddress(root, replica.system.trash);
   const trashAncestorIndex = ancestors.findIndex((ancestor) => sameAddress(ancestor, replica.system.trash));
   const isInsideTrash = !isTrashRoot && trashAncestorIndex >= 0;
-  const isReadOnlyTree = isTrashRoot || isInsideTrash;
   const topTrashedNode = isInsideTrash ? (ancestors[trashAncestorIndex + 1] ?? root) : undefined;
 
   const restoreFromTrash = (node: NodeAddress) => {
@@ -187,7 +178,9 @@ export function OutlinePage(props: OutlinePageProps) {
   };
 
   function renderPlaceholder(parent: NodeAddress): ReactNode {
-    if (isReadOnlyTree) {
+    // Match the reference system: suppress the trailing empty input row on the Trash root itself,
+    // while keeping trashed nodes and their children editable.
+    if (sameAddress(parent, replica.system.trash)) {
       return null;
     }
     if (draftParent !== undefined && sameAddress(draftParent, parent)) {
@@ -214,15 +207,35 @@ export function OutlinePage(props: OutlinePageProps) {
     );
   }
 
+  const pageBanners: ReactNode[] = [];
+  if (status.failed || !status.connected) {
+    pageBanners.push(
+      <SyncRecoveryBanner key="sync" onExportSnapshot={onExportSnapshot} onRetrySync={onRetrySync} status={status} />,
+    );
+  }
+  if (isTrashRoot && roots.length > 0) {
+    pageBanners.push(<TrashRootBanner key="trash-root" />);
+  }
+  if (isInsideTrash && topTrashedNode !== undefined) {
+    pageBanners.push(
+      <TrashedItemBanner closing={closing} key="trash-item" onRestore={() => restoreFromTrash(topTrashedNode)} />,
+    );
+  }
+  const pageBanner =
+    pageBanners.length === 0 ? undefined : pageBanners.length === 1 ? (
+      pageBanners[0]
+    ) : (
+      <Flex direction="column" gap="2">
+        {pageBanners}
+      </Flex>
+    );
+
   return (
     <div onKeyDown={keyboardHistory}>
       <Page.Root width="standard">
         <OutlinePageBar
-          canGoBack={canGoBack}
-          canGoForward={canGoForward}
+          banner={pageBanner}
           closing={closing}
-          onGoBack={onGoBack}
-          onGoForward={onGoForward}
           onHistory={history}
           onTogglePin={onTogglePin}
           pinned={pinned}
@@ -239,11 +252,6 @@ export function OutlinePage(props: OutlinePageProps) {
             root={root}
           />
           {breadcrumbItems.length > 0 && <Breadcrumbs items={breadcrumbItems} />}
-          <SyncRecoveryBanner onExportSnapshot={onExportSnapshot} onRetrySync={onRetrySync} status={status} />
-          {isTrashRoot && roots.length > 0 && <TrashRootBanner />}
-          {isInsideTrash && topTrashedNode !== undefined && (
-            <TrashedItemBanner closing={closing} onRestore={() => restoreFromTrash(topTrashedNode)} />
-          )}
           {isTrashRoot && roots.length === 0 ? (
             <EmptyTrashView />
           ) : (
@@ -253,7 +261,6 @@ export function OutlinePage(props: OutlinePageProps) {
                   actionContext={actionContext}
                   closing={closing}
                   focus={focus}
-                  isReadOnlyTree={isReadOnlyTree}
                   isTrashRoot={isTrashRoot}
                   key={`${addressKey(row.line.parent)}/${row.key}`}
                   onOpenNode={onOpenNode}

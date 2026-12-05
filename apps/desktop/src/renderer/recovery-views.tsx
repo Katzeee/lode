@@ -208,7 +208,10 @@ export function SyncRecoveryBanner({ status, onRetrySync, onExportSnapshot }: Sy
 export function TrashRootBanner() {
   const { t } = useI18n();
   return (
-    <Callout.Root role="status" tone="danger">
+    <Callout.Root role="status" tone="neutral">
+      <Callout.Icon>
+        <Icon glyph={Trash2} size="sm" />
+      </Callout.Icon>
       <Callout.Body>
         <Callout.Title>{t("trash.headerTitle")}</Callout.Title>
         <Callout.Text>{t("trash.headerDescription")}</Callout.Text>
@@ -220,7 +223,7 @@ export function TrashRootBanner() {
 export function TrashedItemBanner({ closing, onRestore }: Readonly<{ closing: boolean; onRestore: () => void }>) {
   const { t } = useI18n();
   return (
-    <Callout.Root role="status" tone="danger">
+    <Callout.Root role="status" tone="neutral">
       <Callout.Icon>
         <Icon glyph={Trash2} size="sm" />
       </Callout.Icon>

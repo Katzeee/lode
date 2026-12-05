@@ -1,6 +1,6 @@
 // Purpose: Renders the outline page bar with editable non-journal title and the below-title DateNavigator strip for journal nodes.
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import {
   addressKey,
   editText,
@@ -116,10 +116,7 @@ type OutlinePageBarProps = Readonly<{
   title: string;
   closing: boolean;
   pinned: boolean;
-  canGoBack: boolean;
-  canGoForward: boolean;
-  onGoBack: () => void;
-  onGoForward: () => void;
+  banner?: ReactNode;
   onTogglePin: (() => void) | undefined;
   onHistory: (action: "undo" | "redo") => void;
 }>;
@@ -130,10 +127,7 @@ export function OutlinePageBar({
   title,
   closing,
   pinned,
-  canGoBack,
-  canGoForward,
-  onGoBack,
-  onGoForward,
+  banner,
   onTogglePin,
   onHistory,
 }: OutlinePageBarProps) {
@@ -160,24 +154,15 @@ export function OutlinePageBar({
         : isToday
           ? t("journal.today")
           : undefined;
-  // Lock title editing on Calendar, date, and trashed nodes to match the reference system.
+  // Lock title editing on Schema, Trash root, Calendar, and journal date nodes to match the reference system;
+  // regular nodes inside Trash remain editable just like active nodes.
   const editableNode =
-    !isProjected(root) && !isReadOnlyContainer && !isInTrash && !isJournalContainer && journalDate === undefined
-      ? root
-      : undefined;
+    !isProjected(root) && !isReadOnlyContainer && !isJournalContainer && journalDate === undefined ? root : undefined;
   const untitled = isUntitledNode(replica, root);
 
   return (
     <PageBar.Root titleDisplay="large">
-      <PageBar.History
-        backLabel={t("nav.back")}
-        canBack={canGoBack}
-        canForward={canGoForward}
-        disabled={closing}
-        forwardLabel={t("nav.forward")}
-        onBack={onGoBack}
-        onForward={onGoForward}
-      />
+      {banner !== undefined && <PageBar.Banner>{banner}</PageBar.Banner>}
       <PageBar.Title>
         <EditablePageTitle
           displayTitle={title}

@@ -1,13 +1,12 @@
-// Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, Trash entry, and connection status.
+// Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, and Trash entry.
 
 import { sameAddress, type DocId, type NodeAddress, type NodeSpace, type Workspace } from "@lode/core";
-import { AppShell, Box, DropdownMenu, Icon, IconButton, Kbd, Status, Text } from "@cairn/ui";
+import { AppShell, Box, DropdownMenu, Icon, IconButton, Kbd, Text } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
 import { formatShortcut } from "./keybindings.ts";
 import { nodeDisplayLabel } from "./journal-format.ts";
-import type { SaveStatus } from "./session.ts";
 import { SidebarTreeBranch } from "./sidebar-tree.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -15,8 +14,6 @@ type SidebarProps = Readonly<{
   space: NodeSpace | undefined;
   activeWorkspace: Workspace | undefined;
   activeNode: NodeAddress | undefined;
-  status: SaveStatus | undefined;
-  closing: boolean;
   choosing: boolean;
   onChooseWorkspace: (action: WorkspaceAction) => void;
   onRemoveWorkspace: (workspace: DocId) => void;
@@ -29,8 +26,6 @@ export function WorkspaceSidebar({
   space,
   activeWorkspace,
   activeNode,
-  status,
-  closing,
   choosing,
   onChooseWorkspace,
   onRemoveWorkspace,
@@ -72,26 +67,6 @@ export function WorkspaceSidebar({
       </DropdownMenu.Content>
     </DropdownMenu.Root>
   );
-
-  const statusIndicator = (() => {
-    if (status === undefined) {
-      return null;
-    }
-    if (closing) {
-      return <Status tone="neutral">{t("status.closing")}</Status>;
-    }
-    if (status.failed) {
-      return <Status tone="danger">{t("status.failed")}</Status>;
-    }
-    if (!status.connected) {
-      return <Status tone="warning">{t("status.reconnecting")}</Status>;
-    }
-    return status.saving ? (
-      <Status tone="info">{t("status.saving")}</Status>
-    ) : (
-      <Status tone="success">{t("status.saved")}</Status>
-    );
-  })();
 
   return (
     <AppShell.Navigation collapsible>
@@ -178,8 +153,6 @@ export function WorkspaceSidebar({
           {t("nav.trash")}
         </AppShell.NavAction>
       </AppShell.NavGroup>
-
-      {statusIndicator !== null && <AppShell.NavFooter>{statusIndicator}</AppShell.NavFooter>}
     </AppShell.Navigation>
   );
 }

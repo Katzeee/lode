@@ -38,17 +38,13 @@ export type MessageCatalog = Readonly<{
     "trash.emptyTitle": string;
     "trash.emptyDescription": string;
     "trash.emptyNode": string;
+    "trash.nodeWithChildren": string;
     "trash.headerTitle": string;
     "trash.headerDescription": string;
     "trash.itemInTrashNotice": string;
     "search.title": string;
     "search.placeholder": string;
     "search.empty": string;
-    "status.closing": string;
-    "status.reconnecting": string;
-    "status.failed": string;
-    "status.saving": string;
-    "status.saved": string;
     "status.openingWorkspace": string;
     "recovery.errorTitle": string;
     "recovery.errorDescription": string;
