@@ -58,7 +58,7 @@ export class Ownership {
    * read of ownership starts from; presence decides whether a read sees it or Trash.
    */
   physicalOwner(id: NodeId): NodeId | undefined {
-    this.#reads.record(id, "node");
+    this.#reads.record(id, "owner");
     const node = this.#locator.incarnations(id)[0];
     return node && parentId(node);
   }

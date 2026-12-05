@@ -18,9 +18,17 @@ import { readJournalDefaultTags } from "./journal-defaults.ts";
 import { canNavigateTo, readNavigation, type NavigationList } from "./navigation.ts";
 import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
-import { Replication, type WorkspaceSnapshot, type WorkspaceUpdate, type WorkspaceVersion } from "./replication.ts";
+import {
+  coversVersion,
+  Replication,
+  type WorkspaceSnapshot,
+  type WorkspaceUpdate,
+  type WorkspaceVersion,
+} from "./replication.ts";
 import type { NodeReference } from "../store/reference.ts";
-import { searchNodes, type SearchEntry } from "./search.ts";
+import { readPublishedSupertags, readSearchIndexRecord, type SearchEntry, type SearchIndexRecord } from "./search.ts";
+import { indexChanges } from "../store/index-changes.ts";
+import type { NodeChanges } from "../store/dependencies.ts";
 import type { NodeId } from "../store/node-id.ts";
 
 type WorkspaceCreation = { name?: string; authority?: PeerLeaseAuthority };
@@ -133,9 +141,24 @@ export class Workspace {
     return canNavigateTo(this.#graph, node);
   }
 
-  searchNodes(query: string, limit = 30): SearchEntry[] {
+  readPublishedSupertags(): SearchEntry[] {
     this.#requireCommitted();
-    return searchNodes(this.#graph, query, limit);
+    return readPublishedSupertags(this.#graph);
+  }
+
+  searchIndexNodes(): IterableIterator<NodeId> {
+    this.#requireCommitted();
+    return this.#graph.store.ownership.ids();
+  }
+
+  readSearchIndexRecord(node: NodeId): SearchIndexRecord {
+    this.#requireCommitted();
+    return readSearchIndexRecord(this.#graph, node);
+  }
+
+  changedSearchIndexNodes(since: WorkspaceVersion): NodeChanges | undefined {
+    this.#requireCommitted();
+    return coversVersion(this.version(), since) ? indexChanges(this.#graph.store, since.version) : undefined;
   }
 
   readOutline(address: NodeAddress): Outline {

@@ -14,6 +14,28 @@ export type WorkspaceSnapshot = HistoryMetadata & {
 export type WorkspaceVersion = HistoryMetadata & { readonly id: DocId; readonly version: Uint8Array };
 export type WorkspaceUpdate = HistoryMetadata & { readonly id: DocId; readonly update: Uint8Array };
 
+export function coversVersion(current: WorkspaceVersion, minimum: WorkspaceVersion): boolean {
+  if (current.id !== minimum.id) {
+    return false;
+  }
+  const from = VersionVector.decode(minimum.version);
+  const to = VersionVector.decode(current.version);
+  try {
+    const comparison = to.compare(from);
+    return (
+      comparison !== undefined &&
+      comparison >= 0 &&
+      Object.entries(minimum.histories).every(([peer, history]) => {
+        const actual = current.histories[peer];
+        return actual !== undefined && actual.end >= history.end && samePrefix(actual, history);
+      })
+    );
+  } finally {
+    from.free();
+    to.free();
+  }
+}
+
 export class Replication {
   readonly #doc: LoroDoc;
   readonly #id: DocId;

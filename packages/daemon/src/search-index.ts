@@ -1,0 +1,200 @@
+// Purpose: Atomically maintains a disposable FTS index and its workspace version cursor.
+
+import { rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
+import { deserialize, serialize } from "node:v8";
+import type { NodeChanges, NodeId, SearchEntry, Workspace, WorkspaceVersion } from "@lode/core";
+import type { SearchRequest } from "./protocol.ts";
+
+const schemaVersion = 2;
+
+export class SearchIndex {
+  readonly #db: DatabaseSync;
+  #version: WorkspaceVersion | undefined;
+
+  constructor(path: string) {
+    try {
+      this.#db = open(path);
+    } catch (error) {
+      if (!(error instanceof Error) || !("errcode" in error) || ![11, 26].includes(Number(error.errcode) & 255)) {
+        throw error;
+      }
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        rmSync(path + suffix, { force: true });
+      }
+      this.#db = open(path);
+    }
+    const cursor = this.#db.prepare("SELECT version_cursor FROM meta").get()?.version_cursor;
+    if (cursor instanceof Uint8Array) {
+      try {
+        this.#version = deserialize(cursor) as WorkspaceVersion;
+      } catch {
+        // An unreadable cursor requests a rebuild of the derived tables.
+      }
+    }
+  }
+
+  advance(workspace: Workspace): WorkspaceVersion {
+    const version = workspace.version();
+    const changed = this.#changes(workspace);
+    const db = this.#db;
+    const nodes = changed === undefined ? workspace.searchIndexNodes() : this.#affected(changed);
+    db.exec("BEGIN");
+    try {
+      if (changed === undefined) {
+        db.exec("DELETE FROM terms; DELETE FROM tags; DELETE FROM nodes; DELETE FROM dependencies");
+      }
+      const dropDependencies = db.prepare("DELETE FROM dependencies WHERE node = ?");
+      const addDependency = db.prepare("INSERT INTO dependencies VALUES (?, ?, ?)");
+      const oldRow = db.prepare("SELECT id FROM nodes WHERE node = ?");
+      const removeTerms = db.prepare("DELETE FROM terms WHERE rowid = ?");
+      const removeTag = db.prepare("DELETE FROM tags WHERE id = ?");
+      const removeNode = db.prepare("DELETE FROM nodes WHERE id = ?");
+      const upsert = db.prepare(
+        "INSERT INTO nodes (node, name, labels, is_supertag) VALUES (?, ?, ?, ?) " +
+          "ON CONFLICT (node) DO UPDATE SET name=excluded.name, labels=excluded.labels, is_supertag=excluded.is_supertag RETURNING id",
+      );
+      const addTerms = db.prepare("INSERT INTO terms (rowid, tokens) VALUES (?, ?)");
+      const addTag = db.prepare("INSERT INTO tags (id) VALUES (?)");
+      for (const node of nodes) {
+        const { entry, dependencies } = workspace.readSearchIndexRecord(node);
+        dropDependencies.run(node);
+        for (const [source, channels] of dependencies) {
+          if (source !== node) {
+            for (const channel of channels) {
+              addDependency.run(source, channel, node);
+            }
+          }
+        }
+        const old = oldRow.get(node)?.id as number | undefined;
+        if (old !== undefined) {
+          removeTerms.run(old);
+          removeTag.run(old);
+        }
+        if (entry === undefined) {
+          if (old !== undefined) {
+            removeNode.run(old);
+          }
+          continue;
+        }
+        const id = upsert.get(node, entry.name, JSON.stringify(entry.tags), Number(entry.isSupertag))!.id as number;
+        addTerms.run(id, [...new Set([entry.name, ...entry.tags].flatMap((text) => tokens(text)))].join(" "));
+        if (entry.isSupertag && entry.name.trim() !== "") {
+          addTag.run(id);
+        }
+      }
+      db.prepare("UPDATE meta SET version_cursor = ? WHERE singleton = 1").run(serialize(version));
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+    this.#version = version;
+    return version;
+  }
+
+  search(request: SearchRequest): SearchEntry[] {
+    const term = fold(request.query.trim());
+    if (term === "" && request.type === "searchNodes") {
+      return [];
+    }
+    const matched = term === "" ? "" : "JOIN terms ON terms.rowid = nodes.id WHERE terms MATCH ?";
+    const tagTable = request.type === "searchTags" ? "JOIN tags ON tags.id = nodes.id" : "";
+    const query = this.#db.prepare(
+      `SELECT node, name, labels, is_supertag FROM nodes ${tagTable} ${matched} ORDER BY nodes.id`,
+    );
+    const grams = [...new Set(tokens(term, Array.from(term).length > 1))];
+    const rows = term === "" ? query.iterate() : query.iterate(grams.join(" AND "));
+    const results: SearchEntry[] = [];
+    for (const row of rows) {
+      const name = row.name as string;
+      const tags = JSON.parse(row.labels as string) as string[];
+      if (
+        !fold(name).includes(term) &&
+        (request.type === "searchTags" || !tags.some((tag) => fold(tag).includes(term)))
+      ) {
+        continue;
+      }
+      results.push({ node: row.node as NodeId, name, tags, isSupertag: row.is_supertag === 1 });
+      if (results.length >= (request.limit ?? 30)) {
+        break;
+      }
+    }
+    return results;
+  }
+
+  close(): void {
+    this.#db.close();
+  }
+
+  #affected(changed: NodeChanges): Set<NodeId> {
+    const dependents = this.#db.prepare("SELECT node FROM dependencies WHERE source = ? AND channel = ?");
+    const nodes = new Set(changed.keys());
+    for (const [source, channels] of changed) {
+      for (const channel of channels) {
+        for (const row of dependents.all(source, channel)) {
+          nodes.add(row.node as NodeId);
+        }
+      }
+    }
+    return nodes;
+  }
+
+  #changes(workspace: Workspace): NodeChanges | undefined {
+    if (this.#version !== undefined) {
+      try {
+        return workspace.changedSearchIndexNodes(this.#version);
+      } catch {
+        // Derived cursors with invalid version or history data can be replaced from the durable workspace.
+      }
+    }
+    return undefined;
+  }
+}
+
+function open(path: string): DatabaseSync {
+  const db = new DatabaseSync(path);
+  try {
+    const hasSchemaVersion = db.prepare("SELECT 1 FROM pragma_table_info('meta') WHERE name = 'schema_version'").get();
+    const version =
+      hasSchemaVersion === undefined ? undefined : db.prepare("SELECT schema_version FROM meta").get()?.schema_version;
+    if (version !== schemaVersion) {
+      db.exec(`
+        BEGIN;
+        DROP TABLE IF EXISTS nodes;
+        DROP TABLE IF EXISTS tags;
+        DROP TABLE IF EXISTS terms;
+        DROP TABLE IF EXISTS dependencies;
+        DROP TABLE IF EXISTS meta;
+        CREATE TABLE nodes (id INTEGER PRIMARY KEY, node TEXT NOT NULL UNIQUE, name TEXT NOT NULL, labels TEXT NOT NULL, is_supertag INTEGER NOT NULL) STRICT;
+        CREATE TABLE tags (id INTEGER PRIMARY KEY) STRICT;
+        CREATE TABLE dependencies (source TEXT NOT NULL, channel TEXT NOT NULL, node TEXT NOT NULL,
+          PRIMARY KEY (source, channel, node)) WITHOUT ROWID;
+        CREATE INDEX dependencies_by_node ON dependencies(node);
+        CREATE VIRTUAL TABLE terms USING fts5(tokens, tokenize='ascii');
+        CREATE TABLE meta (
+          singleton INTEGER PRIMARY KEY CHECK (singleton=1),
+          schema_version INTEGER NOT NULL,
+          version_cursor BLOB
+        ) STRICT;
+        INSERT INTO meta VALUES (1, ${schemaVersion}, NULL);
+        COMMIT;
+      `);
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+}
+
+function fold(text: string): string {
+  return text.normalize("NFC").toLowerCase();
+}
+
+/** ASCII tokens encode Unicode code points so FTS can match CJK bigrams as well as Latin substrings. */
+function tokens(text: string, onlyBigrams = false): string[] {
+  const points = Array.from(fold(text), (character) => character.codePointAt(0)!.toString(16));
+  const bigrams = points.slice(1).map((point, index) => `b${points[index]}x${point}`);
+  return onlyBigrams ? bigrams : [...points.map((point) => `u${point}`), ...bigrams];
+}

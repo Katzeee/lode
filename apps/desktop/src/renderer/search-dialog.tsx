@@ -1,34 +1,65 @@
 // Purpose: Provides the quick-search dialog for jumping to any node or supertag across the workspace.
 
 import { useEffect, useRef, useState } from "react";
-import type { NodeAddress, NodeReference, NodeSpace, Workspace } from "@lode/core";
+import type { NodeAddress, NodeReference, Workspace } from "@lode/core";
 import { Badge, Dialog, Flex, Icon, List, Text, TextField } from "@cairn/ui";
 import { FileText, Hash, Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
 
 type SearchDialogProps = Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  space: NodeSpace;
+  sessions: WorkspaceSessions;
   onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
 }>;
 
-export function SearchDialog({ open, onOpenChange, space, onSelectNode }: SearchDialogProps) {
+export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: SearchDialogProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [response, setResponse] = useState<{ term: string; value: WindowSearch }>();
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (open) {
       setQuery("");
+      setResponse(undefined);
       queueMicrotask(() => inputRef.current?.focus());
     }
   }, [open]);
 
-  const results = open ? space.searchNodes(query, 16) : [];
+  useEffect(() => {
+    if (!open || query.trim() === "") {
+      return;
+    }
+    const lifetime = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const load = async () => {
+      const value = await sessions.searchNodes(query, 16, lifetime.signal);
+      if (!lifetime.signal.aborted) {
+        setResponse({ term: query, value });
+        if (value.pending) {
+          timer = setTimeout(() => void load(), 200);
+        }
+      }
+    };
+    timer = setTimeout(() => void load(), 100);
+    return () => {
+      lifetime.abort();
+      clearTimeout(timer);
+    };
+  }, [open, query, sessions]);
+
+  const current = response?.term === query ? response.value : undefined;
+  const results = current?.entries ?? [];
+  const message = current?.unavailable
+    ? "search.unavailable"
+    : query.trim() !== "" && (current === undefined || current.pending)
+      ? "search.waiting"
+      : "search.empty";
 
   const choose = (reference: NodeReference) => {
-    const workspace = space.resolve(reference);
+    const workspace = sessions.space.resolve(reference);
     if (workspace !== undefined) {
       onOpenChange(false);
       onSelectNode(workspace, reference.node);
@@ -61,7 +92,7 @@ export function SearchDialog({ open, onOpenChange, space, onSelectNode }: Search
 
             {results.length === 0 ? (
               <Text size="label" tone="muted">
-                {t("search.empty")}
+                {t(message)}
               </Text>
             ) : (
               <List.Section>

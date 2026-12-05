@@ -2,8 +2,8 @@
 
 import type { NodeId } from "./node-id.ts";
 
-/** Body edits, node facts and ownership, and listed or owned children respectively. */
-export type ChangeChannel = "body" | "node" | "children";
+/** Body edits, node facts, presence support, physical ownership, and children are distinct dependencies. */
+export type ChangeChannel = "body" | "node" | "support" | "owner" | "children";
 export type NodeChanges = ReadonlyMap<NodeId, ReadonlySet<ChangeChannel>>;
 export type ChangeSet = Map<NodeId, Set<ChangeChannel>>;
 

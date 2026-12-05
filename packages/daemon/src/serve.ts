@@ -11,7 +11,10 @@ import { protocolVersion, type Request, type Response } from "./protocol.ts";
 import type { Authority } from "./replica.ts";
 import { WorkspaceHost } from "./workspace-host.ts";
 
-export async function serve(profile: string, options: { idleMs?: number } = {}): Promise<void> {
+export async function serve(
+  profile: string,
+  options: { idleMs?: number; searchWorkerFile?: string | URL } = {},
+): Promise<void> {
   profile = realpathSync(profile);
   const unlock = lock(profile, "daemon.lock");
   try {
@@ -20,13 +23,13 @@ export async function serve(profile: string, options: { idleMs?: number } = {}):
       mkdirSync(dirname(endpoint), { recursive: true, mode: 0o700 });
       rmSync(endpoint, { force: true });
     }
-    const host = new WorkspaceHost(profile);
+    const host = new WorkspaceHost(profile, options.searchWorkerFile ?? new URL("./search-worker.ts", import.meta.url));
     let clean = false;
     try {
       await listen(endpoint, host, options.idleMs ?? 30_000);
       clean = true;
     } finally {
-      host.close(clean);
+      await host.close(clean);
     }
   } finally {
     unlock();
@@ -59,8 +62,11 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
     scheduleExit();
     let authority: Authority | undefined;
     let lease: Lease | undefined;
+    let queryOnly = false;
+    const requestLifetime = new AbortController();
     socket.on("error", () => socket.destroy());
     socket.once("close", () => {
+      requestLifetime.abort();
       if (lease !== undefined && authority !== undefined) {
         authority.store.leases.release(lease, false);
         authority.active.delete(lease.token);
@@ -69,10 +75,28 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
       scheduleExit();
     });
     receive(socket, (value) => {
+      if (queryOnly) {
+        socket.destroy();
+        return;
+      }
       const message = value as Request;
       let response: Response;
       try {
         switch (message.type) {
+          case "searchNodes":
+          case "searchTags": {
+            if (authority !== undefined) {
+              throw new Error("Search requires a separate read-only connection");
+            }
+            queryOnly = true;
+            const hosted = host.attach(message.workspace);
+            void hosted.search.query(message, requestLifetime.signal).then(
+              (result) => finishQuery(socket, { type: "searchResult", result }),
+              (error: unknown) =>
+                finishQuery(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }),
+            );
+            return;
+          }
           case "list": {
             response = { type: "workspaces", workspaces: host.list() };
             break;
@@ -162,4 +186,15 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
     }
   });
   await done.promise;
+}
+
+function finishQuery(socket: Socket, response: Response): void {
+  if (!socket.destroyed && socket.writable) {
+    try {
+      send(socket, response);
+      socket.end();
+    } catch {
+      socket.destroy();
+    }
+  }
 }

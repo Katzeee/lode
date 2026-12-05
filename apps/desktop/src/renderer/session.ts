@@ -1,7 +1,7 @@
 // Purpose: Maintains the editable browser replica through saving, failure escalation, daemon restarts, and bounded close flushing.
 
 import { Workspace, type WorkspaceVersion } from "@lode/core";
-import type { Opened } from "@lode/daemon/protocol";
+import type { Opened, SearchRequest, SearchResult } from "@lode/daemon/protocol";
 import type { WorkspaceConnection } from "../bridge.ts";
 import { establishSession, raceWithTimeout } from "./session-handshake.ts";
 
@@ -73,6 +73,22 @@ export class WorkspaceSession {
     } catch (error) {
       desktop.disconnect();
       throw error;
+    }
+  }
+
+  async search(request: Omit<SearchRequest, "minVersion">, signal?: AbortSignal): Promise<SearchResult> {
+    if (this.#finalized || signal?.aborted) {
+      return { status: "unavailable" };
+    }
+    const id = crypto.randomUUID();
+    const cancel = () => this.#desktop.cancelSearch(id);
+    signal?.addEventListener("abort", cancel, { once: true });
+    try {
+      return await this.#desktop.search(id, { ...request, minVersion: this.replica.version() });
+    } catch {
+      return { status: "unavailable" };
+    } finally {
+      signal?.removeEventListener("abort", cancel);
     }
   }
 
