@@ -123,6 +123,7 @@ export function OutlineRow({
       edit={(delta) => replica.execute(editLineText, line, delta)}
       focus={focus?.key === key ? focus : undefined}
       immediatePlaceholder={isTopTrashItem}
+      inline={tags !== undefined}
       onAnchorEdit={line.hasAlias ? undefined : handleAnchorEdit}
       onClickMention={line.hasAlias ? undefined : handleClickMention}
       onCopyReference={canCopy ? () => interactions.onCopyReference(line.node, rawName, false) : undefined}
@@ -134,7 +135,7 @@ export function OutlineRow({
       onTagTrigger={
         canInlineTag ? (trigger, anchor) => interactions.onTagTrigger(line.node, trigger, anchor) : undefined
       }
-      placeholder={placeholder}
+      placeholder={tags === undefined ? placeholder : undefined}
       runs={rowRuns}
       writable={!closing && line.canEditName && formattedDate === undefined}
     />

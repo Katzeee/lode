@@ -243,5 +243,5 @@ export function LineEditor(props: LineEditorProps) {
     );
   }, [props.focus]);
 
-  return <div className="lode-line-editor" ref={host} />;
+  return <div className="lode-line-editor" data-inline={props.inline || undefined} ref={host} />;
 }
