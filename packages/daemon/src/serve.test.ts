@@ -1,7 +1,7 @@
 // Purpose: Verifies durable sync, read-only bootstrap, peer reuse and compaction over the local socket.
 
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -276,11 +276,14 @@ test(
         [child],
       );
 
-      const tagSearch = await search({ type: "searchTags", query: "标签", minVersion: durable });
-      ok(tagSearch.status === "ready");
+      const alternative = model.execute(createAndApplyTag, [folder], "备选标签")!;
+      await save();
+      const tagSearch = await search({ type: "searchTags", host: child, query: "标签", limit: 1, minVersion: durable });
+      ok(tagSearch.status === "ready" && tagSearch.kind === "tags");
+      strictEqual(tagSearch.canCreate, true);
       deepStrictEqual(
         tagSearch.entries.map(({ node }) => node),
-        [tag],
+        [alternative],
       );
       model.execute(editText, tag, [{ delete: 1 }, { insert: "新" }]);
       await save();
@@ -294,7 +297,7 @@ test(
       const hidden = await search({ type: "searchNodes", query: "English", minVersion: durable });
       ok(hidden.status === "ready");
       deepStrictEqual(hidden.entries, []);
-      const removed = await search({ type: "searchTags", query: "标签", minVersion: durable });
+      const removed = await search({ type: "searchTags", host: folder, query: "新标签", minVersion: durable });
       ok(removed.status === "ready");
       deepStrictEqual(removed.entries, []);
 
@@ -316,6 +319,27 @@ test(
       ok(rebuilt.status === "ready");
       deepStrictEqual(
         rebuilt.entries.map(({ node }) => node),
+        [child],
+      );
+      await daemon;
+
+      const path = join(directory, "index.sqlite");
+      const db = new DatabaseSync(path, { readOnly: true });
+      const pageSize = Number(db.prepare("PRAGMA page_size").get()?.page_size);
+      const page = Number(db.prepare("SELECT rootpage FROM sqlite_schema WHERE name='terms_data'").get()?.rootpage);
+      db.close();
+      ok(page > 1 && pageSize > 0);
+      const file = openSync(path, "r+");
+      try {
+        writeSync(file, Buffer.of(0), 0, 1, (page - 1) * pageSize);
+      } finally {
+        closeSync(file);
+      }
+      daemon = serve(directory, { idleMs: 80 });
+      const repaired = await search({ type: "searchNodes", query: "文搜", minVersion: durable });
+      ok(repaired.status === "ready");
+      deepStrictEqual(
+        repaired.entries.map(({ node }) => node),
         [child],
       );
     } finally {

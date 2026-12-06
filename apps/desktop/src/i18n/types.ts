@@ -47,6 +47,9 @@ export type MessageCatalog = Readonly<{
     "search.empty": string;
     "search.waiting": string;
     "search.unavailable": string;
+    "search.opening": string;
+    "search.gone": string;
+    "search.openPending": string;
     "status.openingWorkspace": string;
     "recovery.errorTitle": string;
     "recovery.errorDescription": string;

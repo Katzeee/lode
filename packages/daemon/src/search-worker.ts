@@ -31,10 +31,10 @@ function publish(response: SearchWorkerResponse): void {
 port.on("message", (message: SearchWorkerRequest) => {
   if (message.kind === "query") {
     try {
-      const result: SearchResult =
-        version === undefined || index === undefined
-          ? { status: "unavailable" }
-          : { status: "ready", version, entries: index.search(message.request) };
+      const result =
+        workspace === undefined || version === undefined || index === undefined
+          ? ({ status: "unavailable" } as const)
+          : search(workspace, index, version, message.request);
       publish({ kind: "result", id: message.id, result });
     } catch {
       reset();
@@ -65,6 +65,21 @@ port.on("message", (message: SearchWorkerRequest) => {
     publish({ kind: "failed" });
   }
 });
+
+function search(model: Workspace, index: SearchIndex, version: WorkspaceVersion, request: SearchRequest): SearchResult {
+  if (request.type === "searchNodes") {
+    return { status: "ready", kind: "nodes", version, entries: index.search(model, request) };
+  }
+  const { host } = request;
+  const allowed = model.canTagFromText(host);
+  return {
+    status: "ready",
+    kind: "tags",
+    version,
+    entries: allowed ? index.search(model, request, (tag) => model.canTagFromText(host, tag)) : [],
+    canCreate: allowed && request.query.trim() !== "",
+  };
+}
 
 function reset(): void {
   workspace?.close();

@@ -2,10 +2,10 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
-import { isInTrash } from "../graph/presence.ts";
+import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { sameAddress, type NodeAddress } from "../projection/address.ts";
+import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { childrenOf, isTupleAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
@@ -78,7 +78,7 @@ export function offersTagging(graph: Graph, focused: NodeAddress): boolean {
 /** Whether typing `#` in the node's text opens the tag list: everywhere but a chat and a system node. */
 export function offersTextTagging(graph: Graph, host: NodeAddress): boolean {
   const node = resolveAddress(graph, host);
-  return canTag(graph, endOf(node)) && kindAt(graph, node) !== "chat";
+  return (isProjected(node) || isPresent(graph, node)) && canTag(graph, endOf(node)) && kindAt(graph, node) !== "chat";
 }
 
 /**

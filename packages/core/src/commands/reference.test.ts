@@ -2,7 +2,16 @@
 
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, create, editText, insertReference, deleteOccurrence, promote } from "../index.ts";
+import {
+  Workspace,
+  create,
+  createAndApplyTag,
+  editText,
+  insertReference,
+  deleteOccurrence,
+  promote,
+  removeTag,
+} from "../index.ts";
 
 test("replacing an empty row with a reference shares its target and is one undo step", () => {
   const workspace = Workspace.create(1n);
@@ -15,7 +24,7 @@ test("replacing an empty row with a reference shares its target and is one undo 
     workspace.execute(editText, node, [{ insert: "Original" }]);
     const reference = { workspace: workspace.id, node };
     const occurrence = workspace.execute(insertReference, reference, {
-      kind: "replace",
+      kind: "atRow",
       row: { parent, node: placeholder },
     });
     deepStrictEqual(occurrence, { parent, node });
@@ -44,7 +53,7 @@ test("replacing an empty row with a reference shares its target and is one undo 
   }
 });
 
-test("intentional difference: a foreign clipboard address and a nonempty replacement leave history unchanged", () => {
+test("intentional difference: a foreign clipboard address is refused without changing history", () => {
   const a = Workspace.create(1n);
   const b = Workspace.create(2n);
   try {
@@ -55,19 +64,60 @@ test("intentional difference: a foreign clipboard address and a nonempty replace
     a.execute(editText, row, [{ insert: "Keep me" }]);
     const before = a.version();
     equal(a.execute(insertReference, { workspace: b.id, node: foreign }, { kind: "insert", parent }), undefined);
-    equal(
-      a.execute(insertReference, { workspace: a.id, node }, { kind: "replace", row: { parent, node: row } }),
-      undefined,
-    );
+    equal(a.execute(insertReference, { workspace: a.id, node }, { kind: "atRow", row: { parent, node } }), undefined);
     equal(a.execute(insertReference, { workspace: a.id, node }, { kind: "insert", parent, position: -1 }), undefined);
     deepStrictEqual(a.version(), before);
-    ok(a.execute(insertReference, { workspace: a.id, node }, { kind: "insert", parent }));
+    ok(a.execute(insertReference, { workspace: a.id, node }, { kind: "atRow", row: { parent, node: row } }));
+    deepStrictEqual(
+      a.readOutline(parent).rows.map((line) => line.node),
+      [row, node],
+    );
     const pasted = a.version();
     equal(a.execute(insertReference, { workspace: a.id, node }, { kind: "insert", parent }), undefined);
     deepStrictEqual(a.version(), pasted);
   } finally {
     a.close();
     b.close();
+  }
+});
+
+test("intentional difference: paste after an empty-looking row preserves its live metadata", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home, supertag } = workspace.system;
+    const target = workspace.execute(create, home)!;
+    const parent = workspace.execute(create, home)!;
+    const row = workspace.execute(create, parent)!;
+    const sibling = workspace.execute(create, parent)!;
+    const tag = workspace.execute(createAndApplyTag, [row], "Hidden")!;
+    ok(workspace.execute(removeTag, [tag], supertag));
+    deepStrictEqual(workspace.readNodeHeader(row).tags, []);
+    deepStrictEqual(workspace.readOutline(row).rows, []);
+    const paste = workspace.execute(
+      insertReference,
+      { workspace: workspace.id, node: target },
+      {
+        kind: "atRow",
+        row: { parent, node: row },
+      },
+    );
+    deepStrictEqual(paste, { parent, node: target });
+    deepStrictEqual(
+      workspace.readOutline(parent).rows.map((line) => line.node),
+      [row, target, sibling],
+    );
+    ok(workspace.undo());
+    deepStrictEqual(
+      workspace.readOutline(parent).rows.map((line) => line.node),
+      [row, sibling],
+    );
+    ok(workspace.undo());
+    deepStrictEqual(
+      workspace.readNodeHeader(row).tags.map((item) => item.node),
+      [tag],
+    );
+  } finally {
+    workspace.close();
   }
 });
 

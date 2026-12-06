@@ -1,9 +1,10 @@
 // Purpose: Maintains the editable browser replica through saving, failure escalation, daemon restarts, and bounded close flushing.
 
 import { Workspace, type WorkspaceVersion } from "@lode/core";
-import type { Opened, SearchRequest, SearchResult } from "@lode/daemon/protocol";
+import type { Opened, SearchQuery, SearchResult } from "@lode/daemon/protocol";
 import type { WorkspaceConnection } from "../bridge.ts";
 import { establishSession, raceWithTimeout } from "./session-handshake.ts";
+import { queryWorkspace, resolveSearchHit, type SearchHit, type SearchTarget } from "./session-search.ts";
 
 export type SaveStatus = Readonly<{
   connected: boolean;
@@ -76,20 +77,26 @@ export class WorkspaceSession {
     }
   }
 
-  async search(request: Omit<SearchRequest, "minVersion">, signal?: AbortSignal): Promise<SearchResult> {
-    if (this.#finalized || signal?.aborted) {
-      return { status: "unavailable" };
-    }
-    const id = crypto.randomUUID();
-    const cancel = () => this.#desktop.cancelSearch(id);
-    signal?.addEventListener("abort", cancel, { once: true });
-    try {
-      return await this.#desktop.search(id, { ...request, minVersion: this.replica.version() });
-    } catch {
-      return { status: "unavailable" };
-    } finally {
-      signal?.removeEventListener("abort", cancel);
-    }
+  search(request: SearchQuery, signal?: AbortSignal): Promise<SearchResult> {
+    return this.#finalized
+      ? Promise.resolve({ status: "unavailable" })
+      : queryWorkspace(this.#desktop, request, this.replica.version(), signal);
+  }
+
+  openSearchHit(hit: SearchHit, signal?: AbortSignal): Promise<SearchTarget> {
+    return resolveSearchHit(
+      hit,
+      () => (this.#finalized ? undefined : this.replica),
+      async (timeout) => {
+        if (this.#flushing || this.#released) {
+          return false;
+        }
+        this.retryNow();
+        const sync = this.#inFlight;
+        return sync !== undefined && (await raceWithTimeout(sync, timeout)) && this.#connected;
+      },
+      signal,
+    );
   }
 
   retryNow(): void {

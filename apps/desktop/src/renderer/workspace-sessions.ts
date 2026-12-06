@@ -1,12 +1,13 @@
 // Purpose: Owns the independent workspace sessions a desktop window mounts into one node space, including bounded close flushing and manual retry.
 
-import { NodeSpace, type DocId, type SearchEntry } from "@lode/core";
+import { NodeSpace, type DocId, type NodeAddress, type SearchEntry } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
 import type { Desktop } from "../bridge.ts";
 import { WorkspaceSession, type SaveStatus } from "./session.ts";
+import type { SearchHit, SearchTarget } from "./session-search.ts";
 
 export type WindowSearch = {
-  entries: (SearchEntry & { workspace: DocId })[];
+  entries: (SearchEntry & SearchHit)[];
   pending: boolean;
   unavailable: boolean;
 };
@@ -91,7 +92,9 @@ export class WorkspaceSessions {
     return {
       entries: results
         .flatMap(({ workspace, result }) =>
-          result.status === "ready" ? result.entries.map((entry) => ({ ...entry, workspace })) : [],
+          result.status === "ready" && result.kind === "nodes"
+            ? result.entries.map((entry) => ({ ...entry, workspace, version: result.version }))
+            : [],
         )
         .slice(0, limit),
       pending: results.some(({ result }) => result.status === "rebuilding" || result.status === "notCaughtUp"),
@@ -99,9 +102,14 @@ export class WorkspaceSessions {
     };
   }
 
-  async searchTags(workspace: DocId, query: string, signal?: AbortSignal): Promise<SearchResult> {
+  async searchTags(workspace: DocId, host: NodeAddress, query: string, signal?: AbortSignal): Promise<SearchResult> {
     const session = await this.#sessions.get(workspace);
-    return session?.search({ type: "searchTags", query }, signal) ?? { status: "unavailable" };
+    return session?.search({ type: "searchTags", host, query }, signal) ?? { status: "unavailable" };
+  }
+
+  async openSearchHit(hit: SearchHit, signal?: AbortSignal): Promise<SearchTarget> {
+    const session = await this.#sessions.get(hit.workspace);
+    return session?.openSearchHit(hit, signal) ?? { status: "gone" };
   }
 
   /**
