@@ -367,6 +367,239 @@ test(
   },
 );
 
+test(
+  "M2 end-to-end: supertag templates, journal defaults, block references, aliases, promote, and search index rebuild",
+  { timeout: 180_000 },
+  async () => {
+    const profile = mkdtempSync(join(tmpdir(), "lode-m2-e2e-"));
+    const knownDaemons: number[] = [];
+    let application: ElectronApplication | undefined;
+    let applicationProcess: ChildProcess | undefined;
+    try {
+      application = await launch(profile);
+      applicationProcess = application.process();
+      await watchSpawn(application, profile);
+      const chooser = await application.firstWindow();
+      const nextWindow = application.waitForEvent("window", { timeout: 10_000 });
+      await chooser.getByRole("button", { name: "新建工作区", exact: true }).click();
+      const page = await nextWindow;
+      await page.getByRole("button", { name: "隐藏侧边栏" }).waitFor();
+      const wsPath = await readLastWorkspace(profile);
+      knownDaemons.push(await daemonPid(application));
+
+      // 1. Open Supertags (Schema), create #任务 with template child 检查清单, and set up journal default tags.
+      await page.getByRole("button", { name: "Supertags", exact: true }).click();
+      await page.getByRole("list", { name: "Schema 大纲" }).waitFor();
+      await page.getByRole("button", { name: "新建 Supertag", exact: true }).click();
+      const newTagDialog = page.getByRole("dialog", { name: "新建 Supertag" });
+      await newTagDialog.getByRole("textbox").fill("任务");
+      await newTagDialog.getByRole("button", { name: "创建", exact: true }).click();
+      await newTagDialog.waitFor({ state: "hidden" });
+      await expectOutline(page, [["任务", 0]], "Schema");
+
+      // Add template child 检查清单 under 任务 (expanded after creation, using its nested placeholder).
+      const taskRow = page.getByRole("list", { name: "Schema 大纲" }).getByRole("listitem").first();
+      await taskRow.getByRole("button", { name: "新建节点" }).click();
+      await page.keyboard.insertText("检查清单");
+      await expectOutline(
+        page,
+        [
+          ["任务", 0],
+          ["检查清单", 1],
+        ],
+        "Schema",
+      );
+
+      // Set up default journal tags (#day / #week / #month / #year), open #day via badge, and add template child 每日计划.
+      await page.getByRole("button", { name: "预置 #day / #week / #month / #year" }).click();
+      await page.getByRole("button", { name: "#day", exact: true }).click();
+      await page.getByRole("list", { name: "day 大纲" }).waitFor({ timeout: 5000 });
+      await page.getByRole("button", { name: "新建节点" }).click();
+      await page.keyboard.insertText("每日计划");
+      await expectOutline(page, [["每日计划", 0]], "day");
+
+      // Open Today and verify #day badge + projected template child 每日计划 appear automatically.
+      await page.getByRole("button", { name: "今日笔记", exact: true }).click();
+      await page.getByRole("button", { name: "移除 #day" }).waitFor({ timeout: 5000 });
+      await page.getByRole("textbox").filter({ hasText: "每日计划" }).first().waitFor({ timeout: 5000 });
+
+      // 2. Go to Home, create two nodes, tag both via inline `#任务` completion popup, and locally edit one.
+      await page.getByLabel("主导航").getByRole("button", { name: "Workspace", exact: true }).click();
+      await page.getByRole("list", { name: "Workspace 大纲" }).waitFor();
+      await page.getByRole("button", { name: "新建节点" }).click();
+      await page.keyboard.insertText("实例一 #任务");
+      const listbox = page.getByRole("listbox", { name: "Supertag 候选项" });
+      await listbox.getByRole("option", { name: "任务", exact: true }).waitFor({ timeout: 5000 });
+      await page.keyboard.press("Enter");
+      await listbox.waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: "移除 #任务" }).first().waitFor();
+
+      // Create 实例二 at top level and tag with #任务 too.
+      const homeList = page.getByRole("list", { name: "Workspace 大纲" });
+      const firstBox = homeList
+        .getByRole("listitem")
+        .filter({ hasText: "实例一" })
+        .first()
+        .getByRole("textbox")
+        .first();
+      await firstBox.click();
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      // Enter on expanded node creates first child; outdent so 实例二 is a sibling of 实例一.
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.insertText("实例二 #任务");
+      await listbox.getByRole("option", { name: "任务", exact: true }).waitFor({ timeout: 5000 });
+      await page.keyboard.press("Enter");
+      await listbox.waitFor({ state: "hidden" });
+
+      // Verify both instances show projected 检查清单; locally edit 实例一's child.
+      await until(async () => {
+        const count = await homeList.getByRole("textbox").filter({ hasText: "检查清单" }).count();
+        return count === 2 ? true : undefined;
+      });
+      const firstProjected = homeList.getByRole("textbox").filter({ hasText: "检查清单" }).first();
+      await firstProjected.click();
+      await page.keyboard.press("End");
+      await page.keyboard.insertText("-已修改");
+
+      // Go back to Schema and rename template child 检查清单 -> 检查清单-新版.
+      await page.getByRole("button", { name: "Supertags", exact: true }).click();
+      const schemaList = page.getByRole("list", { name: "Schema 大纲" });
+      const templateChild = schemaList.getByRole("textbox").filter({ hasText: "检查清单" }).first();
+      await templateChild.click();
+      await page.keyboard.press("End");
+      await page.keyboard.insertText("-新版");
+
+      // Return to Home: 实例一 keeps 检查清单-已修改, 实例二 refreshes to 检查清单-新版!
+      await page.getByLabel("主导航").getByRole("button", { name: "Workspace", exact: true }).click();
+      await homeList.getByRole("textbox").filter({ hasText: "检查清单-已修改" }).waitFor({ timeout: 5000 });
+      await homeList.getByRole("textbox").filter({ hasText: "检查清单-新版" }).waitFor({ timeout: 5000 });
+
+      // Remove #任务 from 实例二 and undo to restore it.
+      await page.getByRole("button", { name: "移除 #任务" }).nth(1).click();
+      await until(async () =>
+        (await page.getByRole("button", { name: "移除 #任务" }).count()) === 1 ? true : undefined,
+      );
+      await page.keyboard.press(undo);
+      await until(async () =>
+        (await page.getByRole("button", { name: "移除 #任务" }).count()) === 2 ? true : undefined,
+      );
+
+      // 3. Block reference flow: copy reference, paste into 容器, shared rename, alias, jump, promote, delete ref.
+      await page.getByRole("button", { name: "新建节点" }).click();
+      await page.keyboard.insertText("目标原件");
+      await page.keyboard.press("Enter");
+      await page.keyboard.insertText("容器");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab");
+
+      // Copy reference of 目标原件 via context menu.
+      const sourceRow = homeList.getByRole("listitem").filter({ hasText: "目标原件" }).first();
+      await sourceRow.getByRole("textbox").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "复制节点引用" }).click();
+
+      // Paste reference into the empty child row under 容器 via Ctrl/Cmd+V.
+      const containerChild = homeList
+        .getByRole("listitem")
+        .filter({ hasText: "容器" })
+        .first()
+        .getByRole("listitem")
+        .first();
+      await containerChild.getByRole("textbox").click();
+      await page.keyboard.press(`${modKey}+v`);
+
+      const refItem = homeList.locator('[role="listitem"][data-reference="true"]').first();
+      await refItem.waitFor({ timeout: 5000 });
+      strictEqual(await refItem.getByRole("textbox").textContent(), "目标原件");
+
+      // Rename original -> reference updates synchronously.
+      await sourceRow.getByRole("textbox").click();
+      await page.keyboard.press("End");
+      await page.keyboard.insertText("改名");
+      await until(async () =>
+        (await refItem.getByRole("textbox").textContent()) === "目标原件改名" ? true : undefined,
+      );
+
+      // Set alias on the reference row.
+      await refItem.getByRole("textbox").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "设置别名…" }).click();
+      const aliasDialog = page.getByRole("dialog", { name: "引用别名" });
+      await aliasDialog.getByRole("textbox").fill("自定义别名");
+      await aliasDialog.getByRole("button", { name: "保存", exact: true }).click();
+      await aliasDialog.waitFor({ state: "hidden" });
+      await until(async () => ((await refItem.getByRole("textbox").textContent()) === "自定义别名" ? true : undefined));
+
+      // Click reference bullet to jump to target node, then go back.
+      await refItem.getByRole("button", { name: "打开引用目标" }).click();
+      await page.getByRole("heading", { name: "目标原件改名", exact: true }).waitFor({ timeout: 5000 });
+      await page.keyboard.press(process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft");
+      await refItem.waitFor({ timeout: 5000 });
+
+      // Remove alias and Promote reference to original.
+      await refItem.getByRole("textbox").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "移除别名" }).click();
+      await until(async () =>
+        (await refItem.getByRole("textbox").textContent()) === "目标原件改名" ? true : undefined,
+      );
+      await refItem.getByRole("textbox").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "转为原件" }).click();
+      // Now the top-level occurrence in Home is the reference, and 容器's child is the original.
+      const demotedHomeRef = homeList.locator('[role="listitem"][data-depth="0"][data-reference="true"]').first();
+      await demotedHomeRef.waitFor({ timeout: 5000 });
+      strictEqual(await demotedHomeRef.getByRole("textbox").textContent(), "目标原件改名");
+
+      // Delete the reference in Home; original under 容器 stays intact.
+      await demotedHomeRef.getByRole("textbox").click({ button: "right" });
+      await page.getByRole("menuitem", { name: "移除此处引用" }).click();
+      await until(async () =>
+        (await homeList.locator('[role="listitem"][data-reference="true"]').count()) === 0 ? true : undefined,
+      );
+      await homeList.getByRole("textbox").filter({ hasText: "目标原件改名" }).waitFor({ timeout: 5000 });
+
+      // 4. Create a fresh node and immediately search via Cmd/Ctrl+K (minVersion + CJK 2-char bigram).
+      await page.getByRole("button", { name: "新建节点" }).click();
+      await page.keyboard.insertText("即时索引验证");
+      await page.keyboard.press(`${modKey}+k`);
+      const searchDialog = page.getByRole("dialog", { name: "搜索工作区" });
+      await searchDialog.getByRole("textbox").fill("索引");
+      await searchDialog.getByText("即时索引验证", { exact: true }).waitFor({ timeout: 5000 });
+      await searchDialog.getByRole("textbox").press("Enter");
+      await searchDialog.waitFor({ state: "hidden" });
+      await page.getByRole("heading", { name: "即时索引验证", exact: true }).waitFor({ timeout: 5000 });
+
+      // Close cleanly, stop idle daemon so Windows releases index.sqlite, delete index.sqlite, and reopen.
+      await closeWindow(application, page);
+      killRecordedDaemons(profile, knownDaemons);
+      await until(() => (knownDaemons.every((pid) => !alive(pid)) ? true : undefined), 5000);
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        await rm(join(wsPath, `index.sqlite${suffix}`), { force: true, maxRetries: 10, retryDelay: 50 });
+      }
+      application = await launch(profile);
+      applicationProcess = application.process();
+      await watchSpawn(application, profile);
+      const reopened = await application.firstWindow();
+      const reopenedHome = reopened.getByRole("list", { name: "Workspace 大纲" });
+      await reopenedHome.getByRole("textbox").filter({ hasText: "检查清单-已修改" }).waitFor({ timeout: 10_000 });
+      await reopenedHome.getByRole("textbox").filter({ hasText: "检查清单-新版" }).waitFor({ timeout: 5000 });
+      await reopenedHome.getByRole("textbox").filter({ hasText: "目标原件改名" }).waitFor({ timeout: 5000 });
+      await reopenedHome.getByRole("textbox").filter({ hasText: "即时索引验证" }).waitFor({ timeout: 5000 });
+
+      // Verify daemon rebuilt index.sqlite in background and serves Chinese 2-char searches.
+      await reopened.keyboard.press(`${modKey}+k`);
+      const rebuiltSearch = reopened.getByRole("dialog", { name: "搜索工作区" });
+      await rebuiltSearch.getByRole("textbox").fill("改名");
+      await rebuiltSearch.getByText("目标原件改名", { exact: true }).waitFor({ timeout: 10_000 });
+      await rebuiltSearch.getByRole("textbox").press("Enter");
+      await rebuiltSearch.waitFor({ state: "hidden" });
+      await reopened.getByRole("heading", { name: "目标原件改名", exact: true }).waitFor({ timeout: 5000 });
+
+      await closeWindow(application, reopened);
+    } finally {
+      await cleanupElectron(application, applicationProcess, knownDaemons, profile);
+    }
+  },
+);
+
 function launch(profile: string): Promise<ElectronApplication> {
   return _electron.launch({
     executablePath: electron,

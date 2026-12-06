@@ -1,6 +1,6 @@
 // Purpose: Maps ProseMirror inline content to Lode runs, UTF-16 text deltas, and inline mark toggles.
 
-import type { OutlineNameRun } from "@lode/core";
+import type { NodeAddress, OutlineNameRun } from "@lode/core";
 import { Fragment, Schema, type Mark, type Node } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
 
@@ -13,8 +13,12 @@ export const lineSchema = new Schema({
       group: "inline",
       inline: true,
       atom: true,
-      attrs: { caption: {}, text: {} },
-      toDOM: (node) => ["span", { class: "lode-inline-anchor" }, String(node.attrs.caption)],
+      attrs: { caption: {}, text: {}, kind: { default: "date" } },
+      toDOM: (node) => [
+        "span",
+        { class: "lode-inline-anchor", "data-inline-kind": String(node.attrs.kind) },
+        String(node.attrs.caption),
+      ],
     },
   },
   marks: {
@@ -35,6 +39,32 @@ export type LineDelta =
   | { delete: number }
   | { insert: string; attributes?: Record<string, string | true> };
 
+export type AnchorEdit = Readonly<{
+  deleteStart: number;
+  deleteEnd: number;
+  insertDelta: LineDelta[];
+}>;
+
+export type InlineMentionItem = Readonly<{
+  offset: number;
+  ref: NodeAddress;
+  caption: string;
+}>;
+
+export function inlineMentionItems(runs: readonly OutlineNameRun[]): InlineMentionItem[] {
+  const items: InlineMentionItem[] = [];
+  let offset = 0;
+  for (const run of runs) {
+    if (run.ref !== undefined) {
+      for (let index = 0; index < run.text.length; index++) {
+        items.push({ offset: offset + index, ref: run.ref, caption: run.caption });
+      }
+    }
+    offset += run.text.length;
+  }
+  return items;
+}
+
 export function lineDocument(runs: readonly OutlineNameRun[]): Node {
   const content: Node[] = [];
   for (const run of runs) {
@@ -44,8 +74,9 @@ export function lineDocument(runs: readonly OutlineNameRun[]): Node {
     }
     const caption = run.caption ?? run.date;
     if (caption !== undefined) {
+      const kind = run.ref === undefined ? "date" : "mention";
       for (const text of run.text) {
-        content.push(lineSchema.node("anchor", { caption, text }, undefined, marks));
+        content.push(lineSchema.node("anchor", { caption, text, kind }, undefined, marks));
       }
     } else if (run.text !== "") {
       content.push(lineSchema.text(run.text, marks));
@@ -54,13 +85,21 @@ export function lineDocument(runs: readonly OutlineNameRun[]): Node {
   return lineSchema.node("doc", null, [lineSchema.node("paragraph", null, content)]);
 }
 
-export function lineDelta(before: Node, after: Node): LineDelta[] {
+function fragmentHasAnchor(fragment: Fragment): boolean {
+  let found = false;
+  fragment.forEach((node) => {
+    found ||= !node.isText;
+  });
+  return found;
+}
+
+function diffFragments(before: Node, after: Node) {
   const previous = before.firstChild?.content ?? Fragment.empty;
   const next = after.firstChild?.content ?? Fragment.empty;
   let start = previous.findDiffStart(next);
   const end = previous.findDiffEnd(next);
   if (start === null || end === null) {
-    return [];
+    return undefined;
   }
   // Diff scans independently from each edge. Repeated text can make the scans overlap.
   start = Math.min(start, end.a, end.b);
@@ -71,8 +110,39 @@ export function lineDelta(before: Node, after: Node): LineDelta[] {
     end.a++;
     end.b++;
   }
-  const beforeSlice = previous.cut(start, end.a);
-  const afterSlice = next.cut(start, end.b);
+  return { start, end, beforeSlice: previous.cut(start, end.a), afterSlice: next.cut(start, end.b) };
+}
+
+/** Detects when a ProseMirror edit deletes or replaces an inline mention/date anchor so it routes to `deleteText`. */
+export function inlineAnchorEdit(before: Node, after: Node): AnchorEdit | undefined {
+  const diff = diffFragments(before, after);
+  if (
+    diff === undefined ||
+    !fragmentHasAnchor(diff.beforeSlice) ||
+    (diff.end.a - diff.start === diff.end.b - diff.start && sameInlineSequence(diff.beforeSlice, diff.afterSlice))
+  ) {
+    return undefined;
+  }
+  const insertDelta: LineDelta[] = diff.start > 0 && diff.afterSlice.size > 0 ? [{ retain: diff.start }] : [];
+  diff.afterSlice.forEach((node) => {
+    if (node.isText && node.text) {
+      const entries = markAttributes(node.marks);
+      insertDelta.push(entries === undefined ? { insert: node.text } : { insert: node.text, attributes: entries });
+    }
+  });
+  return {
+    deleteStart: diff.start,
+    deleteEnd: diff.end.a,
+    insertDelta: insertDelta.some((op) => "insert" in op) ? insertDelta : [],
+  };
+}
+
+export function lineDelta(before: Node, after: Node): LineDelta[] {
+  const diff = diffFragments(before, after);
+  if (diff === undefined) {
+    return [];
+  }
+  const { start, end, beforeSlice, afterSlice } = diff;
   if (end.a - start === end.b - start && sameInlineSequence(beforeSlice, afterSlice)) {
     return markRetainDelta(start, beforeSlice, afterSlice);
   }

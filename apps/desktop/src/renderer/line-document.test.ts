@@ -2,9 +2,17 @@
 
 import { deepStrictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, create, editText } from "@lode/core";
+import { Workspace, create, editText, type NodeId, type OutlineNameRun } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
-import { lineDelta, lineDocument, lineSchema, toggleFormatTransaction, type FormatMark } from "./line-document.ts";
+import {
+  inlineAnchorEdit,
+  inlineMentionItems,
+  lineDelta,
+  lineDocument,
+  lineSchema,
+  toggleFormatTransaction,
+  type FormatMark,
+} from "./line-document.ts";
 
 test("replacing an emoji never splits a surrogate pair", () => {
   const before = lineDocument([{ text: "中文😀English" }]);
@@ -85,4 +93,31 @@ test("toggling a mark on a collapsed selection toggles storedMarks for subsequen
   );
   const off = on.apply(toggleFormatTransaction(on, "bold")!);
   deepStrictEqual(off.storedMarks, []);
+});
+
+test("detects inline mention offsets and anchor deletion ranges for deleteText", () => {
+  const runs: OutlineNameRun[] = [
+    { text: "See " },
+    { text: "\uFFFC", ref: "target-1" as NodeId, caption: "Alpha" },
+    { text: " now" },
+  ];
+  deepStrictEqual(inlineMentionItems(runs), [{ offset: 4, ref: "target-1" as NodeId, caption: "Alpha" }]);
+
+  const before = lineDocument(runs);
+  const afterDelete = lineDocument([{ text: "See  now" }]);
+  deepStrictEqual(inlineAnchorEdit(before, afterDelete), { deleteStart: 4, deleteEnd: 5, insertDelta: [] });
+
+  const afterReplace = lineDocument([{ text: "See Beta now" }]);
+  deepStrictEqual(inlineAnchorEdit(before, afterReplace), {
+    deleteStart: 4,
+    deleteEnd: 5,
+    insertDelta: [{ retain: 4 }, { insert: "Beta" }],
+  });
+
+  const textOnly = lineDocument([
+    { text: "See! " },
+    { text: "\uFFFC", ref: "target-1" as NodeId, caption: "Alpha" },
+    { text: " now" },
+  ]);
+  deepStrictEqual(inlineAnchorEdit(before, textOnly), undefined);
 });

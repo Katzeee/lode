@@ -46,6 +46,7 @@ export const convertToSupertag = editorCommand(roles.convertToSupertag);
 export const enter = editorCommand(split.enter);
 export const addTag = editorCommand(tags.addTag);
 export const createAndApplyTag = editorCommand(tags.createAndApplyTag);
+export const createSupertag = editorCommand(tags.createSupertag);
 export const removeTag = editorCommand(tags.removeTag);
 export const tagFromText = editorCommand(tags.tagFromText);
 export const editLineText = editorCommand(text.editLineText);

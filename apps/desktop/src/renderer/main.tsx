@@ -231,6 +231,7 @@ function DesktopShell() {
                   pinFor={pinFor}
                   replica={view.workspace}
                   root={view.node}
+                  sessions={sessions}
                   status={sessions.status}
                 />
               ) : (

@@ -1,23 +1,28 @@
-// Purpose: Presents any workspace node (including Trash) as an editable or read-only outline with goal-column navigation and recovery banners.
+// Purpose: Presents any workspace node (including Schema and Trash) as an editable or read-only outline with supertag, reference, and recovery flows.
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { addressKey, create, editText, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
-import { Breadcrumbs, Flex, Outline, Page, toast } from "@cairn/ui";
+import { Box, Breadcrumbs, Flex, Outline, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
-import { matchCommand } from "./keybindings.ts";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
 import type { PinFor } from "./node-menu.tsx";
-import { JournalNavigator, OutlinePageBar } from "./outline-header.tsx";
+import { OutlinePageBar } from "./outline-header.tsx";
+import { OutlineOverlays } from "./outline-overlays.tsx";
 import { OutlineRow } from "./outline-row.tsx";
+import { JournalNavigator, PageTagsBar } from "./outline-strips.tsx";
 import { EmptyTrashView, SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
+import { JournalDefaultsSection } from "./schema-panel.tsx";
 import type { SaveStatus } from "./session.ts";
+import { useOutlineInteractions } from "./use-outline-interactions.ts";
 import { buildOutlineTree, plainText } from "./workspace-helpers.ts";
+import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 const draftFocusKey = (parent: NodeAddress): string => `__lode_draft__:${addressKey(parent)}`;
 
 type OutlinePageProps = Readonly<{
+  sessions: WorkspaceSessions;
   replica: Workspace;
   root: NodeAddress;
   status: SaveStatus;
@@ -30,9 +35,19 @@ type OutlinePageProps = Readonly<{
   onExportSnapshot: () => void;
 }>;
 
-export function OutlinePage(props: OutlinePageProps) {
-  const { replica, root, status, closing, pinFor, onZoomOut, onOpenNode, onOpenToday, onRetrySync, onExportSnapshot } =
-    props;
+export function OutlinePage({
+  sessions,
+  replica,
+  root,
+  status,
+  closing,
+  pinFor,
+  onZoomOut,
+  onOpenNode,
+  onOpenToday,
+  onRetrySync,
+  onExportSnapshot,
+}: OutlinePageProps) {
   const { locale, t } = useI18n();
   const [focus, setFocus] = useState<Focus>();
   const [draftParent, setDraftParent] = useState<NodeAddress>();
@@ -71,20 +86,11 @@ export function OutlinePage(props: OutlinePageProps) {
     setExpandedOverrides((current) => (current.get(key) === open ? current : new Map(current).set(key, open)));
   };
   const history = (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo());
-  const keyboardHistory = (event: KeyboardEvent) => {
-    if (closing || event.defaultPrevented || event.nativeEvent.isComposing) {
-      return;
-    }
-    const command = matchCommand(event, "outline");
-    if (command === "outline.undo" || command === "outline.redo") {
-      event.preventDefault();
-      history(command === "outline.undo" ? "undo" : "redo");
-    }
-  };
 
   const title = nodeDisplayLabel(replica, root, locale, t);
   const journalDate = replica.readJournalDate(root);
   const ancestors = [...replica.readAncestors(root)].reverse();
+  const isSchemaRoot = sameAddress(root, replica.system.schema);
   const isTrashRoot = sameAddress(root, replica.system.trash);
   const trashAncestorIndex = ancestors.findIndex((ancestor) => sameAddress(ancestor, replica.system.trash));
   const isInsideTrash = !isTrashRoot && trashAncestorIndex >= 0;
@@ -122,6 +128,15 @@ export function OutlinePage(props: OutlinePageProps) {
     onGoBack: onZoomOut,
     history,
   };
+
+  const interactions = useOutlineInteractions({
+    replica,
+    root,
+    closing,
+    visible,
+    directFocus,
+    clearDraft: () => setDraftParent(undefined),
+  });
 
   const materializeDraft = (parent: NodeAddress, delta: LineDelta[], caret: number) => {
     if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
@@ -179,6 +194,7 @@ export function OutlinePage(props: OutlinePageProps) {
               edit={(delta, caret) => materializeDraft(parent, delta, caret)}
               focus={focus?.key === key ? focus : undefined}
               onBlur={() => setDraftParent(undefined)}
+              onPasteReference={closing ? undefined : (reference) => interactions.pasteInParent(parent, reference)}
               onResetGoal={resetGoal}
               placeholder={t("outline.emptyHint")}
               runs={[]}
@@ -193,22 +209,24 @@ export function OutlinePage(props: OutlinePageProps) {
     );
   }
 
-  const pageBanners: ReactNode[] = [];
-  if (status.failed || !status.connected) {
-    pageBanners.push(
-      <SyncRecoveryBanner key="sync" onExportSnapshot={onExportSnapshot} onRetrySync={onRetrySync} status={status} />,
-    );
-  }
-  if (isTrashRoot && roots.length > 0) {
-    pageBanners.push(<TrashRootBanner key="trash-root" />);
-  }
-  if (isInsideTrash && topTrashedNode !== undefined) {
-    pageBanners.push(
-      <TrashedItemBanner closing={closing} key="trash-item" onRestore={() => restoreFromTrash(topTrashedNode)} />,
-    );
-  }
+  const pageBanners: ReactNode[] = [
+    ...(status.failed || !status.connected
+      ? [
+          <SyncRecoveryBanner
+            key="sync"
+            onExportSnapshot={onExportSnapshot}
+            onRetrySync={onRetrySync}
+            status={status}
+          />,
+        ]
+      : []),
+    ...(isTrashRoot && roots.length > 0 ? [<TrashRootBanner key="trash-root" />] : []),
+    ...(isInsideTrash && topTrashedNode !== undefined
+      ? [<TrashedItemBanner closing={closing} key="trash-item" onRestore={() => restoreFromTrash(topTrashedNode)} />]
+      : []),
+  ];
   const pageBanner =
-    pageBanners.length === 0 ? undefined : pageBanners.length === 1 ? (
+    pageBanners.length <= 1 ? (
       pageBanners[0]
     ) : (
       <Flex direction="column" gap="2">
@@ -217,18 +235,31 @@ export function OutlinePage(props: OutlinePageProps) {
     );
 
   return (
-    <div onKeyDown={keyboardHistory}>
+    <div>
       <Page.Root width="standard">
         <OutlinePageBar
           banner={pageBanner}
           closing={closing}
+          offersChildInput={offersChildInput}
+          onCopyReference={(node, label) => void interactions.copyReference(node, label, true)}
           onHistory={history}
+          onOpenAddTag={interactions.setAddTagHost}
+          onOpenCreateSupertag={isSchemaRoot ? () => interactions.setCreateSupertagOpen(true) : undefined}
+          onOpenNode={onOpenNode}
+          onPasteReferenceInRoot={() => interactions.pasteInParent(root)}
           pinFor={pinFor}
           replica={replica}
           root={root}
           title={title}
         />
         <Page.Content>
+          <PageTagsBar
+            closing={closing}
+            onOpenAddTag={interactions.setAddTagHost}
+            onOpenNode={onOpenNode}
+            replica={replica}
+            root={root}
+          />
           <JournalNavigator
             closing={closing}
             onOpenNode={onOpenNode}
@@ -246,6 +277,7 @@ export function OutlinePage(props: OutlinePageProps) {
                   actionContext={actionContext}
                   closing={closing}
                   focus={focus}
+                  interactions={interactions.rowInteractions}
                   isTrashRoot={isTrashRoot}
                   key={`${addressKey(row.line.parent)}/${row.key}`}
                   onOpenNode={onOpenNode}
@@ -261,8 +293,23 @@ export function OutlinePage(props: OutlinePageProps) {
               {offersChildInput && renderPlaceholder(root)}
             </Outline.Root>
           )}
+          {isSchemaRoot && (
+            <Box pt="5">
+              <JournalDefaultsSection closing={closing} onOpenNode={onOpenNode} replica={replica} />
+            </Box>
+          )}
         </Page.Content>
       </Page.Root>
+      <OutlineOverlays
+        interactions={interactions}
+        isSchemaRoot={isSchemaRoot}
+        onCreatedSupertag={(node, caret) => {
+          setExpanded(addressKey(node), true);
+          directFocus(node, caret);
+        }}
+        replica={replica}
+        sessions={sessions}
+      />
     </div>
   );
 }

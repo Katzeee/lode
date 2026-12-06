@@ -1,73 +1,32 @@
 // Purpose: Runs a single ProseMirror row with IME-buffered CRDT commits, inline formatting, goal-column positioning, and outline key routing.
 
 import { useLayoutEffect, useRef } from "react";
-import type { OutlineNameRun } from "@lode/core";
-import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { useI18n } from "../i18n/react.tsx";
-import { lineDelta, lineDocument, lineSchema, toggleFormatTransaction, type LineDelta } from "./line-document.ts";
-import { formatShortcut, isNavigationAction, lineAction, type LineAction } from "./line-shortcuts.ts";
+import { lineDocument, lineSchema, toggleFormatTransaction } from "./line-document.ts";
+import {
+  commitLineChange,
+  editorAttributes,
+  emitTagTrigger,
+  flushLineComposition,
+  handleLinePaste,
+  handleMentionClick,
+  handleReferenceCopy,
+  type CompositionState,
+  type LineEditorProps,
+} from "./line-editor-events.ts";
+import { formatShortcut, isNavigationAction, lineAction } from "./line-shortcuts.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
+export type { CopyReferencePayload, Focus, LineRange } from "./line-editor-events.ts";
 
-export type LineRange = { start: number; end: number; caretX?: number };
-export type Focus = {
-  key: string;
-  offset: number;
-  end?: number;
-  targetX?: number;
-  fromDirection?: "up" | "down";
-  sequence: number;
-};
-
-type Props = {
-  runs: readonly OutlineNameRun[];
-  focus: Focus | undefined;
-  writable: boolean;
-  label?: string;
-  placeholder?: string;
-  immediatePlaceholder?: boolean;
-  onBlur?: () => void;
-  onResetGoal?: () => void;
-  edit?: (delta: LineDelta[], caret: number) => void;
-  act?: (action: LineAction, range: LineRange) => void;
-};
-
-function editorAttributes(
-  label: string,
-  { placeholder, immediatePlaceholder, writable }: Props,
-  empty: boolean,
-): Record<string, string> {
-  const attributes: Record<string, string> = {
-    role: "textbox",
-    "aria-label": label,
-    "aria-multiline": "false",
-    "aria-readonly": String(!writable),
-    spellcheck: "false",
-  };
-  if (placeholder !== undefined) {
-    attributes["data-placeholder"] = placeholder;
-  }
-  if (immediatePlaceholder) {
-    attributes["data-placeholder-immediate"] = "true";
-  }
-  if (empty) {
-    attributes["data-empty"] = "true";
-  }
-  return attributes;
-}
-
-export function LineEditor(props: Props) {
+export function LineEditor(props: LineEditorProps) {
   const { t } = useI18n();
   const nodeInputLabel = props.label ?? t("outline.nodeInput");
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(null);
-  const composition = useRef<{
-    phase: "idle" | "composing" | "ending";
-    baseline: PMNode | null;
-    timer: ReturnType<typeof setTimeout> | undefined;
-  }>({ phase: "idle", baseline: null, timer: undefined });
+  const composition = useRef<CompositionState>({ phase: "idle", baseline: null, timer: undefined });
   const current = useRef({ props, nodeInputLabel });
   current.current = { props, nodeInputLabel };
 
@@ -82,27 +41,6 @@ export function LineEditor(props: Props) {
         ime.timer = undefined;
       }
     };
-    const flushComposition = (active: EditorView) => {
-      clearFlushTimer();
-      const baseline = ime.baseline;
-      ime.phase = "idle";
-      ime.baseline = null;
-      if (baseline === null) {
-        return;
-      }
-      const delta = lineDelta(baseline, active.state.doc);
-      if (delta.length === 0) {
-        return;
-      }
-      try {
-        current.current.props.onResetGoal?.();
-        current.current.props.edit?.(delta, Math.max(0, active.state.selection.head - 1));
-      } catch {
-        const end = baseline.content.size - 1;
-        const head = Math.min(active.state.selection.head, end);
-        active.updateState(EditorState.create({ doc: baseline, selection: TextSelection.create(baseline, head) }));
-      }
-    };
     const scheduleFlush = (active: EditorView, delayMs: number) => {
       clearFlushTimer();
       ime.timer = setTimeout(() => {
@@ -113,7 +51,7 @@ export function LineEditor(props: Props) {
         if (active.composing) {
           scheduleFlush(active, 15);
         } else {
-          flushComposition(active);
+          flushLineComposition(active, ime, current.current.props);
         }
       }, delayMs);
     };
@@ -135,10 +73,13 @@ export function LineEditor(props: Props) {
           current.current.props.onResetGoal?.();
           return false;
         },
+        click: (active, event) => handleMentionClick(active, event, current.current.props),
+        copy: (active, event) => handleReferenceCopy(active, event, current.current.props),
         blur: (active) => {
           if (ime.phase !== "idle") {
-            flushComposition(active);
+            flushLineComposition(active, ime, current.current.props);
           }
+          current.current.props.onTagTrigger?.(undefined);
           current.current.props.onBlur?.();
           return false;
         },
@@ -147,7 +88,7 @@ export function LineEditor(props: Props) {
             return false;
           }
           if (ime.phase === "ending") {
-            flushComposition(active);
+            flushLineComposition(active, ime, current.current.props);
           }
           clearFlushTimer();
           ime.phase = "composing";
@@ -163,19 +104,17 @@ export function LineEditor(props: Props) {
           return false;
         },
       },
-      handlePaste: (active, event) => {
-        const text = event.clipboardData?.getData("text/plain").replace(/[\r\n\t]+/g, " ");
-        if (text !== undefined && text !== "") {
-          active.dispatch(active.state.tr.insertText(text));
-        }
-        return true;
-      },
+      handlePaste: (active, event) => handleLinePaste(active, event, current.current.props),
       handleKeyDown: (active, event) => {
         if (active.composing || event.isComposing || event.keyCode === 229) {
           return false;
         }
         if (ime.phase === "ending") {
-          flushComposition(active);
+          flushLineComposition(active, ime, current.current.props);
+        }
+        if (current.current.props.onKeyIntercept?.(event)) {
+          event.preventDefault();
+          return true;
         }
         if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
           current.current.props.onResetGoal?.();
@@ -227,15 +166,17 @@ export function LineEditor(props: Props) {
             return;
           }
           if (ime.phase === "ending") {
-            flushComposition(view);
+            flushLineComposition(view, ime, current.current.props);
             return;
           }
           try {
-            current.current.props.onResetGoal?.();
-            current.current.props.edit?.(lineDelta(before.doc, after.doc), Math.max(0, after.selection.head - 1));
+            commitLineChange(before.doc, after.doc, Math.max(0, after.selection.head - 1), current.current.props);
           } catch {
             view.updateState(before);
           }
+        }
+        if (transaction.docChanged || transaction.selectionSet) {
+          emitTagTrigger(view, current.current.props, ime);
         }
       },
     });

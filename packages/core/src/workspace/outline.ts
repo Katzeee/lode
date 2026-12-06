@@ -1,16 +1,19 @@
 // Purpose: Reads the rows and field input an outline shows at one address.
 
 import type { Graph } from "../graph/graph.ts";
-import { descriptionRead } from "../graph/presence.ts";
+import { lists } from "../graph/occurrences.ts";
+import { descriptionRead, ownerOf } from "../graph/presence.ts";
 import { isInputPosition, valueSlots } from "../graph/tuples.ts";
-import { canDeleteOutlineLine, endOf } from "../operations/command-guards.ts";
+import { offersRemoveAlias, offersSetAlias } from "../operations/alias-guards.ts";
+import { canDeleteOutlineLine, canOwn, endOf } from "../operations/command-guards.ts";
 import { canEditName, canList } from "../operations/guards.ts";
+import { canTag, offersConvertToSupertag, offersTagging } from "../operations/tag-guards.ts";
 import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { lineTextTarget, outlineName, type OutlineNameRun } from "../projection/line-text.ts";
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
-import { childrenOf, definitionAt, kindAt } from "../projection/readers.ts";
+import { childrenOf, definitionAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { tagBadgesAt } from "../projection/tag-reads.ts";
+import { isSupertagAt, tagBadgesAt } from "../projection/tag-reads.ts";
 import type { Kind } from "../store/kinds.ts";
 
 export type NodeHeader = {
@@ -18,6 +21,11 @@ export type NodeHeader = {
   canEditName: boolean;
   description: string | undefined;
   tags: { node: NodeAddress; name: OutlineNameRun[] }[];
+  isSupertag: boolean;
+  canTag: boolean;
+  canRemoveTags: boolean;
+  canConvertToSupertag: boolean;
+  canPublish: boolean;
 };
 
 export type OutlineRow = OutlineLine &
@@ -27,6 +35,9 @@ export type OutlineRow = OutlineLine &
     hasChildren: boolean;
     offersChildInput: boolean;
     canDelete: boolean;
+    canPromote: boolean;
+    canSetAlias: boolean;
+    hasAlias: boolean;
   };
 
 /** A single outline level. An input is addressed by its field because it has no node of its own. */
@@ -43,11 +54,20 @@ export function readNodeHeader(graph: Graph, address: NodeAddress): NodeHeader {
 }
 
 function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHeader {
+  const supertag = isSupertagAt(graph, node);
+  const { schema } = graph.system;
+  const alreadyPublished = !isProjected(node) && ownerOf(graph, node) === schema && lists(graph, schema, node);
   return {
     name: outlineName(graph, label),
     canEditName: canEditName(graph, endOf(resolveAddress(graph, label))),
     description: descriptionRead(graph, storedNode(node)),
     tags: tagBadgesAt(graph, node).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
+    isSupertag: supertag,
+    canTag: offersTagging(graph, node),
+    canRemoveTags: canTag(graph, endOf(node)),
+    canConvertToSupertag: offersConvertToSupertag(graph, [node]),
+    canPublish:
+      supertag && !alreadyPublished && (sameAddress(ownerAt(graph, node), schema) || canOwn(graph, node, schema)),
   };
 }
 
@@ -57,6 +77,7 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
     const target = resolveAddress(graph, line.node);
     const definition = definitionAt(graph, target);
     const label = lineTextTarget(graph, node, target).address;
+    const owner = ownerAt(graph, target);
     return {
       ...line,
       ...readHeader(graph, target, label),
@@ -65,6 +86,13 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
       hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
       offersChildInput: offersChildInput(graph, target),
       canDelete: canDeleteOutlineLine(graph, target, node),
+      canPromote:
+        line.link === "reference" &&
+        owner !== graph.system.root &&
+        !sameAddress(owner, node) &&
+        canOwn(graph, target, node),
+      canSetAlias: offersSetAlias(graph, node, target),
+      hasAlias: offersRemoveAlias(graph, node, target),
     };
   });
   return {

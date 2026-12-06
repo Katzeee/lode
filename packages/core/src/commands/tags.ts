@@ -71,7 +71,7 @@ export function createAndApplyTag(writer: Writer, nodes: readonly NodeAddress[],
  * A new node in Schema given the supertag role. The colour value and the "Everything tagged" search
  * node the reference system also writes are pending alignment, and its field suggestions are deferred.
  */
-function createSupertag(writer: Writer, name: string): NodeId {
+export function createSupertag(writer: Writer, name: string): NodeId {
   const { graph } = writer;
   const tag = newNodeId();
   writer.create([{ id: tag, parent: graph.system.schema, listed: true }]);
