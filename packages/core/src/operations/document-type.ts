@@ -1,14 +1,9 @@
 // Purpose: Records pure document-type transitions (search, plain, and role kind assignment) cleanly in one place.
 
 import { kindRead } from "../graph/document-type.ts";
-import { isEmpty } from "../graph/emptiness.ts";
-import { metanodeTargets } from "../graph/metanode.ts";
 import type { SearchQuery } from "../search/query.ts";
-import { clearedTags, kindEdits, personalView, searchEdits, sharedView } from "../store/facts.ts";
-import { listingEntries } from "../store/listings.ts";
+import { kindEdits, personalView, searchEdits, sharedView, tagEntries } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isForeignTarget } from "../store/reference.ts";
-import { applications } from "../tags/fold.ts";
 import { addsTemplate } from "./tag-guards.ts";
 import { addTemplate } from "./tags.ts";
 import type { Writer } from "./writer.ts";
@@ -22,16 +17,14 @@ export function activateSearch(writer: Writer, node: NodeId, query: SearchQuery)
 
 /**
  * Converts a search or URL node back to a plain node: clears its document type, shared and personal
- * views, and observed tags (both local and cross-workspace) in one undoable command.
+ * views, and all observed tags (local and cross-workspace) in one undoable command.
  *
  * Intentional difference from the reference system: the reference system (`Z2e`) drops the host's
  * internal metanode into Trash and clears `_metaNodeId` because search expressions, views, and tags
- * all live inside that metanode pointer. In Lode, search queries and views are independent CRDT facts
- * and metanodes use deterministic derived ids under `LoroTree` ownership; retiring an internal metanode
- * into Trash via a shadow ownership table fights `LoroTree` and can hide a concurrent Supertag
- * conversion's role marker. Recording per-command tag clears directly keeps `LoroTree` and
- * `metanodeTargets` as single sources of truth, keeps concurrent clears independently undoable,
- * preserves concurrent Supertag markers, and restores type, query, views, and tags on Undo.
+ * all live inside that metanode pointer. In Lode, search queries, views, and tag memberships are
+ * independent CRDT-native facts on the host; tombstoning observed tag entries keeps concurrent clears
+ * independently undoable, preserves concurrent Supertag role additions, and restores type, query,
+ * views, and tags on Undo without introducing a Trash-owned metanode.
  */
 export function clearDocumentType(writer: Writer, node: NodeId): void {
   const { command, graph } = writer;
@@ -40,18 +33,7 @@ export function clearDocumentType(writer: Writer, node: NodeId): void {
   kindEdits.write(store, node, command, { type: "plain" });
   sharedView.write(store, node, command, null);
   personalView.clearAll(store, node, command);
-  for (const metanode of metanodeTargets(graph, node)) {
-    for (const application of applications(graph, metanode)) {
-      for (const entry of listingEntries(store, application)) {
-        if (
-          !clearedTags.isCleared(store, node, application, entry) &&
-          (isForeignTarget(entry) || !isEmpty(graph, entry))
-        ) {
-          clearedTags.write(store, node, application, entry, command);
-        }
-      }
-    }
-  }
+  tagEntries.clearObserved(store, node, command);
 }
 
 /**

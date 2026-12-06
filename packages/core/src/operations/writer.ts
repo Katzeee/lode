@@ -126,7 +126,7 @@ export function createWriter(
             ? [fact.id, fact.owner]
             : fact.type === "listing"
               ? [fact.id, fact.parent]
-              : [fact.relation.type === "meta" ? fact.relation.target : fact.relation.holder, fact.host];
+              : [fact.relation.holder, fact.host];
         if (!own.has(subject)) {
           throw new Error(`${subject} is not created by this command`);
         }

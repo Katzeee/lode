@@ -9,7 +9,7 @@ import { readDocId, type DocId } from "../../store/doc-id.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import type { NodeViewConfig, ViewFilter, ViewSort, ViewSortField, ViewType } from "../../views/view.ts";
 
-type ProjectedTarget = { readonly workspace: DocId; readonly node: NodeAddress };
+export type ProjectedTarget = { readonly workspace: DocId; readonly node: NodeAddress };
 
 export type ProjectedSearchQuery =
   | { readonly type: "empty" }

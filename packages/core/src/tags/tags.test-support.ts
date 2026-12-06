@@ -1,8 +1,8 @@
-// Purpose: Builds tagged nodes for tag-read tests: named supertags and hosts with tag applications.
+// Purpose: Builds tagged nodes for tag-read tests: named supertags and hosts with CRDT-native tag entries.
 
-import { insertListing } from "../store/listings.ts";
-import { support } from "../store/facts.ts";
-import { child, command, id, type Replica } from "../graph/graph.test-support.ts";
+import { readDocId } from "../store/doc-id.ts";
+import { support, tagEntries } from "../store/facts.ts";
+import { command, id, type Replica } from "../graph/graph.test-support.ts";
 import { writableName } from "../graph/content.ts";
 
 /** Names `names` in one command. */
@@ -15,21 +15,15 @@ export function name(r: Replica, ...names: string[]): void {
   });
 }
 
-/**
- * Gives `host` a new metanode `<meta>` and application `<meta>:tags` holding references to `values`, in
- * one command, as a first Add tag creates them. `meta` defaults to `<host>:meta`.
- */
-export function tag(r: Replica, host: string, values: string[], meta = `${host}:meta`): void {
-  const application = `${meta}:tags`;
-  command(
-    r,
-    [
-      child(meta, host, { listed: false, kind: "metanode" }),
-      child(application, meta, { kind: "tuple", tupleDefinitionId: id("tags") }),
-    ],
-    () => values.forEach((value, index) => insertListing(r.store, id(application), id(value), index)),
-    [{ host: id(host), relation: { type: "meta", target: id(meta) } }],
-  );
+/** Gives `host` active tag entries for `values` in order, in one command. */
+export function tag(r: Replica, host: string, values: string[]): void {
+  const localDoc = readDocId(r.store.doc)!;
+  command(r, [], (cmd) => {
+    support.write(r.store, id(host), cmd);
+    for (const value of values) {
+      tagEntries.add(r.store, id(host), { workspace: localDoc, node: id(value) }, cmd);
+    }
+  });
 }
 
 /** Makes each of `names` a named supertag. */

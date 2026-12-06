@@ -5,7 +5,6 @@ import { test } from "node:test";
 import { effectiveHolder } from "../graph/associations.ts";
 import { nameString, writableName } from "../graph/content.ts";
 import { child, id, replicas, type Replica } from "../graph/graph.test-support.ts";
-import { effectiveMetanode } from "../graph/metanode.ts";
 import { listedNodes, occurrences } from "../graph/occurrences.ts";
 import { kindRead } from "../graph/document-type.ts";
 import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
@@ -95,23 +94,14 @@ test("making a node real does not revive the relations its creation established"
   const [r] = replicas([{ name: "H" }]);
   run(r!, (writer) =>
     writer.create(
-      [child("M", "H", { listed: false, kind: "metanode" }), child("K", "H", { listed: false })],
-      [
-        { host: H, relation: { type: "meta", target: M } },
-        { host: H, relation: { type: "assoc", subject: S, holder: K } },
-      ],
+      [child("K", "H", { listed: false })],
+      [{ host: H, relation: { type: "assoc", subject: S, holder: K } }],
     ),
   );
-  deepStrictEqual([effectiveMetanode(r!, H), effectiveHolder(r!, H, S)], [M, K]);
+  strictEqual(effectiveHolder(r!, H, S), K);
   history(r!).undo();
-  run(r!, (writer) => {
-    edit(r!, M, "m")(writer);
-    edit(r!, K, "k")(writer);
-  });
-  deepStrictEqual(
-    [isPresent(r!, M), isPresent(r!, K), effectiveMetanode(r!, H), effectiveHolder(r!, H, S)],
-    [true, true, undefined, undefined],
-  );
+  run(r!, edit(r!, K, "k"));
+  deepStrictEqual([isPresent(r!, K), effectiveHolder(r!, H, S)], [true, undefined]);
 });
 
 test("an allocation under an undone node makes the parent real before the new node makes it present", () => {

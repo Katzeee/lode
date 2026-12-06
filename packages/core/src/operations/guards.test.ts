@@ -2,11 +2,12 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { id } from "../graph/graph.test-support.ts";
+import { command, id } from "../graph/graph.test-support.ts";
 import { listedNodes, lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { run } from "../history/history.test-support.ts";
-import { applicationId, metanodeId } from "../store/derived-id.ts";
+import { insertListing } from "../store/listings.ts";
+import type { NodeId } from "../store/node-id.ts";
 import { addChild, removeChild } from "./listing.ts";
 import { workspace } from "./operations.test-support.ts";
 import { moveChildTo, setOwner } from "./owner.ts";
@@ -59,20 +60,25 @@ test("nothing ordinary moves under a definition or is listed there, and the node
 for (const action of ["remove", "move"] as const) {
   test(`a system tuple's last value stays without a write when it is ${action === "remove" ? "removed" : "moved to Home"}`, () => {
     const [r] = workspace([]);
-    const application = applicationId(metanodeId(supertag));
+    const systemTuple = `${supertag}:tuple` as NodeId;
+    command(
+      r!,
+      [{ id: systemTuple, parent: supertag, listed: false, kind: "tuple", tupleDefinitionId: id("tags") }],
+      () => insertListing(r!.store, systemTuple, supertag),
+    );
     const version = r!.store.doc.oplogVersion().toJSON();
     const ids = [...r!.store.ownership.ids()].sort();
     const outcome = run(r!, (writer) =>
       action === "remove"
-        ? removeChild(writer, application, supertag)
-        : moveChildTo(writer, supertag, application, home),
+        ? removeChild(writer, systemTuple, supertag)
+        : moveChildTo(writer, supertag, systemTuple, home),
     );
     deepStrictEqual(
       [
         outcome,
         r!.store.doc.oplogVersion().toJSON(),
         [...r!.store.ownership.ids()].sort(),
-        listedNodes(r!, application),
+        listedNodes(r!, systemTuple),
       ],
       [action === "remove" ? undefined : false, version, ids, [supertag]],
     );

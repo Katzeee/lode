@@ -5,21 +5,18 @@ import { hasName } from "../graph/content.ts";
 import { searchQueryRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
-import { isMetanode, metanodeTargets } from "../graph/metanode.ts";
 import { lists } from "../graph/occurrences.ts";
-import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
+import { isInTrash, ownerOf } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { DocId } from "../store/doc-id.ts";
-import { clearedTags } from "../store/facts.ts";
-import { listingEntries } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { readReference, type NodeReference } from "../store/reference.ts";
-import { applications } from "../tags/fold.ts";
+import type { NodeReference } from "../store/reference.ts";
 import { isSupertag } from "../tags/roles.ts";
+import { tagReferences } from "../tags/templates.ts";
 import { canNavigateTo } from "../workspace/navigation.ts";
 import type { SearchQuery } from "./query.ts";
 
@@ -135,7 +132,6 @@ function isSearchCandidate(graph: Graph, node: NodeId): boolean {
     canNavigateTo(graph, node) &&
     ownerOf(graph, node) !== undefined &&
     !isSystemNode(graph.system, node) &&
-    !isMetanode(graph, node) &&
     !isHomepageContainer(graph, node) &&
     effectivePair(graph, node) === undefined &&
     !isSupertag(graph, node) &&
@@ -172,41 +168,15 @@ function matchesQuery(
   }
 }
 
-/** Reads every active raw tag target on `node`, including qualified cross-workspace references. */
-export function tagReferencesOf(graph: Graph, workspace: DocId, node: NodeId): NodeReference[] {
-  if (!isPresent(graph, node) || isMetanode(graph, node)) {
-    return [];
-  }
-  const refs: NodeReference[] = [];
-  const seen = new Set<string>();
-  for (const metanode of metanodeTargets(graph, node)) {
-    for (const application of applications(graph, metanode)) {
-      for (const entry of listingEntries(graph.store, application)) {
-        if (clearedTags.isCleared(graph.store, node, application, entry)) {
-          continue;
-        }
-        const ref = readReference(workspace, entry);
-        if (ref.workspace === workspace && !lists(graph, application, ref.node)) {
-          continue;
-        }
-        const key = `${ref.workspace}:${ref.node}`;
-        if (seen.has(key)) {
-          continue;
-        }
-        seen.add(key);
-        refs.push(ref);
-      }
-    }
-  }
-  return refs;
+/** Reads every active raw tag target on `node`, including cross-workspace references. */
+export function tagReferencesOf(graph: Graph, _workspace: DocId, node: NodeId): NodeReference[] {
+  return tagReferences(graph, node);
 }
 
 /** Reads every active raw tag target at a real or projected address, returning empty for stale projections. */
-export function tagReferencesAt(graph: Graph, workspace: DocId, address: NodeAddress): NodeReference[] {
+export function tagReferencesAt(graph: Graph, _workspace: DocId, address: NodeAddress): NodeReference[] {
   const resolved = resolveAddress(graph, address);
-  return isProjected(resolved) && !showsProjectedRow(graph, resolved)
-    ? []
-    : tagReferencesOf(graph, workspace, storedNode(resolved));
+  return isProjected(resolved) && !showsProjectedRow(graph, resolved) ? [] : tagReferences(graph, storedNode(resolved));
 }
 
 function isLiveSupertag(scope: SearchScope, ref: NodeReference): boolean {

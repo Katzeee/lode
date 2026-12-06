@@ -1,6 +1,6 @@
 // Purpose: Identifies a supertag definition's homepage entries container and reads its ordered entry occurrences.
 
-import { defaultSearchId, generationNumber, homepageId, isGenerationOf } from "../store/derived-id.ts";
+import { homepageId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "./graph.ts";
 import { occurrences, type Occurrence } from "./occurrences.ts";
@@ -23,31 +23,12 @@ export function homepageContainerOf(graph: Graph, tag: NodeId): NodeId | undefin
 /**
  * Ordered homepage entry occurrences of `tag`, distinct from `tag`'s template outline children.
  *
- * Concurrent policy: replicas with different prior conversion/undo histories can concurrently
- * allocate different generations of `defaultSearchId(tag)`. Only the smallest live generation is
- * exposed so every replica and reopened snapshot converges on one default "Everything tagged" entry.
+ * Concurrent policy (matching `workspace/journal.ts` and `Copier`): replicas sharing a retirement
+ * view converge on one derived default search via `nextDerivedId` + `nameBase`; replicas with
+ * divergent prior undo histories keep both live tabs visible as ordinary independent occurrences so
+ * user edits, children, and view configurations on either tab are never hidden or silently trashed.
  */
 export function homepageEntries(graph: Graph, tag: NodeId): Occurrence[] {
   const container = homepageContainerOf(graph, tag);
-  if (container === undefined) {
-    return [];
-  }
-  const raw = occurrences(graph, container);
-  const defaultBase = defaultSearchId(tag);
-  let canonical: NodeId | undefined;
-  let canonicalGen = Number.POSITIVE_INFINITY;
-  let defaultCount = 0;
-  for (const entry of raw) {
-    const gen = generationNumber(defaultBase, entry.node);
-    if (gen !== undefined) {
-      defaultCount += 1;
-      if (gen < canonicalGen) {
-        canonicalGen = gen;
-        canonical = entry.node;
-      }
-    }
-  }
-  return defaultCount <= 1
-    ? raw
-    : raw.filter((entry) => entry.node === canonical || !isGenerationOf(defaultBase, entry.node));
+  return container === undefined ? [] : occurrences(graph, container);
 }

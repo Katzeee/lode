@@ -6,7 +6,6 @@ import { id, replicas } from "../graph/graph.test-support.ts";
 import { tagBadgesAt } from "../projection/tag-reads.ts";
 import { hasValidTemplate, isFieldDefinition } from "./roles.ts";
 import { allTemplates } from "./sources.ts";
-import { template, templates } from "./templates.ts";
 import { name, supertags, tag } from "./tags.test-support.ts";
 
 // The audit captures `live/mixed-roleless` and `live/mixed-unnamed`: A has lost its supertag role but
@@ -39,15 +38,4 @@ test("the field-definition role reads the first raw value only", () => {
   tag(r!, "F1", ["fieldDefinition", "T"]);
   tag(r!, "F2", ["T", "fieldDefinition"]);
   deepStrictEqual([isFieldDefinition(r!, id("F1")), isFieldDefinition(r!, id("F2"))], [true, false]);
-});
-
-test("a metanode's template is the metanode template, which opens its content gate", () => {
-  const [g] = replicas([{ name: "metaTemplate" }, { name: "T" }, { name: "I" }]);
-  supertags(g!, "metaTemplate", "T");
-  tag(g!, "I", ["T"]);
-  const metanode = id("I:meta");
-  deepStrictEqual([templates(g!, metanode), template(g!, metanode)], [[id("metaTemplate")], id("metaTemplate")]);
-  strictEqual(hasValidTemplate(g!, metanode), true);
-  deepStrictEqual(allTemplates(g!, metanode), [id("metaTemplate")]);
-  deepStrictEqual(templates(g!, id("I")), [id("T")], "the host reads its own tags");
 });

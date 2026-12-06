@@ -60,17 +60,6 @@ export function addChild(writer: Writer, parent: NodeId, node: NodeId, position?
   listUnder(writer, node, parent, position);
 }
 
-/** Lists a qualified cross-workspace target under `parent` unless already listed there. */
-export function listForeignUnder(writer: Writer, parent: NodeId, target: NodeId): void {
-  const { graph } = writer;
-  const { store } = graph;
-  if (!canList(graph, parent) || listingEntries(store, parent).includes(target)) {
-    return;
-  }
-  writer.touch(parent);
-  insertListing(store, parent, target);
-}
-
 /**
  * `owner` becomes the owner of a node with no owner at all, as the owner guard allows. A node that is
  * not present reads as owned by Trash, so it has one.

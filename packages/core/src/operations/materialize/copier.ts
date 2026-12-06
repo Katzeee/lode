@@ -9,7 +9,7 @@ import { copyId, isProjected, storedNode, type NodeAddress, type Projected } fro
 import { resolveThrough } from "../../projection/resolve.ts";
 import { setAssociatedDataFor } from "../associations.ts";
 import { canChangeOwner } from "../guards.ts";
-import { addChild, adoptIfOwnerless, listForeignUnder } from "../listing.ts";
+import { addChild, adoptIfOwnerless } from "../listing.ts";
 import type { Writer } from "../writer.ts";
 import { PendingIdentity } from "./pending.ts";
 import { creationFacts, readProjection, type ProjectionReads } from "./reads.ts";
@@ -75,14 +75,15 @@ export class Copier {
     }
     const reads = readProjection(this.#writer.graph, resolved);
     this.#reads.set(copyId(resolved), reads);
-    for (const next of [reads.definition, ...reads.inline, ...reads.metanodes, reads.homepage]) {
+    for (const next of [
+      reads.definition,
+      ...reads.children,
+      ...reads.inline,
+      ...reads.tags.map((tag) => tag.node),
+      reads.homepage,
+    ]) {
       if (next !== undefined) {
         this.#read(next);
-      }
-    }
-    for (const child of reads.children) {
-      if (child.kind === "node") {
-        this.#read(child.address);
       }
     }
     for (const { holder } of reads.holders) {
@@ -121,8 +122,8 @@ export class Copier {
     if (reads === undefined) {
       throw new Error(`projection ${base} was not read before it was reached`);
     }
-    // Reserved first, so the copy's endpoint, in-subtree config targets, and name can name the copies they will have.
-    for (const each of [reads.definition, ...reads.inline]) {
+    // Reserved first, so the copy's endpoint, projected tags, in-subtree config targets, and name can name their copies.
+    for (const each of [reads.definition, ...reads.inline, ...reads.tags.map((tag) => tag.node)]) {
       if (each !== undefined) {
         this.#reserve(each);
       }
@@ -168,11 +169,7 @@ export class Copier {
       this.#visit(reads.definition, { parent: id, listed: false });
     }
     for (const child of reads.children) {
-      if (child.kind === "foreign") {
-        listForeignUnder(this.#writer, id, child.target);
-      } else {
-        this.#visit(child.address, { parent: id, listed: true });
-      }
+      this.#visit(child, { parent: id, listed: true });
     }
     for (const target of reads.inline) {
       this.#visit(target);
@@ -180,8 +177,10 @@ export class Copier {
     for (const { holder, subject } of reads.holders) {
       this.#associate(id, holder, subject);
     }
-    for (const metanode of reads.metanodes) {
-      this.#ownMetanode(id, metanode);
+    for (const tag of reads.tags) {
+      if (isProjected(this.resolve(tag.node))) {
+        this.#visit(tag.node);
+      }
     }
     if (reads.homepage !== undefined) {
       this.#ownHomepage(id, reads.homepage);
@@ -250,25 +249,6 @@ export class Copier {
     } else if (subject !== undefined) {
       later.push({ type: "relation", host, relation: { type: "assoc", subject, holder } });
     }
-    this.#establish(later);
-  }
-
-  /**
-   * A metanode copy becomes the host's outright, with the host's pointer to it as a creation fact. A
-   * shared metanode is returned as itself and keeps its owner; a pointer to it would not be live.
-   */
-  #ownMetanode(host: NodeId, address: NodeAddress): void {
-    const { graph } = this.#writer;
-    const metanode = this.#visit(address);
-    if (!this.#created.has(metanode)) {
-      return;
-    }
-    const later: LaterFact[] = [];
-    if (ownerOf(graph, metanode) !== host && canChangeOwner(graph, metanode, host)) {
-      later.push({ type: "owner", id: metanode, owner: host });
-      this.#pending.cancelOwner(metanode);
-    }
-    later.push({ type: "relation", host, relation: { type: "meta", target: metanode } });
     this.#establish(later);
   }
 

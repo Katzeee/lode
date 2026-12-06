@@ -3,7 +3,7 @@
 import type { Delta } from "loro-crdt";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { writableName } from "../graph/content.ts";
-import { rawTagValues } from "../tags/fold.ts";
+import { templates } from "../tags/templates.ts";
 import type { NodeAddress } from "../projection/address.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { initialize } from "../operations/materialize/initialize.ts";
@@ -141,7 +141,7 @@ export function removeTag(writer: Writer, nodes: readonly NodeAddress[], tag: No
     const node = nodeForWrite(writer, address);
     if (node !== undefined && value !== undefined) {
       removeTemplate(writer, node, value);
-      removed ||= !rawTagValues(graph, node).some((each) => each.node === value);
+      removed ||= !(templates(graph, node) ?? []).includes(value);
     }
   }
   return removed;

@@ -2,7 +2,7 @@
 
 import type { Graph } from "../graph/graph.ts";
 import type { CommandId } from "../store/command-id.ts";
-import { real, relationRecords } from "../store/facts.ts";
+import { real, relationRecords, tagEntries } from "../store/facts.ts";
 import { deleteListings, insertListing, listingEntries } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { RelationRecord } from "../store/relations.ts";
@@ -31,9 +31,10 @@ export function makeReal(graph: Graph, command: CommandId, id: NodeId): void {
   if (!listingEntries(store, system.trash).includes(id)) {
     insertListing(store, system.trash, id, 0);
   }
-  // One key per peer gates kind, definition and description and carries the name state: a single
-  // cleared value would come back with one replica's Undo while another's make-real keeps the node.
+  // One key per peer gates kind, definition, description, and creation tags and carries the name state:
+  // a single cleared value would come back with one replica's Undo while another's make-real keeps the node.
   real.write(store, id, command);
+  tagEntries.clearObserved(store, id, command);
   const name = nameText(store, id);
   if (name.length > 0) {
     name.delete(0, name.length);

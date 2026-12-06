@@ -17,8 +17,10 @@ import { recordChange, type ChangeSet } from "./dependencies.ts";
 import type { DocId } from "./doc-id.ts";
 import type { Kind, KindChange, SearchGeneration } from "./kinds.ts";
 import type { NodeId } from "./node-id.ts";
+import type { NodeReference } from "./reference.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
 import type { Store } from "./store.ts";
+import { activeTagEntries, addTagEntry, removeTagEntries, type TagEntryRecord } from "./tag-entries.ts";
 
 /*
  * Choosing a fact's shape. A map key holds one value, the last writer's, and Undo puts back the value
@@ -58,7 +60,6 @@ const SUPPORT = "sup|";
 const KIND = "kind|";
 const SHARED_VIEW = "view|shared|";
 const PERSONAL_VIEW = "view|user|";
-const CLEAR_TAG = "clearTag|";
 const LINKED_SPACE = "linkedSpace|";
 
 /**
@@ -102,9 +103,7 @@ export function recordFactChange(changes: ChangeSet, host: NodeId, key: string):
     recordChange(changes, host, "body");
   }
   const relation = parseRelationKey(key);
-  if (relation?.type === "meta") {
-    recordChange(changes, relation.target, "node");
-  } else if (relation?.type === "assoc") {
+  if (relation !== undefined) {
     recordChange(changes, relation.holder, "node");
     recordChange(changes, relation.subject, "node");
   }
@@ -138,6 +137,8 @@ export const creation = {
   sourceId: creationFact<NodeId>("sourceId"),
   searchQuery: creationFact<SearchQuery>("searchQuery"),
   sharedView: creationFact<NodeViewConfig>("sharedView"),
+  /** Initial ordered tag references copied or created with a node, gated by `!real`. */
+  tags: creationFact<readonly NodeReference[]>("tags", (value) => value.length > 0),
   /** The copied name a derived copy reads until its text is first written, marks included. */
   nameBase: creationFact<Delta<string>[]>(NAME_BASE),
 };
@@ -297,23 +298,43 @@ export const personalView = {
   },
 };
 
-const clearAppPrefix = (application: NodeId): string => `${CLEAR_TAG}${encodeURIComponent(application)}|`;
-const clearTagPrefix = (application: NodeId, tagKey: NodeId): string =>
-  `${clearAppPrefix(application)}${encodeURIComponent(tagKey)}|`;
-
 /**
- * Per-command tag clear claims written by `convertToPlainNode`, scoped to `(application, tagKey)`
- * (covering both local and qualified foreign tag keys). Each concurrent clear owns its own key so
- * single-replica Undo keeps the other clear active, while subsequent tag additions allocate a fresh
- * application generation so concurrent re-adds stay independently undoable and preserve append order.
+ * CRDT-native Observed-Remove ordered tag membership on a node. Each add writes a fresh unique entry
+ * with a strictly increasing Lamport order; each removal/clear tombstones only observed entries per
+ * command, so concurrent adds survive removals, concurrent removals stay independently undoable, and
+ * local and cross-workspace supertags share one ordered representation.
  */
-export const clearedTags = {
-  isCleared: (store: Store, host: NodeId, application: NodeId, tagKey: NodeId): boolean =>
-    keysWithPrefix(factsOf(store, host), clearTagPrefix(application, tagKey)).length > 0,
-  hasApplicationClears: (store: Store, host: NodeId, application: NodeId): boolean =>
-    keysWithPrefix(factsOf(store, host), clearAppPrefix(application)).length > 0,
-  write(store: Store, host: NodeId, application: NodeId, tagKey: NodeId, command: CommandId): void {
-    put(writableFacts(store, host), `${clearTagPrefix(application, tagKey)}${command}`, true);
+export const tagEntries = {
+  read(store: Store, host: NodeId): TagEntryRecord[] {
+    const facts = factsOf(store, host);
+    if (facts === undefined) {
+      return [];
+    }
+    const base = real.read(store, host) ? undefined : creation.tags.read(store, host);
+    return activeTagEntries(facts, base);
+  },
+  add(store: Store, host: NodeId, target: NodeReference, command: CommandId): string {
+    const facts = writableFacts(store, host);
+    const baseCount = creation.tags.read(store, host)?.length ?? 0;
+    return addTagEntry(facts, baseCount, target, command);
+  },
+  removeTarget(store: Store, host: NodeId, target: NodeReference, command: CommandId): boolean {
+    const observed = tagEntries
+      .read(store, host)
+      .filter((entry) => entry.target.workspace === target.workspace && entry.target.node === target.node);
+    if (observed.length === 0) {
+      return false;
+    }
+    removeTagEntries(writableFacts(store, host), observed, command);
+    return true;
+  },
+  clearObserved(store: Store, host: NodeId, command: CommandId): boolean {
+    const observed = tagEntries.read(store, host);
+    if (observed.length === 0) {
+      return false;
+    }
+    removeTagEntries(writableFacts(store, host), observed, command);
+    return true;
   },
 };
 

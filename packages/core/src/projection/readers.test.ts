@@ -1,4 +1,4 @@
-// Purpose: Guards what projected nodes read: the boundary on children, holders and definitions, nested and internal-tag contexts, metanode pointers, and empty fields.
+// Purpose: Guards what projected nodes read: the boundary on children, holders and definitions, nested and internal-tag contexts, concurrent tag entries, and empty fields.
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
@@ -13,8 +13,8 @@ import { mergedList } from "./merged.ts";
 import { outlineLines } from "./outline.ts";
 import { children, field, template } from "./projection.test-support.ts";
 import { showsAsEmptyField } from "./empty-field.ts";
-import { childrenOf, definitionAt, metanodeAt, ownerAt } from "./readers.ts";
-import { hasValidTemplateAt, templatesAt, templateSourcesAt } from "./tag-reads.ts";
+import { childrenOf, definitionAt, ownerAt } from "./readers.ts";
+import { templatesAt, templateSourcesAt } from "./tag-reads.ts";
 import { templates } from "../tags/templates.ts";
 
 const at = (instance: NodeAddress, source: string, root = source, mode: Projected["mode"] = "template"): Projected => ({
@@ -72,7 +72,7 @@ test("a template field shows one projected empty value; initialization and super
   field(r!, "A", "T", "F", "default");
   tag(r!, "I", ["A"]);
   supertags(r!, "S");
-  tag(r!, "S", ["supertag", "A"], "S:meta2");
+  tag(r!, "S", ["A"]);
 
   const [outline] = mergedList(r!, id("I"), { kind: "outline" });
   deepStrictEqual(outline!.node, at(id("I"), "T", "T", "emptyField"));
@@ -125,24 +125,6 @@ test("a supertag inside the template is read through the projection: its sources
   );
 });
 
-test("a metanode another node owns is no metanode for the real node or its projection", () => {
-  const [r] = replicas([{ name: "I" }, { name: "X" }]);
-  template(r!, "A", "R");
-  template(r!, "B");
-  tag(r!, "X", ["B"], "M");
-  command(r!, [], (cmd) => {
-    relationRecords.write(r!.store, id("R"), { type: "meta", target: id("M") }, cmd);
-    support.write(r!.store, id("R"), cmd);
-  });
-  tag(r!, "I", ["A"]);
-
-  deepStrictEqual([metanodeAt(r!, id("R")), templates(r!, id("R"))], [undefined, undefined]);
-  deepStrictEqual(
-    [metanodeAt(r!, at(id("I"), "R")), templatesAt(r!, at(id("I"), "R")), hasValidTemplateAt(r!, at(id("I"), "R"))],
-    [undefined, undefined, false],
-  );
-});
-
 test("a definition endpoint inside the template is projected unless it is a field definition", () => {
   const [r] = replicas([{ name: "I" }]);
   template(r!, "A", "R");
@@ -182,14 +164,14 @@ test("nested projections keep their layering in identity: same structure is equa
   strictEqual(sameAddress(right, left), false);
 });
 
-test("a projected node folds every metanode candidate, and an undone candidate drops out", () => {
+test("a projected node reads concurrent tag additions from both replicas, and an undone tag drops out", () => {
   const [a, b] = replicas([{ name: "I" }, { name: "T1" }, { name: "T2" }]);
   template(a!, "A", "R");
   supertags(a!, "T1", "T2");
   tag(a!, "I", ["A"]);
   sync(a!, b!);
-  tag(a!, "R", ["T1"], "M1");
-  tag(b!, "R", ["T2"], "M2");
+  tag(a!, "R", ["T1"]);
+  tag(b!, "R", ["T2"]);
   sync(a!, b!);
 
   for (const r of [a!, b!]) {
@@ -200,41 +182,3 @@ test("a projected node folds every metanode candidate, and an undone candidate d
   sync(a!, b!);
   deepStrictEqual(templatesAt(a!, at(id("I"), "R")), [id("T1")]);
 });
-
-/** An application `app` of R in a new metanode `meta`, holding an owned empty value and references, in order. */
-function application(r: Replica, meta: string, app: string, values: string[]): void {
-  command(
-    r,
-    [
-      child(meta, "R", { listed: false, kind: "metanode" }),
-      child(app, meta, { kind: "tuple", tupleDefinitionId: id("tags") }),
-      ...values.filter((value) => value.startsWith("E")).map((value) => child(value, app)),
-    ],
-    () =>
-      values.forEach((value, index) => {
-        if (!value.startsWith("E")) {
-          insertListing(r.store, id(app), id(value), index);
-        }
-      }),
-    [{ host: id("R"), relation: { type: "meta", target: id(meta) } }],
-  );
-}
-
-for (const [label, first, second] of [
-  ["a valueless first application is the seed", [], ["E2", "T1"]],
-  ["an empty first value is replaced before a repeated reference merges", ["E1", "T1"], ["T1"]],
-] as const) {
-  test(`projected and stored tag reads fold alike: ${label}`, () => {
-    const [a, b] = replicas([{ name: "I" }, { name: "T1" }]);
-    template(a!, "A", "R");
-    supertags(a!, "T1");
-    tag(a!, "I", ["A"]);
-    sync(a!, b!);
-    application(a!, "M1", "A1", [...first]);
-    application(b!, "M2", "A2", [...second]);
-    sync(a!, b!);
-
-    deepStrictEqual(templates(a!, id("R")), [id("T1")], "stored");
-    deepStrictEqual(templatesAt(a!, at(id("I"), "R")), [id("T1")], "projected");
-  });
-}

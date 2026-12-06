@@ -2,11 +2,14 @@
 
 import { addTag, removeTag } from "./editor-commands.ts";
 import { hasName } from "../graph/content.ts";
-import { isInTrash } from "../graph/presence.ts";
+import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
+import { endOf } from "../operations/command-guards.ts";
+import { canTag } from "../operations/tag-guards.ts";
 import { addForeignTagReference, removeForeignTagReference } from "../operations/tags.ts";
-import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineName, type OutlineNameRun } from "../projection/line-text.ts";
+import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import {
   readLiveSearchInScope,
@@ -16,25 +19,48 @@ import {
   type SearchScope,
 } from "../search/reads.ts";
 import type { DocId } from "../store/doc-id.ts";
+import { entity } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
 import { isSupertag } from "../tags/roles.ts";
+import { tagReferences } from "../tags/templates.ts";
 import { readViewItemsInScope, type NodeViewItems } from "../views/reads.ts";
 import { editorCommand } from "./command-scope.ts";
 import type { NavigationList } from "./navigation.ts";
 import type { NodeHeader } from "./outline.ts";
 import { WORKSPACE_GRAPH, type Workspace } from "./workspace.ts";
-import { distinctAddresses, nodeForWrite } from "../commands/address.ts";
+import { addressForWrite, distinctAddresses, nodeForWrite } from "../commands/address.ts";
 
 export type ScopedNodeHeader = Omit<NodeHeader, "tags"> & {
   readonly tags: readonly { readonly target: NodeReference; readonly name: OutlineNameRun[] }[];
 };
 
+function canWriteForeignTag(graph: WorkspaceGraph, address: NodeAddress): boolean {
+  return (
+    (isProjected(address) ? showsProjectedRow(graph, address) : isPresent(graph, address)) &&
+    canTag(graph, endOf(address))
+  );
+}
+
+function holdsForeignTag(graph: WorkspaceGraph, address: NodeAddress, tag: NodeReference): boolean {
+  return tagReferences(graph, storedNode(address)).some(
+    (ref) => ref.workspace === tag.workspace && ref.node === tag.node,
+  );
+}
+
+type WorkspaceGraph = ReturnType<Workspace[typeof WORKSPACE_GRAPH]>;
+
 const applyForeignTag = editorCommand((writer, nodes: readonly NodeAddress[], tag: NodeReference): boolean => {
+  const { graph } = writer;
   let changed = false;
   for (const each of distinctAddresses(writer, nodes)) {
-    const node = nodeForWrite(writer, each);
+    const address = addressForWrite(writer, each);
+    if (!canWriteForeignTag(graph, address) || holdsForeignTag(graph, address, tag)) {
+      continue;
+    }
+    const node = nodeForWrite(writer, address);
     if (node !== undefined && addForeignTagReference(writer, node, tag)) {
+      entity.write(graph.store, node, writer.command);
       changed = true;
     }
   }
@@ -42,9 +68,14 @@ const applyForeignTag = editorCommand((writer, nodes: readonly NodeAddress[], ta
 });
 
 const clearForeignTag = editorCommand((writer, nodes: readonly NodeAddress[], tag: NodeReference): boolean => {
+  const { graph } = writer;
   let changed = false;
   for (const each of distinctAddresses(writer, nodes)) {
-    const node = nodeForWrite(writer, each);
+    const address = addressForWrite(writer, each);
+    if (!canWriteForeignTag(graph, address) || !holdsForeignTag(graph, address, tag)) {
+      continue;
+    }
+    const node = nodeForWrite(writer, address);
     if (node !== undefined && removeForeignTagReference(writer, node, tag)) {
       changed = true;
     }

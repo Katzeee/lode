@@ -28,7 +28,7 @@ test("undo of a command keeps its allocation and takes one step", () => {
         sourceId: "template-application" as NodeId,
       },
     ],
-    [{ host: "H" as NodeId, relation: { type: "meta", target: "M" as NodeId } }],
+    [{ host: "H" as NodeId, relation: { type: "assoc", subject: "S" as NodeId, holder: "M" as NodeId } }],
   );
   for (const id of ["M", "A"]) {
     support.write(a.store, id as NodeId, command);
@@ -71,7 +71,9 @@ test("an id already allocated or repeated, and a parent or host not allocated be
   throws(() => allocate(a.store, nextCommandId(a.store.doc), [allocation("X"), allocation("X")]), /already allocated/);
   const forward = [allocation("X"), { ...allocation("Y"), parent: "Z" as NodeId }, allocation("Z")];
   throws(() => allocate(a.store, nextCommandId(a.store.doc), forward), /not allocated before it/);
-  const host = [{ host: "U" as NodeId, relation: { type: "meta" as const, target: "X" as NodeId } }];
+  const host = [
+    { host: "U" as NodeId, relation: { type: "assoc" as const, subject: "S" as NodeId, holder: "X" as NodeId } },
+  ];
   throws(() => allocate(a.store, nextCommandId(a.store.doc), [allocation("X")], host), /not allocated/);
   deepStrictEqual([a.store.doc.oplogVersion().toJSON(), a.store.has("X" as NodeId)], [version, false]);
   strictEqual(a.store.ownership.incarnationParents("N" as NodeId).length, 1);
@@ -94,7 +96,7 @@ test("creation facts established later in the command survive its undo, and a cy
   establish(a.store, command, [
     { type: "owner", id: X, owner: "H" as NodeId },
     { type: "listing", parent: "H" as NodeId, id: X },
-    { type: "relation", host: X, relation: { type: "meta", target: Y } },
+    { type: "relation", host: X, relation: { type: "assoc", subject: "S" as NodeId, holder: Y } },
   ]);
   a.undo.undo();
   deepStrictEqual(
@@ -120,7 +122,7 @@ test("owner changes that are each acceptable alone but cyclic together refuse th
     { type: "listing", parent: H, id: A },
     { type: "owner", id: A, owner: B },
     { type: "owner", id: B, owner: A },
-    { type: "relation", host: H, relation: { type: "meta", target: A } },
+    { type: "relation", host: H, relation: { type: "assoc", subject: "S" as NodeId, holder: A } },
   ] as const;
   throws(() => establish(a.store, command, batch), /cycle/);
   deepStrictEqual(
