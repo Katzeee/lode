@@ -4,7 +4,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { addWorkspaceArea, findOrCreateJournalPart, removeWorkspaceArea, type Workspace } from "@lode/core";
 import { electronDragRegion } from "@cairn/host-electron";
-import { AppShell, Box, CairnTheme, Callout, Text, ToastProvider, toast } from "@cairn/ui";
+import { AppShell, Box, CairnTheme, Callout, Icon, Text, ToastProvider, toast } from "@cairn/ui";
+import { CircleAlert } from "lucide-react";
 import "@cairn/ui/styles.css";
 import "@cairn/ui/themes/patina.css";
 import "./outline.css";
@@ -175,6 +176,9 @@ function DesktopShell() {
 
   const report = error !== undefined && (
     <Callout.Root role="alert" tone="danger">
+      <Callout.Icon>
+        <Icon glyph={CircleAlert} size="sm" />
+      </Callout.Icon>
       <Callout.Body>
         <Callout.Text>{error}</Callout.Text>
       </Callout.Body>
