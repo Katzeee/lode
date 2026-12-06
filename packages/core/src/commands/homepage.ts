@@ -18,7 +18,8 @@ import { isSupertagAt } from "../projection/tag-reads.ts";
 import type { SearchQuery } from "../search/query.ts";
 import { readDocId } from "../store/doc-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
-import type { NodeViewConfig, ViewType } from "../views/view.ts";
+import { initialTableColumnsForSupertag } from "../views/columns.ts";
+import type { NodeViewConfig, ViewSort, ViewType } from "../views/view.ts";
 import { nodeForWrite } from "./address.ts";
 
 export type AddSupertagSearchTabOptions = {
@@ -67,7 +68,14 @@ export function addSupertagSearchTab(
   const container = ensureHomepageContainer(writer, tag);
   const viewType = options.viewType ?? "table";
   const query: SearchQuery = options.query ?? { type: "supertag", tag: { workspace, node: tag } };
-  const view: NodeViewConfig = { viewType, columns: [], filters: [], sort: [] };
+  const sort: readonly ViewSort[] =
+    viewType === "table" || viewType === "outline" ? [{ field: { type: "createdAt" }, direction: "desc" }] : [];
+  const view: NodeViewConfig = {
+    viewType,
+    ...(viewType === "table" ? { columns: initialTableColumnsForSupertag(graph, tag) } : {}),
+    filters: [],
+    sort,
+  };
   const tab = newNodeId();
   const label = options.name ?? `${nameString(graph, tag) || "Supertag"} ${viewType}`;
   writer.create([
