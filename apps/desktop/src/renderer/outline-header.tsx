@@ -228,7 +228,7 @@ export function OutlinePageBar({
   );
 
   return (
-    <PageBar.Root titleDisplay="large">
+    <PageBar.Root rowAlignment="pane" titleDisplay="large">
       {breadcrumbs.length > 0 && (
         <PageBar.Breadcrumbs>
           <Breadcrumbs items={breadcrumbs} />
