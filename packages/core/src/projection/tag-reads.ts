@@ -49,16 +49,18 @@ export function rawTagValuesAt(graph: Graph, address: NodeAddress): NodeAddress[
       .filter((child) => kindAt(graph, child) === "tuple" && definitionAt(graph, child) === graph.system.tags),
   );
   const host = storedNode(address);
-  return foldApplications<Line>(
-    applications.map((application) =>
-      childrenOf(graph, application).filter((line) => !clearedTags.isCleared(graph.store, host, storedNode(line.node))),
-    ),
-    {
-      same: (a, b) => sameAddress(a.node, b.node),
-      isReference: (line) => line.link === "reference",
-      isEmpty: (line) => isEmpty(graph, storedNode(line.node)),
-    },
-  ).map((group) => group[0]!.node);
+  const lists = applications.flatMap((application) => {
+    const appId = storedNode(application);
+    const values = childrenOf(graph, application).filter(
+      (line) => !clearedTags.isCleared(graph.store, host, appId, storedNode(line.node)),
+    );
+    return values.length === 0 && clearedTags.hasApplicationClears(graph.store, host, appId) ? [] : [values];
+  });
+  return foldApplications<Line>(lists, {
+    same: (a, b) => sameAddress(a.node, b.node),
+    isReference: (line) => line.link === "reference",
+    isEmpty: (line) => isEmpty(graph, storedNode(line.node)),
+  }).map((group) => group[0]!.node);
 }
 
 /** The first template is read from the stored source unmapped, as the reference system reads it on a projection. */

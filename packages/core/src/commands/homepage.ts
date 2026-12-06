@@ -7,7 +7,7 @@ import { lists } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { deleteMe } from "../operations/delete.ts";
-import { ensureDefaultSupertagSearch, ensureHomepageContainer } from "../operations/homepage.ts";
+import { ensureHomepageContainer } from "../operations/homepage.ts";
 import { listUnder } from "../operations/listing.ts";
 import { moveChildTo } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
@@ -41,21 +41,12 @@ function canEditSupertagHomepage(graph: Graph, address: NodeAddress): boolean {
 }
 
 /**
- * Resolves and, for a live projected supertag, materializes it into the instance before editing its
- * homepage so template definitions and sibling instances are never mutated through a projection.
+ * Resolves and, for a live projected supertag, materializes it into the instance (copying its full
+ * homepage entries, order, views, and owned/reference semantics) before editing its homepage.
  */
 function supertagForHomepageWrite(writer: Writer, address: NodeAddress): NodeId | undefined {
   const { graph } = writer;
-  if (!canEditSupertagHomepage(graph, address)) {
-    return undefined;
-  }
-  const resolved = resolveAddress(graph, address);
-  const projected = isProjected(resolved);
-  const tag = nodeForWrite(writer, resolved);
-  if (tag !== undefined && projected) {
-    ensureDefaultSupertagSearch(writer, tag);
-  }
-  return tag;
+  return canEditSupertagHomepage(graph, address) ? nodeForWrite(writer, resolveAddress(graph, address)) : undefined;
 }
 
 /** Adds an owned live search tab to `supertag`'s homepage, defaulting to matching `supertag` itself. */

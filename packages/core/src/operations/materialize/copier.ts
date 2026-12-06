@@ -3,13 +3,13 @@
 import { ownerOf } from "../../graph/presence.ts";
 import { lists } from "../../graph/occurrences.ts";
 import type { LaterFact } from "../../store/allocate.ts";
-import { nextDerivedId } from "../../store/derived-id.ts";
+import { homepageId, nextDerivedId } from "../../store/derived-id.ts";
 import type { NodeId } from "../../store/node-id.ts";
-import { copyId, isProjected, type NodeAddress, type Projected } from "../../projection/address.ts";
+import { copyId, isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { resolveThrough } from "../../projection/resolve.ts";
 import { setAssociatedDataFor } from "../associations.ts";
 import { canChangeOwner } from "../guards.ts";
-import { addChild, adoptIfOwnerless } from "../listing.ts";
+import { addChild, adoptIfOwnerless, listForeignUnder } from "../listing.ts";
 import type { Writer } from "../writer.ts";
 import { PendingIdentity } from "./pending.ts";
 import { creationFacts, readProjection, type ProjectionReads } from "./reads.ts";
@@ -75,9 +75,14 @@ export class Copier {
     }
     const reads = readProjection(this.#writer.graph, resolved);
     this.#reads.set(copyId(resolved), reads);
-    for (const next of [reads.definition, ...reads.children, ...reads.inline, ...reads.metanodes]) {
+    for (const next of [reads.definition, ...reads.inline, ...reads.metanodes, reads.homepage]) {
       if (next !== undefined) {
         this.#read(next);
+      }
+    }
+    for (const child of reads.children) {
+      if (child.kind === "node") {
+        this.#read(child.address);
       }
     }
     for (const { holder } of reads.holders) {
@@ -116,10 +121,16 @@ export class Copier {
     if (reads === undefined) {
       throw new Error(`projection ${base} was not read before it was reached`);
     }
-    // Reserved first, so the copy's endpoint and name can name the copies they will have.
+    // Reserved first, so the copy's endpoint, in-subtree query targets, and name can name the copies they will have.
     for (const each of [reads.definition, ...reads.inline]) {
       if (each !== undefined) {
         this.#reserve(each);
+      }
+    }
+    for (const target of reads.queryTargets) {
+      const resolved = this.resolve(target);
+      if (isProjected(resolved) && this.#reads.has(copyId(resolved))) {
+        this.#reserve(resolved);
       }
     }
     const id = this.#reserve(address);
@@ -127,7 +138,18 @@ export class Copier {
     // A copy with no projected owner is adopted by what attaches it, as `addChild` adopts.
     const parent = owner === undefined ? attach?.parent : isProjected(owner) ? undefined : owner;
     const listedByParent = attach?.listed === true && attach.parent === parent;
-    this.#writer.create([{ ...creationFacts(reads, id, (each) => this.#idOf(each)), parent, listed: listedByParent }]);
+    this.#writer.create([
+      {
+        ...creationFacts(
+          reads,
+          id,
+          (each) => this.#idOf(each),
+          (each) => this.#queryIdOf(each),
+        ),
+        parent,
+        listed: listedByParent,
+      },
+    ]);
     this.#created.add(id);
     this.#copies.set(base, id);
     if (owner !== undefined && isProjected(owner)) {
@@ -146,7 +168,11 @@ export class Copier {
       this.#visit(reads.definition, { parent: id, listed: false });
     }
     for (const child of reads.children) {
-      this.#visit(child, { parent: id, listed: true });
+      if (child.kind === "foreign") {
+        listForeignUnder(this.#writer, id, child.target);
+      } else {
+        this.#visit(child.address, { parent: id, listed: true });
+      }
     }
     for (const target of reads.inline) {
       this.#visit(target);
@@ -156,6 +182,9 @@ export class Copier {
     }
     for (const metanode of reads.metanodes) {
       this.#ownMetanode(id, metanode);
+    }
+    if (reads.homepage !== undefined) {
+      this.#ownHomepage(id, reads.homepage);
     }
     return id;
   }
@@ -244,6 +273,22 @@ export class Copier {
   }
 
   /**
+   * Copies a projected supertag's homepage container under `homepageId(host)` so every owned tab is
+   * cloned (with order, views, and remapped queries) and external reference tabs stay references.
+   */
+  #ownHomepage(host: NodeId, homepage: Projected): void {
+    const resolved = this.resolve(homepage);
+    if (!isProjected(resolved)) {
+      return;
+    }
+    const base = copyId(resolved);
+    if (!this.#reserved.has(base)) {
+      this.#reserved.set(base, homepageId(host));
+    }
+    this.#visit(resolved, { parent: host, listed: false });
+  }
+
+  /**
    * The copy id a projection takes: the first generation of its base this replica has not allocated, so
    * replicas with equal retirement views converge on one copy and a retired copy is never reused.
    * Lode's mechanism in place of the reference system's random ghost ids; it changes no serial result.
@@ -266,6 +311,12 @@ export class Copier {
       throw new Error(`projection ${copyId(resolved as Projected)} has no reserved copy id`);
     }
     return id;
+  }
+
+  /** Remaps a search query target only when this copying actually creates its copy; otherwise keeps the stored node. */
+  #queryIdOf(address: NodeAddress): NodeId {
+    const resolved = this.resolve(address);
+    return isProjected(resolved) ? (this.#reserved.get(copyId(resolved)) ?? storedNode(resolved)) : resolved;
   }
 
   #establish(facts: readonly LaterFact[]): void {

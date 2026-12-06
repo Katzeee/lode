@@ -297,24 +297,23 @@ export const personalView = {
   },
 };
 
-const clearTagPrefix = (tagKey: NodeId): string => `${CLEAR_TAG}${encodeURIComponent(tagKey)}|`;
+const clearAppPrefix = (application: NodeId): string => `${CLEAR_TAG}${encodeURIComponent(application)}|`;
+const clearTagPrefix = (application: NodeId, tagKey: NodeId): string =>
+  `${clearAppPrefix(application)}${encodeURIComponent(tagKey)}|`;
 
 /**
- * Per-command tag clear claims written by `convertToPlainNode` (covering both local and qualified
- * foreign tag keys). Each concurrent clear owns its own key so single-replica Undo keeps the other
- * clear active; re-adding a tag withdraws observed clears for that tag.
+ * Per-command tag clear claims written by `convertToPlainNode`, scoped to `(application, tagKey)`
+ * (covering both local and qualified foreign tag keys). Each concurrent clear owns its own key so
+ * single-replica Undo keeps the other clear active, while subsequent tag additions allocate a fresh
+ * application generation so concurrent re-adds stay independently undoable and preserve append order.
  */
 export const clearedTags = {
-  isCleared: (store: Store, host: NodeId, tagKey: NodeId): boolean =>
-    keysWithPrefix(factsOf(store, host), clearTagPrefix(tagKey)).length > 0,
-  write(store: Store, host: NodeId, tagKey: NodeId, command: CommandId): void {
-    put(writableFacts(store, host), `${clearTagPrefix(tagKey)}${command}`, true);
-  },
-  clear(store: Store, host: NodeId, tagKey: NodeId): void {
-    const facts = factsOf(store, host);
-    for (const key of keysWithPrefix(facts, clearTagPrefix(tagKey))) {
-      facts!.delete(key);
-    }
+  isCleared: (store: Store, host: NodeId, application: NodeId, tagKey: NodeId): boolean =>
+    keysWithPrefix(factsOf(store, host), clearTagPrefix(application, tagKey)).length > 0,
+  hasApplicationClears: (store: Store, host: NodeId, application: NodeId): boolean =>
+    keysWithPrefix(factsOf(store, host), clearAppPrefix(application)).length > 0,
+  write(store: Store, host: NodeId, application: NodeId, tagKey: NodeId, command: CommandId): void {
+    put(writableFacts(store, host), `${clearTagPrefix(application, tagKey)}${command}`, true);
   },
 };
 

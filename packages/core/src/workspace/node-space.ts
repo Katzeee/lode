@@ -5,12 +5,12 @@ import { hasName } from "../graph/content.ts";
 import { isInTrash } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { addForeignTagReference, removeForeignTagReference } from "../operations/tags.ts";
-import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineName, type OutlineNameRun } from "../projection/line-text.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import {
   readLiveSearchInScope,
-  tagReferencesOf,
+  tagReferencesAt,
   type LiveSearch,
   type SearchOptions,
   type SearchScope,
@@ -121,21 +121,19 @@ export class NodeSpace {
       }
     }
 
-    if (!isProjected(resolved)) {
-      for (const ref of tagReferencesOf(graph, workspaceId, resolved)) {
-        const key = `${ref.workspace}:${ref.node}`;
-        if (seen.has(key)) {
-          continue;
-        }
-        const tagWorkspace = this.workspace(ref.workspace);
-        if (tagWorkspace === undefined) {
-          continue;
-        }
-        const tagGraph = tagWorkspace[WORKSPACE_GRAPH]();
-        if (!isSystemNode(tagGraph.system, ref.node) && isSupertag(tagGraph, ref.node) && hasName(tagGraph, ref.node)) {
-          seen.add(key);
-          tags.push({ target: ref, name: outlineName(tagGraph, ref.node) });
-        }
+    for (const ref of tagReferencesAt(graph, workspaceId, resolved)) {
+      const key = `${ref.workspace}:${ref.node}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      const tagWorkspace = this.workspace(ref.workspace);
+      if (tagWorkspace === undefined) {
+        continue;
+      }
+      const tagGraph = tagWorkspace[WORKSPACE_GRAPH]();
+      if (!isSystemNode(tagGraph.system, ref.node) && isSupertag(tagGraph, ref.node) && hasName(tagGraph, ref.node)) {
+        seen.add(key);
+        tags.push({ target: ref, name: outlineName(tagGraph, ref.node) });
       }
     }
 

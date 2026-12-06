@@ -43,8 +43,11 @@ export function clearDocumentType(writer: Writer, node: NodeId): void {
   for (const metanode of metanodeTargets(graph, node)) {
     for (const application of applications(graph, metanode)) {
       for (const entry of listingEntries(store, application)) {
-        if (!clearedTags.isCleared(store, node, entry) && (isForeignTarget(entry) || !isEmpty(graph, entry))) {
-          clearedTags.write(store, node, entry, command);
+        if (
+          !clearedTags.isCleared(store, node, application, entry) &&
+          (isForeignTarget(entry) || !isEmpty(graph, entry))
+        ) {
+          clearedTags.write(store, node, application, entry, command);
         }
       }
     }
