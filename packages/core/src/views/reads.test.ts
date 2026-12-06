@@ -453,3 +453,144 @@ test("shared unfiltered sort writes back real children order while personal, fil
     [manualB, manualA],
   );
 });
+
+test("clearing an unfiltered shared sort after renaming a child persists the displayed order and Undo restores the sort", (t) => {
+  const w = open(t);
+  const host = named(w, "List");
+  const nodeB = named(w, "B", host);
+  const nodeA = named(w, "A", host);
+
+  ok(w.execute(setViewSort, host, [{ field: { type: "name" }, direction: "asc" }]));
+  deepStrictEqual(
+    w.readOutline(host).rows.map((r) => r.node),
+    [nodeA, nodeB],
+  );
+
+  // Renaming A -> Z while sorted shows [B, Z] in the view; clearing sort must persist [B, Z].
+  ok(w.execute(editText, nodeA, [{ delete: 1 }, { insert: "Z" }]));
+  deepStrictEqual(
+    w.readViewItems(host).items.map((item) => item.target.node),
+    [nodeB, nodeA],
+  );
+  ok(w.execute(setViewSort, host, []));
+
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  for (const replica of [w, reopened]) {
+    deepStrictEqual(
+      replica.readOutline(host).rows.map((r) => r.node),
+      [nodeB, nodeA],
+    );
+  }
+
+  // A single Undo restores the active sort and keeps the view displaying [B, Z].
+  ok(w.undo());
+  deepStrictEqual(w.readNodeView(host).config.sort, [{ field: { type: "name" }, direction: "asc" }]);
+  deepStrictEqual(
+    w.readViewItems(host).items.map((item) => item.target.node),
+    [nodeB, nodeA],
+  );
+
+  // Filtered shared sort still never writes back on clear even after a rename.
+  const filtered = named(w, "FilteredRename");
+  const fb = named(w, "Item B", filtered);
+  const fa = named(w, "Item A", filtered);
+  ok(w.execute(setViewFilters, filtered, [{ type: "text", query: "Item" }]));
+  ok(w.execute(setViewSort, filtered, [{ field: { type: "name" }, direction: "asc" }]));
+  ok(w.execute(editText, fa, [{ retain: 5 }, { delete: 1 }, { insert: "Z" }]));
+  ok(w.execute(setViewSort, filtered, []));
+  deepStrictEqual(
+    w.readOutline(filtered).rows.map((r) => r.node),
+    [fb, fa],
+  );
+});
+
+test("equal sort keys preserve existing occurrence order in both readViewItems and cleared shared sort outline", (t) => {
+  const w = open(t);
+  const host = named(w, "Ties");
+  const children = Array.from({ length: 12 }, () => named(w, "Same", host));
+
+  ok(w.execute(setViewSort, host, [{ field: { type: "name" }, direction: "asc" }]));
+  deepStrictEqual(
+    w.readViewItems(host).items.map((item) => item.target.node),
+    children,
+  );
+  deepStrictEqual(
+    w.readOutline(host).rows.map((r) => r.node),
+    children,
+  );
+
+  ok(w.execute(setViewSort, host, []));
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  for (const replica of [w, reopened]) {
+    deepStrictEqual(
+      replica.readOutline(host).rows.map((r) => r.node),
+      children,
+    );
+  }
+});
+
+test("plain node without fields creates one blank editable column on first switch to Table and preserves explicit empty columns across reopen", (t) => {
+  const w = open(t);
+  const host = named(w, "PlainTable");
+  const one = named(w, "One", host);
+  const two = named(w, "Two", host);
+
+  equal(w.readNodeView(host).config.columns, undefined);
+  ok(w.execute(setViewType, host, "table"));
+  const initialColumns = w.readNodeView(host).config.columns;
+  ok(initialColumns);
+  equal(initialColumns.length, 1);
+  const blankCol = initialColumns[0]!;
+
+  // The blank column is unlisted from the host's outline and is editable as a field column.
+  deepStrictEqual(
+    w.readOutline(host).rows.map((r) => r.node),
+    [one, two],
+  );
+  equal(
+    w
+      .readNodeHeader(blankCol)
+      .name.map((r) => r.text)
+      .join(""),
+    "",
+  );
+  ok(w.execute(editText, blankCol, [{ insert: "Notes" }]));
+  equal(
+    w
+      .readNodeHeader(blankCol)
+      .name.map((r) => r.text)
+      .join(""),
+    "Notes",
+  );
+
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  deepStrictEqual(reopened.readNodeView(host).config.columns, [blankCol]);
+  equal(
+    reopened
+      .readNodeHeader(blankCol)
+      .name.map((r) => r.text)
+      .join(""),
+    "Notes",
+  );
+
+  // Clearing columns to [] and reopening keeps 0 columns across Outline ↔ Table switches.
+  ok(w.execute(setViewColumns, host, []));
+  ok(w.execute(setViewType, host, "outline"));
+  const reopenedEmpty = Workspace.open(w.snapshot(), 3n);
+  t.after(() => reopenedEmpty.close());
+  deepStrictEqual(reopenedEmpty.readNodeView(host).config.columns, []);
+  ok(reopenedEmpty.execute(setViewType, host, "table"));
+  deepStrictEqual(reopenedEmpty.readNodeView(host).config.columns, []);
+
+  // Undoing the first Table switch on a fresh plain node restores uninitialized columns cleanly.
+  const undoHost = named(w, "UndoPlainTable");
+  named(w, "Item", undoHost);
+  ok(w.execute(setViewType, undoHost, "table"));
+  equal(w.readNodeView(undoHost).config.columns?.length, 1);
+  ok(w.undo());
+  equal(w.readNodeView(undoHost).config.viewType, "outline");
+  equal(w.readNodeView(undoHost).config.columns, undefined);
+});

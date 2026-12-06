@@ -513,4 +513,15 @@ test("addSupertagSearchTab initializes up to 5 own and inherited template fields
   ok(w.execute(addTag, [inst], childTag));
   ok(w.execute(setViewType, outlineTab, "table"));
   deepStrictEqual(w.readNodeView(outlineTab).config.columns, [f1, f2, f3, f4, f5]);
+
+  // A Supertag with no template fields initializes a new Table tab with 0 columns (no blank column created).
+  const emptyTag = w.execute(createSupertag, "EmptyTag");
+  const emptyTableTab = w.execute(addSupertagSearchTab, emptyTag, { name: "Empty table", viewType: "table" });
+  ok(emptyTableTab);
+  deepStrictEqual(w.readNodeView(emptyTableTab).config.columns, []);
+  ok(w.execute(setViewType, emptyTableTab, "outline"));
+  const reopenedEmptyTag = Workspace.open(w.snapshot(), 4n);
+  t.after(() => reopenedEmptyTag.close());
+  ok(reopenedEmptyTag.execute(setViewType, emptyTableTab, "table"));
+  deepStrictEqual(reopenedEmptyTag.readNodeView(emptyTableTab).config.columns, []);
 });

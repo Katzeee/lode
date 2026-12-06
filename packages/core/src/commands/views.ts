@@ -7,13 +7,14 @@ import { listedNodes } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { moveChildTo } from "../operations/owner.ts";
+import { addTemplate } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
 import { kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { personalView, sharedView } from "../store/facts.ts";
-import type { NodeId } from "../store/node-id.ts";
+import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForNode } from "../views/columns.ts";
 import { personalViewRead, readNodeView, sharedViewRead, sortedListedChildren } from "../views/reads.ts";
 import {
@@ -90,13 +91,18 @@ export function setNodeView(writer: Writer, address: NodeAddress, config: NodeVi
     return false;
   }
   const normalized = normalizeNodeViewConfig(config);
-  const current = readNodeView(graph, address, accountId);
+  const resolved = resolveAddress(graph, address);
+  const current = readNodeView(graph, resolved, accountId);
   const configChanged =
     !(accountId === undefined ? current.hasSharedDefault : current.hasPersonalOverride) ||
     !sameNodeViewConfig(current.config, normalized);
-  const sortWriteBackNeeded =
-    accountId === undefined && needsSharedSortReorder(graph, resolveAddress(graph, address), normalized);
-  if (!configChanged && !sortWriteBackNeeded) {
+  const flushCurrentSort =
+    accountId === undefined &&
+    current.source === "shared" &&
+    normalized.sort.length < current.config.sort.length &&
+    needsSharedSortReorder(graph, resolved, current.config);
+  const sortWriteBackNeeded = accountId === undefined && needsSharedSortReorder(graph, resolved, normalized);
+  if (!configChanged && !flushCurrentSort && !sortWriteBackNeeded) {
     return false;
   }
   const node = nodeForWrite(writer, address);
@@ -104,6 +110,11 @@ export function setNodeView(writer: Writer, address: NodeAddress, config: NodeVi
     return false;
   }
   let changed = false;
+  // Matches the reference system's Remove sort (`reOrderListByCurrentSort` before clearing sort) so
+  // edits made while sorted (e.g. renames) are persisted before dropping the sort criterion.
+  if (flushCurrentSort && applySharedSortWriteBack(writer, node, current.config)) {
+    changed = true;
+  }
   if (configChanged) {
     writer.touch(node);
     if (accountId !== undefined) {
@@ -120,10 +131,23 @@ export function setNodeView(writer: Writer, address: NodeAddress, config: NodeVi
 }
 
 /**
+ * Allocates one blank editable field definition owned unlisted by `host` when first switching a
+ * node without existing fields to Table, matching the reference system's `initTableView →
+ * addBlankColumnToTemplate`.
+ */
+function createBlankTableColumn(writer: Writer, host: NodeId): NodeId {
+  const column = newNodeId();
+  writer.create([{ id: column, parent: host, listed: false }]);
+  addTemplate(writer, column, writer.graph.system.fieldDefinition);
+  return column;
+}
+
+/**
  * Changes view type (`outline`, `table`, `cards`, `calendar`, `tabs`) while preserving existing
  * columns, filters, and sort. On the first switch to `table` while `columns` is still uninitialized
- * (`undefined`), initializes up to 5 columns from children's fields (matching `FA → initTableView`);
- * an already-initialized column list (including explicit `[]`) is preserved unchanged.
+ * (`undefined`), initializes up to 5 columns from children's fields or creates one blank editable
+ * field column when none exist (matching `FA` / `SR → initTableView`); an already-initialized column
+ * list (including explicit `[]`) is preserved unchanged.
  */
 export function setViewType(writer: Writer, address: NodeAddress, viewType: ViewType, accountId?: string): boolean {
   const { graph } = writer;
@@ -134,13 +158,24 @@ export function setViewType(writer: Writer, address: NodeAddress, viewType: View
   if (current.config.viewType === viewType) {
     return false;
   }
-  const columns =
-    viewType === "table" && current.config.columns === undefined
-      ? initialTableColumnsForNode(graph, address)
-      : current.config.columns;
+  let targetAddress = address;
+  let columns = current.config.columns;
+  if (viewType === "table" && columns === undefined) {
+    const discovered = initialTableColumnsForNode(graph, address);
+    if (discovered.length > 0) {
+      columns = discovered;
+    } else {
+      const host = nodeForWrite(writer, address);
+      if (host === undefined) {
+        return false;
+      }
+      targetAddress = host;
+      columns = [createBlankTableColumn(writer, host)];
+    }
+  }
   return setNodeView(
     writer,
-    address,
+    targetAddress,
     normalizeNodeViewConfig({ ...current.config, viewType, ...(columns !== undefined ? { columns } : {}) }),
     accountId,
   );

@@ -4,7 +4,6 @@ import { nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
-import { compareIds } from "../graph/relations.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt } from "../projection/readers.ts";
@@ -249,7 +248,8 @@ function compareItems(scope: SearchScope, a: ViewItem, b: ViewItem, sorts: reado
       return cmp * dir;
     }
   }
-  return compareIds(a.target.workspace, b.target.workspace) || compareIds(a.target.node, b.target.node);
+  // Preserve current occurrence order (and pre-sorted search match order) when all sort keys tie, matching `dg → fg`.
+  return 0;
 }
 
 function fieldValueText(graph: Graph, host: NodeAddress, field: NodeId): string | undefined {

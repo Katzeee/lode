@@ -15,7 +15,7 @@ import { resolveAddress } from "../projection/resolve.ts";
 import type { DocId } from "../store/doc-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
-import { isSupertag } from "../tags/roles.ts";
+import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { tagReferences } from "../tags/templates.ts";
 import { canNavigateTo } from "../workspace/navigation.ts";
 import type { SearchQuery } from "./query.ts";
@@ -128,13 +128,15 @@ function resolveSearchContext(graph: Graph, workspace: DocId, resolved: NodeAddr
  * title expressions are implemented).
  */
 function isSearchCandidate(graph: Graph, node: NodeId): boolean {
+  const owner = ownerOf(graph, node);
   return (
     canNavigateTo(graph, node) &&
-    ownerOf(graph, node) !== undefined &&
+    owner !== undefined &&
     !isSystemNode(graph.system, node) &&
     !isHomepageContainer(graph, node) &&
     effectivePair(graph, node) === undefined &&
     !isSupertag(graph, node) &&
+    !(isFieldDefinition(graph, node) && !lists(graph, owner, node)) &&
     hasName(graph, node)
   );
 }
