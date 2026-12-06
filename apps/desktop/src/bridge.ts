@@ -35,6 +35,8 @@ export type Desktop = {
   finishClose(): void;
   exportSnapshot(defaultFilename: string, content: string): Promise<ExportSnapshotResult>;
   openWorkspaceFolder(directory: string): Promise<void>;
+  writeClipboard(data: Readonly<{ text: string; html?: string }>): void;
+  readClipboardHtml(): string;
 };
 
 declare global {

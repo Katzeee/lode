@@ -1,10 +1,19 @@
 // Purpose: Renders expandable sidebar rows with navigation and menus scoped to each entry.
 
 import type { ReactNode } from "react";
-import { addressKey, deleteOccurrence, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
-import { AppShell, ContextMenu, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
-import { ArrowUpRight, Ellipsis, X } from "lucide-react";
+import {
+  addressKey,
+  deleteOccurrence,
+  isProjected,
+  sameAddress,
+  type NodeAddress,
+  type OutlineRow,
+  type Workspace,
+} from "@lode/core";
+import { AppShell, ContextMenu, DropdownMenu, Icon, IconButton, Text, toast } from "@cairn/ui";
+import { ArrowUpRight, Copy, Ellipsis, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { writeReferenceClipboard } from "./clipboard.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
 import { DeleteOccurrenceItem, PinMenuItem, type PinFor } from "./node-menu.tsx";
 import { plainText } from "./workspace-helpers.ts";
@@ -71,12 +80,27 @@ export function SidebarTreeBranch({
         {t("nav.removeWorkspace")}
       </ContextMenu.Item>
     );
+  const canCopyReference =
+    !isProjected(address) &&
+    !sameAddress(address, replica.system.trash) &&
+    !sameAddress(address, replica.system.schema);
   const menuItems = (
     <>
       <ContextMenu.Item onSelect={select}>
         <Icon glyph={ArrowUpRight} size="sm" />
         {t("outline.openNode")}
       </ContextMenu.Item>
+      {canCopyReference && (
+        <ContextMenu.Item
+          onSelect={() => {
+            writeReferenceClipboard({ workspace: replica.id, node: address }, label);
+            toast({ title: t("reference.copiedToast") });
+          }}
+        >
+          <Icon glyph={Copy} size="sm" />
+          {t("reference.copy")}
+        </ContextMenu.Item>
+      )}
       {pinAction !== undefined && <PinMenuItem action={pinAction} disabled={closing} />}
       {remove !== undefined && (
         <>

@@ -1,19 +1,24 @@
-// Purpose: Renders the outline page bar with editable non-journal title and the below-title DateNavigator strip for journal nodes.
+// Purpose: Renders the outline page bar with editable non-journal title, supertag/reference menu items, and Schema actions.
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
   addressKey,
+  convertToSupertag,
+  deleteText,
   editText,
-  findOrCreateAdjacentJournalPart,
+  isProjected,
+  publish,
+  sameAddress,
   type NodeAddress,
   type OutlineNameRun,
   type Workspace,
 } from "@lode/core";
-import { Box, Button, ContextMenu, Flex, Icon, IconButton, PageBar, Text, Tooltip } from "@cairn/ui";
-import { Calendar, ChevronLeft, ChevronRight, Redo2, Undo2 } from "lucide-react";
+import { Box, ContextMenu, Icon, PageBar, Text } from "@cairn/ui";
+import { ClipboardPaste, Copy, Hash, Plus, Redo2, Tag, Undo2, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { isCustomJournalName, isUntitledNode, journalNavigationLabels } from "./journal-format.ts";
+import { isCustomJournalName, isUntitledNode } from "./journal-format.ts";
 import { formatShortcut } from "./keybindings.ts";
+import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { PinMenuItem, type PinFor } from "./node-menu.tsx";
 import { plainText } from "./workspace-helpers.ts";
@@ -26,6 +31,7 @@ type EditablePageTitleProps = Readonly<{
   untitled: boolean;
   writable: boolean;
   onHistory: (action: "undo" | "redo") => void;
+  onOpenNode: (node: NodeAddress) => void;
 }>;
 
 function EditablePageTitle({
@@ -36,6 +42,7 @@ function EditablePageTitle({
   untitled,
   writable,
   onHistory,
+  onOpenNode,
 }: EditablePageTitleProps) {
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
@@ -68,6 +75,18 @@ function EditablePageTitle({
         onHistory(action);
       }
     };
+    const handleAnchorEdit = (edit: AnchorEdit) => {
+      const updated = replica.execute(deleteText, { host: node, start: edit.deleteStart, end: edit.deleteEnd });
+      if (updated !== undefined && edit.insertDelta.length > 0) {
+        replica.execute(editText, updated, edit.insertDelta);
+      }
+    };
+    const handleClickMention = (offset: number) => {
+      const mention = inlineMentionItems(runs).find((item) => item.offset === offset);
+      if (mention !== undefined) {
+        onOpenNode(mention.ref);
+      }
+    };
     return (
       <LineEditor
         act={act}
@@ -77,7 +96,9 @@ function EditablePageTitle({
         focus={focus}
         immediatePlaceholder
         label={t("outline.editTitle")}
+        onAnchorEdit={handleAnchorEdit}
         onBlur={() => setEditing(false)}
+        onClickMention={handleClickMention}
         placeholder={t("nav.untitled")}
         runs={runs}
         writable={writable}
@@ -110,18 +131,40 @@ type OutlinePageBarProps = Readonly<{
   root: NodeAddress;
   title: string;
   closing: boolean;
+  offersChildInput: boolean;
   pinFor: PinFor;
   banner?: ReactNode;
   onHistory: (action: "undo" | "redo") => void;
+  onOpenNode: (node: NodeAddress) => void;
+  onOpenAddTag: (host: NodeAddress) => void;
+  onOpenCreateSupertag?: () => void;
+  onCopyReference: (node: NodeAddress, label: string) => void;
+  onPasteReferenceInRoot: () => void;
 }>;
 
-export function OutlinePageBar({ replica, root, title, closing, pinFor, banner, onHistory }: OutlinePageBarProps) {
+export function OutlinePageBar({
+  replica,
+  root,
+  title,
+  closing,
+  offersChildInput,
+  pinFor,
+  banner,
+  onHistory,
+  onOpenNode,
+  onOpenAddTag,
+  onOpenCreateSupertag,
+  onCopyReference,
+  onPasteReferenceInRoot,
+}: OutlinePageBarProps) {
   const { t } = useI18n();
   const header = replica.readNodeHeader(root);
   const journalDate = replica.readJournalDate(root);
   const hasFormattedDate = journalDate !== undefined && !isCustomJournalName(journalDate, plainText(header.name));
   const untitled = isUntitledNode(replica, root);
   const pinAction = pinFor(replica, root);
+  const canCopy =
+    !isProjected(root) && !sameAddress(root, replica.system.trash) && !sameAddress(root, replica.system.schema);
   const contextMenu = (
     <>
       {pinAction !== undefined && (
@@ -130,6 +173,38 @@ export function OutlinePageBar({ replica, root, title, closing, pinFor, banner, 
           <ContextMenu.Separator />
         </>
       )}
+      {header.canTag && (
+        <ContextMenu.Item disabled={closing} onSelect={() => onOpenAddTag(root)}>
+          <Icon glyph={Tag} size="sm" />
+          {t("tag.add")}
+        </ContextMenu.Item>
+      )}
+      {header.canConvertToSupertag && (
+        <ContextMenu.Item disabled={closing} onSelect={() => void replica.execute(convertToSupertag, [root])}>
+          <Icon glyph={Hash} size="sm" />
+          {t("tag.convertToSupertag")}
+        </ContextMenu.Item>
+      )}
+      {header.canPublish && (
+        <ContextMenu.Item disabled={closing} onSelect={() => void replica.execute(publish, root)}>
+          <Icon glyph={Upload} size="sm" />
+          {t("tag.publishToSchema")}
+        </ContextMenu.Item>
+      )}
+      {(header.canTag || header.canConvertToSupertag || header.canPublish) && <ContextMenu.Separator />}
+      {canCopy && (
+        <ContextMenu.Item onSelect={() => onCopyReference(root, title)}>
+          <Icon glyph={Copy} size="sm" />
+          {t("reference.copy")}
+        </ContextMenu.Item>
+      )}
+      {offersChildInput && !closing && (
+        <ContextMenu.Item onSelect={onPasteReferenceInRoot}>
+          <Icon glyph={ClipboardPaste} size="sm" />
+          {t("reference.paste")}
+        </ContextMenu.Item>
+      )}
+      {(canCopy || (offersChildInput && !closing)) && <ContextMenu.Separator />}
       <ContextMenu.Item
         disabled={closing || !replica.canUndo()}
         onSelect={() => onHistory("undo")}
@@ -157,68 +232,22 @@ export function OutlinePageBar({ replica, root, title, closing, pinFor, banner, 
           displayTitle={title}
           node={root}
           onHistory={onHistory}
+          onOpenNode={onOpenNode}
           replica={replica}
           runs={header.name}
           untitled={untitled}
           writable={!closing && header.canEditName && !hasFormattedDate}
         />
       </PageBar.Title>
+      {onOpenCreateSupertag !== undefined && (
+        <PageBar.Action
+          disabled={closing}
+          icon={Plus}
+          label={t("schema.newSupertag")}
+          onSelect={onOpenCreateSupertag}
+          priority="primary"
+        />
+      )}
     </PageBar.Root>
-  );
-}
-
-type JournalNavigatorProps = Readonly<{
-  replica: Workspace;
-  root: NodeAddress;
-  closing: boolean;
-  onOpenNode: (node: NodeAddress) => void;
-  onOpenToday: () => void;
-}>;
-
-export function JournalNavigator({ replica, root, closing, onOpenNode, onOpenToday }: JournalNavigatorProps) {
-  const { t } = useI18n();
-  const journalDate = replica.readJournalDate(root);
-  if (journalDate === undefined) {
-    return null;
-  }
-  const labels = journalNavigationLabels(journalDate.granularity, t);
-  const stepJournal = (offset: -1 | 1) => {
-    const target = replica.execute(findOrCreateAdjacentJournalPart, root, offset);
-    if (target !== undefined) {
-      onOpenNode(target);
-    }
-  };
-
-  return (
-    <Flex align="center" gap="1">
-      <Tooltip content={labels.previous}>
-        <IconButton
-          aria-label={labels.previous}
-          disabled={closing}
-          onClick={() => stepJournal(-1)}
-          size="sm"
-          variant="secondary"
-        >
-          <Icon glyph={ChevronLeft} size="sm" />
-        </IconButton>
-      </Tooltip>
-      <Tooltip content={labels.next}>
-        <IconButton
-          aria-label={labels.next}
-          disabled={closing}
-          onClick={() => stepJournal(1)}
-          size="sm"
-          variant="secondary"
-        >
-          <Icon glyph={ChevronRight} size="sm" />
-        </IconButton>
-      </Tooltip>
-      <Tooltip content={t("journal.goToToday")}>
-        <Button disabled={closing} onClick={onOpenToday} size="sm" variant="secondary">
-          <Icon glyph={Calendar} size="sm" />
-          {t("journal.today")}
-        </Button>
-      </Tooltip>
-    </Flex>
   );
 }

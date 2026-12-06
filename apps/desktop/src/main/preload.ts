@@ -1,6 +1,6 @@
 // Purpose: Exposes independent, catalog-authorized SQLite readers, daemon connections, and recovery helpers to the renderer.
 
-import { contextBridge, ipcRenderer } from "electron";
+import { clipboard, contextBridge, ipcRenderer } from "electron";
 import type { DocId } from "@lode/core";
 import { DaemonConnection } from "@lode/daemon/client";
 import type { MountedWorkspace } from "@lode/daemon/protocol";
@@ -142,6 +142,12 @@ const desktop: Desktop = {
   },
   async openWorkspaceFolder(directory) {
     await ipcRenderer.invoke("workspace:open-folder", directory);
+  },
+  writeClipboard(data) {
+    clipboard.write({ text: data.text, html: data.html });
+  },
+  readClipboardHtml() {
+    return clipboard.readHTML();
   },
 };
 

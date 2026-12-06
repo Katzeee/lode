@@ -18,6 +18,7 @@ type SearchDialogProps = Readonly<{
 export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: SearchDialogProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
   const [response, setResponse] = useState<{ term: string; value: WindowSearch }>();
   const [selectionStatus, setSelectionStatus] = useState<"opening" | "notCaughtUp" | "gone">();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -26,6 +27,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
   useEffect(() => {
     if (open) {
       setQuery("");
+      setSelectedIndex(0);
       setResponse(undefined);
       queueMicrotask(() => inputRef.current?.focus());
     }
@@ -57,6 +59,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
 
   const current = response?.term === query ? response.value : undefined;
   const results = current?.entries ?? [];
+  const activeIndex = results.length === 0 ? -1 : Math.min(selectedIndex, results.length - 1);
   const message = current?.unavailable
     ? "search.unavailable"
     : query.trim() !== "" && (current === undefined || current.pending)
@@ -89,11 +92,23 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
           <Flex direction="column" gap="3">
             <TextField.Root
               aria-label={t("search.title")}
-              onChange={(event) => setQuery(event.target.value)}
+              onChange={(event) => {
+                setQuery(event.target.value);
+                setSelectedIndex(0);
+              }}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && results[0] !== undefined) {
+                if (event.nativeEvent.isComposing || results.length === 0) {
+                  return;
+                }
+                if (event.key === "ArrowDown") {
                   event.preventDefault();
-                  void choose(results[0]);
+                  setSelectedIndex((index) => (index + 1) % results.length);
+                } else if (event.key === "ArrowUp") {
+                  event.preventDefault();
+                  setSelectedIndex((index) => (index - 1 + results.length) % results.length);
+                } else if (event.key === "Enter" && activeIndex >= 0) {
+                  event.preventDefault();
+                  void choose(results[activeIndex]!);
                 }
               }}
               placeholder={t("search.placeholder")}
@@ -122,12 +137,13 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
               </Text>
             ) : (
               <List.Section>
-                {results.map((entry) => {
+                {results.map((entry, index) => {
                   return (
                     <List.Item
                       icon={entry.isSupertag ? Hash : FileText}
                       key={`${entry.workspace}:${entry.node}`}
                       onClick={() => void choose(entry)}
+                      selected={index === activeIndex}
                       trailing={
                         entry.tags.length > 0 ? (
                           <Flex gap="1">

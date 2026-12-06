@@ -55,3 +55,9 @@
 .lode-inline-link {
   color: var(--cairn-color-link);
 }
+.lode-inline-anchor[data-inline-kind="mention"] {
+  cursor: pointer;
+}
+.lode-inline-anchor[data-inline-kind="mention"]:hover {
+  text-decoration: underline;
+}
