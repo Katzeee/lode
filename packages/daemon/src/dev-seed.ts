@@ -1,0 +1,110 @@
+// Purpose: Creates reusable development workspaces through the normal daemon persistence path.
+
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { Workspace, coversVersion } from "@lode/core";
+import { latestSnapshot } from "@lode/store/snapshot";
+import { DaemonConnection } from "./client.ts";
+import { populateM2Seed } from "./dev-seed-m2.ts";
+import { protocolVersion } from "./protocol.ts";
+import { serve } from "./serve.ts";
+
+export const developmentSeedRoot = resolve(import.meta.dirname, "../../../_local/dev-seed");
+
+export async function seedWorkspace(root: string, { fresh = false }: { fresh?: boolean } = {}): Promise<string> {
+  await mkdir(root, { recursive: true });
+  root = await realpath(root);
+  const current = join(root, "current");
+  if (!fresh) {
+    const existing = await readFile(current, "utf8").catch((error: unknown) => {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+        return undefined;
+      }
+      throw error;
+    });
+    if (existing !== undefined) {
+      if (!/^workspace-[a-z\d]+$/i.test(existing)) {
+        throw new Error("Invalid development seed workspace selection");
+      }
+      const directory = join(root, existing);
+      latestSnapshot(directory);
+      return directory;
+    }
+  }
+
+  const directory = await mkdtemp(join(root, "workspace-"));
+  try {
+    await initialize(directory);
+    const selection = join(directory, "current.tmp");
+    await writeFile(selection, basename(directory));
+    await rename(selection, current);
+    return directory;
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+async function initialize(directory: string): Promise<void> {
+  const profile = await realpath(await mkdtemp(join(tmpdir(), "lode-seed-")));
+  try {
+    // The daemon's clean idle exit releases the writer lock before another client opens the seed.
+    const daemon = serve(profile, { idleMs: 500 });
+    const [closed, written] = await Promise.allSettled([daemon, persistSeed(profile, directory)]);
+    if (closed.status === "rejected") {
+      throw closed.reason;
+    }
+    if (written.status === "rejected") {
+      throw written.reason;
+    }
+  } finally {
+    await rm(profile, { recursive: true, force: true });
+  }
+}
+
+async function persistSeed(profile: string, directory: string): Promise<void> {
+  const connection = await DaemonConnection.connect(profile);
+  try {
+    const mounted = await connection.request({ type: "mount", directory, create: { name: "Lode M2 Seed" } });
+    if (mounted.type !== "mounted") {
+      throw new Error("The daemon did not mount the development seed workspace");
+    }
+    const attached = await connection.request({ type: "attach", workspace: mounted.workspace.id });
+    if (attached.type !== "attached") {
+      throw new Error("The daemon did not attach the development seed workspace");
+    }
+    const base = latestSnapshot(directory);
+    const opened = await connection.request({
+      type: "hello",
+      protocol: protocolVersion,
+      version: base.version,
+      generation: base.generation,
+      token: crypto.randomUUID(),
+    });
+    if (opened.type !== "opened") {
+      throw new Error("The daemon did not lease a peer for the development seed");
+    }
+    const workspace = Workspace.open(base.snapshot, BigInt(opened.lease.peer));
+    try {
+      populateM2Seed(workspace);
+      const version = workspace.version();
+      const ack = await connection.request({
+        type: "sync",
+        version,
+        push: workspace.exportUpdates(opened.version),
+      });
+      if (ack.type !== "ack" || !coversVersion(ack.version, version)) {
+        throw new Error("The daemon did not persist the development seed");
+      }
+      const released = await connection.request({ type: "release" });
+      if (released.type !== "released") {
+        throw new Error("The daemon did not release the development seed peer");
+      }
+    } finally {
+      workspace.close();
+    }
+  } finally {
+    connection.close();
+  }
+}

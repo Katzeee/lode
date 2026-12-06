@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./client": "./src/client.ts",
+    "./dev-seed": "./src/dev-seed.ts",
     "./protocol": "./src/protocol.ts",
     "./serve": "./src/serve.ts"
   },
