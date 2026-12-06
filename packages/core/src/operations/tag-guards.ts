@@ -6,6 +6,7 @@ import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
+import { showsProjectedRow } from "../projection/outline.ts";
 import { childrenOf, isTupleAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
@@ -77,8 +78,15 @@ export function offersTagging(graph: Graph, focused: NodeAddress): boolean {
 
 /** Whether typing `#` in the node's text opens the tag list: everywhere but a chat and a system node. */
 export function offersTextTagging(graph: Graph, host: NodeAddress): boolean {
-  const node = resolveAddress(graph, host);
-  return (isProjected(node) || isPresent(graph, node)) && canTag(graph, endOf(node)) && kindAt(graph, node) !== "chat";
+  return textTaggingAllowed(graph, resolveAddress(graph, host));
+}
+
+function textTaggingAllowed(graph: Graph, node: NodeAddress): boolean {
+  return (
+    (isProjected(node) ? showsProjectedRow(graph, node) : isPresent(graph, node)) &&
+    canTag(graph, endOf(node)) &&
+    kindAt(graph, node) !== "chat"
+  );
 }
 
 /**
@@ -110,7 +118,7 @@ export function offersAddTag(graph: Graph, focused: NodeAddress, tag: NodeId): b
  */
 export function offersTypedTag(graph: Graph, host: NodeAddress, tag: NodeId): boolean {
   const node = resolveAddress(graph, host);
-  return offersTextTagging(graph, node) && isTagCandidate(graph, node, tag) && !isInTrash(graph, tag);
+  return textTaggingAllowed(graph, node) && isTagCandidate(graph, node, tag) && !isInTrash(graph, tag);
 }
 
 /**

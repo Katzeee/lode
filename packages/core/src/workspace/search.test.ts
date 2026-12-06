@@ -10,6 +10,7 @@ import {
   deleteOccurrence,
   editText,
   findOrCreateJournalPart,
+  isProjected,
   publish,
   removeTag,
   tagFromText,
@@ -94,6 +95,42 @@ test("a tag choice is rechecked before consuming the typed text", () => {
     deepStrictEqual(workspace.version(), version);
     deepStrictEqual(workspace.readNodeHeader(host).name, [{ text: "#Topic" }]);
   } finally {
+    workspace.close();
+  }
+});
+
+test("a remote removal of a template projection invalidates tag candidates and confirmation", () => {
+  const workspace = Workspace.create(1n);
+  const { home } = workspace.system;
+  const instance = workspace.execute(create, home)!;
+  const template = workspace.execute(createAndApplyTag, [instance], "Template")!;
+  const branch = workspace.execute(create, template)!;
+  workspace.execute(editText, branch, [{ insert: "Group" }]);
+  const source = workspace.execute(create, branch)!;
+  workspace.execute(editText, source, [{ insert: "#Pick" }]);
+  const other = workspace.execute(create, home)!;
+  const pick = workspace.execute(createAndApplyTag, [other], "Pick")!;
+  const projectedBranch = workspace.readOutline(instance).rows[0]!.node;
+  const projected = workspace.readOutline(projectedBranch).rows[0]!.node;
+  ok(isProjected(projected));
+  equal(workspace.canTagFromText(projected), true);
+  equal(workspace.canTagFromText(projected, pick), true);
+  const before = workspace.version();
+  const remote = Workspace.open(workspace.snapshot(), 2n);
+  try {
+    ok(remote.execute(removeTag, [instance], template));
+    workspace.importUpdates(remote.exportUpdates(before));
+    deepStrictEqual(workspace.readOutline(instance).rows, []);
+    const removed = workspace.version();
+    const range = { host: projected, start: 0, end: 5 };
+    equal(workspace.canTagFromText(projected), false);
+    equal(workspace.canTagFromText(projected, pick), false);
+    equal(workspace.execute(tagFromText, range, pick), undefined);
+    equal(workspace.execute(tagFromText, range, { create: "Another" }), undefined);
+    deepStrictEqual(workspace.version(), removed);
+    deepStrictEqual(workspace.readOutline(instance).rows, []);
+  } finally {
+    remote.close();
     workspace.close();
   }
 });
