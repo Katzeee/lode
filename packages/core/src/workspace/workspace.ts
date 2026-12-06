@@ -9,6 +9,7 @@ import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
+import { support } from "../store/facts.ts";
 import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
 import { readAncestors } from "./ancestors.ts";
@@ -161,6 +162,12 @@ export class Workspace {
   readSearchIndexRecord(node: NodeId): SearchIndexRecord {
     this.#requireCommitted();
     return readSearchIndexRecord(this.#graph, node);
+  }
+
+  /** Direct support as observed by index dependencies, independent of the supporting command's identity. */
+  readSearchIndexSupport(node: NodeId): boolean {
+    this.#requireCommitted();
+    return support.read(this.#graph.store, node);
   }
 
   changedSearchIndexNodes(since: WorkspaceVersion): NodeChanges | undefined {

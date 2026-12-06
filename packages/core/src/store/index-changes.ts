@@ -1,7 +1,7 @@
 // Purpose: Maps a retained Loro history span to the nodes whose index dependencies may have changed.
 
 import { VersionVector, type ContainerID } from "loro-crdt";
-import { factsHost, isBodyFact, isSupportFact } from "./facts.ts";
+import { factsHost, recordFactChange } from "./facts.ts";
 import { recordChange, type ChangeSet, type NodeChanges } from "./dependencies.ts";
 import { listingParent } from "./listings.ts";
 import { NODE_TREE } from "./locator.ts";
@@ -50,10 +50,7 @@ export function indexChanges(store: Store, since: Uint8Array): NodeChanges | und
           const root = rootName(container);
           const host = factsHost(root);
           if (host !== undefined && "key" in content) {
-            recordChange(nodes, host, isSupportFact(content.key) ? "support" : "node");
-            if (isBodyFact(content.key)) {
-              recordChange(nodes, host, "body");
-            }
+            recordFactChange(nodes, host, content.key);
             continue;
           }
           if (root !== NODE_TREE || !("target" in content)) {

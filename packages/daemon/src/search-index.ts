@@ -6,7 +6,7 @@ import { deserialize, serialize } from "node:v8";
 import type { NodeChanges, NodeId, SearchEntry, Workspace, WorkspaceVersion } from "@lode/core";
 import type { SearchRequest } from "./protocol.ts";
 
-const schemaVersion = 2;
+const schemaVersion = 3;
 
 export class SearchIndex {
   readonly #path: string;
@@ -41,14 +41,24 @@ export class SearchIndex {
     const db = this.#db;
     const version = workspace.version();
     const changed = this.#changes(workspace);
-    const nodes = changed === undefined ? workspace.searchIndexNodes() : this.#affected(changed);
+    const supportByNode = new Map<NodeId, number>();
+    const observedSupport = (node: NodeId) => {
+      const cached = supportByNode.get(node);
+      if (cached !== undefined) {
+        return cached;
+      }
+      const value = Number(workspace.readSearchIndexSupport(node));
+      supportByNode.set(node, value);
+      return value;
+    };
+    const nodes = changed === undefined ? workspace.searchIndexNodes() : this.#affected(changed, observedSupport);
     db.exec("BEGIN");
     try {
       if (changed === undefined) {
         db.exec("DELETE FROM terms; DELETE FROM tags; DELETE FROM nodes; DELETE FROM dependencies");
       }
       const dropDependencies = db.prepare("DELETE FROM dependencies WHERE node = ?");
-      const addDependency = db.prepare("INSERT INTO dependencies VALUES (?, ?, ?)");
+      const addDependency = db.prepare("INSERT INTO dependencies VALUES (?, ?, ?, ?)");
       const oldRow = db.prepare("SELECT id FROM nodes WHERE node = ?");
       const removeTerms = db.prepare("DELETE FROM terms WHERE rowid = ?");
       const removeTag = db.prepare("DELETE FROM tags WHERE id = ?");
@@ -65,7 +75,7 @@ export class SearchIndex {
         for (const [source, channels] of dependencies) {
           if (source !== node) {
             for (const channel of channels) {
-              addDependency.run(source, channel, node);
+              addDependency.run(source, channel, node, channel === "support" ? observedSupport(source) : null);
             }
           }
         }
@@ -162,12 +172,19 @@ export class SearchIndex {
     }
   }
 
-  #affected(changed: NodeChanges): Set<NodeId> {
+  #affected(changed: NodeChanges, observedSupport: (node: NodeId) => number): Set<NodeId> {
     const dependents = this.#db.prepare("SELECT node FROM dependencies WHERE source = ? AND channel = ?");
+    const supportDependents = this.#db.prepare(
+      "SELECT node FROM dependencies WHERE source = ? AND channel = 'support' AND observed_support IS NOT ?",
+    );
     const nodes = new Set(changed.keys());
     for (const [source, channels] of changed) {
       for (const channel of channels) {
-        for (const row of dependents.all(source, channel)) {
+        const rows =
+          channel === "support"
+            ? supportDependents.all(source, observedSupport(source))
+            : dependents.all(source, channel);
+        for (const row of rows) {
           nodes.add(row.node as NodeId);
         }
       }
@@ -204,6 +221,8 @@ function open(path: string): { db: DatabaseSync; cursor: unknown } {
         CREATE TABLE nodes (id INTEGER PRIMARY KEY, node TEXT NOT NULL UNIQUE, name TEXT NOT NULL, labels TEXT NOT NULL, is_supertag INTEGER NOT NULL) STRICT;
         CREATE TABLE tags (id INTEGER PRIMARY KEY) STRICT;
         CREATE TABLE dependencies (source TEXT NOT NULL, channel TEXT NOT NULL, node TEXT NOT NULL,
+          observed_support INTEGER CHECK (observed_support IN (0, 1)),
+          CHECK ((channel = 'support') = (observed_support IS NOT NULL)),
           PRIMARY KEY (source, channel, node)) WITHOUT ROWID;
         CREATE INDEX dependencies_by_node ON dependencies(node);
         CREATE VIRTUAL TABLE terms USING fts5(tokens, tokenize='ascii');

@@ -8,16 +8,19 @@ import type { SearchWorkerRequest, SearchWorkerResponse } from "./search-worker.
 
 export type SearchWorkerFile = string | URL;
 
+type PendingQuery = { request: SearchRequest; resolve: (result: SearchResult) => void };
+
 export class SearchService {
   readonly #workerFile: SearchWorkerFile;
   readonly #directory: string;
   readonly #id: DocId;
-  readonly #pending = new Map<number, (result: SearchResult) => void>();
+  readonly #pending = new Map<number, PendingQuery>();
   #worker: Worker | undefined;
   #version: WorkspaceVersion | undefined;
-  #refreshing = false;
+  #running: "refresh" | number | undefined;
   #dirty = false;
   #failed = false;
+  #closed = false;
   #next = 0;
 
   constructor(workerFile: SearchWorkerFile, directory: string, id: DocId) {
@@ -28,17 +31,27 @@ export class SearchService {
 
   refresh(): void {
     this.#dirty = true;
-    this.#advance();
+    this.#dispatch();
   }
 
   async query(input: SearchRequest, signal: AbortSignal): Promise<SearchResult> {
     const request = validate(input, this.#id);
+    if (this.#closed || signal.aborted) {
+      return { status: "unavailable" };
+    }
     if (this.#worker === undefined || this.#failed) {
       this.refresh();
     }
     const deadline = performance.now() + 850;
-    while (!this.#failed && !caughtUp(this.#version, request.minVersion) && performance.now() < deadline) {
-      await delay(20, undefined, { signal });
+    try {
+      while (!this.#failed && !caughtUp(this.#version, request.minVersion) && performance.now() < deadline) {
+        await delay(20, undefined, { signal });
+      }
+    } catch (error) {
+      if (signal.aborted) {
+        return { status: "unavailable" };
+      }
+      throw error;
     }
     if (this.#failed || this.#worker === undefined || signal.aborted) {
       return { status: "unavailable" };
@@ -48,39 +61,68 @@ export class SearchService {
     }
     const id = this.#next++;
     const result = Promise.withResolvers<SearchResult>();
-    this.#pending.set(id, result.resolve);
-    const cancel = () => result.resolve({ status: "unavailable" });
+    this.#pending.set(id, { request, resolve: result.resolve });
+    const cancel = () => this.#settle(id, { status: "unavailable" });
     signal.addEventListener("abort", cancel, { once: true });
-    const timeout = setTimeout(() => result.resolve({ status: this.#refreshing ? "notCaughtUp" : "unavailable" }), 900);
+    const timeout = setTimeout(
+      () => this.#settle(id, { status: this.#running === "refresh" ? "notCaughtUp" : "unavailable" }),
+      900,
+    );
     try {
-      this.#send({ kind: "query", id, request });
+      this.#dispatch();
       return await result.promise;
     } finally {
       clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
-      this.#pending.delete(id);
     }
   }
 
   async close(): Promise<void> {
+    this.#closed = true;
     const worker = this.#worker;
     this.#stopped();
     await worker?.terminate();
   }
 
-  #advance(): void {
-    if (!this.#dirty || this.#refreshing) {
+  #settle(id: number, result: SearchResult): void {
+    const waiting = this.#pending.get(id);
+    this.#pending.delete(id);
+    waiting?.resolve(result);
+  }
+
+  #dispatch(preferQuery = false): void {
+    if (this.#closed || this.#running !== undefined) {
       return;
     }
     try {
+      if (!this.#failed && (preferQuery || !this.#dirty) && this.#dispatchQuery()) {
+        return;
+      }
+      if (!this.#dirty) {
+        return;
+      }
       this.#worker ??= this.#start();
       this.#dirty = false;
       this.#failed = false;
-      this.#refreshing = true;
+      this.#running = "refresh";
       this.#send({ kind: "refresh" });
     } catch {
+      void this.#worker?.terminate().catch(() => {});
       this.#stopped();
     }
+  }
+
+  #dispatchQuery(): boolean {
+    for (const [id, { request }] of this.#pending) {
+      if (caughtUp(this.#version, request.minVersion)) {
+        // Only the running request crosses the port. An abandoned running request still owns the
+        // worker until it replies; cancellation removes its result without releasing its slot.
+        this.#running = id;
+        this.#send({ kind: "query", id, request });
+        return true;
+      }
+    }
+    return false;
   }
 
   #start(): Worker {
@@ -92,13 +134,20 @@ export class SearchService {
         return;
       }
       if (message.kind === "result") {
-        this.#pending.get(message.id)?.(message.result);
+        if (this.#running === message.id) {
+          this.#running = undefined;
+          this.#settle(message.id, message.result);
+          this.#dispatch();
+        }
         return;
       }
-      this.#refreshing = false;
+      if (this.#running === "refresh") {
+        this.#running = undefined;
+      }
       this.#version = message.kind === "indexed" ? message.version : undefined;
       this.#failed = message.kind === "failed";
-      this.#advance();
+      // Serve one eligible query between refreshes when edits keep the index continuously dirty.
+      this.#dispatch(message.kind === "indexed");
     });
     const stopped = () => {
       if (this.#worker === worker) {
@@ -116,11 +165,11 @@ export class SearchService {
 
   #stopped(): void {
     this.#worker = undefined;
-    this.#refreshing = false;
+    this.#running = undefined;
     this.#version = undefined;
     this.#failed = true;
-    for (const settle of this.#pending.values()) {
-      settle({ status: "unavailable" });
+    for (const { resolve } of this.#pending.values()) {
+      resolve({ status: "unavailable" });
     }
     this.#pending.clear();
   }
