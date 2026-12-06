@@ -33,19 +33,9 @@ test(
       application = await launch(profile);
       applicationProcess = application.process();
       await watchSpawn(application, profile);
-      const chooser = await application.firstWindow();
-      const nextWindow = application.waitForEvent("window", { timeout: 10_000 });
-      await chooser.getByRole("button", { name: "新建工作区", exact: true }).click();
-      const home = await nextWindow;
-      await home.getByRole("button", { name: "隐藏侧边栏" }).waitFor();
+      const home = await createDefaultWorkspace(application);
       await home.getByRole("button", { name: "新建节点" }).click();
-      const path = await until(() => {
-        try {
-          return readFileSync(join(profile, "last-workspace"), "utf8");
-        } catch {
-          return undefined;
-        }
-      });
+      const path = await readLastWorkspace(profile);
       const firstPid = await daemonPid(application);
       knownDaemons.push(firstPid);
       strictEqual(
@@ -160,8 +150,12 @@ test(
       await application.evaluate(({ dialog }, directory) => {
         dialog.showOpenDialog = () => Promise.resolve({ canceled: false, filePaths: [directory] });
       }, secondPath);
-      await recovered.getByRole("button", { name: "工作区菜单" }).click({ timeout: 10_000 });
+      await clickNavigationButton(recovered, "工作区菜单");
       await recovered.getByRole("menuitem", { name: "新建工作区…" }).click({ timeout: 10_000 });
+      const closeDrawer = recovered.getByRole("button", { name: "关闭导航", exact: true });
+      if (await closeDrawer.isVisible()) {
+        await closeDrawer.click();
+      }
       await recovered.getByRole("list", { name: "Second 大纲" }).waitFor({ timeout: 10_000 });
       strictEqual(application.windows().length, 1);
       strictEqual(await latestDaemonPid(application), undefined);
@@ -206,10 +200,7 @@ test(
       application = await launch(profile);
       applicationProcess = application.process();
       await watchSpawn(application, profile);
-      const chooser = await application.firstWindow();
-      const nextWindow = application.waitForEvent("window", { timeout: 10_000 });
-      await chooser.getByRole("button", { name: "新建工作区", exact: true }).click();
-      const page = await nextWindow;
+      const page = await createDefaultWorkspace(application);
       await page.getByRole("button", { name: "新建节点" }).click();
       const wsPath = await readLastWorkspace(profile);
       const daemon1 = await daemonPid(application);
@@ -379,11 +370,7 @@ test(
       application = await launch(profile);
       applicationProcess = application.process();
       await watchSpawn(application, profile);
-      const chooser = await application.firstWindow();
-      const nextWindow = application.waitForEvent("window", { timeout: 10_000 });
-      await chooser.getByRole("button", { name: "新建工作区", exact: true }).click();
-      const page = await nextWindow;
-      await page.getByRole("button", { name: "隐藏侧边栏" }).waitFor();
+      const page = await createDefaultWorkspace(application);
       const wsPath = await readLastWorkspace(profile);
       knownDaemons.push(await daemonPid(application));
 
@@ -392,7 +379,7 @@ test(
       strictEqual(await page.getByRole("button", { name: "添加标签" }).count(), 0);
 
       // 1. Open Supertags (Schema), create #任务 with template child 检查清单, and set up journal default tags.
-      await page.getByRole("button", { name: "Supertags", exact: true }).click();
+      await clickNavigationButton(page, "Supertags");
       await page.getByRole("list", { name: "Schema 大纲" }).waitFor();
       await page.getByRole("button", { name: "新建 Supertag", exact: true }).click();
       const newTagDialog = page.getByRole("dialog", { name: "新建 Supertag" });
@@ -426,13 +413,13 @@ test(
       await expectOutline(page, [["每日计划", 0]], "day");
 
       // Open Today and verify #day badge + projected template child 每日计划 appear automatically, with no Add tag button.
-      await page.getByRole("button", { name: "今日笔记", exact: true }).click();
+      await clickNavigationButton(page, "今日笔记");
       await page.getByRole("button", { name: "移除 #day" }).waitFor({ timeout: 5000 });
       strictEqual(await page.getByRole("button", { name: "添加标签" }).count(), 0);
       await page.getByRole("textbox").filter({ hasText: "每日计划" }).first().waitFor({ timeout: 5000 });
 
       // 2. Go to Home, create two nodes, tag both via inline `#任务` completion popup, and locally edit one.
-      await page.getByLabel("主导航").getByRole("button", { name: "Workspace", exact: true }).click();
+      await clickNavigationButton(page, "Workspace");
       await page.getByRole("list", { name: "Workspace 大纲" }).waitFor();
       await page.getByRole("button", { name: "新建节点" }).click();
       await page.keyboard.insertText("实例一 #任务");
@@ -478,7 +465,7 @@ test(
       await page.keyboard.insertText("-已修改");
 
       // Go back to Schema and rename template child 检查清单 -> 检查清单-新版.
-      await page.getByRole("button", { name: "Supertags", exact: true }).click();
+      await clickNavigationButton(page, "Supertags");
       const schemaList = page.getByRole("list", { name: "Schema 大纲" });
       const templateChild = schemaList.getByRole("textbox").filter({ hasText: "检查清单" }).first();
       await templateChild.click();
@@ -486,7 +473,7 @@ test(
       await page.keyboard.insertText("-新版");
 
       // Return to Home: 实例一 keeps 检查清单-已修改, 实例二 refreshes to 检查清单-新版!
-      await page.getByLabel("主导航").getByRole("button", { name: "Workspace", exact: true }).click();
+      await clickNavigationButton(page, "Workspace");
       await homeList.getByRole("textbox").filter({ hasText: "检查清单-已修改" }).waitFor({ timeout: 5000 });
       await homeList.getByRole("textbox").filter({ hasText: "检查清单-新版" }).waitFor({ timeout: 5000 });
 
@@ -621,6 +608,24 @@ function launch(profile: string): Promise<ElectronApplication> {
     args: [desktopRoot, `--user-data-dir=${profile}`, "--lang=zh-CN"],
     timeout: 15_000,
   });
+}
+
+async function createDefaultWorkspace(application: ElectronApplication): Promise<Page> {
+  const chooser = await application.firstWindow();
+  const [workspace] = await Promise.all([
+    application.waitForEvent("window", { timeout: 10_000 }),
+    chooser.getByRole("button", { name: "新建工作区", exact: true }).click(),
+  ]);
+  await workspace.getByRole("list", { name: "Workspace 大纲", exact: true }).waitFor({ timeout: 10_000 });
+  return workspace;
+}
+
+async function clickNavigationButton(page: Page, name: string): Promise<void> {
+  const openNavigation = page.getByRole("button", { name: /^(显示侧边栏|打开导航)$/ });
+  if (await openNavigation.isVisible()) {
+    await openNavigation.click();
+  }
+  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name, exact: true }).click();
 }
 
 async function watchSpawn(application: ElectronApplication, profile?: string): Promise<void> {
