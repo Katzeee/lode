@@ -18,10 +18,9 @@ test("rewriting a key's current value creates no operation", () => {
   deepStrictEqual(a.store.doc.oplogVersion().toJSON(), version);
 });
 
-const META: Relation = { type: "meta", target: "M" as NodeId };
+const ASSOC: Relation = { type: "assoc", subject: "S" as NodeId, holder: "M" as NodeId };
 
-const metaTargets = (r: Replica) =>
-  relationRecords.read(r.store, "H" as NodeId).map((record) => (record.type === "meta" ? record.target : undefined));
+const assocHolders = (r: Replica) => relationRecords.read(r.store, "H" as NodeId).map((record) => record.holder);
 
 for (const [peerA, peerB] of [
   [1n, 2n],
@@ -32,11 +31,11 @@ for (const [peerA, peerB] of [
       const snapshot = base([{ id: "H" }]);
       const a = replica(peerA!, snapshot);
       const b = replica(peerB!, snapshot);
-      command(b, (id) => relationRecords.write(b.store, "H" as NodeId, META, id));
+      command(b, (id) => relationRecords.write(b.store, "H" as NodeId, ASSOC, id));
       sync(a, b);
 
       command(a, () => relationRecords.remove(a.store, "H" as NodeId, relationRecords.read(a.store, "H" as NodeId)));
-      command(b, (id) => relationRecords.write(b.store, "H" as NodeId, META, id));
+      command(b, (id) => relationRecords.write(b.store, "H" as NodeId, ASSOC, id));
       if (removerFirst) {
         send(a, b);
         send(b, a);
@@ -45,16 +44,16 @@ for (const [peerA, peerB] of [
         send(a, b);
       }
 
-      deepStrictEqual(metaTargets(a), ["M"]);
-      deepStrictEqual(metaTargets(b), ["M"]);
+      deepStrictEqual(assocHolders(a), ["M"]);
+      deepStrictEqual(assocHolders(b), ["M"]);
     });
   }
 }
 
 test("one peer's sequential commands leave one key, and undo and redo step through them", () => {
   const a = replica(1n, base([{ id: "H" }]));
-  const first = command(a, (id) => relationRecords.write(a.store, "H" as NodeId, META, id));
-  const second = command(a, (id) => relationRecords.write(a.store, "H" as NodeId, META, id));
+  const first = command(a, (id) => relationRecords.write(a.store, "H" as NodeId, ASSOC, id));
+  const second = command(a, (id) => relationRecords.write(a.store, "H" as NodeId, ASSOC, id));
   const commands = () => relationRecords.read(a.store, "H" as NodeId).map((record) => record.command);
 
   deepStrictEqual(commands(), [second]);

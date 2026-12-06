@@ -2,7 +2,7 @@
 
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "./graph.ts";
-import { foreignListingCount, hasForeignListings, occurrences, type Occurrence } from "./occurrences.ts";
+import { occurrences, type Occurrence } from "./occurrences.ts";
 import { kindRead } from "./document-type.ts";
 import { tupleDefinitionRead } from "./presence.ts";
 
@@ -28,17 +28,13 @@ export function tupleValues(graph: Graph, id: NodeId): Occurrence[] {
   return isTupleType(graph, id) ? occurrences(graph, id) : [];
 }
 
-/** The structural level: a definition endpoint and at least one local or cross-workspace value. */
+/** The structural level: a definition endpoint and at least one value. */
 export function isTuple(graph: Graph, id: NodeId): boolean {
-  return (
-    isTupleType(graph, id) &&
-    tupleDefinitionRead(graph, id) !== undefined &&
-    (tupleValues(graph, id).length > 0 || hasForeignListings(graph, id))
-  );
+  return isTupleType(graph, id) && tupleDefinitionRead(graph, id) !== undefined && tupleValues(graph, id).length > 0;
 }
 
 export function isTupleList(graph: Graph, id: NodeId): boolean {
-  return isTuple(graph, id) && tupleValues(graph, id).length + foreignListingCount(graph, id) > 1;
+  return isTuple(graph, id) && tupleValues(graph, id).length > 1;
 }
 
 /**

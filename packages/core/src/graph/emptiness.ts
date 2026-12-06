@@ -1,11 +1,11 @@
 // Purpose: Implements the emptiness predicates, each named after the entry points that use it.
 
+import { tagEntries } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { hasName, nameString } from "./content.ts";
 import type { Graph } from "./graph.ts";
-import { metanodeTargets } from "./metanode.ts";
-import { hasForeignListings, listedNodes } from "./occurrences.ts";
-import { descriptionRead, tupleDefinitionRead } from "./presence.ts";
+import { listedNodes } from "./occurrences.ts";
+import { descriptionRead, isPresent, tupleDefinitionRead } from "./presence.ts";
 import { liveAssocRecords } from "./relations.ts";
 import { isInputPosition, isTuple, isTupleList, isTupleType, tupleValue, type ValueSlot } from "./tuples.ts";
 
@@ -37,31 +37,21 @@ export function isStrictlyEmpty(graph: Graph, slot: NodeId | ValueSlot): boolean
 }
 
 /**
- * A holder that may be dissociated: resolved, and no children, name or description, reference
- * fallback, nested associations, or other metadata. Fallbacks are outside 0.1, so any listed child of a
- * holder's metanode is other metadata. Every live metanode is read, as the tag fold reads them: serially
- * there is one, and a tag that another replica's concurrent first tag left in a second metanode still
- * keeps the holder (Lode's policy for a state only concurrency reaches). A metanode pointer that is not
- * live, such as one to a metanode whose creation was undone, is no metanode, as for every other read.
+ * A holder that may be dissociated: resolved, and no children, name, description, nested associations,
+ * or active tags.
  */
 export function holderIsEmpty(graph: Graph, holder: NodeId): boolean {
   return (
     exists(graph, holder) &&
     listedNodes(graph, holder).length === 0 &&
-    !hasForeignListings(graph, holder) &&
     nameString(graph, holder).trim() === "" &&
     (descriptionRead(graph, holder)?.trim() ?? "") === "" &&
     liveAssocRecords(graph, holder).length === 0 &&
-    metanodeTargets(graph, holder).every(
-      (metanode) => listedNodes(graph, metanode).length === 0 && !hasForeignListings(graph, metanode),
-    )
+    (!isPresent(graph, holder) || tagEntries.read(graph.store, holder).length === 0)
   );
 }
 
 function tupleIsEmpty(graph: Graph, id: NodeId, checkDefinition: boolean): boolean {
-  if (hasForeignListings(graph, id)) {
-    return false;
-  }
   const value = tupleValue(graph, id);
   if (isTupleList(graph, id) || (value && !isInputPosition(value) && value.link === "reference")) {
     return false;
@@ -74,14 +64,13 @@ function tupleIsEmpty(graph: Graph, id: NodeId, checkDefinition: boolean): boole
 }
 
 function nodeIsEmpty(graph: Graph, id: NodeId): boolean {
-  if (!exists(graph, id) || hasName(graph, id) || hasForeignListings(graph, id)) {
+  if (!exists(graph, id) || hasName(graph, id)) {
     return false;
   }
   const children = listedNodes(graph, id);
   const hasNonTupleChildren = children.some((child) => !isTupleType(graph, child));
-  const hasForeignTupleValues = children.some((child) => isTupleType(graph, child) && hasForeignListings(graph, child));
   const hasTupleValues = [...tupleValueMap(graph, children).values()].some((value) => hasName(graph, value));
-  return !hasNonTupleChildren && !hasForeignTupleValues && !hasTupleValues;
+  return !hasNonTupleChildren && !hasTupleValues;
 }
 
 /**

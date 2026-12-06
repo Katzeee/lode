@@ -141,12 +141,12 @@ test("the default comes from the tag order the addition actually leaves", () => 
   field(a!, "B", "BF", "F", "b-default");
   field(a!, "C", "CF", "F", "c-default");
   sync(a!, b!);
-  tag(a!, "H", ["A"], "M1");
-  tag(b!, "H", ["B"], "M2");
+  tag(a!, "H", ["A"]);
+  tag(b!, "H", ["B"]);
   sync(a!, b!);
-  // C lands in M1's application, so the tags read [A, C, B], and B, the later source, supplies the field.
+  // Adding C after observing A and B appends C last ([A, B, C]), so C supplies the field's default.
   addTag(a!, "H", "C");
   const [copy] = lines(a!, id("H"));
   const [value] = tupleValues(a!, copy![0]);
-  strictEqual(nameString(a!, value!.node), "b-default");
+  strictEqual(nameString(a!, value!.node), "c-default");
 });

@@ -126,7 +126,7 @@ export function checkLaterFacts(store: Store, facts: readonly LaterFact[]): void
         ? [fact.id, fact.owner]
         : fact.type === "listing"
           ? [fact.id, fact.parent]
-          : [fact.host, fact.relation.type === "meta" ? fact.relation.target : fact.relation.holder];
+          : [fact.host, fact.relation.holder];
     const missing = ids.find((id) => !store.has(id));
     if (missing !== undefined) {
       throw new Error(`node ${missing} is not allocated`);

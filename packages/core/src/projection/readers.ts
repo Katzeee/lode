@@ -6,7 +6,6 @@ import { runs, type Run } from "../store/text.ts";
 import { nameOf } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { inlineNodes } from "../graph/inline.ts";
-import { isMetanode, metanodeTargets } from "../graph/metanode.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { kindRead } from "../graph/document-type.ts";
 import { ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
@@ -174,33 +173,4 @@ export function inlineTargetAt(graph: Graph, address: NodeAddress, target: NodeI
   return isProjected(address)
     ? throughBoundary(graph, contextOf(address), inlineTargetAt(graph, address.source, target))
     : target;
-}
-
-/** The metanode the address reads: the first candidate, projected with no boundary test. */
-export function metanodeAt(graph: Graph, address: NodeAddress): NodeAddress | undefined {
-  address = resolveAddress(graph, address);
-  return metanodeCandidatesAt(graph, address)[0];
-}
-
-/**
- * Every live metanode target, smallest first, as the address reads them: a projected node's are its
- * source's, each projected. Plural tag reads fold all of them; a single-target read takes the first.
- */
-export function metanodeCandidatesAt(graph: Graph, address: NodeAddress): NodeAddress[] {
-  address = resolveAddress(graph, address);
-  if (!isProjected(address)) {
-    return metanodeTargets(graph, address);
-  }
-  const context = contextOf(address);
-  return metanodeCandidatesAt(graph, address.source).map((target) => project(graph, context, target));
-}
-
-/** A projected node is a metanode when one of its owner's live pointers names it. */
-export function isMetanodeAt(graph: Graph, address: NodeAddress): boolean {
-  address = resolveAddress(graph, address);
-  if (!isProjected(address)) {
-    return isMetanode(graph, address);
-  }
-  const owner = ownerAt(graph, address);
-  return owner !== undefined && metanodeCandidatesAt(graph, owner).some((target) => sameAddress(target, address));
 }

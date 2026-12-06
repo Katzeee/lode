@@ -7,7 +7,7 @@ import { listedNodes } from "../graph/occurrences.ts";
 import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import { generation } from "../store/derived-id.ts";
-import { rawTagValues } from "../tags/fold.ts";
+import { templates } from "../tags/templates.ts";
 import { supertags } from "../tags/tags.test-support.ts";
 import { addTemplate } from "../operations/tags.ts";
 import { at, copyIn } from "../operations/materialize/materialize.test-support.ts";
@@ -50,7 +50,7 @@ test("SOURCE-FIRST-TAG-01: a first tag on a projected line tags the copy, never 
   supertags(r!, "M");
   exec(r!, (writer) => addTemplate(writer, nodeForWrite(writer, at(I, "c"))!, id("M")));
   deepStrictEqual(
-    [copy, c, I].map((node) => rawTagValues(r!, node).map((value) => value.node)),
+    [copy, c, I].map((node) => templates(r!, node) ?? []),
     [[id("M")], [], [id("A")]],
   );
   history(r!).undo();

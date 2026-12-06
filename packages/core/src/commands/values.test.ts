@@ -1,4 +1,4 @@
-// Purpose: Guards field and application values: entering a reference into an empty value at its place with every ownership rule, deleting a last owned or referenced value with Undo and Redo, and the tag application's values beside plain and empty ones.
+// Purpose: Guards field values: entering a reference into an empty value at its place with every ownership rule, and deleting a last owned or referenced value with Undo and Redo.
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
@@ -10,8 +10,7 @@ import { history } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { support } from "../store/facts.ts";
-import { applications, rawTagValues } from "../tags/fold.ts";
-import { name, supertags, tag } from "../tags/tags.test-support.ts";
+import { name } from "../tags/tags.test-support.ts";
 import { mergedList } from "../projection/merged.ts";
 import { childrenOf } from "../projection/readers.ts";
 import type { Projected } from "../projection/address.ts";
@@ -19,7 +18,7 @@ import { field, template } from "../projection/projection.test-support.ts";
 import { workspace } from "../operations/operations.test-support.ts";
 import { exec, named, typed, version } from "./commands.test-support.ts";
 import { deleteOccurrence } from "./delete.ts";
-import { addTag, removeTag } from "./tags.ts";
+import { addTag } from "./tags.ts";
 import { editText } from "./text.ts";
 import { enterReference } from "./values.ts";
 
@@ -30,7 +29,6 @@ const FT = id("FT");
 const Z = id("Z");
 
 const values = (r: Replica, tuple: NodeId) => tupleValues(r, tuple).map((value) => value.node);
-const tags = (r: Replica, host: NodeId) => rawTagValues(r, host).map((value) => value.node);
 
 /** X in Home with field FT of F listing a, the empty E and b, all owned by FT; Z in Home; S holds F. */
 function fieldWithEmpty(): Replica {
@@ -144,54 +142,3 @@ for (const owned of [true, false]) {
     deepStrictEqual([values(r, id("G")), ownerOf(r, empty!)], [[empty], id("G")]);
   });
 }
-
-/** X in Home whose application holds the owned plain value "note", and supertags T and U. */
-function plainApplication(): Replica {
-  const [r] = workspace([
-    { name: "X", parent: "home" },
-    { name: "T", parent: "schema" },
-    { name: "U", parent: "schema" },
-  ]);
-  supertags(r!, "T", "U");
-  command(
-    r!,
-    [
-      child("X:meta", "X", { listed: false, kind: "metanode" }),
-      child("X:meta:tags", "X:meta", { kind: "tuple", tupleDefinitionId: id("tags") }),
-      child("note", "X:meta:tags"),
-    ],
-    () => {},
-    [{ host: X, relation: { type: "meta", target: id("X:meta") } }],
-  );
-  name(r!, "note");
-  return r!;
-}
-
-test("A4 meta-text-value: a tag is appended after an owned plain value, and removing it keeps the application attached with that value", () => {
-  const r = plainApplication();
-  exec(r, addTag, [X], id("T"));
-  deepStrictEqual(tags(r, X), [id("note"), id("T")]);
-  exec(r, removeTag, [X], id("T"));
-  deepStrictEqual([tags(r, X), applications(r, id("X:meta"))], [[id("note")], [id("X:meta:tags")]]);
-});
-
-test("A4: an unnamed, contentless tag definition in first place is replaced by the next tag and only unlisted", () => {
-  const r = plainApplication();
-  command(r, [{ id: id("Q"), parent: id("schema"), listed: true }, child("Y", "home")]);
-  tag(r, "Q", ["supertag"]);
-  tag(r, "Y", ["Q"]);
-  exec(r, addTag, [id("Y")], id("U"));
-  deepStrictEqual([tags(r, id("Y")), ownerOf(r, id("Q")), lists(r, trash, id("Q"))], [[id("U")], id("schema"), false]);
-});
-
-test("A4 SUPERTAG-ROLE-META-DETACH-01: deleting a tag value keeps the application attached with an empty value", () => {
-  const r = plainApplication();
-  exec(r, addTag, [X], id("T"));
-  exec(r, deleteOccurrence, { parent: id("X:meta:tags"), node: id("note") });
-  exec(r, deleteOccurrence, { parent: id("X:meta:tags"), node: id("T") });
-  const [empty] = tags(r, X);
-  deepStrictEqual(
-    [applications(r, id("X:meta")), ownerOf(r, empty!), named(r, empty!)],
-    [[id("X:meta:tags")], id("X:meta:tags"), ""],
-  );
-});

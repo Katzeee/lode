@@ -13,10 +13,12 @@ import {
   deleteOccurrence,
   editText,
   isProjected,
+  move,
   removeSupertagTab,
   removeTag,
   reorderSupertagTab,
   setViewFilters,
+  setViewType,
   Workspace,
   type NodeId,
 } from "../index.ts";
@@ -242,7 +244,41 @@ test("concurrent convertToSupertag after Undo converges on one default search wi
   }
 });
 
-test("concurrent convertToSupertag with divergent prior undo histories converges on one default search across reopen, reorder, remove, and undo", (t) => {
+test("explicit reference tab of a rescued prior default search stays independent from the current owned default search", (t) => {
+  const w = open(t);
+  const node = named(w, "Topic");
+  ok(w.execute(convertToSupertag, [node], w.system.home));
+  const oldDefault = w.readSupertagHomepage(node)!.entries[0]!.node;
+
+  // Delete old default tab, move it out of Trash to Home, strip supertag role, and reconvert to get a new owned default tab.
+  ok(w.execute(removeSupertagTab, node, oldDefault));
+  ok(w.execute(move, { parent: w.system.trash, node: oldDefault }, w.system.home));
+  ok(w.execute(removeTag, [node], w.system.supertag));
+  ok(w.execute(convertToSupertag, [node], w.system.home));
+  const newDefault = w.readSupertagHomepage(node)!.entries[0]!.node;
+  ok(newDefault !== oldDefault);
+
+  // Adding oldDefault back as an explicit reference tab keeps both tabs visible and independent.
+  ok(w.execute(addSupertagReferenceTab, node, oldDefault));
+  const entries = w.readSupertagHomepage(node)!.entries;
+  deepStrictEqual(
+    entries.map((e) => [e.node, e.link]),
+    [
+      [newDefault, "original"],
+      [oldDefault, "reference"],
+    ],
+  );
+
+  // Removing the explicit reference tab removes only that reference; newDefault stays intact and oldDefault stays in Home.
+  ok(w.execute(removeSupertagTab, node, oldDefault));
+  deepStrictEqual(
+    w.readSupertagHomepage(node)!.entries.map((e) => [e.node, e.link]),
+    [[newDefault, "original"]],
+  );
+  equal(w.readOutline(w.system.home).rows.find((row) => row.node === oldDefault)?.link, "original");
+});
+
+test("concurrent convertToSupertag with divergent prior undo histories keeps both edited default tabs visible without hiding or trashing user content", (t) => {
   const a = open(t, 1n);
   const node = named(a, "Topic");
   // Fork B BEFORE A converts and undoes, so A allocates generation 1 while B allocates generation 0 offline.
@@ -254,51 +290,49 @@ test("concurrent convertToSupertag with divergent prior undo histories converges
   equal(a.readSupertagHomepage(node), undefined);
 
   ok(a.execute(convertToSupertag, [node], a.system.home));
+  const aTab = a.readSupertagHomepage(node)!.entries[0]!.node;
+  const aNote = named(a, "A offline note", aTab);
+  ok(a.execute(setViewType, aTab, "cards"));
+
   ok(b.execute(convertToSupertag, [node], b.system.home));
+  const bTab = b.readSupertagHomepage(node)!.entries[0]!.node;
+  ok(aTab !== bTab);
+
   exchange(a, b);
 
+  // Divergent retirement views keep both live tabs visible so A's Cards view and child note are never hidden or lost.
   const reopened = Workspace.open(a.snapshot(), 3n);
   t.after(() => reopened.close());
-  const expectedTab = a.readSupertagHomepage(node)?.entries[0]?.node;
-  ok(expectedTab);
   for (const replica of [a, b, reopened]) {
     const homepage = replica.readSupertagHomepage(node);
     ok(homepage);
-    equal(homepage.entries.length, 1);
-    equal(homepage.entries[0]!.node, expectedTab);
-    equal(homepage.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Topic");
+    equal(homepage.entries.length, 2);
+    const aEntry = homepage.entries.find((e) => e.node === aTab);
+    const bEntry = homepage.entries.find((e) => e.node === bTab);
+    ok(aEntry);
+    ok(bEntry);
+    equal(aEntry.view.config.viewType, "cards");
+    equal(bEntry.view.config.viewType, "table");
+    deepStrictEqual(
+      replica.readOutline(aTab).rows.map((row) => row.node),
+      [aNote],
+    );
   }
 
-  // Reordering and removing the canonical default tab operate cleanly without exposing hidden duplicate generations.
-  const notesTab = a.execute(addSupertagNoteTab, node, "Notes");
-  ok(notesTab);
-  ok(a.execute(reorderSupertagTab, node, expectedTab, 1));
-  deepStrictEqual(
-    a.readSupertagHomepage(node)!.entries.map((e) => e.node),
-    [notesTab, expectedTab],
-  );
-  ok(a.execute(removeSupertagTab, node, expectedTab));
-  deepStrictEqual(
-    a.readSupertagHomepage(node)!.entries.map((e) => e.node),
-    [notesTab],
-  );
-  ok(a.undo());
-  deepStrictEqual(
-    a.readSupertagHomepage(node)!.entries.map((e) => e.node),
-    [notesTab, expectedTab],
-  );
-  ok(a.undo());
-  ok(a.undo());
-  exchange(a, b);
-
-  // Undoing B's generation-0 conversion leaves A's generation-1 default search seamlessly visible on both replicas.
-  ok(b.undo());
+  // Removing B's tab removes ONLY B's tab; A's tab and offline note remain visible and intact.
+  ok(a.execute(removeSupertagTab, node, bTab));
   exchange(a, b);
   for (const replica of [a, b]) {
     const homepage = replica.readSupertagHomepage(node);
     ok(homepage);
-    equal(homepage.entries.length, 1);
-    equal(homepage.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Topic");
+    deepStrictEqual(
+      homepage.entries.map((e) => e.node),
+      [aTab],
+    );
+    deepStrictEqual(
+      replica.readOutline(aTab).rows.map((row) => row.node),
+      [aNote],
+    );
   }
 });
 

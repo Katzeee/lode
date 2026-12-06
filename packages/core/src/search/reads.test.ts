@@ -577,6 +577,12 @@ test("projected template row preserves cross-workspace foreign tag before and af
     [topicRef, localRef],
   );
 
+  // Refused foreign tag add (already held) or remove (not held) on a projected row makes no copy.
+  const otherTopic = a.execute(createSupertag, "OtherTopic");
+  equal(space.addTag(b.id, [projA], topicRef), false);
+  equal(space.removeTag(b.id, [projA], { workspace: a.id, node: otherTopic }), false);
+  ok(isProjected(b.readOutline(instA).rows[0]!.node));
+
   // Materializing via ordinary text edits preserves both tag orders and indexes copies in A's search.
   ok(b.execute(editText, projA, [{ insert: " edited" }]));
   ok(b.execute(editText, projForeignFirst, [{ insert: " edited" }]));
@@ -672,4 +678,55 @@ test("removing a local tag keeps co-located cross-workspace tags in both orders,
   );
   ok(b.undo());
   deepStrictEqual(b.readTagReferences(foreignFirst), [topicRef]);
+});
+
+test("concurrent removal of the last foreign or local tag preserves a peer's concurrent tag addition across sync and Undo", (t) => {
+  const a = open(t, 1n);
+  const b1 = open(t, 2n);
+  const topic = a.execute(createSupertag, "Topic");
+  const topicRef = { workspace: a.id, node: topic };
+  const localTag = b1.execute(createSupertag, "Local");
+  const localRef = { workspace: b1.id, node: localTag };
+  const row = named(b1, "Concurrent row");
+
+  const space1 = new NodeSpace(a);
+  space1.mount(b1);
+  ok(a.execute(linkWorkspace, b1.id));
+  ok(space1.addTag(b1.id, [row], topicRef));
+
+  // Fork b2 while row only carries Foreign; b1 removes Foreign offline while b2 adds Local offline.
+  const b2 = Workspace.open(b1.snapshot(), 3n);
+  t.after(() => b2.close());
+  const space2 = new NodeSpace(a);
+  space2.mount(b2);
+
+  ok(space1.removeTag(b1.id, [row], topicRef));
+  ok(b2.execute(addTag, [row], localTag));
+  exchange(b1, b2);
+
+  // Local survives on both replicas, and Undo of Foreign removal restores [Foreign, Local] in order.
+  deepStrictEqual(b1.readTagReferences(row), [localRef]);
+  deepStrictEqual(b2.readTagReferences(row), [localRef]);
+  deepStrictEqual(
+    space1.readNodeHeader(b1.id, row)?.tags.map((tag) => tag.target),
+    [localRef],
+  );
+  ok(b1.undo());
+  exchange(b1, b2);
+  deepStrictEqual(b1.readTagReferences(row), [topicRef, localRef]);
+  deepStrictEqual(b2.readTagReferences(row), [topicRef, localRef]);
+  ok(b1.redo());
+  exchange(b1, b2);
+  deepStrictEqual(b1.readTagReferences(row), [localRef]);
+
+  // Symmetric check: row now only carries Local; b1 removes Local offline while b2 re-adds Foreign offline.
+  ok(b1.execute(removeTag, [row], localTag));
+  ok(space2.addTag(b2.id, [row], topicRef));
+  exchange(b1, b2);
+  deepStrictEqual(b1.readTagReferences(row), [topicRef]);
+  deepStrictEqual(b2.readTagReferences(row), [topicRef]);
+  deepStrictEqual(
+    space1.readNodeHeader(b1.id, row)?.tags.map((tag) => tag.target),
+    [topicRef],
+  );
 });

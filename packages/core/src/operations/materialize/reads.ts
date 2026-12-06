@@ -4,12 +4,12 @@ import type { Delta } from "loro-crdt";
 import { nameOf } from "../../graph/content.ts";
 import { searchQueryRead } from "../../graph/document-type.ts";
 import type { Graph } from "../../graph/graph.ts";
-import { homepageContainerOf, homepageEntries, isHomepageContainer } from "../../graph/homepage.ts";
-import { descriptionRead, journalDateRead, ownerOf } from "../../graph/presence.ts";
-import { clearedTags, type CreationFacts } from "../../store/facts.ts";
-import { listingEntries } from "../../store/listings.ts";
+import { homepageContainerOf } from "../../graph/homepage.ts";
+import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
+import { readDocId } from "../../store/doc-id.ts";
+import type { CreationFacts } from "../../store/facts.ts";
 import type { NodeId } from "../../store/node-id.ts";
-import { isForeignTarget } from "../../store/reference.ts";
+import { tagReferences } from "../../tags/templates.ts";
 import { sharedViewRead } from "../../views/reads.ts";
 import { isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { associatedSubjectAt, holdersAt } from "../../projection/holders.ts";
@@ -19,10 +19,9 @@ import {
   definitionAt,
   inlineAt,
   inlineTargetAt,
-  isMetanodeAt,
   kindAt,
-  metanodeCandidatesAt,
   ownerAt,
+  throughBoundary,
 } from "../../projection/readers.ts";
 import {
   materializeQuery,
@@ -30,15 +29,12 @@ import {
   projectQuery,
   projectViewConfig,
   type ProjectedSearchQuery,
+  type ProjectedTarget,
   type ProjectedViewConfig,
 } from "./remap.ts";
 
 /** A holder the enumeration reader yields, with the subject its pair names. */
 export type HolderRead = { holder: NodeAddress; subject: NodeAddress | undefined };
-
-/** A listed child to copy: either an addressable workspace node or a qualified cross-workspace tag target. */
-export type ChildRead =
-  { readonly kind: "node"; readonly address: NodeAddress } | { readonly kind: "foreign"; readonly target: NodeId };
 
 /**
  * Everything one projection contributes to its copying, read on the state before the copying writes,
@@ -59,10 +55,10 @@ export type ProjectionReads = {
   /** The copied name's runs, each mention with the address its target reads as when the name is mapped. */
   readonly name: readonly { run: Delta<string>; target?: NodeAddress }[];
   readonly definition: NodeAddress | undefined;
-  readonly children: readonly ChildRead[];
+  readonly children: readonly NodeAddress[];
   readonly inline: readonly NodeAddress[];
   readonly holders: readonly HolderRead[];
-  readonly metanodes: readonly NodeAddress[];
+  readonly tags: readonly ProjectedTarget[];
   readonly homepage: Projected | undefined;
 };
 
@@ -83,15 +79,8 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const remappedTargets: NodeAddress[] = [];
   const searchQuery = rawQuery === undefined ? undefined : projectQuery(graph, address, rawQuery, remappedTargets);
   const sharedView = rawView === undefined ? undefined : projectViewConfig(graph, address, rawView, remappedTargets);
-  const clearedHost =
-    kind === "tuple" &&
-    definition !== undefined &&
-    storedNode(definition) === graph.system.tags &&
-    owner !== undefined &&
-    isMetanodeAt(graph, owner)
-      ? ownerAt(graph, owner)
-      : undefined;
-  const children = readChildren(graph, address, stored, clearedHost);
+  const children = childrenOf(graph, address).map((line) => line.node);
+  const tags = projectedTagReferences(graph, address);
   const homepageContainer = homepageContainerOf(graph, stored);
   const projectedHomepage =
     homepageContainer === undefined ? undefined : project(graph, contextOf(address), homepageContainer);
@@ -116,54 +105,21 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     children,
     inline,
     holders: holdersAt(graph, address).map((holder) => ({ holder, subject: associatedSubjectAt(graph, holder) })),
-    metanodes: metanodeCandidatesAt(graph, address),
+    tags,
     homepage,
   };
 }
 
-/** Preserves interleaved local and cross-workspace tag entries on tag-application tuples while skipping cleared tags. */
-function readChildren(
-  graph: Graph,
-  address: Projected,
-  stored: NodeId,
-  clearedHost: NodeAddress | undefined,
-): ChildRead[] {
-  const localLines = childrenOf(graph, address);
-  if (clearedHost === undefined) {
-    if (isHomepageContainer(graph, stored)) {
-      const ownerTag = ownerOf(graph, stored);
-      if (ownerTag !== undefined) {
-        const visible = new Set(homepageEntries(graph, ownerTag).map((entry) => entry.node));
-        return localLines
-          .filter((line) => visible.has(storedNode(line.node)))
-          .map((line) => ({ kind: "node", address: line.node }));
-      }
-    }
-    return localLines.map((line) => ({ kind: "node", address: line.node }));
+/** Projects local tag targets through every nested projection layer while keeping foreign tag targets intact. */
+function projectedTagReferences(graph: Graph, address: NodeAddress): ProjectedTarget[] {
+  if (!isProjected(address)) {
+    return tagReferences(graph, address);
   }
-  const hostId = storedNode(clearedHost);
-  const localById = new Map<NodeId, NodeAddress>();
-  for (const line of localLines) {
-    localById.set(storedNode(line.node), line.node);
-  }
-  const result: ChildRead[] = [];
-  const seen = new Set<NodeId>();
-  for (const entry of listingEntries(graph.store, stored)) {
-    if (seen.has(entry) || clearedTags.isCleared(graph.store, hostId, stored, entry)) {
-      continue;
-    }
-    if (isForeignTarget(entry)) {
-      seen.add(entry);
-      result.push({ kind: "foreign", target: entry });
-      continue;
-    }
-    const local = localById.get(entry);
-    if (local !== undefined) {
-      seen.add(entry);
-      result.push({ kind: "node", address: local });
-    }
-  }
-  return result;
+  const localDoc = readDocId(graph.store.doc);
+  const context = contextOf(address);
+  return projectedTagReferences(graph, address.source).map((ref) =>
+    ref.workspace === localDoc ? { workspace: ref.workspace, node: throughBoundary(graph, context, ref.node) } : ref,
+  );
 }
 
 /**
@@ -180,6 +136,7 @@ export function creationFacts(
   const name = reads.name.map(({ run, target }): Delta<string> =>
     target === undefined ? run : { insert: run.insert ?? "", attributes: { ...run.attributes, ref: idOf(target) } },
   );
+  const tags = reads.tags.map((ref) => ({ workspace: ref.workspace, node: idOf(ref.node) }));
   return {
     id,
     kind: reads.kind,
@@ -188,6 +145,7 @@ export function creationFacts(
     journalDate: reads.journalDate,
     searchQuery: reads.searchQuery === undefined ? undefined : materializeQuery(reads.searchQuery, softIdOf),
     sharedView: reads.sharedView === undefined ? undefined : materializeViewConfig(reads.sharedView, softIdOf),
+    tags: tags.length > 0 ? tags : undefined,
     sourceId: reads.sourceId,
     nameBase: name.length > 0 ? name : undefined,
   };

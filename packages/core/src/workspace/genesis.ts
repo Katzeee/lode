@@ -3,15 +3,13 @@
 import type { LoroDoc } from "loro-crdt";
 import { JOURNAL_DEFAULT_ROLES, systemNodes, type SystemNodes, type SystemRole } from "../graph/system-nodes.ts";
 import { writeAllocation } from "../store/allocate.ts";
-import { nextCommandId, type CommandId } from "../store/command-id.ts";
-import { applicationId, metanodeId } from "../store/derived-id.ts";
+import { nextCommandId } from "../store/command-id.ts";
 import { readDocId, writeDocId, type DocId } from "../store/doc-id.ts";
 import { GENESIS } from "../store/origins.ts";
 import { insertListing } from "../store/listings.ts";
 import { support } from "../store/facts.ts";
 import type { Kind } from "../store/kinds.ts";
 import { nameText } from "../store/text.ts";
-import type { NodeId } from "../store/node-id.ts";
 import { Store } from "../store/store.ts";
 
 /** Reserved for genesis; no replica is ever leased this peer id. */
@@ -64,41 +62,26 @@ export function genesis(docId: DocId, name = "Workspace"): Store {
   writeDocId(doc, docId);
   for (const { role, parent, listed = false, kind, name: systemName, tag } of SPECS) {
     const id = ids[role];
-    writeAllocation(store, command, [{ id, parent: parent && ids[parent], listed, kind, createdAt: 0 }]);
+    writeAllocation(store, command, [
+      {
+        id,
+        parent: parent && ids[parent],
+        listed,
+        kind,
+        tags: tag ? [{ workspace: docId, node: ids[tag] }] : undefined,
+        createdAt: 0,
+      },
+    ]);
     // System nodes are named directly: they are not copies, so they have no name base.
     const label = role === "home" ? name : systemName;
     if (label) {
       nameText(store, id).insert(0, label);
     }
     support.write(store, id, command);
-    if (tag) {
-      writeTag(store, id, ids, ids[tag], command);
-    }
   }
   insertListing(store, ids.sidebarAreas, ids.home);
   doc.commit({ origin: GENESIS, timestamp: 0 });
   return store;
-}
-
-/**
- * A metanode under `host` whose application holds one reference to `tag`, under the first generation
- * of the derived ids every metanode and application takes.
- */
-function writeTag(store: Store, host: NodeId, ids: SystemNodes, tag: NodeId, command: CommandId): void {
-  const metanode = metanodeId(host);
-  const application = applicationId(metanode);
-  writeAllocation(
-    store,
-    command,
-    [
-      { id: metanode, parent: host, listed: false, kind: "metanode", createdAt: 0 },
-      { id: application, parent: metanode, listed: true, kind: "tuple", tupleDefinitionId: ids.tags, createdAt: 0 },
-    ],
-    [{ host, relation: { type: "meta", target: metanode } }],
-  );
-  support.write(store, metanode, command);
-  support.write(store, application, command);
-  insertListing(store, application, tag);
 }
 
 /** The identity and system nodes of a document genesis wrote. */

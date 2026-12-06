@@ -4,7 +4,6 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { nameString } from "../graph/content.ts";
 import { child, command, id, type Replica } from "../graph/graph.test-support.ts";
-import { effectiveMetanode } from "../graph/metanode.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { kindRead } from "../graph/document-type.ts";
 import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
@@ -15,8 +14,8 @@ import { entity, factsHost } from "../store/facts.ts";
 import { listingEntries } from "../store/listings.ts";
 import { send, sync } from "../store/replicas.test-support.ts";
 import { nameText } from "../store/text.ts";
-import { applications, rawTagValues } from "../tags/fold.ts";
 import { isSupertag } from "../tags/roles.ts";
+import { templates } from "../tags/templates.ts";
 import { supertags, tag } from "../tags/tags.test-support.ts";
 import { copyId, type Projected } from "../projection/address.ts";
 import { mergedList } from "../projection/merged.ts";
@@ -36,7 +35,7 @@ const U = id("U");
 const trash = id("trash");
 const schema = id("schema");
 
-const tags = (r: Replica, host: NodeId) => rawTagValues(r, host).map((value) => value.node);
+const tags = (r: Replica, host: NodeId) => templates(r, host) ?? [];
 
 /** X and Y in Home, and the supertags T and U, on two replicas. */
 function selection(peers?: bigint[]): Replica[] {
@@ -82,7 +81,7 @@ test("TAG-REPEAT-01 mixed-applied: Add tag tags every selected node, and a node 
   exec(r!, addTag, [Y, X], U);
   deepStrictEqual([tags(r!, X), tags(r!, Y)], [[U], [U]]);
   exec(r!, addTag, [Y], T);
-  const repeated = [Y, id("Y:meta"), id("Y:meta:tags")];
+  const repeated = [Y];
   const before = state(r!, repeated);
   const [offered, written] = factsWrittenBy(r!, repeated, () => exec(r!, addTag, [X, Y], T));
   deepStrictEqual(
@@ -132,18 +131,10 @@ test("intentional difference from the reference system: Remove tag over a select
   exec(r!, addTag, [X], T);
   exec(r!, addTag, [Y], U);
   exec(r!, removeTag, [Y], U);
-  // Y's application left the metanode keeping its empty value; Y gets a fresh one holding only an empty value.
-  command(r!, [
-    child("Y:meta:tags#1", "Y:meta", { kind: "tuple", tupleDefinitionId: id("tags") }),
-    child("E", "Y:meta:tags#1"),
-  ]);
-  const untouched = [Y, id("Y:meta"), id("Y:meta:tags#1")];
+  const untouched = [Y];
   const before = state(r!, untouched);
   const [offered, written] = factsWrittenBy(r!, untouched, () => exec(r!, removeTag, [X, Y], T));
-  deepStrictEqual(
-    [offered, tags(r!, X), state(r!, untouched), written, applications(r!, id("Y:meta"))],
-    [true, [], before, [], [id("Y:meta:tags#1")]],
-  );
+  deepStrictEqual([offered, tags(r!, X), state(r!, untouched), written], [true, [], before, []]);
 });
 
 test("Remove tag of a tag no selected node holds writes nothing", () => {
@@ -175,21 +166,11 @@ test("the entity flag set by two replicas' concurrent Add tag survives one repli
   deepStrictEqual([entity.read(a!.store, X), entity.read(b!.store, X)], [true, true]);
 });
 
-test("A13: a first Add tag undone leaves its metanode and application first in Trash, without kind or children, and the host reads no metanode", () => {
+test("intentional difference from the reference system: undoing a first Add tag clears tags without leaving metanode/application nodes in Trash", () => {
   const [r] = selection();
   exec(r!, addTag, [X], T);
   history(r!).undo();
-  const [meta, application] = [id("X:meta"), id("X:meta:tags")];
-  deepStrictEqual(
-    [
-      listedNodes(r!, trash).slice(0, 2),
-      [ownerOf(r!, meta), ownerOf(r!, application)],
-      [kindRead(r!, meta), kindRead(r!, application)],
-      [listedNodes(r!, meta), listedNodes(r!, application)],
-      effectiveMetanode(r!, X),
-    ],
-    [[meta, application], [trash, trash], [undefined, undefined], [[], []], undefined],
-  );
+  deepStrictEqual([tags(r!, X), listedNodes(r!, trash)], [[], []]);
 });
 
 for (const received of [false, true]) {
@@ -316,35 +297,19 @@ test("a typed #query tags a field definition, which the command list does not of
 /**
  * Template root R in I and J's tag A, with the selected hosts C and D under R and the supertag T:
  * - `pending`: R owns the unlisted U, which owns T, so a copy of T has an owner the copying never reaches;
- * - `pending host`: U owns C too, and R lists C by reference, so C's copy is not current either;
- * - `owned`: T is owned by C's own application, so removing it from C releases its copy mid-selection.
+ * - `pending host`: U owns C too, and R lists C by reference, so C's copy is not current either.
  */
-function projectedHosts(shape: "pending" | "pending host" | "owned"): Replica {
+function projectedHosts(shape: "pending" | "pending host"): Replica {
   const [r] = tagged(["R"]);
   if (shape === "pending host") {
     command(r!, [child("U", "R", { listed: false }), child("C", "U"), child("T", "U")]);
     listAll(r!, "R", "C");
   } else {
     children(r!, "R", "C", "D");
-    if (shape === "owned") {
-      command(
-        r!,
-        [
-          child("MC", "C", { kind: "metanode", listed: false }),
-          child("AC", "MC", { kind: "tuple", tupleDefinitionId: id("tags") }),
-          child("T", "AC"),
-        ],
-        () => {},
-        [{ host: id("C"), relation: { type: "meta", target: id("MC") } }],
-      );
-    } else {
-      command(r!, [child("U", "R", { listed: false }), child("T", "U")]);
-    }
+    command(r!, [child("U", "R", { listed: false }), child("T", "U")]);
   }
   supertags(r!, "T");
-  if (shape !== "owned") {
-    tag(r!, "C", ["T"]);
-  }
+  tag(r!, "C", ["T"]);
   if (shape !== "pending host") {
     tag(r!, "D", ["T"]);
   }
@@ -355,7 +320,6 @@ for (const [shape, names] of [
   ["pending", ["C", "D"]],
   ["pending", ["D", "C"]],
   ["pending host", ["C"]],
-  ["owned", ["C", "D"]],
 ] as const) {
   test(`Remove tag on projected hosts removes the copies the command wrote, ${shape}, selected ${names.join(", ")}, with Undo and Redo`, () => {
     const r = projectedHosts(shape);
@@ -367,9 +331,7 @@ for (const [shape, names] of [
       [copies.map((copy) => tags(r, copy)), names.map((name) => tags(r, id(name)))],
       [copies.map(() => []), names.map(() => [T])],
     );
-    if (shape !== "owned") {
-      deepStrictEqual([r.store.has(copyIn("U")), ownerOf(r, copyIn("T"))], [false, undefined]);
-    }
+    deepStrictEqual([r.store.has(copyIn("U")), ownerOf(r, copyIn("T"))], [false, undefined]);
     history(r).undo();
     deepStrictEqual(
       copies.map((copy) => isPresent(r, copy)),

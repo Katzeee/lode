@@ -11,14 +11,14 @@ import type { NodeId } from "../store/node-id.ts";
 import { insertListing } from "../store/listings.ts";
 import { support } from "../store/facts.ts";
 import { sync } from "../store/replicas.test-support.ts";
-import { applications, rawTagValues } from "../tags/fold.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
+import { templates } from "../tags/templates.ts";
 import { supertags, tag } from "../tags/tags.test-support.ts";
 import { workspace } from "../operations/operations.test-support.ts";
+import { removeTemplate } from "../operations/tags.ts";
 import { exec, version } from "./commands.test-support.ts";
-import { deleteOccurrence } from "./delete.ts";
 import { convertToSupertag } from "./roles.ts";
-import { addTag } from "./tags.ts";
+import { addTag, removeTag } from "./tags.ts";
 
 const home = id("home");
 const schema = id("schema");
@@ -27,7 +27,7 @@ const K = id("K");
 const X = id("X");
 const M = id("M");
 
-const tags = (r: Replica, host: NodeId) => rawTagValues(r, host).map((value) => value.node);
+const tags = (r: Replica, host: NodeId) => templates(r, host) ?? [];
 
 /** K, a codeblock, and X, a plain node, in Home; P in Home owns R, which Home lists by reference; supertag M. */
 function nodes(peers?: bigint[]): Replica[] {
@@ -104,24 +104,19 @@ test("Convert to supertag checks every selected node: a field definition or a ch
   );
 });
 
-test("A3 SUPERTAG-ROLE-META-DETACH-01: deleting the supertag marker keeps the kind and the attached application, which gets an empty value", () => {
+test("A3 SUPERTAG-ROLE-DETACH: removing the supertag marker clears the role and keeps the kind", () => {
   const [r] = nodes();
   exec(r!, convertToSupertag, [X], home);
-  const application = applications(r!, id("X:meta"))[0]!;
-  exec(r!, deleteOccurrence, { parent: application, node: marker });
-  const [empty] = tags(r!, X);
-  deepStrictEqual(
-    [kindRead(r!, X), isSupertag(r!, X), applications(r!, id("X:meta")), listedNodes(r!, empty!), ownerOf(r!, empty!)],
-    ["tagDef", false, [application], [], application],
-  );
+  strictEqual(exec(r!, removeTag, [X], marker), true);
+  deepStrictEqual([kindRead(r!, X), isSupertag(r!, X), tags(r!, X)], ["tagDef", false, []]);
 });
 
-test("A3 the field-definition role reads the first value only: deleting the marker leaves an empty first value the next tag replaces", () => {
+test("A3 the field-definition role reads the first value only: removing the marker allows tagging and preserves kind", () => {
   const [r] = nodes();
   command(r!, [{ id: id("F"), parent: home, listed: true, kind: "attrDef" }]);
   tag(r!, "F", ["fieldDefinition"]);
   strictEqual(exec(r!, addTag, [id("F")], M), false);
-  exec(r!, deleteOccurrence, { parent: id("F:meta:tags"), node: id("fieldDefinition") });
+  exec(r!, (writer) => removeTemplate(writer, id("F"), id("fieldDefinition")));
   deepStrictEqual([isFieldDefinition(r!, id("F")), kindRead(r!, id("F"))], [false, "attrDef"]);
   strictEqual(exec(r!, addTag, [id("F")], M), true);
   deepStrictEqual(tags(r!, id("F")), [M]);

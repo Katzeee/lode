@@ -10,16 +10,6 @@ import type { Store } from "./store.ts";
  * random; deriving them is Lode's mechanism for concurrent creation and changes no serial result.
  */
 
-/** A host's metanode. */
-export function metanodeId(host: NodeId): NodeId {
-  return `${host}:meta` as NodeId;
-}
-
-/** A metanode's tag application. */
-export function applicationId(metanode: NodeId): NodeId {
-  return `${metanode}:tags` as NodeId;
-}
-
 /** A supertag definition's ordered homepage entries container, distinct from its template children. */
 export function homepageId(tag: NodeId): NodeId {
   return `${tag}:homepage` as NodeId;
@@ -36,24 +26,6 @@ export function defaultSearchId(tag: NodeId): NodeId {
  */
 export function generation(base: NodeId, n: number): NodeId {
   return (n === 0 ? base : `${base}#${n}`) as NodeId;
-}
-
-/** The generation index of `node` relative to `base` (`0` for `base`, `n` for `base#n`), or undefined. */
-export function generationNumber(base: NodeId, node: NodeId): number | undefined {
-  if (node === base) {
-    return 0;
-  }
-  const prefix = `${base}#`;
-  if (!node.startsWith(prefix)) {
-    return undefined;
-  }
-  const suffix = node.slice(prefix.length);
-  return /^[1-9]\d*$/.test(suffix) ? Number(suffix) : undefined;
-}
-
-/** Whether `node` is any derived generation of `base`. */
-export function isGenerationOf(base: NodeId, node: NodeId): boolean {
-  return generationNumber(base, node) !== undefined;
 }
 
 /** Every allocated generation of `base`, oldest first; they are allocated without gaps. */
