@@ -3,6 +3,7 @@
 import type { Delta, LoroMap, PeerID, Value } from "loro-crdt";
 import type { JournalDate } from "../journal/date.ts";
 import { peerOf, type CommandId } from "./command-id.ts";
+import { recordChange, type ChangeSet } from "./dependencies.ts";
 import type { Kind } from "./kinds.ts";
 import type { NodeId } from "./node-id.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
@@ -68,14 +69,30 @@ export function factsHost(container: string): NodeId | undefined {
   return container.startsWith(FACTS) ? (container.slice(FACTS.length) as NodeId) : undefined;
 }
 
-export function isBodyFact(key: string): boolean {
+function isBodyFact(key: string): boolean {
   return (
     key === DESCRIPTION || key === JOURNAL_DATE || key === NAME_BASE || key === NAME_SEEDED || key.startsWith(REAL)
   );
 }
 
-export function isSupportFact(key: string): boolean {
-  return key.startsWith(SUPPORT);
+/** Records the read dependencies a changed map key may affect. Returns whether it carries support. */
+export function recordFactChange(changes: ChangeSet, host: NodeId, key: string): boolean {
+  if (key.startsWith(SUPPORT)) {
+    recordChange(changes, host, "support");
+    return true;
+  }
+  recordChange(changes, host, "node");
+  if (isBodyFact(key)) {
+    recordChange(changes, host, "body");
+  }
+  const relation = parseRelationKey(key);
+  if (relation?.type === "meta") {
+    recordChange(changes, relation.target, "node");
+  } else if (relation?.type === "assoc") {
+    recordChange(changes, relation.holder, "node");
+    recordChange(changes, relation.subject, "node");
+  }
+  return false;
 }
 
 type CreationFact<T> = {
