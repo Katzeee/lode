@@ -22,7 +22,7 @@ import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
 import { OutlineRowMenu } from "./outline-row-menu.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
 import { resolveRowBulletHue } from "./supertag-hue.ts";
-import { TagBadges } from "./tag-badges.tsx";
+import { TagChips } from "./tag-chips.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
 import { plainText, type TreeRow } from "./workspace-helpers.ts";
@@ -84,7 +84,7 @@ export function OutlineRow({
   const bulletHue = resolveRowBulletHue(line.node, line);
   const tags =
     line.tags.length === 0 ? undefined : (
-      <TagBadges
+      <TagChips
         canRemove={line.canRemoveTags}
         closing={closing}
         host={line.node}

@@ -1,12 +1,12 @@
-// Purpose: Renders clickable and removable `#tag` badges shared across outline rows and page headers.
+// Purpose: Renders the inline Supertag chips shared by outline rows and page headers.
 
 import { addressKey, removeTag, type NodeAddress, type NodeHeader, type Workspace } from "@lode/core";
-import { Badge } from "@cairn/ui";
+import { Chip } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
-import { badgeColorProps, supertagHue } from "./supertag-hue.ts";
+import { supertagHue } from "./supertag-hue.ts";
 import { plainText } from "./workspace-helpers.ts";
 
-type TagBadgesProps = Readonly<{
+type TagChipsProps = Readonly<{
   replica: Workspace;
   host: NodeAddress;
   tags: NodeHeader["tags"];
@@ -15,7 +15,7 @@ type TagBadgesProps = Readonly<{
   onOpenNode: (node: NodeAddress) => void;
 }>;
 
-export function TagBadges({ replica, host, tags, canRemove, closing, onOpenNode }: TagBadgesProps) {
+export function TagChips({ replica, host, tags, canRemove, closing, onOpenNode }: TagChipsProps) {
   const { t } = useI18n();
   if (tags.length === 0) {
     return null;
@@ -24,20 +24,19 @@ export function TagBadges({ replica, host, tags, canRemove, closing, onOpenNode 
     <>
       {tags.map((tag) => {
         const name = plainText(tag.name);
-        const color = badgeColorProps(supertagHue(tag.node, name));
         return (
-          <Badge
-            {...color}
+          <Chip
             disabled={closing}
+            hue={supertagHue(tag.node, name)}
+            inline
             key={addressKey(tag.node)}
             onRemove={canRemove && !closing ? () => void replica.execute(removeTag, [host], tag.node) : undefined}
             onSelect={() => onOpenNode(tag.node)}
             prefix="#"
             removeLabel={t("tag.remove", name)}
-            size="sm"
           >
             {name}
-          </Badge>
+          </Chip>
         );
       })}
     </>
