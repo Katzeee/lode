@@ -79,7 +79,7 @@ export class Copier {
       reads.definition,
       ...reads.children,
       ...reads.inline,
-      ...reads.tags.map((tag) => tag.node),
+      ...reads.tags.map((tag) => tag.target.node),
       reads.homepage,
     ]) {
       if (next !== undefined) {
@@ -123,7 +123,7 @@ export class Copier {
       throw new Error(`projection ${base} was not read before it was reached`);
     }
     // Reserved first, so the copy's endpoint, projected tags, in-subtree config targets, and name can name their copies.
-    for (const each of [reads.definition, ...reads.inline, ...reads.tags.map((tag) => tag.node)]) {
+    for (const each of [reads.definition, ...reads.inline, ...reads.tags.map((tag) => tag.target.node)]) {
       if (each !== undefined) {
         this.#reserve(each);
       }
@@ -178,8 +178,8 @@ export class Copier {
       this.#associate(id, holder, subject);
     }
     for (const tag of reads.tags) {
-      if (isProjected(this.resolve(tag.node))) {
-        this.#visit(tag.node);
+      if (isProjected(this.resolve(tag.target.node))) {
+        this.#visit(tag.target.node);
       }
     }
     if (reads.homepage !== undefined) {

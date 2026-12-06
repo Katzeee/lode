@@ -20,7 +20,13 @@ import type { NodeId } from "./node-id.ts";
 import type { NodeReference } from "./reference.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
 import type { Store } from "./store.ts";
-import { activeTagEntries, addTagEntry, removeTagEntries, type TagEntryRecord } from "./tag-entries.ts";
+import {
+  activeTagEntries,
+  addTagEntry,
+  removeTagEntries,
+  writeTagBaseEntries,
+  type TagEntryRecord,
+} from "./tag-entries.ts";
 
 /*
  * Choosing a fact's shape. A map key holds one value, the last writer's, and Undo puts back the value
@@ -137,16 +143,16 @@ export const creation = {
   sourceId: creationFact<NodeId>("sourceId"),
   searchQuery: creationFact<SearchQuery>("searchQuery"),
   sharedView: creationFact<NodeViewConfig>("sharedView"),
-  /** Initial ordered tag references copied or created with a node, gated by `!real`. */
-  tags: creationFact<readonly NodeReference[]>("tags", (value) => value.length > 0),
   /** The copied name a derived copy reads until its text is first written, marks included. */
   nameBase: creationFact<Delta<string>[]>(NAME_BASE),
 };
 
 type ValueOf<F> = F extends CreationFact<infer T> ? T : never;
 
-/** The facts a node is created with. */
-export type CreationFacts = { id: NodeId } & { [K in keyof typeof creation]?: ValueOf<(typeof creation)[K]> };
+/** The facts a node is created with, including per-entry creation tags gated by `!real`. */
+export type CreationFacts = { id: NodeId; tags?: readonly TagEntryRecord[] } & {
+  [K in keyof typeof creation]?: ValueOf<(typeof creation)[K]>;
+};
 
 /**
  * Writes what a creation establishes and nothing else: a concurrent creation of the same NodeId writes
@@ -159,6 +165,9 @@ export function writeCreationFacts(store: Store, facts: CreationFacts): void {
     if (value !== undefined) {
       fact.set(map, value);
     }
+  }
+  if (facts.tags !== undefined && facts.tags.length > 0) {
+    writeTagBaseEntries(map, facts.tags);
   }
 }
 
@@ -307,16 +316,10 @@ export const personalView = {
 export const tagEntries = {
   read(store: Store, host: NodeId): TagEntryRecord[] {
     const facts = factsOf(store, host);
-    if (facts === undefined) {
-      return [];
-    }
-    const base = real.read(store, host) ? undefined : creation.tags.read(store, host);
-    return activeTagEntries(facts, base);
+    return facts === undefined ? [] : activeTagEntries(facts, !real.read(store, host));
   },
   add(store: Store, host: NodeId, target: NodeReference, command: CommandId): string {
-    const facts = writableFacts(store, host);
-    const baseCount = creation.tags.read(store, host)?.length ?? 0;
-    return addTagEntry(facts, baseCount, target, command);
+    return addTagEntry(writableFacts(store, host), target, command);
   },
   removeTarget(store: Store, host: NodeId, target: NodeReference, command: CommandId): boolean {
     const observed = tagEntries

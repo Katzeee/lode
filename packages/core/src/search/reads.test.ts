@@ -730,3 +730,73 @@ test("concurrent removal of the last foreign or local tag preserves a peer's con
     [topicRef],
   );
 });
+
+test("concurrent materialization with reordered or expanded template tags preserves stable entry identity across sync, reopen, and Undo/Redo", (t) => {
+  const a = open(t, 1n);
+  const tagX = a.execute(createSupertag, "X");
+  const tagY = a.execute(createSupertag, "Y");
+  const tagZ = a.execute(createSupertag, "Z");
+  const container = a.execute(createSupertag, "Container");
+  const templateRow = named(a, "Template row", container);
+  ok(a.execute(addTag, [templateRow], tagX));
+  ok(a.execute(addTag, [templateRow], tagY));
+
+  const inst = named(a, "Instance");
+  ok(a.execute(addTag, [inst], container));
+  const proj = a.readOutline(inst).rows[0]!.node;
+  ok(isProjected(proj));
+
+  // Fork replica B from the same instance snapshot.
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  // A removes X on the projection (materializing copy with [Y]).
+  ok(a.execute(removeTag, [proj], tagX));
+  const copy = a.readOutline(inst).rows[0]!.node;
+  equal(isProjected(copy), false);
+  deepStrictEqual(
+    a.readNodeHeader(copy).tags.map((tag) => tag.node),
+    [tagY],
+  );
+
+  // B offline removes and re-adds X on the template source ([Y, X]) and also adds Z ([Y, X, Z]), then edits the projection text.
+  ok(b.execute(removeTag, [templateRow], tagX));
+  ok(b.execute(addTag, [templateRow], tagX));
+  ok(b.execute(addTag, [templateRow], tagZ));
+  ok(b.execute(editText, proj, [{ insert: " edited" }]));
+  equal(b.readOutline(inst).rows[0]!.node, copy);
+  deepStrictEqual(
+    b.readNodeHeader(copy).tags.map((tag) => tag.node),
+    [tagY, tagX, tagZ],
+  );
+
+  // Sync + snapshot reopen: A's removal of the old X entry never touches Y or B's fresh X/Z entries.
+  exchange(a, b);
+  const reopened = Workspace.open(a.snapshot(), 3n);
+  t.after(() => reopened.close());
+  for (const replica of [a, b, reopened]) {
+    deepStrictEqual(
+      replica.readNodeHeader(copy).tags.map((tag) => tag.node),
+      [tagY, tagX, tagZ],
+    );
+  }
+
+  // Undo and Redo of A's removal keep Y and Z continuously visible on every replica.
+  ok(a.undo());
+  exchange(a, b);
+  for (const replica of [a, b]) {
+    deepStrictEqual(
+      replica.readNodeHeader(copy).tags.map((tag) => tag.node),
+      [tagX, tagY, tagZ],
+    );
+  }
+
+  ok(a.redo());
+  exchange(a, b);
+  for (const replica of [a, b]) {
+    deepStrictEqual(
+      replica.readNodeHeader(copy).tags.map((tag) => tag.node),
+      [tagY, tagX, tagZ],
+    );
+  }
+});
