@@ -1,11 +1,20 @@
-// Purpose: Resolves scoped references, cross-workspace tags, linked live searches, and view items across mounted replicas.
+// Purpose: Resolves scoped references, cross-workspace tags/headers, linked live searches, and view items across mounted replicas.
 
 import { addTag, removeTag } from "./editor-commands.ts";
 import { hasName } from "../graph/content.ts";
 import { isInTrash } from "../graph/presence.ts";
+import { isSystemNode } from "../graph/system-nodes.ts";
 import { addForeignTagReference, removeForeignTagReference } from "../operations/tags.ts";
-import type { NodeAddress } from "../projection/address.ts";
-import { readLiveSearchInScope, type LiveSearch, type SearchOptions, type SearchScope } from "../search/reads.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { outlineName, type OutlineNameRun } from "../projection/line-text.ts";
+import { resolveAddress } from "../projection/resolve.ts";
+import {
+  readLiveSearchInScope,
+  tagReferencesOf,
+  type LiveSearch,
+  type SearchOptions,
+  type SearchScope,
+} from "../search/reads.ts";
 import type { DocId } from "../store/doc-id.ts";
 import type { NodeReference } from "../store/reference.ts";
 import { isSupertag } from "../tags/roles.ts";
@@ -15,6 +24,10 @@ import type { NavigationList } from "./navigation.ts";
 import type { NodeHeader } from "./outline.ts";
 import { WORKSPACE_GRAPH, type Workspace } from "./workspace.ts";
 import { distinctAddresses, nodeForWrite } from "../commands/address.ts";
+
+export type ScopedNodeHeader = Omit<NodeHeader, "tags"> & {
+  readonly tags: readonly { readonly target: NodeReference; readonly name: OutlineNameRun[] }[];
+};
 
 const applyForeignTag = editorCommand((writer, nodes: readonly NodeAddress[], tag: NodeReference): boolean => {
   let changed = false;
@@ -85,6 +98,51 @@ export class NodeSpace {
   }
 
   /**
+   * Reads a node header with cross-workspace tag badges resolved across mounted workspaces, unifying
+   * local and foreign supertag identities with live search reads.
+   */
+  readNodeHeader(workspaceId: DocId, address: NodeAddress): ScopedNodeHeader | undefined {
+    const workspace = this.workspace(workspaceId);
+    if (workspace === undefined) {
+      return undefined;
+    }
+    const base = workspace.readNodeHeader(address);
+    const graph = workspace[WORKSPACE_GRAPH]();
+    const resolved = resolveAddress(graph, address);
+    const seen = new Set<string>();
+    const tags: { target: NodeReference; name: OutlineNameRun[] }[] = [];
+
+    for (const local of base.tags) {
+      const ref: NodeReference = { workspace: workspaceId, node: storedNode(local.node) };
+      const key = `${ref.workspace}:${ref.node}`;
+      if (!seen.has(key)) {
+        seen.add(key);
+        tags.push({ target: ref, name: local.name });
+      }
+    }
+
+    if (!isProjected(resolved)) {
+      for (const ref of tagReferencesOf(graph, workspaceId, resolved)) {
+        const key = `${ref.workspace}:${ref.node}`;
+        if (seen.has(key)) {
+          continue;
+        }
+        const tagWorkspace = this.workspace(ref.workspace);
+        if (tagWorkspace === undefined) {
+          continue;
+        }
+        const tagGraph = tagWorkspace[WORKSPACE_GRAPH]();
+        if (!isSystemNode(tagGraph.system, ref.node) && isSupertag(tagGraph, ref.node) && hasName(tagGraph, ref.node)) {
+          seen.add(key);
+          tags.push({ target: ref, name: outlineName(tagGraph, ref.node) });
+        }
+      }
+    }
+
+    return { ...base, tags };
+  }
+
+  /**
    * Applies a local or cross-workspace supertag to `nodes` in `workspaceId`. A foreign tag must resolve
    * to a live named supertag in a mounted workspace.
    */
@@ -118,29 +176,35 @@ export class NodeSpace {
   }
 
   /**
-   * Evaluates a live search across `workspaceId` and its linked mounted workspaces (matching the
-   * reference system's `ZS → Rh` default scope). Mounted workspaces not linked from `workspaceId`
-   * are excluded.
+   * Evaluates a live search across the evaluation context's workspace and its linked mounted
+   * workspaces (matching the reference system's `ZS → Rh` default scope). When an explicit
+   * `options.context` points to another mounted workspace, that context workspace determines the
+   * default scope; unlinked mounted workspaces are excluded.
    */
   readLiveSearch(workspaceId: DocId, address: NodeAddress, options?: SearchOptions): LiveSearch | undefined {
-    const scope = this.#searchScope(workspaceId);
+    const scope = this.#searchScope(options?.context?.workspace ?? workspaceId);
     return scope === undefined ? undefined : readLiveSearchInScope(scope, workspaceId, address, options);
   }
 
-  /** Evaluates a node's effective view (search or outline) across `workspaceId` and its linked workspaces. */
-  readViewItems(workspaceId: DocId, address: NodeAddress, accountId?: string): NodeViewItems | undefined {
-    const scope = this.#searchScope(workspaceId);
-    return scope === undefined ? undefined : readViewItemsInScope(scope, workspaceId, address, accountId);
+  /** Evaluates a node's effective view (search or outline) across the context workspace and its linked workspaces. */
+  readViewItems(
+    workspaceId: DocId,
+    address: NodeAddress,
+    accountId?: string,
+    options?: SearchOptions,
+  ): NodeViewItems | undefined {
+    const scope = this.#searchScope(options?.context?.workspace ?? workspaceId);
+    return scope === undefined ? undefined : readViewItemsInScope(scope, workspaceId, address, accountId, options);
   }
 
-  #searchScope(workspaceId: DocId): SearchScope | undefined {
-    const host = this.workspace(workspaceId);
-    if (host === undefined) {
+  #searchScope(contextWorkspaceId: DocId): SearchScope | undefined {
+    const contextWorkspace = this.workspace(contextWorkspaceId);
+    if (contextWorkspace === undefined) {
       return undefined;
     }
     const graphs = new Map([...this.#workspaces.entries()].map(([id, ws]) => [id, ws[WORKSPACE_GRAPH]()]));
-    const allowedWorkspaces = new Set<DocId>([workspaceId]);
-    for (const linked of host.readLinkedWorkspaces()) {
+    const allowedWorkspaces = new Set<DocId>([contextWorkspaceId]);
+    for (const linked of contextWorkspace.readLinkedWorkspaces()) {
       if (graphs.has(linked)) {
         allowedWorkspaces.add(linked);
       }

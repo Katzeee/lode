@@ -6,10 +6,10 @@ import type { SearchQuery } from "../search/query.ts";
 import type { NodeViewConfig } from "../views/view.ts";
 import { peerOf, type CommandId } from "./command-id.ts";
 import {
-  causalFrontier,
   compareCommands,
   keysWithPrefix,
-  readCausalEntries,
+  readCausalValue,
+  writeAllCausalScopes,
   writeCausalEntry,
   type CausalEntry,
 } from "./causal-register.ts";
@@ -58,6 +58,7 @@ const SUPPORT = "sup|";
 const KIND = "kind|";
 const SHARED_VIEW = "view|shared|";
 const PERSONAL_VIEW = "view|user|";
+const CLEAR_TAG = "clearTag|";
 const LINKED_SPACE = "linkedSpace|";
 
 /**
@@ -247,15 +248,11 @@ type CausalRegister<V> = {
  */
 function causalRegister<V>(
   prefix: string,
-  compare: (a: CausalEntry<V>, b: CausalEntry<V>) => number = (a, b) => compareCommands(a.command, b.command),
+  compare?: (a: CausalEntry<V>, b: CausalEntry<V>) => number,
 ): CausalRegister<V> {
   return {
-    read(store, id) {
-      return causalFrontier(readCausalEntries<V>(factsOf(store, id), prefix)).sort(compare)[0]?.value;
-    },
-    write(store, id, command, value) {
-      writeCausalEntry(writableFacts(store, id), prefix, command, value);
-    },
+    read: (store, id) => readCausalValue<V>(factsOf(store, id), prefix, compare),
+    write: (store, id, command, value) => writeCausalEntry(writableFacts(store, id), prefix, command, value),
   };
 }
 
@@ -275,34 +272,49 @@ export const kindEdits = causalRegister<KindChange>(
  * withdraws only the undone edit.
  */
 export const searchEdits = {
-  read(store: Store, id: NodeId, generation: SearchGeneration): SearchQuery | undefined {
-    const prefix = `search|${generation}|`;
-    return causalFrontier(readCausalEntries<SearchQuery>(factsOf(store, id), prefix)).sort((a, b) =>
-      compareCommands(a.command, b.command),
-    )[0]?.value;
-  },
-  write(store: Store, id: NodeId, generation: SearchGeneration, command: CommandId, value: SearchQuery): void {
-    writeCausalEntry(writableFacts(store, id), `search|${generation}|`, command, value);
-  },
+  read: (store: Store, id: NodeId, generation: SearchGeneration): SearchQuery | undefined =>
+    readCausalValue<SearchQuery>(factsOf(store, id), `search|${generation}|`),
+  write: (store: Store, id: NodeId, generation: SearchGeneration, command: CommandId, value: SearchQuery): void =>
+    writeCausalEntry(writableFacts(store, id), `search|${generation}|`, command, value),
 };
 
 /** Shared default view configuration attached to any node (`null` explicitly clears to implicit Outline). */
 export const sharedView = causalRegister<NodeViewConfig | null>(SHARED_VIEW);
 
-function personalViewPrefix(accountId: string): string {
-  return `${PERSONAL_VIEW}${encodeURIComponent(accountId)}|`;
-}
+const personalViewPrefix = (accountId: string): string => `${PERSONAL_VIEW}${encodeURIComponent(accountId)}|`;
 
 /** Per-account personal view override attached to any node; independent of other accounts and shared default. */
 export const personalView = {
-  read(store: Store, id: NodeId, accountId: string): NodeViewConfig | null | undefined {
-    const prefix = personalViewPrefix(accountId);
-    return causalFrontier(readCausalEntries<NodeViewConfig | null>(factsOf(store, id), prefix)).sort((a, b) =>
-      compareCommands(a.command, b.command),
-    )[0]?.value;
+  read: (store: Store, id: NodeId, accountId: string): NodeViewConfig | null | undefined =>
+    readCausalValue<NodeViewConfig | null>(factsOf(store, id), personalViewPrefix(accountId)),
+  write: (store: Store, id: NodeId, accountId: string, command: CommandId, value: NodeViewConfig | null): void =>
+    writeCausalEntry(writableFacts(store, id), personalViewPrefix(accountId), command, value),
+  clearAll(store: Store, id: NodeId, command: CommandId): void {
+    const facts = factsOf(store, id);
+    if (facts && keysWithPrefix(facts, PERSONAL_VIEW).length > 0) {
+      writeAllCausalScopes<NodeViewConfig | null>(writableFacts(store, id), PERSONAL_VIEW, command, null);
+    }
   },
-  write(store: Store, id: NodeId, accountId: string, command: CommandId, value: NodeViewConfig | null): void {
-    writeCausalEntry(writableFacts(store, id), personalViewPrefix(accountId), command, value);
+};
+
+const clearTagPrefix = (tagKey: NodeId): string => `${CLEAR_TAG}${encodeURIComponent(tagKey)}|`;
+
+/**
+ * Per-command tag clear claims written by `convertToPlainNode` (covering both local and qualified
+ * foreign tag keys). Each concurrent clear owns its own key so single-replica Undo keeps the other
+ * clear active; re-adding a tag withdraws observed clears for that tag.
+ */
+export const clearedTags = {
+  isCleared: (store: Store, host: NodeId, tagKey: NodeId): boolean =>
+    keysWithPrefix(factsOf(store, host), clearTagPrefix(tagKey)).length > 0,
+  write(store: Store, host: NodeId, tagKey: NodeId, command: CommandId): void {
+    put(writableFacts(store, host), `${clearTagPrefix(tagKey)}${command}`, true);
+  },
+  clear(store: Store, host: NodeId, tagKey: NodeId): void {
+    const facts = factsOf(store, host);
+    for (const key of keysWithPrefix(facts, clearTagPrefix(tagKey))) {
+      facts!.delete(key);
+    }
   },
 };
 

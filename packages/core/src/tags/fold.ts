@@ -1,6 +1,7 @@
 // Purpose: Folds a node's tag applications across concurrent metanode candidates into its raw tag values.
 
 import type { NodeId } from "../store/node-id.ts";
+import { clearedTags } from "../store/facts.ts";
 import { isEmpty } from "../graph/emptiness.ts";
 import type { Graph } from "../graph/graph.ts";
 import { metanodeTargets } from "../graph/metanode.ts";
@@ -80,7 +81,9 @@ function add<V>(folded: V[][], value: V, values: FoldValues<V>): void {
 export function rawTagValues(graph: Graph, host: NodeId): TagValue[] {
   const lists = metanodeTargets(graph, host).flatMap((metanode) =>
     applications(graph, metanode).map((application) =>
-      tupleValues(graph, application).map((occurrence) => ({ application, occurrence })),
+      tupleValues(graph, application)
+        .filter((occurrence) => !clearedTags.isCleared(graph.store, host, occurrence.node))
+        .map((occurrence) => ({ application, occurrence })),
     ),
   );
   return foldApplications<TagProvenance>(lists, {

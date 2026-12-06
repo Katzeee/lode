@@ -1,6 +1,7 @@
 // Purpose: Evaluates structured search queries against a workspace or linked workspace scope, returning original node references.
 
 import { effectivePair } from "../graph/associations.ts";
+import { hasName } from "../graph/content.ts";
 import { searchQueryRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
@@ -12,6 +13,7 @@ import { isSystemNode } from "../graph/system-nodes.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { DocId } from "../store/doc-id.ts";
+import { clearedTags } from "../store/facts.ts";
 import { listingEntries } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { readReference, type NodeReference } from "../store/reference.ts";
@@ -122,9 +124,10 @@ function resolveSearchContext(graph: Graph, workspace: DocId, resolved: NodeAddr
 }
 
 /**
- * Matches the reference system's candidate gate (`KS` / `Ime`): excludes Trash, system/nav nodes,
- * metanodes, homepage containers, associated-data holders, and supertag definitions themselves.
- * Unnamed tagged nodes are intentionally included, matching the reference system.
+ * Matches the reference system's local candidate + result gate (`KS` / `Ime` + `JS`): excludes Trash,
+ * system/nav nodes, metanodes, homepage containers, associated-data holders, supertag definitions, and
+ * nodes without a display name (`JS` checks `nameOrComputedName`, which reduces to `hasName` until
+ * title expressions are implemented).
  */
 function isSearchCandidate(graph: Graph, node: NodeId): boolean {
   return (
@@ -134,7 +137,8 @@ function isSearchCandidate(graph: Graph, node: NodeId): boolean {
     !isMetanode(graph, node) &&
     !isHomepageContainer(graph, node) &&
     effectivePair(graph, node) === undefined &&
-    !isSupertag(graph, node)
+    !isSupertag(graph, node) &&
+    hasName(graph, node)
   );
 }
 
@@ -177,6 +181,9 @@ export function tagReferencesOf(graph: Graph, workspace: DocId, node: NodeId): N
   for (const metanode of metanodeTargets(graph, node)) {
     for (const application of applications(graph, metanode)) {
       for (const entry of listingEntries(graph.store, application)) {
+        if (clearedTags.isCleared(graph.store, node, entry)) {
+          continue;
+        }
         const ref = readReference(workspace, entry);
         const key = `${ref.workspace}:${ref.node}`;
         if (seen.has(key)) {

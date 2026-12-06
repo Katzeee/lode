@@ -12,6 +12,7 @@ import {
   createSupertag,
   deleteOccurrence,
   editText,
+  isProjected,
   removeSupertagTab,
   removeTag,
   reorderSupertagTab,
@@ -183,4 +184,60 @@ test("homepage supports owned search/note tabs, reference tabs, reordering, and 
   ok(w.execute(deleteOccurrence, { parent: w.system.schema, node: tag }));
   equal(w.canNavigateTo(defaultTab), false);
   equal(w.canNavigateTo(existingDoc), true);
+});
+
+test("convertToSupertag → Undo → convertToSupertag restores the default Everything tagged title", (t) => {
+  const w = open(t);
+  const node = named(w, "Topic");
+  ok(w.execute(convertToSupertag, [node], w.system.home));
+  equal(
+    w
+      .readSupertagHomepage(node)!
+      .entries[0]!.header.name.map((r) => r.text)
+      .join(""),
+    "Everything tagged #Topic",
+  );
+
+  ok(w.undo());
+  equal(w.readSupertagHomepage(node), undefined);
+
+  ok(w.execute(convertToSupertag, [node], w.system.home));
+  const reopened = w.readSupertagHomepage(node);
+  ok(reopened);
+  equal(reopened.entries.length, 1);
+  equal(reopened.entries[0]!.view.config.viewType, "table");
+  equal(reopened.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Topic");
+});
+
+test("projected supertag homepage edits materialize into the instance only, and stale projections are refused", (t) => {
+  const w = open(t);
+  const containerTag = w.execute(createSupertag, "Container");
+  const nestedTag = named(w, "NestedTag", containerTag);
+  ok(w.execute(convertToSupertag, [nestedTag], containerTag));
+
+  const instA = named(w, "Instance A");
+  const instB = named(w, "Instance B");
+  ok(w.execute(addTag, [instA, instB], containerTag));
+
+  const projA = w.readOutline(instA).rows[0]!.node;
+  const projB = w.readOutline(instB).rows[0]!.node;
+  ok(isProjected(projA));
+  ok(isProjected(projB));
+
+  // Editing homepage via instA's live projection materializes instA's copy; source and instB stay untouched.
+  const noteTab = w.execute(addSupertagNoteTab, projA, "A-only tab");
+  ok(noteTab);
+  const copyA = w.readOutline(instA).rows[0]!.node;
+  equal(isProjected(copyA), false);
+  equal(w.readSupertagHomepage(copyA)?.entries.length, 2);
+  equal(w.readSupertagHomepage(nestedTag)?.entries.length, 1);
+  equal(w.readSupertagHomepage(projB)?.entries.length, 1);
+
+  // Removing containerTag from instB invalidates cached projB: reads return undefined and writes are refused.
+  ok(w.execute(removeTag, [instB], containerTag));
+  equal(w.readSupertagHomepage(projB), undefined);
+  equal(w.execute(addSupertagNoteTab, projB, "Should fail"), undefined);
+  equal(w.execute(addSupertagSearchTab, projB, { name: "Should fail" }), undefined);
+  equal(w.execute(addSupertagReferenceTab, projB, instA), false);
+  equal(w.readSupertagHomepage(nestedTag)?.entries.length, 1);
 });

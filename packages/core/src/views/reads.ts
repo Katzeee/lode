@@ -8,7 +8,7 @@ import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { matchesSupertag, readLiveSearchInScope, type SearchScope } from "../search/reads.ts";
+import { matchesSupertag, readLiveSearchInScope, type SearchOptions, type SearchScope } from "../search/reads.ts";
 import type { DocId } from "../store/doc-id.ts";
 import { creation, personalView, real, sharedView } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -25,6 +25,7 @@ export type ViewItem = {
   readonly target: NodeReference;
   readonly address: NodeAddress;
   readonly link: "original" | "reference";
+  readonly source: "child" | "search";
   readonly createdAt: number;
   readonly name: string;
 };
@@ -86,13 +87,19 @@ export function readNodeView(graph: Graph, address: NodeAddress, accountId?: str
   };
 }
 
-/** Evaluates any node's visible items (live search hits or outline children) with its effective view filters and sort. */
-export function readViewItems(graph: Graph, workspace: DocId, address: NodeAddress, accountId?: string): NodeViewItems {
+/** Evaluates any node's visible items (real children plus derived search hits) with its effective view filters and sort. */
+export function readViewItems(
+  graph: Graph,
+  workspace: DocId,
+  address: NodeAddress,
+  accountId?: string,
+  options?: SearchOptions,
+): NodeViewItems {
   const scope: SearchScope = {
     graphs: new Map([[workspace, graph]]),
     allowedWorkspaces: new Set([workspace]),
   };
-  return readViewItemsInScope(scope, workspace, address, accountId);
+  return readViewItemsInScope(scope, workspace, address, accountId, options);
 }
 
 export function readViewItemsInScope(
@@ -100,6 +107,7 @@ export function readViewItemsInScope(
   workspace: DocId,
   address: NodeAddress,
   accountId?: string,
+  options?: SearchOptions,
 ): NodeViewItems {
   const hostGraph = scope.graphs.get(workspace);
   if (hostGraph === undefined) {
@@ -116,28 +124,39 @@ export function readViewItemsInScope(
   }
   const resolved = resolveAddress(hostGraph, address);
   const view = readNodeView(hostGraph, resolved, accountId);
-  const rawItems: ViewItem[] =
-    kindAt(hostGraph, resolved) === "search"
-      ? (readLiveSearchInScope(scope, workspace, resolved)?.matches ?? []).map((match) => {
-          const itemGraph = scope.graphs.get(match.target.workspace);
-          return {
-            target: match.target,
-            address: match.target.node,
-            link: "original" as const,
-            createdAt: match.createdAt,
-            name: itemGraph === undefined ? "" : nameString(itemGraph, match.target.node),
-          };
-        })
-      : outlineLines(hostGraph, resolved).map((line) => {
-          const id = storedNode(resolveAddress(hostGraph, line.node));
-          return {
-            target: { workspace, node: id },
-            address: line.node,
-            link: line.link,
-            createdAt: hostGraph.store.ownership.createdAt(id) ?? 0,
-            name: nameString(hostGraph, id),
-          };
-        });
+  const childItems: ViewItem[] = outlineLines(hostGraph, resolved).map((line) => {
+    const id = storedNode(resolveAddress(hostGraph, line.node));
+    return {
+      target: { workspace, node: id },
+      address: line.node,
+      link: line.link,
+      source: "child",
+      createdAt: hostGraph.store.ownership.createdAt(id) ?? 0,
+      name: nameString(hostGraph, id),
+    };
+  });
+
+  const rawItems: ViewItem[] = [...childItems];
+  if (kindAt(hostGraph, resolved) === "search") {
+    const seen = new Set(childItems.map((item) => `${item.target.workspace}:${item.target.node}`));
+    for (const match of readLiveSearchInScope(scope, workspace, resolved, options)?.matches ?? []) {
+      const key = `${match.target.workspace}:${match.target.node}`;
+      if (seen.has(key)) {
+        continue;
+      }
+      seen.add(key);
+      const itemGraph = scope.graphs.get(match.target.workspace);
+      rawItems.push({
+        target: match.target,
+        address: match.target.node,
+        // Under a search node, derived matches are references to originals owned elsewhere (matching `qS`).
+        link: "reference",
+        source: "search",
+        createdAt: match.createdAt,
+        name: itemGraph === undefined ? "" : nameString(itemGraph, match.target.node),
+      });
+    }
+  }
 
   const filtered =
     view.config.filters.length === 0

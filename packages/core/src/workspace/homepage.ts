@@ -4,11 +4,12 @@ import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { homepageContainerOf, homepageEntries } from "../graph/homepage.ts";
 import { isPresent } from "../graph/presence.ts";
-import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
+import { isSupertagAt } from "../projection/tag-reads.ts";
 import type { Kind } from "../store/kinds.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isSupertag } from "../tags/roles.ts";
 import { readNodeView } from "../views/reads.ts";
 import type { EffectiveNodeView } from "../views/view.ts";
 import { readNodeHeader, type NodeHeader } from "./outline.ts";
@@ -34,8 +35,13 @@ export function readSupertagHomepage(
   address: NodeAddress,
   accountId?: string,
 ): SupertagHomepage | undefined {
-  const tag = storedNode(resolveAddress(graph, address));
-  if (!isPresent(graph, tag) || !isSupertag(graph, tag)) {
+  const resolved = resolveAddress(graph, address);
+  const tag = storedNode(resolved);
+  if (
+    !isPresent(graph, tag) ||
+    !isSupertagAt(graph, resolved) ||
+    (isProjected(resolved) && !showsProjectedRow(graph, resolved))
+  ) {
     return undefined;
   }
   const container = homepageContainerOf(graph, tag);

@@ -130,30 +130,36 @@ test("intentional difference from the reference system: convertToPlainNode clear
   equal(w.readNodeView(urlNode).config.viewType, "table");
 });
 
-test("unnamed tagged nodes match supertag searches, aligned with reference KS and Ime", (t) => {
+test("local search matches named direct and extended instances and excludes unnamed nodes per reference JS", (t) => {
   const w = open(t);
   const parent = w.execute(createSupertag, "Work");
   const childTag = w.execute(createSupertag, "Task");
   ok(w.execute(addTag, [childTag], parent));
 
   const namedHit = named(w, "Write spec");
-  const unnamedHit = w.execute(create, w.system.home);
-  ok(unnamedHit);
+  const extendedHit = named(w, "Fix bug");
+  const unnamedNode = w.execute(create, w.system.home);
+  ok(unnamedNode);
   ok(w.execute(addTag, [namedHit], parent));
-  ok(w.execute(addTag, [unnamedHit], childTag));
+  ok(w.execute(addTag, [extendedHit, unnamedNode], childTag));
 
   const search = named(w, "All work");
   equal(w.execute(convertToSearch, { parent: w.system.home, node: search }, withTag(w, parent), "Search"), search);
 
   const hits = w.readLiveSearch(search)?.matches.map((m) => m.target.node) ?? [];
   ok(hits.includes(namedHit), "named direct instance matches");
-  ok(hits.includes(unnamedHit), "unnamed extended instance matches");
+  ok(hits.includes(extendedHit), "named extended instance matches");
+  ok(!hits.includes(unnamedNode), "unnamed node excluded by JS nameOrComputedName gate");
   ok(!hits.includes(childTag), "extending supertag definition is not itself a result");
+
+  // Naming the node makes it appear immediately.
+  ok(w.execute(editText, unnamedNode, [{ insert: "Named later" }]));
+  ok((w.readLiveSearch(search)?.matches.map((m) => m.target.node) ?? []).includes(unnamedNode));
 
   // Renaming the supertag preserves query identity.
   ok(w.execute(editText, parent, [{ retain: 4 }, { insert: " Stream" }]));
   const hitsAfterRename = w.readLiveSearch(search)?.matches.map((m) => m.target.node) ?? [];
-  deepStrictEqual(hitsAfterRename, hits);
+  equal(hitsAfterRename.length, 3);
 });
 
 test("a projected template search evaluates relative to each instance context without materializing", (t) => {
@@ -340,4 +346,139 @@ test("NodeSpace evaluates searches across linked workspaces and excludes mounted
   );
   ok(a.undo());
   equal(space.readLiveSearch(a.id, defaultSearch)?.matches.length, 2);
+});
+
+test("concurrent convertToPlainNode keeps old tags cleared when only one replica undoes, and re-adding a cleared tag works", (t) => {
+  const a = open(t, 1n);
+  const node = named(a, "Subject");
+  const topic = a.execute(createSupertag, "Topic");
+  const query = withTag(a, topic);
+  equal(a.execute(convertToSearch, { parent: a.system.home, node }, query, "Search"), node);
+  ok(a.execute(addTag, [node], topic));
+
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  ok(a.execute(convertToPlainNode, node));
+  ok(b.execute(convertToPlainNode, node));
+  exchange(a, b);
+
+  // Undoing only A keeps node plain and #Topic cleared on both replicas.
+  ok(a.undo());
+  exchange(a, b);
+  for (const w of [a, b]) {
+    equal(w.readLiveSearch(node), undefined);
+    deepStrictEqual(w.readNodeHeader(node).tags, []);
+  }
+
+  // Redo A then undo only B: still plain and cleared on both replicas.
+  ok(a.redo());
+  exchange(a, b);
+  ok(b.undo());
+  exchange(a, b);
+  for (const w of [a, b]) {
+    equal(w.readLiveSearch(node), undefined);
+    deepStrictEqual(w.readNodeHeader(node).tags, []);
+  }
+
+  // Re-adding #Topic after clear restores it; Undo hides it again.
+  ok(a.execute(addTag, [node], topic));
+  exchange(a, b);
+  deepStrictEqual(
+    b.readNodeHeader(node).tags.map((tag) => tag.node),
+    [topic],
+  );
+  ok(a.undo());
+  exchange(a, b);
+  deepStrictEqual(b.readNodeHeader(node).tags, []);
+
+  // Undoing the last remaining clear restores both search and #Topic.
+  ok(a.undo());
+  exchange(a, b);
+  for (const w of [a, b]) {
+    deepStrictEqual(w.readLiveSearch(node)?.query, query);
+    deepStrictEqual(
+      w.readNodeHeader(node).tags.map((tag) => tag.node),
+      [topic],
+    );
+  }
+});
+
+test("cross-workspace tags appear in NodeSpace headers, clear on convertToPlainNode, and leave A's homepage search", (t) => {
+  const a = open(t, 1n);
+  const b = open(t, 2n);
+  const space = new NodeSpace(a);
+  space.mount(b);
+
+  const topic = a.execute(createSupertag, "Topic");
+  const topicRef = { workspace: a.id, node: topic };
+  ok(a.execute(linkWorkspace, b.id));
+
+  const bSearch = named(b, "Cross-tagged search");
+  equal(b.execute(convertToSearch, { parent: b.system.home, node: bSearch }, { type: "empty" }, "Search"), bSearch);
+  ok(space.addTag(b.id, [bSearch], topicRef));
+
+  const defaultSearch = a.readSupertagHomepage(topic)!.entries[0]!.node;
+  deepStrictEqual(b.readTagReferences(bSearch), [topicRef]);
+  deepStrictEqual(
+    space.readNodeHeader(b.id, bSearch)?.tags.map((tag) => tag.target),
+    [topicRef],
+  );
+  deepStrictEqual(
+    space.readLiveSearch(a.id, defaultSearch)?.matches.map((m) => m.target),
+    [{ workspace: b.id, node: bSearch }],
+  );
+
+  // Converting B's search node to plain clears the foreign tag from header, refs, and A's search.
+  ok(b.execute(convertToPlainNode, bSearch));
+  deepStrictEqual(b.readTagReferences(bSearch), []);
+  deepStrictEqual(space.readNodeHeader(b.id, bSearch)?.tags, []);
+  deepStrictEqual(space.readLiveSearch(a.id, defaultSearch)?.matches, []);
+
+  // Undo restores the foreign tag across header, refs, and A's search.
+  ok(b.undo());
+  deepStrictEqual(b.readTagReferences(bSearch), [topicRef]);
+  deepStrictEqual(
+    space.readNodeHeader(b.id, bSearch)?.tags.map((tag) => tag.target),
+    [topicRef],
+  );
+  deepStrictEqual(
+    space.readLiveSearch(a.id, defaultSearch)?.matches.map((m) => m.target),
+    [{ workspace: b.id, node: bSearch }],
+  );
+});
+
+test("explicit search context workspace determines default workspace scope per reference Rh", (t) => {
+  const a = open(t, 1n);
+  const b = open(t, 2n);
+  const space = new NodeSpace(a);
+  space.mount(b);
+
+  // Search lives in A; A has NOT linked B.
+  const searchInA = named(a, "Contextual children");
+  equal(
+    a.execute(
+      convertToSearch,
+      { parent: a.system.home, node: searchInA },
+      { type: "ownedBy", owner: "context" },
+      "Search",
+    ),
+    searchInA,
+  );
+  const bParent = named(b, "B Folder");
+  const bChild = named(b, "B Child", bParent);
+
+  // Passing B's parent as explicit context evaluates in B's workspace scope without A linking B.
+  deepStrictEqual(
+    space
+      .readLiveSearch(a.id, searchInA, { context: { workspace: b.id, node: bParent } })
+      ?.matches.map((m) => m.target),
+    [{ workspace: b.id, node: bChild }],
+  );
+  deepStrictEqual(
+    space
+      .readViewItems(a.id, searchInA, undefined, { context: { workspace: b.id, node: bParent } })
+      ?.items.map((i) => i.target),
+    [{ workspace: b.id, node: bChild }],
+  );
 });
