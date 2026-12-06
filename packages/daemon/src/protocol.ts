@@ -1,6 +1,6 @@
 // Purpose: Defines the versioned workspace sync messages shared across the local channel.
 
-import type { DocId, SearchEntry, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
+import type { DocId, NodeAddress, SearchEntry, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
 import type { Lease } from "@lode/store";
 
 export const protocolVersion = 2;
@@ -22,15 +22,16 @@ export type Hello = {
 export type Sync = { type: "sync"; version: WorkspaceVersion; push?: WorkspaceUpdate };
 export type Release = { type: "release" };
 export type WorkspaceRequest = Hello | Sync | Release;
-export type SearchRequest = {
-  type: "searchNodes" | "searchTags";
+export type SearchQuery = {
   query: string;
   limit?: number;
-  minVersion?: WorkspaceVersion;
-};
+} & ({ type: "searchNodes" } | { type: "searchTags"; host: NodeAddress });
+export type SearchRequest = SearchQuery & { minVersion?: WorkspaceVersion };
 export type Query = SearchRequest & { workspace: DocId };
 export type SearchResult =
-  | { status: "ready"; version: WorkspaceVersion; entries: SearchEntry[] }
+  | ({ status: "ready"; version: WorkspaceVersion; entries: SearchEntry[] } & (
+      { kind: "nodes" } | { kind: "tags"; canCreate: boolean }
+    ))
   | { status: "rebuilding" | "notCaughtUp" | "unavailable" };
 export type SearchResponse = { type: "searchResult"; result: SearchResult };
 export type Request = WorkspaceRequest | Mount | List | Attach | Query;

@@ -138,9 +138,10 @@ function validate(request: SearchRequest, id: DocId): SearchRequest {
     !Number.isInteger(limit) ||
     limit < 1 ||
     limit > 100 ||
-    (minVersion !== undefined && minVersion.id !== id)
+    (minVersion !== undefined && minVersion.id !== id) ||
+    (request.type === "searchTags" && request.host == null)
   ) {
     throw new Error("Invalid workspace search request");
   }
-  return { type: request.type, query, minVersion, limit };
+  return { ...request, limit };
 }

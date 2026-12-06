@@ -6,11 +6,13 @@ import {
   addJournalDefaultTag,
   convertToSupertag,
   create,
+  createAndApplyTag,
   deleteOccurrence,
   editText,
   findOrCreateJournalPart,
   publish,
   removeTag,
+  tagFromText,
   Workspace,
 } from "../index.ts";
 
@@ -70,6 +72,27 @@ test("index reads track the ancestor's ownership without depending on its unrela
     const trash = workspace.changedSearchIndexNodes(withSibling);
     ok(trash?.get(parent)?.has("owner") && dependencies.get(parent)?.has("owner"));
     equal(workspace.readSearchIndexRecord(child).entry, undefined);
+  } finally {
+    workspace.close();
+  }
+});
+
+test("a tag choice is rechecked before consuming the typed text", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home, supertag } = workspace.system;
+    const other = workspace.execute(create, home)!;
+    const tag = workspace.execute(createAndApplyTag, [other], "Topic")!;
+    const host = workspace.execute(create, home)!;
+    workspace.execute(editText, host, [{ insert: "#Topic" }]);
+    equal(workspace.canTagFromText(host, tag), true);
+    equal(workspace.canTagFromText(tag, tag), false);
+    equal(workspace.canTagFromText(other, tag), false);
+    ok(workspace.execute(removeTag, [tag], supertag));
+    const version = workspace.version();
+    equal(workspace.execute(tagFromText, { host, start: 0, end: 6 }, tag), undefined);
+    deepStrictEqual(workspace.version(), version);
+    deepStrictEqual(workspace.readNodeHeader(host).name, [{ text: "#Topic" }]);
   } finally {
     workspace.close();
   }

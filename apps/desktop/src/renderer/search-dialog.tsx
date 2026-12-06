@@ -1,10 +1,11 @@
 // Purpose: Provides the quick-search dialog for jumping to any node or supertag across the workspace.
 
 import { useEffect, useRef, useState } from "react";
-import type { NodeAddress, NodeReference, Workspace } from "@lode/core";
+import type { NodeAddress, Workspace } from "@lode/core";
 import { Badge, Dialog, Flex, Icon, List, Text, TextField } from "@cairn/ui";
 import { FileText, Hash, Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { SearchHit } from "./session-search.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
 
 type SearchDialogProps = Readonly<{
@@ -18,7 +19,9 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState<{ term: string; value: WindowSearch }>();
+  const [selectionStatus, setSelectionStatus] = useState<"opening" | "notCaughtUp" | "gone">();
   const inputRef = useRef<HTMLInputElement>(null);
+  const opening = useRef<AbortController | undefined>(undefined);
 
   useEffect(() => {
     if (open) {
@@ -29,6 +32,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
   }, [open]);
 
   useEffect(() => {
+    setSelectionStatus(undefined);
     if (!open || query.trim() === "") {
       return;
     }
@@ -46,6 +50,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
     timer = setTimeout(() => void load(), 100);
     return () => {
       lifetime.abort();
+      opening.current?.abort();
       clearTimeout(timer);
     };
   }, [open, query, sessions]);
@@ -58,12 +63,22 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
       ? "search.waiting"
       : "search.empty";
 
-  const choose = (reference: NodeReference) => {
-    const workspace = sessions.space.resolve(reference);
-    if (workspace !== undefined) {
-      onOpenChange(false);
-      onSelectNode(workspace, reference.node);
+  const choose = async (hit: SearchHit) => {
+    opening.current?.abort();
+    const selection = new AbortController();
+    opening.current = selection;
+    setSelectionStatus("opening");
+    const target = await sessions.openSearchHit(hit, selection.signal);
+    if (selection.signal.aborted) {
+      return;
     }
+    opening.current = undefined;
+    if (target.status !== "opened") {
+      setSelectionStatus(target.status);
+      return;
+    }
+    onOpenChange(false);
+    onSelectNode(target.workspace, target.node);
   };
 
   return (
@@ -78,7 +93,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
               onKeyDown={(event) => {
                 if (event.key === "Enter" && results[0] !== undefined) {
                   event.preventDefault();
-                  choose(results[0]);
+                  void choose(results[0]);
                 }
               }}
               placeholder={t("search.placeholder")}
@@ -90,6 +105,17 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
               </TextField.Slot>
             </TextField.Root>
 
+            {selectionStatus !== undefined && (
+              <Text size="label" tone="muted" role="status">
+                {t(
+                  selectionStatus === "opening"
+                    ? "search.opening"
+                    : selectionStatus === "gone"
+                      ? "search.gone"
+                      : "search.openPending",
+                )}
+              </Text>
+            )}
             {results.length === 0 ? (
               <Text size="label" tone="muted">
                 {t(message)}
@@ -101,7 +127,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
                     <List.Item
                       icon={entry.isSupertag ? Hash : FileText}
                       key={`${entry.workspace}:${entry.node}`}
-                      onClick={() => choose(entry)}
+                      onClick={() => void choose(entry)}
                       trailing={
                         entry.tags.length > 0 ? (
                           <Flex gap="1">

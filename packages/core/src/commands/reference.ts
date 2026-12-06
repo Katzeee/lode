@@ -4,17 +4,16 @@ import { descriptionRead, isInTrash, isPresent, ownerOf } from "../graph/presenc
 import type { Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
 import { lists } from "../graph/occurrences.ts";
-import { liveAssocRecords } from "../graph/relations.ts";
+import { liveRecords } from "../graph/relations.ts";
 import { canOwn, endOf, shownUnder } from "../operations/command-guards.ts";
 import { canList, canRemoveChild } from "../operations/guards.ts";
 import { addChild, removeChild, unlistFrom } from "../operations/listing.ts";
 import { setOwner } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
-import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { isProjected, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { tagBadgesAt } from "../projection/tag-reads.ts";
 import { readDocId } from "../store/doc-id.ts";
 import type { NodeReference } from "../store/reference.ts";
 import { lineIndex, nodeForWrite, type OccurrenceAddress } from "./address.ts";
@@ -22,7 +21,7 @@ import { visiblePositionAt } from "./outline.ts";
 
 export type ReferenceDestination =
   | { readonly kind: "insert"; readonly parent: NodeAddress; readonly position?: number }
-  | { readonly kind: "replace"; readonly row: OccurrenceAddress };
+  | { readonly kind: "atRow"; readonly row: OccurrenceAddress };
 
 /** The returned occurrence is the focus destination, including the parent's stored address after materialization. */
 export function insertReference(
@@ -53,14 +52,25 @@ export function insertReference(
     return undefined;
   }
 
-  const row = destination.kind === "replace" ? resolveAddress(graph, destination.row.node) : undefined;
-  const position =
-    destination.kind === "insert" ? destination.position : lineIndex(graph, parent, destination.row.node);
-  if (
-    (position !== undefined && (!Number.isSafeInteger(position) || position < 0)) ||
-    (row !== undefined && !replaceable(graph, parent, row))
-  ) {
-    return undefined;
+  let position: number | undefined;
+  let replaced: NodeReference["node"] | undefined;
+  if (destination.kind === "atRow") {
+    const row = resolveAddress(graph, destination.row.node);
+    const index = lineIndex(graph, parent, row);
+    if (index < 0) {
+      return undefined;
+    }
+    if (!isProjected(row) && replaceable(graph, parent, row)) {
+      replaced = row;
+      position = index;
+    } else {
+      position = index + 1;
+    }
+  } else {
+    position = destination.position;
+    if (position !== undefined && (!Number.isSafeInteger(position) || position < 0)) {
+      return undefined;
+    }
   }
 
   const storedParent = nodeForWrite(writer, parent);
@@ -72,8 +82,8 @@ export function insertReference(
     unlistFrom(writer, node, oldOwner);
   }
   addChild(writer, storedParent, node, index);
-  if (row !== undefined && !isProjected(row) && lists(graph, storedParent, row)) {
-    removeChild(writer, storedParent, row);
+  if (replaced !== undefined && lists(graph, storedParent, replaced)) {
+    removeChild(writer, storedParent, replaced);
   }
   return { parent: storedParent, node };
 }
@@ -89,19 +99,17 @@ function writableParent(graph: Graph, parent: NodeAddress): boolean {
   return owner !== undefined && writableParent(graph, owner) && shownUnder(graph, owner, parent);
 }
 
-function replaceable(graph: Graph, parent: NodeAddress, row: NodeAddress): boolean {
+function replaceable(graph: Graph, parent: NodeAddress, row: NodeReference["node"]): boolean {
   // Intentional difference: the reference may replace an empty-looking row containing empty
   // fields. Lode preserves projected rows and rows with children or metadata as paste targets
   // for insert, so replacing a placeholder cannot discard user structure.
   return (
-    !isProjected(row) &&
     ownerOf(graph, row) === parent &&
     canRemoveChild(graph, endOf(parent), row) &&
     kindAt(graph, row) === undefined &&
     !hasName(graph, row) &&
     outlineLines(graph, row).length === 0 &&
-    tagBadgesAt(graph, row).length === 0 &&
-    liveAssocRecords(graph, row).length === 0 &&
-    descriptionRead(graph, storedNode(row)) === undefined
+    liveRecords(graph, row).length === 0 &&
+    descriptionRead(graph, row) === undefined
   );
 }

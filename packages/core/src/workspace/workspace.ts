@@ -6,6 +6,7 @@ import type { Graph } from "../graph/graph.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
+import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
 import { Store } from "../store/store.ts";
@@ -144,6 +145,12 @@ export class Workspace {
   readPublishedSupertags(): SearchEntry[] {
     this.#requireCommitted();
     return readPublishedSupertags(this.#graph);
+  }
+
+  /** Whether the text classifier can create a tag here, or offer an existing candidate. */
+  canTagFromText(host: NodeAddress, tag?: NodeId): boolean {
+    this.#requireCommitted();
+    return tag === undefined ? offersTextTagging(this.#graph, host) : offersTypedTag(this.#graph, host, tag);
   }
 
   searchIndexNodes(): IterableIterator<NodeId> {

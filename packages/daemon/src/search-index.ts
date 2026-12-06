@@ -9,22 +9,19 @@ import type { SearchRequest } from "./protocol.ts";
 const schemaVersion = 2;
 
 export class SearchIndex {
-  readonly #db: DatabaseSync;
+  readonly #path: string;
+  #connection: DatabaseSync | undefined;
   #version: WorkspaceVersion | undefined;
 
   constructor(path: string) {
-    try {
-      this.#db = open(path);
-    } catch (error) {
-      if (!(error instanceof Error) || !("errcode" in error) || ![11, 26].includes(Number(error.errcode) & 255)) {
-        throw error;
-      }
-      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
-        rmSync(path + suffix, { force: true });
-      }
-      this.#db = open(path);
+    this.#path = path;
+  }
+
+  get #db(): DatabaseSync {
+    if (this.#connection !== undefined) {
+      return this.#connection;
     }
-    const cursor = this.#db.prepare("SELECT version_cursor FROM meta").get()?.version_cursor;
+    const { db, cursor } = open(this.#path);
     if (cursor instanceof Uint8Array) {
       try {
         this.#version = deserialize(cursor) as WorkspaceVersion;
@@ -32,12 +29,18 @@ export class SearchIndex {
         // An unreadable cursor requests a rebuild of the derived tables.
       }
     }
+    this.#connection = db;
+    return db;
   }
 
   advance(workspace: Workspace): WorkspaceVersion {
+    return this.#recover(() => this.#advance(workspace));
+  }
+
+  #advance(workspace: Workspace): WorkspaceVersion {
+    const db = this.#db;
     const version = workspace.version();
     const changed = this.#changes(workspace);
-    const db = this.#db;
     const nodes = changed === undefined ? workspace.searchIndexNodes() : this.#affected(changed);
     db.exec("BEGIN");
     try {
@@ -86,14 +89,23 @@ export class SearchIndex {
       db.prepare("UPDATE meta SET version_cursor = ? WHERE singleton = 1").run(serialize(version));
       db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
+      if (db.isTransaction) {
+        db.exec("ROLLBACK");
+      }
       throw error;
     }
     this.#version = version;
     return version;
   }
 
-  search(request: SearchRequest): SearchEntry[] {
+  search(workspace: Workspace, request: SearchRequest, accepts?: (node: NodeId) => boolean): SearchEntry[] {
+    return this.#recover(
+      () => this.#search(request, accepts),
+      () => this.#advance(workspace),
+    );
+  }
+
+  #search(request: SearchRequest, accepts?: (node: NodeId) => boolean): SearchEntry[] {
     const term = fold(request.query.trim());
     if (term === "" && request.type === "searchNodes") {
       return [];
@@ -107,6 +119,7 @@ export class SearchIndex {
     const rows = term === "" ? query.iterate() : query.iterate(grams.join(" AND "));
     const results: SearchEntry[] = [];
     for (const row of rows) {
+      const node = row.node as NodeId;
       const name = row.name as string;
       const tags = JSON.parse(row.labels as string) as string[];
       if (
@@ -115,7 +128,10 @@ export class SearchIndex {
       ) {
         continue;
       }
-      results.push({ node: row.node as NodeId, name, tags, isSupertag: row.is_supertag === 1 });
+      if (accepts !== undefined && !accepts(node)) {
+        continue;
+      }
+      results.push({ node, name, tags, isSupertag: row.is_supertag === 1 });
       if (results.length >= (request.limit ?? 30)) {
         break;
       }
@@ -124,7 +140,26 @@ export class SearchIndex {
   }
 
   close(): void {
-    this.#db.close();
+    const connection = this.#connection;
+    this.#connection = undefined;
+    this.#version = undefined;
+    connection?.close();
+  }
+
+  #recover<T>(operation: () => T, rebuild?: () => void): T {
+    try {
+      return operation();
+    } catch (error) {
+      if (!(error instanceof Error) || !("errcode" in error) || ![11, 26].includes(Number(error.errcode) & 255)) {
+        throw error;
+      }
+      this.close();
+      for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+        rmSync(this.#path + suffix, { force: true });
+      }
+      rebuild?.();
+      return operation();
+    }
   }
 
   #affected(changed: NodeChanges): Set<NodeId> {
@@ -152,7 +187,7 @@ export class SearchIndex {
   }
 }
 
-function open(path: string): DatabaseSync {
+function open(path: string): { db: DatabaseSync; cursor: unknown } {
   const db = new DatabaseSync(path);
   try {
     const hasSchemaVersion = db.prepare("SELECT 1 FROM pragma_table_info('meta') WHERE name = 'schema_version'").get();
@@ -181,7 +216,7 @@ function open(path: string): DatabaseSync {
         COMMIT;
       `);
     }
-    return db;
+    return { db, cursor: db.prepare("SELECT version_cursor FROM meta").get()?.version_cursor };
   } catch (error) {
     db.close();
     throw error;
