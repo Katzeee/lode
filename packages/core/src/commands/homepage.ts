@@ -2,8 +2,8 @@
 
 import { nameString, writableName } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
-import { homepageContainerOf, isHomepageContainer } from "../graph/homepage.ts";
-import { lists } from "../graph/occurrences.ts";
+import { homepageContainerOf, homepageEntries, isHomepageContainer } from "../graph/homepage.ts";
+import { lists, occurrences } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { deleteMe } from "../operations/delete.ts";
@@ -16,6 +16,7 @@ import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isSupertagAt } from "../projection/tag-reads.ts";
 import type { SearchQuery } from "../search/query.ts";
+import { defaultSearchId, isGenerationOf } from "../store/derived-id.ts";
 import { readDocId } from "../store/doc-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import type { NodeViewConfig, ViewType } from "../views/view.ts";
@@ -147,11 +148,19 @@ export function removeSupertagTab(writer: Writer, supertag: NodeAddress, tabNode
     return false;
   }
   const container = homepageContainerOf(graph, resolved);
-  if (container === undefined || !lists(graph, container, tabNode)) {
+  if (container === undefined || !homepageEntries(graph, resolved).some((entry) => entry.node === tabNode)) {
     return false;
   }
-  deleteMe(writer, tabNode, container);
-  return !lists(graph, container, tabNode);
+  const defaultBase = defaultSearchId(resolved);
+  const targets = isGenerationOf(defaultBase, tabNode)
+    ? occurrences(graph, container)
+        .filter((entry) => isGenerationOf(defaultBase, entry.node))
+        .map((entry) => entry.node)
+    : [tabNode];
+  for (const target of targets) {
+    deleteMe(writer, target, container);
+  }
+  return !homepageEntries(graph, resolved).some((entry) => entry.node === tabNode);
 }
 
 /** Reorders an existing tab within `supertag`'s homepage entries. */
@@ -162,7 +171,19 @@ export function reorderSupertagTab(writer: Writer, supertag: NodeAddress, tabNod
     return false;
   }
   const container = homepageContainerOf(graph, resolved);
-  return container !== undefined && Number.isInteger(position) && position >= 0 && lists(graph, container, tabNode)
-    ? moveChildTo(writer, tabNode, container, container, position)
-    : false;
+  const visible = homepageEntries(graph, resolved);
+  if (
+    container === undefined ||
+    !Number.isInteger(position) ||
+    position < 0 ||
+    !visible.some((e) => e.node === tabNode)
+  ) {
+    return false;
+  }
+  const othersVisible = visible.filter((entry) => entry.node !== tabNode);
+  const afterTarget = othersVisible[position]?.node;
+  const rawOthers = occurrences(graph, container).filter((entry) => entry.node !== tabNode);
+  const rawPosition =
+    afterTarget === undefined ? rawOthers.length : rawOthers.findIndex((entry) => entry.node === afterTarget);
+  return moveChildTo(writer, tabNode, container, container, rawPosition < 0 ? rawOthers.length : rawPosition);
 }

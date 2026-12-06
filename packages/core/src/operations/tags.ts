@@ -189,18 +189,26 @@ export function removeForeignTagReference(writer: Writer, host: NodeId, tag: Nod
     return false;
   }
   const key = referenceTarget(localDoc, tag);
-  let removed = false;
-  for (const metanode of metanodeTargets(graph, host)) {
-    for (const application of applications(graph, metanode)) {
-      if (
-        !clearedTags.isCleared(graph.store, host, application, key) &&
-        listingEntries(graph.store, application).includes(key)
-      ) {
-        writer.touch(application);
-        deleteListings(graph.store, application, key);
-        removed = true;
-      }
+  const listings = metanodeTargets(graph, host).flatMap((metanode) =>
+    applications(graph, metanode)
+      .filter(
+        (application) =>
+          !clearedTags.isCleared(graph.store, host, application, key) &&
+          listingEntries(graph.store, application).includes(key),
+      )
+      .map((application) => ({ metanode, application })),
+  );
+  if (listings.length === 0) {
+    return false;
+  }
+  for (const application of new Set(listings.map((entry) => entry.application))) {
+    writer.touch(application);
+    deleteListings(graph.store, application, key);
+  }
+  for (const { metanode, application } of listings) {
+    if (isEmptyByValue(graph, application)) {
+      removeChild(writer, metanode, application);
     }
   }
-  return removed;
+  return true;
 }

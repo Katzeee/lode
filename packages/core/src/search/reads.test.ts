@@ -550,43 +550,126 @@ test("projected template row preserves cross-workspace foreign tag before and af
   const templateRow = named(b, "Template item", container);
   ok(b.execute(addTag, [templateRow], localTag));
   ok(space.addTag(b.id, [templateRow], topicRef));
+  const foreignFirstRow = named(b, "Foreign first", container);
+  ok(space.addTag(b.id, [foreignFirstRow], topicRef));
+  ok(b.execute(addTag, [foreignFirstRow], localTag));
 
   const instA = named(b, "Instance A");
   const instB = named(b, "Instance B");
   ok(b.execute(addTag, [instA, instB], container));
 
   const projA = b.readOutline(instA).rows[0]!.node;
+  const projForeignFirst = b.readOutline(instA).rows[1]!.node;
   const projB = b.readOutline(instB).rows[0]!.node;
   ok(isProjected(projA));
+  ok(isProjected(projForeignFirst));
   ok(isProjected(projB));
 
-  // Projected template row exposes local + foreign tags in order across readTagReferences and NodeSpace.readNodeHeader.
+  // Projected template rows expose local + foreign tags in exact order across readTagReferences and NodeSpace.readNodeHeader.
   deepStrictEqual(b.readTagReferences(projA), [localRef, topicRef]);
   deepStrictEqual(
     space.readNodeHeader(b.id, projA)?.tags.map((tag) => tag.target),
     [localRef, topicRef],
   );
+  deepStrictEqual(b.readTagReferences(projForeignFirst), [topicRef, localRef]);
+  deepStrictEqual(
+    space.readNodeHeader(b.id, projForeignFirst)?.tags.map((tag) => tag.target),
+    [topicRef, localRef],
+  );
 
-  // Materializing via an ordinary text edit preserves both tags in order and indexes the copy in A's search.
+  // Materializing via ordinary text edits preserves both tag orders and indexes copies in A's search.
   ok(b.execute(editText, projA, [{ insert: " edited" }]));
+  ok(b.execute(editText, projForeignFirst, [{ insert: " edited" }]));
   const copyA = b.readOutline(instA).rows[0]!.node;
+  const copyForeignFirst = b.readOutline(instA).rows[1]!.node;
   equal(isProjected(copyA), false);
+  equal(isProjected(copyForeignFirst), false);
   deepStrictEqual(b.readTagReferences(copyA), [localRef, topicRef]);
   deepStrictEqual(
     space.readNodeHeader(b.id, copyA)?.tags.map((tag) => tag.target),
     [localRef, topicRef],
+  );
+  deepStrictEqual(b.readTagReferences(copyForeignFirst), [topicRef, localRef]);
+  deepStrictEqual(
+    space.readNodeHeader(b.id, copyForeignFirst)?.tags.map((tag) => tag.target),
+    [topicRef, localRef],
   );
   ok(
     space
       .readLiveSearch(a.id, defaultSearch)
       ?.matches.some((m) => m.target.workspace === b.id && m.target.node === copyA),
   );
+  ok(
+    space
+      .readLiveSearch(a.id, defaultSearch)
+      ?.matches.some((m) => m.target.workspace === b.id && m.target.node === copyForeignFirst),
+  );
 
-  // Removing container invalidates stale projB for readTagReferences and foreign tags in NodeSpace.readNodeHeader.
+  // Removing container invalidates stale projB for readTagReferences and NodeSpace.readNodeHeader tags.
   ok(b.execute(removeTag, [instB], container));
   deepStrictEqual(b.readTagReferences(projB), []);
+  deepStrictEqual(space.readNodeHeader(b.id, projB)?.tags, []);
+});
+
+test("removing a local tag keeps co-located cross-workspace tags in both orders, and removing the foreign tag detaches cleanly", (t) => {
+  const a = open(t, 1n);
+  const b = open(t, 2n);
+  const space = new NodeSpace(a);
+  space.mount(b);
+  ok(a.execute(linkWorkspace, b.id));
+
+  const topic = a.execute(createSupertag, "Topic");
+  const topicRef = { workspace: a.id, node: topic };
+  const defaultSearch = a.readSupertagHomepage(topic)!.entries[0]!.node;
+  const localTag = b.execute(createSupertag, "Local");
+  const localRef = { workspace: b.id, node: localTag };
+
+  const localFirst = named(b, "Local then foreign");
+  ok(b.execute(addTag, [localFirst], localTag));
+  ok(space.addTag(b.id, [localFirst], topicRef));
+
+  const foreignFirst = named(b, "Foreign then local");
+  ok(space.addTag(b.id, [foreignFirst], topicRef));
+  ok(b.execute(addTag, [foreignFirst], localTag));
+
+  deepStrictEqual(
+    space.readNodeHeader(b.id, localFirst)?.tags.map((tag) => tag.target),
+    [localRef, topicRef],
+  );
+  deepStrictEqual(
+    space.readNodeHeader(b.id, foreignFirst)?.tags.map((tag) => tag.target),
+    [topicRef, localRef],
+  );
+
+  for (const row of [localFirst, foreignFirst]) {
+    ok(b.execute(removeTag, [row], localTag));
+    deepStrictEqual(b.readTagReferences(row), [topicRef]);
+    deepStrictEqual(
+      space.readNodeHeader(b.id, row)?.tags.map((tag) => tag.target),
+      [topicRef],
+    );
+    ok(
+      space
+        .readLiveSearch(a.id, defaultSearch)
+        ?.matches.some((m) => m.target.workspace === b.id && m.target.node === row),
+    );
+  }
+
+  // Undo restores the removed local tag; removing the last remaining foreign tag clears it cleanly with Undo.
+  ok(b.undo());
+  deepStrictEqual(b.readTagReferences(foreignFirst), [topicRef, localRef]);
+  ok(b.redo());
+  deepStrictEqual(b.readTagReferences(foreignFirst), [topicRef]);
+
+  ok(space.removeTag(b.id, [foreignFirst], topicRef));
+  deepStrictEqual(b.readTagReferences(foreignFirst), []);
+  deepStrictEqual(space.readNodeHeader(b.id, foreignFirst)?.tags, []);
   equal(
-    space.readNodeHeader(b.id, projB)?.tags.some((tag) => tag.target.workspace === a.id),
+    space
+      .readLiveSearch(a.id, defaultSearch)
+      ?.matches.some((m) => m.target.workspace === b.id && m.target.node === foreignFirst),
     false,
   );
+  ok(b.undo());
+  deepStrictEqual(b.readTagReferences(foreignFirst), [topicRef]);
 });

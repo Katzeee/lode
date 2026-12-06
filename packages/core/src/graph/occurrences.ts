@@ -38,6 +38,25 @@ export function lists(graph: Graph, parent: NodeId, node: NodeId): boolean {
   return listedNodes(graph, parent).includes(node);
 }
 
+/** Distinct qualified cross-workspace targets listed under `parent` while `parent` is present. */
+export function foreignListingCount(graph: Graph, parent: NodeId): number {
+  if (!isPresent(graph, parent)) {
+    return 0;
+  }
+  const seen = new Set<NodeId>();
+  for (const entry of listingEntries(graph.store, parent)) {
+    if (isForeignTarget(entry)) {
+      seen.add(entry);
+    }
+  }
+  return seen.size;
+}
+
+/** Whether `parent` lists any qualified cross-workspace target while `parent` is present. */
+export function hasForeignListings(graph: Graph, parent: NodeId): boolean {
+  return isPresent(graph, parent) && listingEntries(graph.store, parent).some((entry) => isForeignTarget(entry));
+}
+
 /** The entry index at which an insert lands at visible `position`: before that occurrence's first entry, or at the end. */
 export function entryIndexForInsert(graph: Graph, parent: NodeId, position: number): number {
   const entries = listingEntries(graph.store, parent);

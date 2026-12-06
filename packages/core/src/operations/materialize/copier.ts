@@ -121,13 +121,13 @@ export class Copier {
     if (reads === undefined) {
       throw new Error(`projection ${base} was not read before it was reached`);
     }
-    // Reserved first, so the copy's endpoint, in-subtree query targets, and name can name the copies they will have.
+    // Reserved first, so the copy's endpoint, in-subtree config targets, and name can name the copies they will have.
     for (const each of [reads.definition, ...reads.inline]) {
       if (each !== undefined) {
         this.#reserve(each);
       }
     }
-    for (const target of reads.queryTargets) {
+    for (const target of reads.remappedTargets) {
       const resolved = this.resolve(target);
       if (isProjected(resolved) && this.#reads.has(copyId(resolved))) {
         this.#reserve(resolved);
@@ -144,7 +144,7 @@ export class Copier {
           reads,
           id,
           (each) => this.#idOf(each),
-          (each) => this.#queryIdOf(each),
+          (each) => this.#softIdOf(each),
         ),
         parent,
         listed: listedByParent,
@@ -313,8 +313,8 @@ export class Copier {
     return id;
   }
 
-  /** Remaps a search query target only when this copying actually creates its copy; otherwise keeps the stored node. */
-  #queryIdOf(address: NodeAddress): NodeId {
+  /** Remaps a query or view config reference only when this copying creates its copy; otherwise keeps the stored node. */
+  #softIdOf(address: NodeAddress): NodeId {
     const resolved = this.resolve(address);
     return isProjected(resolved) ? (this.#reserved.get(copyId(resolved)) ?? storedNode(resolved)) : resolved;
   }
