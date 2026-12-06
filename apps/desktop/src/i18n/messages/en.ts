@@ -96,7 +96,6 @@ export const enMessages: MessageCatalog = {
     "tag.loading": "Searching supertags…",
     "tag.unavailable": "Supertag search is temporarily unavailable.",
     "tag.create": (name) => `Create #${name}`,
-    "tag.supertagBadge": "Supertag",
     "tag.convertToSupertag": "Convert to supertag",
     "tag.publishToSchema": "Publish to Schema",
     "schema.newSupertag": "New supertag",

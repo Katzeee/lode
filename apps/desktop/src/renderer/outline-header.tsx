@@ -13,7 +13,7 @@ import {
   type OutlineNameRun,
   type Workspace,
 } from "@lode/core";
-import { Box, ContextMenu, Icon, PageBar, Text } from "@cairn/ui";
+import { Box, Breadcrumbs, ContextMenu, Flex, Icon, PageBar, Text, type BreadcrumbItem } from "@cairn/ui";
 import { ClipboardPaste, Copy, Hash, Plus, Redo2, Tag, Undo2, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { isCustomJournalName, isUntitledNode } from "./journal-format.ts";
@@ -21,6 +21,7 @@ import { formatShortcut } from "./keybindings.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { PinMenuItem, type PinFor } from "./node-menu.tsx";
+import { TagBadges } from "./tag-badges.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
 type EditablePageTitleProps = Readonly<{
@@ -130,6 +131,7 @@ type OutlinePageBarProps = Readonly<{
   replica: Workspace;
   root: NodeAddress;
   title: string;
+  breadcrumbs: readonly BreadcrumbItem[];
   closing: boolean;
   offersChildInput: boolean;
   pinFor: PinFor;
@@ -146,6 +148,7 @@ export function OutlinePageBar({
   replica,
   root,
   title,
+  breadcrumbs,
   closing,
   offersChildInput,
   pinFor,
@@ -226,19 +229,52 @@ export function OutlinePageBar({
 
   return (
     <PageBar.Root titleDisplay="large">
+      {breadcrumbs.length > 0 && (
+        <PageBar.Breadcrumbs>
+          <Breadcrumbs items={breadcrumbs} />
+        </PageBar.Breadcrumbs>
+      )}
       {banner !== undefined && <PageBar.Banner>{banner}</PageBar.Banner>}
       <PageBar.Title contextMenu={contextMenu}>
-        <EditablePageTitle
-          displayTitle={title}
-          node={root}
-          onHistory={onHistory}
-          onOpenNode={onOpenNode}
-          replica={replica}
-          runs={header.name}
-          untitled={untitled}
-          writable={!closing && header.canEditName && !hasFormattedDate}
-        />
+        <Flex align="center" gap="1">
+          {header.isSupertag && <Icon glyph={Hash} size="md" />}
+          <Box flexGrow="1" minWidth="0">
+            <EditablePageTitle
+              displayTitle={title}
+              node={root}
+              onHistory={onHistory}
+              onOpenNode={onOpenNode}
+              replica={replica}
+              runs={header.name}
+              untitled={untitled}
+              writable={!closing && header.canEditName && !hasFormattedDate}
+            />
+          </Box>
+        </Flex>
       </PageBar.Title>
+      {header.tags.length > 0 && (
+        <PageBar.Subtitle>
+          <Flex align="center" gap="1" wrap="wrap">
+            <TagBadges
+              canRemove={header.canRemoveTags}
+              closing={closing}
+              host={root}
+              onOpenNode={onOpenNode}
+              replica={replica}
+              tags={header.tags}
+            />
+          </Flex>
+        </PageBar.Subtitle>
+      )}
+      {header.canPublish && (
+        <PageBar.Action
+          disabled={closing}
+          icon={Upload}
+          label={t("tag.publishToSchema")}
+          onSelect={() => void replica.execute(publish, root)}
+          priority="default"
+        />
+      )}
       {onOpenCreateSupertag !== undefined && (
         <PageBar.Action
           disabled={closing}

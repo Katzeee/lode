@@ -12,7 +12,7 @@ import {
   type NodeReference,
   type Workspace,
 } from "@lode/core";
-import { Badge, Outline } from "@cairn/ui";
+import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
@@ -21,6 +21,7 @@ import type { PinFor } from "./node-menu.tsx";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
 import { OutlineRowMenu } from "./outline-row-menu.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
+import { resolveRowBulletHue } from "./supertag-hue.ts";
 import { TagBadges } from "./tag-badges.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
@@ -80,19 +81,17 @@ export function OutlineRow({
   const isTopTrashItem = isTrashRoot && depth === 0;
   const canInlineTag = !closing && !line.hasAlias && line.kind !== "tuple" && replica.canTagFromText(line.node);
 
-  const trailing =
-    !line.isSupertag && line.tags.length === 0 ? undefined : (
-      <>
-        {line.isSupertag && <Badge size="sm">{t("tag.supertagBadge")}</Badge>}
-        <TagBadges
-          canRemove={line.canRemoveTags}
-          closing={closing}
-          host={line.node}
-          onOpenNode={onOpenNode}
-          replica={replica}
-          tags={line.tags}
-        />
-      </>
+  const bulletHue = resolveRowBulletHue(line.node, line);
+  const tags =
+    line.tags.length === 0 ? undefined : (
+      <TagBadges
+        canRemove={line.canRemoveTags}
+        closing={closing}
+        host={line.node}
+        onOpenNode={onOpenNode}
+        replica={replica}
+        tags={line.tags}
+      />
     );
 
   const placeholder = isTopTrashItem
@@ -195,10 +194,12 @@ export function OutlineRow({
       expandLabel={t("outline.expandNode")}
       expanded={expanded}
       hasChildren={line.hasChildren}
+      hue={bulletHue}
+      marker={line.isSupertag ? "tag" : "dot"}
       onBulletClick={() => onOpenNode(line.node)}
       onToggleExpand={canExpand ? () => onToggleExpand(key, !expanded) : undefined}
       reference={line.link === "reference"}
-      trailing={trailing}
+      tags={tags}
     >
       {childContent}
     </Outline.Item>

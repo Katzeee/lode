@@ -3,6 +3,7 @@
 import { addressKey, removeTag, type NodeAddress, type NodeHeader, type Workspace } from "@lode/core";
 import { Badge } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import { badgeColorProps, supertagHue } from "./supertag-hue.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type TagBadgesProps = Readonly<{
@@ -23,17 +24,19 @@ export function TagBadges({ replica, host, tags, canRemove, closing, onOpenNode 
     <>
       {tags.map((tag) => {
         const name = plainText(tag.name);
+        const color = badgeColorProps(supertagHue(tag.node, name));
         return (
           <Badge
+            {...color}
             disabled={closing}
             key={addressKey(tag.node)}
             onRemove={canRemove && !closing ? () => void replica.execute(removeTag, [host], tag.node) : undefined}
             onSelect={() => onOpenNode(tag.node)}
+            prefix="#"
             removeLabel={t("tag.remove", name)}
             size="sm"
-            tone="accent"
           >
-            {t("outline.tag", name)}
+            {name}
           </Badge>
         );
       })}
