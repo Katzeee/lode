@@ -1,17 +1,23 @@
 // Purpose: Edits generic shared and personal node views (view type, columns, filters, sort, save for everyone, and discard personal override).
 
+import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
+import { listedNodes } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
+import { moveChildTo } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
+import { kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { personalView, sharedView } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { personalViewRead, readNodeView, sharedViewRead } from "../views/reads.ts";
+import { initialTableColumnsForNode } from "../views/columns.ts";
+import { personalViewRead, readNodeView, sharedViewRead, sortedListedChildren } from "../views/reads.ts";
 import {
+  normalizeNodeViewConfig,
   sameNodeViewConfig,
   type NodeViewConfig,
   type ViewFilter,
@@ -33,42 +39,111 @@ function canEditViewAt(graph: Graph, address: NodeAddress): boolean {
   );
 }
 
+function needsSharedSortReorder(graph: Graph, resolved: NodeAddress, config: NodeViewConfig): boolean {
+  if (kindAt(graph, resolved) === "search" || config.sort.length === 0 || config.filters.length > 0) {
+    return false;
+  }
+  const host = storedNode(resolved);
+  const listed = listedNodes(graph, host);
+  if (listed.length <= 1) {
+    return false;
+  }
+  const sorted = sortedListedChildren(graph, host, config.sort);
+  return listed.some((id, index) => id !== sorted[index]);
+}
+
+/**
+ * Matches the reference system's `Cg.refresh → reOrderListByCurrentSort`: when a non-search node's
+ * shared default view has an active sort and no filters, writes the sorted order back to the node's
+ * real listed children using Loro list moves so Undo reverts both the view and the child order.
+ */
+function applySharedSortWriteBack(writer: Writer, node: NodeId, config: NodeViewConfig): boolean {
+  const { graph } = writer;
+  if (kindRead(graph, node) === "search" || config.sort.length === 0 || config.filters.length > 0) {
+    return false;
+  }
+  const listed = listedNodes(graph, node);
+  if (listed.length <= 1) {
+    return false;
+  }
+  const sorted = sortedListedChildren(graph, node, config.sort);
+  if (listed.every((id, index) => id === sorted[index])) {
+    return false;
+  }
+  let moved = false;
+  for (let position = 0; position < sorted.length; position++) {
+    const target = sorted[position]!;
+    if (listedNodes(graph, node)[position] === target) {
+      continue;
+    }
+    if (moveChildTo(writer, target, node, node, position)) {
+      moved = true;
+    }
+  }
+  return moved;
+}
+
 /** Replaces the full view config for a node (personal override when `accountId` is provided, else shared default). */
 export function setNodeView(writer: Writer, address: NodeAddress, config: NodeViewConfig, accountId?: string): boolean {
   const { graph } = writer;
   if (!canEditViewAt(graph, address)) {
     return false;
   }
+  const normalized = normalizeNodeViewConfig(config);
   const current = readNodeView(graph, address, accountId);
-  if (
-    (accountId === undefined ? current.hasSharedDefault : current.hasPersonalOverride) &&
-    sameNodeViewConfig(current.config, config)
-  ) {
+  const configChanged =
+    !(accountId === undefined ? current.hasSharedDefault : current.hasPersonalOverride) ||
+    !sameNodeViewConfig(current.config, normalized);
+  const sortWriteBackNeeded =
+    accountId === undefined && needsSharedSortReorder(graph, resolveAddress(graph, address), normalized);
+  if (!configChanged && !sortWriteBackNeeded) {
     return false;
   }
   const node = nodeForWrite(writer, address);
   if (node === undefined) {
     return false;
   }
-  writer.touch(node);
-  if (accountId !== undefined) {
-    personalView.write(graph.store, node, accountId, writer.command, config);
-  } else {
-    sharedView.write(graph.store, node, writer.command, config);
+  let changed = false;
+  if (configChanged) {
+    writer.touch(node);
+    if (accountId !== undefined) {
+      personalView.write(graph.store, node, accountId, writer.command, normalized);
+    } else {
+      sharedView.write(graph.store, node, writer.command, normalized);
+    }
+    changed = true;
   }
-  return true;
+  if (accountId === undefined && applySharedSortWriteBack(writer, node, normalized)) {
+    changed = true;
+  }
+  return changed;
 }
 
-/** Changes view type (`outline`, `table`, `cards`, `calendar`, `tabs`) while preserving existing columns, filters, and sort. */
+/**
+ * Changes view type (`outline`, `table`, `cards`, `calendar`, `tabs`) while preserving existing
+ * columns, filters, and sort. On the first switch to `table` while `columns` is still uninitialized
+ * (`undefined`), initializes up to 5 columns from children's fields (matching `FA → initTableView`);
+ * an already-initialized column list (including explicit `[]`) is preserved unchanged.
+ */
 export function setViewType(writer: Writer, address: NodeAddress, viewType: ViewType, accountId?: string): boolean {
   const { graph } = writer;
   if (!canEditViewAt(graph, address)) {
     return false;
   }
   const current = readNodeView(graph, address, accountId);
-  return current.config.viewType === viewType
-    ? false
-    : setNodeView(writer, address, { ...current.config, viewType }, accountId);
+  if (current.config.viewType === viewType) {
+    return false;
+  }
+  const columns =
+    viewType === "table" && current.config.columns === undefined
+      ? initialTableColumnsForNode(graph, address)
+      : current.config.columns;
+  return setNodeView(
+    writer,
+    address,
+    normalizeNodeViewConfig({ ...current.config, viewType, ...(columns !== undefined ? { columns } : {}) }),
+    accountId,
+  );
 }
 
 export function setViewSort(
@@ -129,11 +204,13 @@ export function savePersonalViewAsDefault(writer: Writer, address: NodeAddress, 
     return false;
   }
   writer.touch(node);
+  const normalized = normalizeNodeViewConfig(personal);
   const existingShared = sharedViewRead(graph, node);
-  if (existingShared === undefined || !sameNodeViewConfig(existingShared, personal)) {
-    sharedView.write(graph.store, node, writer.command, personal);
+  if (existingShared === undefined || !sameNodeViewConfig(existingShared, normalized)) {
+    sharedView.write(graph.store, node, writer.command, normalized);
   }
   personalView.write(graph.store, node, accountId, writer.command, null);
+  applySharedSortWriteBack(writer, node, normalized);
   return true;
 }
 

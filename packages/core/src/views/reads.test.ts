@@ -14,12 +14,16 @@ import {
   isProjected,
   savePersonalViewAsDefault,
   setNodeView,
+  setViewColumns,
   setViewFilters,
   setViewSort,
   setViewType,
   Workspace,
   type NodeId,
 } from "../index.ts";
+import { addTemplate } from "../operations/tags.ts";
+import { newNodeId } from "../store/node-id.ts";
+import { editorCommand } from "../workspace/command-scope.ts";
 
 function open(t: TestContext, peer = 1n): Workspace {
   const workspace = Workspace.create(peer);
@@ -226,4 +230,226 @@ test("convertToPlainNode clears personal view overrides as well as shared defaul
   equal(w.readNodeView(search).config.viewType, "table");
   equal(w.readNodeView(search, "alice").source, "personal");
   equal(w.readNodeView(search, "alice").config.viewType, "cards");
+});
+
+function createFieldDefinition(workspace: Workspace, name: string): NodeId {
+  const def = named(workspace, name, workspace.system.schema);
+  workspace.execute(editorCommand((writer) => addTemplate(writer, def, writer.graph.system.fieldDefinition)));
+  return def;
+}
+
+function addFieldTuple(workspace: Workspace, parent: NodeId, definition: NodeId, valueText?: string): NodeId {
+  const { tuple, value } = workspace.execute(
+    editorCommand((writer) => {
+      const tupleId = newNodeId();
+      const valueId = newNodeId();
+      writer.create([
+        { id: tupleId, parent, listed: true, kind: "tuple", tupleDefinitionId: definition },
+        { id: valueId, parent: tupleId, listed: true },
+      ]);
+      return { tuple: tupleId, value: valueId };
+    }),
+  );
+  if (valueText !== undefined && valueText !== "") {
+    ok(workspace.execute(editText, value, [{ insert: valueText }]));
+  }
+  return tuple;
+}
+
+test("first switch to Table initializes up to 5 columns from children's fields and preserves manual edits and explicit empty columns across switches and reopen", (t) => {
+  const w = open(t);
+  const fSkipTag = createFieldDefinition(w, "SkipTag");
+  const fSkipDef = createFieldDefinition(w, "SkipDef");
+  const [f1, f2, f3, f4, f5, f6] = ["F1", "F2", "F3", "F4", "F5", "F6"].map((label) => createFieldDefinition(w, label));
+  const template = w.execute(createSupertag, "Task");
+  addFieldTuple(w, template, f1!);
+  addFieldTuple(w, template, f2!);
+
+  const container = named(w, "Inbox");
+  // Supertag and field-definition children must be skipped during initial column discovery.
+  const nestedTag = w.execute(createSupertag, "NestedTag");
+  addFieldTuple(w, nestedTag, fSkipTag);
+  ok(w.execute(insertReference, { workspace: w.id, node: nestedTag }, { kind: "insert", parent: container }));
+  const nestedFieldDef = createFieldDefinition(w, "NestedDef");
+  addFieldTuple(w, nestedFieldDef, fSkipDef);
+  ok(w.execute(insertReference, { workspace: w.id, node: nestedFieldDef }, { kind: "insert", parent: container }));
+
+  const row1 = named(w, "Row 1", container);
+  ok(w.execute(addTag, [row1], template));
+  addFieldTuple(w, row1, f3!);
+  addFieldTuple(w, row1, f1!); // duplicate of template field F1
+  const row2 = named(w, "Row 2", container);
+  addFieldTuple(w, row2, f4!);
+  addFieldTuple(w, row2, f5!);
+  addFieldTuple(w, row2, f6!);
+
+  // Editing filters in Outline leaves Table columns uninitialized (`undefined`) even across snapshot reopen.
+  ok(w.execute(setViewFilters, container, [{ type: "text", query: "Row" }]));
+  const beforeTable = Workspace.open(w.snapshot(), 2n);
+  t.after(() => beforeTable.close());
+  equal(beforeTable.readNodeView(container).config.columns, undefined);
+
+  // First switch to Table discovers the first 5 unique fields in child/template-overlay order.
+  ok(w.execute(setViewType, container, "table"));
+  deepStrictEqual(w.readNodeView(container).config.columns, [f1, f2, f3, f4, f5]);
+
+  // Undo restores uninitialized state; Redo restores initialized columns.
+  ok(w.undo());
+  equal(w.readNodeView(container).config.columns, undefined);
+  ok(w.redo());
+  deepStrictEqual(w.readNodeView(container).config.columns, [f1, f2, f3, f4, f5]);
+
+  // Manual column selection survives Outline ↔ Table switches and snapshot reopen.
+  ok(w.execute(setViewColumns, container, [f5!, f2!]));
+  ok(w.execute(setViewType, container, "outline"));
+  const reopenedCustom = Workspace.open(w.snapshot(), 3n);
+  t.after(() => reopenedCustom.close());
+  ok(reopenedCustom.execute(setViewType, container, "table"));
+  deepStrictEqual(reopenedCustom.readNodeView(container).config.columns, [f5, f2]);
+
+  // Explicitly clearing columns to `[]` is preserved across Outline ↔ Table switches and reopen (never re-initialized).
+  ok(w.execute(setViewType, container, "table"));
+  ok(w.execute(setViewColumns, container, []));
+  ok(w.execute(setViewType, container, "outline"));
+  const reopenedEmpty = Workspace.open(w.snapshot(), 4n);
+  t.after(() => reopenedEmpty.close());
+  deepStrictEqual(reopenedEmpty.readNodeView(container).config.columns, []);
+  ok(reopenedEmpty.execute(setViewType, container, "table"));
+  deepStrictEqual(reopenedEmpty.readNodeView(container).config.columns, []);
+});
+
+test("shared unfiltered sort writes back real children order while personal, filtered, and search sorts leave real children untouched", (t) => {
+  const w = open(t);
+  const priority = createFieldDefinition(w, "Priority");
+
+  // 1. Plain node, unfiltered shared default sort by name asc → reorders real children and persists after clearing sort.
+  const plain = named(w, "Plain");
+  const childB = named(w, "Beta", plain);
+  const childA = named(w, "Alpha", plain);
+  deepStrictEqual(
+    w.readOutline(plain).rows.map((r) => r.node),
+    [childB, childA],
+  );
+
+  ok(w.execute(setViewSort, plain, [{ field: { type: "name" }, direction: "asc" }]));
+  deepStrictEqual(
+    w.readOutline(plain).rows.map((r) => r.node),
+    [childA, childB],
+  );
+  ok(w.execute(setViewSort, plain, []));
+  deepStrictEqual(
+    w.readOutline(plain).rows.map((r) => r.node),
+    [childA, childB],
+  );
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  deepStrictEqual(
+    reopened.readOutline(plain).rows.map((r) => r.node),
+    [childA, childB],
+  );
+
+  // Undoing clear + sort atomically restores the original [B, A] real child order.
+  ok(w.undo());
+  ok(w.undo());
+  deepStrictEqual(
+    w.readOutline(plain).rows.map((r) => r.node),
+    [childB, childA],
+  );
+
+  // 2. Shared unfiltered sort by field value also writes back real child order.
+  const byField = named(w, "ByField");
+  const high = named(w, "Item 2", byField);
+  const low = named(w, "Item 1", byField);
+  addFieldTuple(w, high, priority, "2");
+  addFieldTuple(w, low, priority, "1");
+  ok(w.execute(setViewSort, byField, [{ field: { type: "field", field: priority }, direction: "asc" }]));
+  ok(w.execute(setViewSort, byField, []));
+  deepStrictEqual(
+    w.readOutline(byField).rows.map((r) => r.node),
+    [low, high],
+  );
+
+  // 3. Personal sort never mutates real child order; Save for everyone writes it back atomically with Undo.
+  const personalHost = named(w, "Personal");
+  const pB = named(w, "B", personalHost);
+  const pA = named(w, "A", personalHost);
+  ok(w.execute(setViewSort, personalHost, [{ field: { type: "name" }, direction: "asc" }], "alice"));
+  deepStrictEqual(
+    w.readViewItems(personalHost, "alice").items.map((item) => item.target.node),
+    [pA, pB],
+  );
+  deepStrictEqual(
+    w.readOutline(personalHost).rows.map((r) => r.node),
+    [pB, pA],
+  );
+  deepStrictEqual(
+    w.readViewItems(personalHost, "bob").items.map((item) => item.target.node),
+    [pB, pA],
+  );
+
+  ok(w.execute(savePersonalViewAsDefault, personalHost, "alice"));
+  deepStrictEqual(
+    w.readOutline(personalHost).rows.map((r) => r.node),
+    [pA, pB],
+  );
+  ok(w.undo());
+  deepStrictEqual(
+    w.readOutline(personalHost).rows.map((r) => r.node),
+    [pB, pA],
+  );
+  equal(w.readNodeView(personalHost, "alice").source, "personal");
+
+  // 4. Shared sort with an active filter leaves real child order untouched.
+  const filteredHost = named(w, "Filtered");
+  const fB = named(w, "Item B", filteredHost);
+  const fA = named(w, "Item A", filteredHost);
+  ok(w.execute(setViewFilters, filteredHost, [{ type: "text", query: "Item" }]));
+  ok(w.execute(setViewSort, filteredHost, [{ field: { type: "name" }, direction: "asc" }]));
+  deepStrictEqual(
+    w.readViewItems(filteredHost).items.map((item) => item.target.node),
+    [fA, fB],
+  );
+  deepStrictEqual(
+    w.readOutline(filteredHost).rows.map((r) => r.node),
+    [fB, fA],
+  );
+  ok(w.execute(setViewSort, filteredHost, []));
+  deepStrictEqual(
+    w.readOutline(filteredHost).rows.map((r) => r.node),
+    [fB, fA],
+  );
+
+  // 5. Search node sort sorts view items without mutating real children or derived reference links.
+  const tag = w.execute(createSupertag, "ItemTag");
+  const search = named(w, "Search");
+  equal(
+    w.execute(
+      convertToSearch,
+      { parent: w.system.home, node: search },
+      { type: "supertag", tag: { workspace: w.id, node: tag } },
+      "Search",
+    ),
+    search,
+  );
+  const manualB = named(w, "Z manual", search);
+  const manualA = named(w, "A manual", search);
+  const hitB = named(w, "Y hit");
+  const hitA = named(w, "B hit");
+  ok(w.execute(addTag, [hitB, hitA], tag));
+  ok(w.execute(setViewSort, search, [{ field: { type: "name" }, direction: "asc" }]));
+
+  const searchItems = w.readViewItems(search).items;
+  deepStrictEqual(
+    searchItems.map((item) => [item.target.node, item.link, item.source]),
+    [
+      [manualA, "original", "child"],
+      [hitA, "reference", "search"],
+      [hitB, "reference", "search"],
+      [manualB, "original", "child"],
+    ],
+  );
+  deepStrictEqual(
+    w.readOutline(search).rows.map((r) => r.node),
+    [manualB, manualA],
+  );
 });

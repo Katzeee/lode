@@ -17,11 +17,15 @@ import {
   removeSupertagTab,
   removeTag,
   reorderSupertagTab,
+  setViewColumns,
   setViewFilters,
   setViewType,
   Workspace,
   type NodeId,
 } from "../index.ts";
+import { addTemplate } from "../operations/tags.ts";
+import { newNodeId } from "../store/node-id.ts";
+import { editorCommand } from "./command-scope.ts";
 
 function open(t: TestContext, peer = 1n): Workspace {
   const workspace = Workspace.create(peer);
@@ -443,4 +447,70 @@ test("projected supertag homepage materialization copies full tabs, remaps searc
   equal(w.execute(addSupertagSearchTab, projB, { name: "Should fail" }), undefined);
   equal(w.execute(addSupertagReferenceTab, projB, instA), false);
   equal(w.readSupertagHomepage(nestedTag)?.entries.length, 3);
+});
+
+test("addSupertagSearchTab initializes up to 5 own and inherited template fields for Table tabs and preserves edits and explicit empty columns across reopen", (t) => {
+  const w = open(t);
+  const createField = (label: string): NodeId => {
+    const def = named(w, label, w.system.schema);
+    w.execute(editorCommand((writer) => addTemplate(writer, def, writer.graph.system.fieldDefinition)));
+    return def;
+  };
+  const attachField = (parent: NodeId, def: NodeId): void => {
+    w.execute(
+      editorCommand((writer) => {
+        const tuple = newNodeId();
+        writer.create([
+          { id: tuple, parent, listed: true, kind: "tuple", tupleDefinitionId: def },
+          { id: newNodeId(), parent: tuple, listed: true },
+        ]);
+      }),
+    );
+  };
+
+  const [f1, f2, f3, f4, f5, f6] = ["F1", "F2", "F3", "F4", "F5", "F6"].map(createField);
+  const baseTag = w.execute(createSupertag, "BaseTask");
+  attachField(baseTag, f1!);
+  attachField(baseTag, f2!);
+
+  const childTag = w.execute(createSupertag, "SprintTask");
+  ok(w.execute(addTag, [childTag], baseTag));
+  attachField(childTag, f3!);
+  attachField(childTag, f4!);
+  attachField(childTag, f5!);
+  attachField(childTag, f6!);
+
+  // Adding a Table tab picks up to the first 5 supertag template overlay fields (inherited then own) and sorts by createdAt desc.
+  const tableTab = w.execute(addSupertagSearchTab, childTag, { name: "Sprint table", viewType: "table" });
+  ok(tableTab);
+  const initialView = w.readNodeView(tableTab);
+  equal(initialView.config.viewType, "table");
+  deepStrictEqual(initialView.config.columns, [f1, f2, f3, f4, f5]);
+  deepStrictEqual(initialView.config.sort, [{ field: { type: "createdAt" }, direction: "desc" }]);
+
+  // User column adjustments and explicit empty columns both survive Outline ↔ Table switches and reopen.
+  ok(w.execute(setViewColumns, tableTab, [f6!, f1!]));
+  ok(w.execute(setViewType, tableTab, "outline"));
+  const reopenedCustom = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopenedCustom.close());
+  ok(reopenedCustom.execute(setViewType, tableTab, "table"));
+  deepStrictEqual(reopenedCustom.readNodeView(tableTab).config.columns, [f6, f1]);
+
+  ok(w.execute(setViewType, tableTab, "table"));
+  ok(w.execute(setViewColumns, tableTab, []));
+  ok(w.execute(setViewType, tableTab, "outline"));
+  const reopenedEmpty = Workspace.open(w.snapshot(), 3n);
+  t.after(() => reopenedEmpty.close());
+  deepStrictEqual(reopenedEmpty.readNodeView(tableTab).config.columns, []);
+  ok(reopenedEmpty.execute(setViewType, tableTab, "table"));
+  deepStrictEqual(reopenedEmpty.readNodeView(tableTab).config.columns, []);
+
+  // Adding an Outline tab leaves columns uninitialized until first switch to Table, which discovers columns from matches.
+  const outlineTab = w.execute(addSupertagSearchTab, childTag, { name: "Sprint list", viewType: "outline" });
+  ok(outlineTab);
+  equal(w.readNodeView(outlineTab).config.columns, undefined);
+  const inst = named(w, "Sprint 1");
+  ok(w.execute(addTag, [inst], childTag));
+  ok(w.execute(setViewType, outlineTab, "table"));
+  deepStrictEqual(w.readNodeView(outlineTab).config.columns, [f1, f2, f3, f4, f5]);
 });

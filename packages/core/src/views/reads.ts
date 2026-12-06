@@ -2,19 +2,21 @@
 
 import { nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
-import { isPresent } from "../graph/presence.ts";
+import { listedNodes } from "../graph/occurrences.ts";
+import { isPresent, ownerOf } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { matchesSupertag, readLiveSearchInScope, type SearchOptions, type SearchScope } from "../search/reads.ts";
-import type { DocId } from "../store/doc-id.ts";
+import { readDocId, type DocId } from "../store/doc-id.ts";
 import { creation, personalView, real, sharedView } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
 import {
   IMPLICIT_NODE_VIEW,
+  normalizeNodeViewConfig,
   type EffectiveNodeView,
   type NodeViewConfig,
   type ViewFilter,
@@ -42,14 +44,19 @@ export function sharedViewRead(graph: Graph, node: NodeId): NodeViewConfig | und
   }
   const edited = sharedView.read(graph.store, node);
   if (edited !== undefined) {
-    return edited ?? undefined;
+    return edited === null ? undefined : normalizeNodeViewConfig(edited);
   }
-  return real.read(graph.store, node) ? undefined : creation.sharedView.read(graph.store, node);
+  const base = real.read(graph.store, node) ? undefined : creation.sharedView.read(graph.store, node);
+  return base === undefined ? undefined : normalizeNodeViewConfig(base);
 }
 
 /** The personal view override for `accountId` on `node`, if any. */
 export function personalViewRead(graph: Graph, node: NodeId, accountId: string): NodeViewConfig | undefined {
-  return isPresent(graph, node) ? (personalView.read(graph.store, node, accountId) ?? undefined) : undefined;
+  if (!isPresent(graph, node)) {
+    return undefined;
+  }
+  const stored = personalView.read(graph.store, node, accountId);
+  return stored === undefined || stored === null ? undefined : normalizeNodeViewConfig(stored);
 }
 
 /**
@@ -169,6 +176,34 @@ export function readViewItemsInScope(
       : [...filtered].sort((a, b) => compareItems(scope, a, b, view.config.sort));
 
   return { view, items: sorted };
+}
+
+/**
+ * Returns `parent`'s real listed children ordered by `sorts` using the same comparator as
+ * `readViewItems`, for writing back unfiltered shared default view sorts to stored listing order.
+ */
+export function sortedListedChildren(graph: Graph, parent: NodeId, sorts: readonly ViewSort[]): NodeId[] {
+  const listed = listedNodes(graph, parent);
+  if (listed.length <= 1 || sorts.length === 0) {
+    return listed;
+  }
+  const workspace = readDocId(graph.store.doc);
+  if (workspace === undefined) {
+    return listed;
+  }
+  const scope: SearchScope = {
+    graphs: new Map([[workspace, graph]]),
+    allowedWorkspaces: new Set([workspace]),
+  };
+  const items: ViewItem[] = listed.map((id) => ({
+    target: { workspace, node: id },
+    address: id,
+    link: ownerOf(graph, id) === parent ? "original" : "reference",
+    source: "child",
+    createdAt: graph.store.ownership.createdAt(id) ?? 0,
+    name: nameString(graph, id),
+  }));
+  return items.sort((a, b) => compareItems(scope, a, b, sorts)).map((item) => item.target.node);
 }
 
 function matchesFilter(scope: SearchScope, item: ViewItem, filter: ViewFilter): boolean {

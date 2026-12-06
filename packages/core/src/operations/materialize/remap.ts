@@ -30,7 +30,7 @@ type ProjectedViewFilter =
 
 export type ProjectedViewConfig = {
   readonly viewType: ViewType;
-  readonly columns: readonly NodeAddress[];
+  readonly columns?: readonly NodeAddress[];
   readonly filters: readonly ProjectedViewFilter[];
   readonly sort: readonly ProjectedViewSort[];
 };
@@ -112,7 +112,9 @@ export function projectViewConfig(
 ): ProjectedViewConfig {
   return {
     viewType: view.viewType,
-    columns: view.columns.map((column) => projectLocal(graph, address, column, collected)),
+    ...(view.columns !== undefined
+      ? { columns: view.columns.map((column) => projectLocal(graph, address, column, collected)) }
+      : {}),
     filters: view.filters.map((filter): ProjectedViewFilter => {
       switch (filter.type) {
         case "supertag":
@@ -139,7 +141,7 @@ export function materializeViewConfig(
 ): NodeViewConfig {
   return {
     viewType: view.viewType,
-    columns: view.columns.map((column) => idOf(column)),
+    ...(view.columns !== undefined ? { columns: view.columns.map((column) => idOf(column)) } : {}),
     filters: view.filters.map((filter): ViewFilter => {
       switch (filter.type) {
         case "supertag":

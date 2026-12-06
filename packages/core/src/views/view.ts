@@ -21,7 +21,12 @@ export type ViewFilter =
 
 export type NodeViewConfig = {
   readonly viewType: ViewType;
-  readonly columns: readonly NodeId[];
+  /**
+   * Ordered table column field definition IDs. `undefined` means columns have never been initialized
+   * yet (so the first switch to `table` discovers initial columns); `[]` means columns were
+   * initialized or explicitly cleared and stay empty across view switches.
+   */
+  readonly columns?: readonly NodeId[];
   readonly filters: readonly ViewFilter[];
   readonly sort: readonly ViewSort[];
 };
@@ -38,7 +43,6 @@ export type EffectiveNodeView = {
 
 export const IMPLICIT_NODE_VIEW: NodeViewConfig = {
   viewType: "outline",
-  columns: [],
   filters: [],
   sort: [],
 };
@@ -49,6 +53,20 @@ export const DEFAULT_SUPERTAG_SEARCH_VIEW: NodeViewConfig = {
   filters: [],
   sort: [{ field: { type: "createdAt" }, direction: "desc" }],
 };
+
+/** Returns a plain-object copy with `columns` omitted when uninitialized so Loro never stores `undefined`. */
+export function normalizeNodeViewConfig(config: NodeViewConfig): NodeViewConfig {
+  return {
+    viewType: config.viewType,
+    ...(config.columns !== undefined ? { columns: [...config.columns] } : {}),
+    filters: [...config.filters],
+    sort: [...config.sort],
+  };
+}
+
+function sameColumns(a: readonly NodeId[] | undefined, b: readonly NodeId[] | undefined): boolean {
+  return a === undefined || b === undefined ? a === b : a.length === b.length && a.every((col, i) => col === b[i]);
+}
 
 function sameSortField(a: ViewSortField, b: ViewSortField): boolean {
   if (a.type !== b.type) {
@@ -78,8 +96,7 @@ function sameFilter(a: ViewFilter, b: ViewFilter): boolean {
 export function sameNodeViewConfig(a: NodeViewConfig, b: NodeViewConfig): boolean {
   return (
     a.viewType === b.viewType &&
-    a.columns.length === b.columns.length &&
-    a.columns.every((col, i) => col === b.columns[i]) &&
+    sameColumns(a.columns, b.columns) &&
     a.filters.length === b.filters.length &&
     a.filters.every((filter, i) => sameFilter(filter, b.filters[i]!)) &&
     a.sort.length === b.sort.length &&
