@@ -14,6 +14,8 @@
     "build:cairn": "pnpm --filter @cairn/design-tokens build && pnpm --filter @cairn/ui build",
     "build:desktop": "pnpm build:cairn && pnpm --filter @lode/desktop build",
     "dev:desktop": "pnpm build:cairn && pnpm --filter @lode/desktop dev",
+    "dev:desktop:seed": "pnpm build:cairn && pnpm --filter @lode/desktop dev --seed",
+    "seed:workspace": "node packages/daemon/scripts/seed.mjs",
     "start:desktop": "pnpm --filter @lode/desktop start",
     "test:desktop": "pnpm --filter @lode/desktop test:e2e",
     "prepare": "husky"

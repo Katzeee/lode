@@ -1,14 +1,34 @@
 // Purpose: Starts Electron against the Vite renderer with live updates from the Cairn checkout.
 
 import { spawn } from "node:child_process";
+import { basename, join } from "node:path";
+import { parseArgs } from "node:util";
 import { createServer } from "vite";
 import electron from "electron";
 
+const { values } = parseArgs({ options: { seed: { type: "boolean" }, fresh: { type: "boolean" } } });
+if (values.fresh && !values.seed) {
+  throw new Error("--fresh requires --seed");
+}
+
 await import("./build.mjs");
-const server = await createServer({ server: { host: "127.0.0.1", port: 5173, strictPort: true } });
+const server = await createServer({ server: { host: "127.0.0.1", port: values.seed ? 0 : 5173, strictPort: true } });
 await server.listen();
-const child = spawn(electron, ["."], {
-  env: { ...process.env, LODE_RENDERER_URL: "http://127.0.0.1:5173/" },
+const rendererUrl = server.resolvedUrls.local[0];
+const args = ["."];
+try {
+  if (values.seed) {
+    const { developmentSeedRoot, seedWorkspace } = await import("@lode/daemon/dev-seed");
+    const workspace = await seedWorkspace(developmentSeedRoot, { fresh: values.fresh });
+    const profile = join(developmentSeedRoot, "electron", basename(workspace));
+    args.push("--user-data-dir=" + profile, "--workspace=" + workspace);
+  }
+} catch (error) {
+  await server.close();
+  throw error;
+}
+const child = spawn(electron, args, {
+  env: { ...process.env, LODE_RENDERER_URL: rendererUrl },
   stdio: "inherit",
 });
 child.once("error", (error) => {
