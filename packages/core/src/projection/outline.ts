@@ -1,7 +1,8 @@
 // Purpose: Reads the lines an outline shows under a node: its template children when the content gate is open, then its own children.
 
 import type { Graph } from "../graph/graph.ts";
-import { addressKey, isProjected, sameAddress, type NodeAddress } from "./address.ts";
+import { addressKey, isProjected, sameAddress, type NodeAddress, type Projected } from "./address.ts";
+import { isPresent } from "../graph/presence.ts";
 import { mergedList, type MergedEntry } from "./merged.ts";
 import { childrenOf, ownerAt, type Line } from "./readers.ts";
 import { hasValidTemplateAt, templateSourcesAt } from "./tag-reads.ts";
@@ -27,6 +28,35 @@ export function outlineLines(graph: Graph, node: NodeAddress): OutlineLine[] {
     ...merged.map((entry) => mergedLine(graph, node, own, entry)),
     ...own.filter((line) => !shown.has(addressKey(line.node))),
   ];
+}
+
+/** A projected row remains editable only while its instance still shows it in this projection context. */
+export function showsProjectedRow(graph: Graph, row: Projected): boolean {
+  const instance = resolveAddress(graph, row.instance);
+  if (isProjected(instance) ? !showsProjectedRow(graph, instance) : !isPresent(graph, instance)) {
+    return false;
+  }
+  const target = addressKey(row);
+  const seen = new Set<string>();
+  const pending = [instance];
+  while (pending.length > 0) {
+    const parent = pending.pop()!;
+    for (const { node } of outlineLines(graph, parent)) {
+      // A nested projection checks its own instance separately. Shared nodes can leave this context.
+      if (!isProjected(node) || !sameAddress(node.instance, instance)) {
+        continue;
+      }
+      const key = addressKey(node);
+      if (key === target) {
+        return true;
+      }
+      if (!seen.has(key)) {
+        seen.add(key);
+        pending.push(node);
+      }
+    }
+  }
+  return false;
 }
 
 function mergedLine(graph: Graph, parent: NodeAddress, own: readonly Line[], entry: MergedEntry): OutlineLine {

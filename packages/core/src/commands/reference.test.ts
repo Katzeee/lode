@@ -81,6 +81,39 @@ test("intentional difference: a foreign clipboard address is refused without cha
   }
 });
 
+test("pasting replaces an empty row after its last tag is removed", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home } = workspace.system;
+    const target = workspace.execute(create, home)!;
+    const parent = workspace.execute(create, home)!;
+    const row = workspace.execute(create, parent)!;
+    const tag = workspace.execute(createAndApplyTag, [row], "Removed")!;
+    ok(workspace.execute(removeTag, [row], tag));
+    const result = workspace.execute(
+      insertReference,
+      { workspace: workspace.id, node: target },
+      {
+        kind: "atRow",
+        row: { parent, node: row },
+      },
+    );
+    deepStrictEqual(result, { parent, node: target });
+    deepStrictEqual(
+      workspace.readOutline(parent).rows.map(({ node }) => node),
+      [target],
+    );
+    ok(workspace.undo());
+    deepStrictEqual(
+      workspace.readOutline(parent).rows.map(({ node }) => node),
+      [row],
+    );
+    deepStrictEqual(workspace.readNodeHeader(row).tags, []);
+  } finally {
+    workspace.close();
+  }
+});
+
 test("intentional difference: paste after an empty-looking row preserves its live metadata", () => {
   const workspace = Workspace.create(1n);
   try {

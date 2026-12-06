@@ -4,7 +4,9 @@ import { descriptionRead, isInTrash, isPresent, ownerOf } from "../graph/presenc
 import type { Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
 import { lists } from "../graph/occurrences.ts";
-import { liveRecords } from "../graph/relations.ts";
+import { liveAssocRecords } from "../graph/relations.ts";
+import { metanodeTargets } from "../graph/metanode.ts";
+import { holderIsEmpty } from "../graph/emptiness.ts";
 import { canOwn, endOf, shownUnder } from "../operations/command-guards.ts";
 import { canList, canRemoveChild } from "../operations/guards.ts";
 import { addChild, removeChild, unlistFrom } from "../operations/listing.ts";
@@ -109,7 +111,8 @@ function replaceable(graph: Graph, parent: NodeAddress, row: NodeReference["node
     kindAt(graph, row) === undefined &&
     !hasName(graph, row) &&
     outlineLines(graph, row).length === 0 &&
-    liveRecords(graph, row).length === 0 &&
+    liveAssocRecords(graph, row).length === 0 &&
+    metanodeTargets(graph, row).every((meta) => holderIsEmpty(graph, meta)) &&
     descriptionRead(graph, row) === undefined
   );
 }
