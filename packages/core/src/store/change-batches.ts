@@ -2,11 +2,10 @@
 
 import type { LoroEvent, TreeID } from "loro-crdt";
 import { recordChange, type ChangeSet } from "./dependencies.ts";
-import { factsHost, isBodyFact, isSupportFact, support } from "./facts.ts";
+import { factsHost, recordFactChange, support } from "./facts.ts";
 import { listingParent } from "./listings.ts";
 import { identityPosition, NODE_TREE } from "./locator.ts";
 import type { NodeId } from "./node-id.ts";
-import { parseRelationKey } from "./relations.ts";
 import type { Store } from "./store.ts";
 import { nameHost } from "./text.ts";
 
@@ -51,6 +50,7 @@ function recordOwnership(store: Store, position: TreeID, oldParent: TreeID | und
     return;
   }
   recordChange(changes, node, "node");
+  recordChange(changes, node, "owner");
   // A new incarnation can change the canonical owner without a move of the previous incarnation.
   const parents = ownership.incarnationParents(node);
   if (oldParent !== undefined) {
@@ -65,21 +65,14 @@ function recordOwnership(store: Store, position: TreeID, oldParent: TreeID | und
 }
 
 function recordFacts(store: Store, host: NodeId, keys: readonly string[], changes: ChangeSet): void {
-  recordChange(changes, host, "node");
-  if (keys.some(isSupportFact)) {
-    recordInheritedPresence(store, store.ownership.physicalOwner(host), changes);
-  }
+  let supportChanged = false;
   for (const key of keys) {
-    if (isBodyFact(key)) {
-      recordChange(changes, host, "body");
-    }
-    const relation = parseRelationKey(key);
-    if (relation?.type === "meta") {
-      recordChange(changes, relation.target, "node");
-    } else if (relation?.type === "assoc") {
-      recordChange(changes, relation.holder, "node");
-      recordChange(changes, relation.subject, "node");
-    }
+    const touchesSupport = recordFactChange(changes, host, key);
+    supportChanged ||= touchesSupport;
+  }
+  if (supportChanged) {
+    recordChange(changes, host, "node");
+    recordInheritedPresence(store, store.ownership.physicalOwner(host), changes);
   }
 }
 

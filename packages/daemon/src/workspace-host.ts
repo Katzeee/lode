@@ -8,14 +8,17 @@ import { verifyStoredWorkspace } from "@lode/store/snapshot";
 import { lock } from "./lock.ts";
 import type { MountedWorkspace, Mount } from "./protocol.ts";
 import { Authority } from "./replica.ts";
+import { SearchService, type SearchWorkerFile } from "./search-service.ts";
 
-type Hosted = { workspace: MountedWorkspace; authority: Authority; unlock: () => void };
+type Hosted = { workspace: MountedWorkspace; authority: Authority; search: SearchService; unlock: () => void };
 
 export class WorkspaceHost {
   readonly #catalog: DatabaseSync;
   readonly #hosted = new Map<DocId, Hosted>();
+  readonly #searchWorker: SearchWorkerFile;
 
-  constructor(profile: string) {
+  constructor(profile: string, searchWorker: SearchWorkerFile) {
+    this.#searchWorker = searchWorker;
     const catalog = new DatabaseSync(join(profile, "workspaces.sqlite"));
     try {
       catalog.exec(
@@ -50,9 +53,14 @@ export class WorkspaceHost {
     return this.#open(descriptor(row).directory, undefined, id);
   }
 
-  close(compact: boolean): void {
+  async close(compact: boolean): Promise<void> {
     const failures: unknown[] = [];
-    for (const { authority, unlock } of this.#hosted.values()) {
+    for (const { authority, search, unlock } of this.#hosted.values()) {
+      try {
+        await search.close();
+      } catch (error) {
+        failures.push(error);
+      }
       try {
         if (compact) {
           authority.compact();
@@ -80,6 +88,7 @@ export class WorkspaceHost {
   #open(directory: string, create?: Mount["create"], expected?: DocId): Hosted {
     const unlock = lock(directory, "writer.lock");
     let authority: Authority | undefined;
+    let search: SearchService | undefined;
     try {
       if (create === undefined || expected !== undefined) {
         const id = verifyStoredWorkspace(directory).version.id;
@@ -90,15 +99,17 @@ export class WorkspaceHost {
           throw new Error("This workspace is already mounted from a different directory");
         }
       }
-      authority = new Authority(directory, create);
+      authority = new Authority(directory, create, () => search?.refresh());
       const { id } = authority.store;
       if (this.#hosted.has(id)) {
         throw new Error("This workspace is already mounted from a different directory");
       }
       const workspace = { id, directory };
       this.#catalog.prepare("INSERT OR REPLACE INTO workspaces (id, directory) VALUES (?, ?)").run(id, directory);
-      const hosted = { workspace, authority, unlock };
+      search = new SearchService(this.#searchWorker, directory, id);
+      const hosted = { workspace, authority, search, unlock };
       this.#hosted.set(id, hosted);
+      search.refresh();
       return hosted;
     } catch (error) {
       try {

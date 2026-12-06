@@ -1,7 +1,7 @@
 // Purpose: Verifies durable sync, read-only bootstrap, peer reuse and compaction over the local socket.
 
 import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, realpathSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -12,15 +12,20 @@ import {
   addJournalDefaultTag,
   create,
   createAndApplyTag,
+  deleteOccurrence,
   editText,
   findOrCreateJournalPart,
+  isProjected,
   newDocId,
   pin,
+  removeTag,
   type WorkspaceVersion,
+  type DocId,
 } from "@lode/core";
 import { databasePath, latestSnapshot } from "@lode/store/snapshot";
+import { WorkspaceStore } from "@lode/store";
 import { DaemonConnection } from "./client.ts";
-import { protocolVersion, type MountedWorkspace, type Opened } from "./protocol.ts";
+import { protocolVersion, type MountedWorkspace, type Opened, type SearchRequest } from "./protocol.ts";
 import { serve } from "./serve.ts";
 
 test(
@@ -222,6 +227,229 @@ test("one profile hosts isolated peer leases and recovers both workspaces and th
   }
 });
 
+test(
+  "search catches up to durable versions, invalidates related nodes and rebuilds a corrupt index",
+  { timeout: 15_000 },
+  async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "lode-index-")));
+    let daemon = serve(directory, { idleMs: 80 });
+    let sync: DaemonConnection | undefined;
+    let replica: Workspace | undefined;
+    try {
+      sync = await connect(directory);
+      const workspace = await mount(sync, directory, "Search");
+      await attach(sync, workspace);
+      const base = latestSnapshot(directory);
+      let durable = (await hello(sync, base.generation, base.version)).version;
+      const model = Workspace.open(base.snapshot, 1n);
+      replica = model;
+
+      function search(request: SearchRequest) {
+        return searchWorkspace(directory, workspace.id, request);
+      }
+
+      async function save(): Promise<void> {
+        const response = await sync!.request({
+          type: "sync",
+          version: model.version(),
+          push: model.exportUpdates(durable),
+        });
+        ok(response.type === "ack");
+        durable = response.version;
+      }
+
+      const folder = model.execute(create, model.system.home)!;
+      const child = model.execute(create, folder)!;
+      model.execute(editText, child, [{ insert: "中文搜索 English" }]);
+      const tag = model.execute(createAndApplyTag, [child], "旧标签")!;
+      const early = search({ type: "searchNodes", query: "中文", minVersion: model.version() });
+      await save();
+      const first = await early;
+      ok(first.status === "ready");
+      deepStrictEqual(
+        first.entries.map(({ node }) => node),
+        [child],
+      );
+
+      const alternative = model.execute(createAndApplyTag, [folder], "备选标签")!;
+      await save();
+      const tagSearch = await search({ type: "searchTags", host: child, query: "标签", limit: 1, minVersion: durable });
+      ok(tagSearch.status === "ready" && tagSearch.kind === "tags");
+      strictEqual(tagSearch.canCreate, true);
+      deepStrictEqual(
+        tagSearch.entries.map(({ node }) => node),
+        [alternative],
+      );
+      model.execute(editText, tag, [{ delete: 1 }, { insert: "新" }]);
+      await save();
+      const renamed = await search({ type: "searchNodes", query: "新标签", minVersion: durable });
+      ok(renamed.status === "ready");
+      ok(renamed.entries.some(({ node, tags }) => node === child && tags.includes("新标签")));
+
+      model.execute(removeTag, [tag], model.system.supertag);
+      model.execute(deleteOccurrence, { parent: model.system.home, node: folder });
+      await save();
+      const hidden = await search({ type: "searchNodes", query: "English", minVersion: durable });
+      ok(hidden.status === "ready");
+      deepStrictEqual(hidden.entries, []);
+      const removed = await search({ type: "searchTags", host: folder, query: "新标签", minVersion: durable });
+      ok(removed.status === "ready");
+      deepStrictEqual(removed.entries, []);
+
+      ok(model.undo());
+      await save();
+      const restored = await search({ type: "searchNodes", query: "English", minVersion: durable });
+      ok(restored.status === "ready");
+      deepStrictEqual(
+        restored.entries.map(({ node }) => node),
+        [child],
+      );
+      await sync.request({ type: "release" });
+      sync.close();
+      await daemon;
+
+      writeFileSync(join(directory, "index.sqlite"), "deliberately damaged");
+      daemon = serve(directory, { idleMs: 80 });
+      const rebuilt = await search({ type: "searchNodes", query: "文搜", minVersion: durable });
+      ok(rebuilt.status === "ready");
+      deepStrictEqual(
+        rebuilt.entries.map(({ node }) => node),
+        [child],
+      );
+      await daemon;
+
+      const path = join(directory, "index.sqlite");
+      const db = new DatabaseSync(path, { readOnly: true });
+      const pageSize = Number(db.prepare("PRAGMA page_size").get()?.page_size);
+      const page = Number(db.prepare("SELECT rootpage FROM sqlite_schema WHERE name='terms_data'").get()?.rootpage);
+      db.close();
+      ok(page > 1 && pageSize > 0);
+      const file = openSync(path, "r+");
+      try {
+        writeSync(file, Buffer.of(0), 0, 1, (page - 1) * pageSize);
+      } finally {
+        closeSync(file);
+      }
+      daemon = serve(directory, { idleMs: 80 });
+      const repaired = await search({ type: "searchNodes", query: "文搜", minVersion: durable });
+      ok(repaired.status === "ready");
+      deepStrictEqual(
+        repaired.entries.map(({ node }) => node),
+        [child],
+      );
+    } finally {
+      replica?.close();
+      sync?.close();
+      await daemon;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
+test("a failed snapshot compaction cannot turn a durable sync into an error", { timeout: 10_000 }, async (t) => {
+  const directory = realpathSync(mkdtempSync(join(tmpdir(), "lode-compaction-")));
+  const daemon = serve(directory, { idleMs: 80 });
+  let connection: DaemonConnection | undefined;
+  let replica: Workspace | undefined;
+  let db: DatabaseSync | undefined;
+  try {
+    connection = await connect(directory);
+    const workspace = await mount(connection, directory, "Compaction");
+    await attach(connection, workspace);
+    const base = latestSnapshot(directory);
+    const opened = await hello(connection, base.generation, base.version);
+    const model = Workspace.open(base.snapshot, 1n);
+    replica = model;
+    db = new DatabaseSync(databasePath(directory));
+    db.exec(`
+      CREATE TRIGGER fail_compaction BEFORE INSERT ON snapshots
+      BEGIN SELECT RAISE(ABORT, 'injected compaction failure'); END;
+    `);
+    const policy = t.mock.method(WorkspaceStore.prototype, "shouldCompact", () => true);
+    const node = model.execute(create, model.system.home)!;
+    model.execute(editText, node, [{ insert: "Durable" }]);
+    const ack = await connection.request({
+      type: "sync",
+      version: model.version(),
+      push: model.exportUpdates(opened.version),
+    });
+    ok(ack.type === "ack");
+    await delay(25);
+    strictEqual(policy.mock.callCount(), 1);
+    strictEqual(count(directory), 1);
+    db.exec("DROP TRIGGER fail_compaction");
+    await connection.request({ type: "release" });
+  } finally {
+    db?.exec("DROP TRIGGER IF EXISTS fail_compaction");
+    db?.close();
+    replica?.close();
+    connection?.close();
+    await daemon;
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test(
+  "a nested projected row returns a full page of tag suggestions through the worker",
+  { timeout: 15_000 },
+  async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "lode-tag-search-")));
+    const daemon = serve(directory, { idleMs: 80 });
+    let sync: DaemonConnection | undefined;
+    let model: Workspace | undefined;
+    try {
+      sync = await connect(directory);
+      const { id } = await mount(sync, directory, "Tag search");
+      await attach(sync, { id, directory });
+      const base = latestSnapshot(directory);
+      const opened = await hello(sync, base.generation, base.version);
+      model = Workspace.open(base.snapshot, BigInt(opened.lease.peer));
+      const { home } = model.system;
+      const instance = model.execute(create, home)!;
+      const template = model.execute(createAndApplyTag, [instance], "Daily")!;
+      for (let group = 0; group < 50; group++) {
+        const branch = model.execute(create, template)!;
+        model.execute(editText, branch, [{ insert: `Group ${group}` }]);
+        for (let leaf = 0; leaf < 8; leaf++) {
+          const row = model.execute(create, branch)!;
+          model.execute(editText, row, [{ insert: `Detail ${leaf}` }]);
+        }
+      }
+      for (let tag = 0; tag < 30; tag++) {
+        const other = model.execute(create, home)!;
+        ok(model.execute(createAndApplyTag, [other], `Topic ${tag}`));
+      }
+      const branch = model.readOutline(instance).rows[0]!.node;
+      const host = model.readOutline(branch).rows[0]!.node;
+      ok(isProjected(host));
+      const version = model.version();
+      const ack = await sync.request({ type: "sync", version, push: model.exportUpdates(opened.version) });
+      ok(ack.type === "ack");
+      const warmup = { type: "searchNodes", query: "Group", minVersion: version } as const;
+      let ready = await searchWorkspace(directory, id, warmup);
+      for (let retry = 0; retry < 5 && ready.status !== "ready"; retry++) {
+        ready = await searchWorkspace(directory, id, warmup);
+      }
+      ok(ready.status === "ready");
+      const result = await searchWorkspace(directory, id, {
+        type: "searchTags",
+        query: "Topic",
+        host,
+        minVersion: version,
+      });
+      ok(result.status === "ready" && result.kind === "tags");
+      strictEqual(result.entries.length, 30);
+      strictEqual(result.canCreate, true);
+      await sync.request({ type: "release" });
+    } finally {
+      model?.close();
+      sync?.close();
+      await daemon;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 async function mount(connection: DaemonConnection, directory: string, name: string): Promise<MountedWorkspace> {
   const response = await connection.request({ type: "mount", directory, create: { name } });
   ok(response.type === "mounted");
@@ -262,6 +490,17 @@ async function connect(directory: string): Promise<DaemonConnection> {
       }
       await delay(10);
     }
+  }
+}
+
+async function searchWorkspace(directory: string, workspace: DocId, request: SearchRequest) {
+  const connection = await connect(directory);
+  try {
+    const response = await connection.request({ ...request, workspace });
+    ok(response.type === "searchResult");
+    return response.result;
+  } finally {
+    connection.close();
   }
 }
 

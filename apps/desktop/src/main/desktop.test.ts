@@ -88,6 +88,18 @@ test(
         ["English", 0],
         ["中文", 1],
       ]);
+      await home.keyboard.press(`${modKey}+k`);
+      const search = home.getByRole("dialog");
+      await search.getByRole("textbox").fill("中文");
+      await search.getByText("中文", { exact: true }).waitFor();
+      await search.getByRole("textbox").press("Enter");
+      await search.waitFor({ state: "hidden" });
+      await home.getByRole("button", { name: "中文", exact: true }).waitFor();
+      await home.keyboard.press(process.platform === "darwin" ? "Meta+[" : "Alt+ArrowLeft");
+      await expectOutline(home, [
+        ["English", 0],
+        ["中文", 1],
+      ]);
       await until(() => (Number(leased(path, 1)?.counter) > 0 ? true : undefined));
       const originalGeneration = latestSnapshot(path).generation;
 

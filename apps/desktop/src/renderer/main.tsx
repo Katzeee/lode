@@ -246,7 +246,7 @@ function DesktopShell() {
                 onOpenChange={setSearchOpen}
                 onSelectNode={selectNode}
                 open={searchOpen}
-                space={sessions.space}
+                sessions={sessions}
               />
             )}
             <CloseTimeoutDialog

@@ -46,8 +46,21 @@ export function ownerOf(graph: Graph, id: NodeId): NodeId | undefined {
  * present reads as owned by Trash, so it is in Trash. The walk keeps a visited set.
  */
 export function isInTrash(graph: Graph, id: NodeId): boolean {
+  if (!graph.store.has(id)) {
+    return false;
+  }
+  if (!isPresent(graph, id)) {
+    return true;
+  }
+  // A present child supports each physical ancestor. Only the ownership path can change
+  // whether that present node is in Trash.
+  const { ownership } = graph.store;
   const visited = new Set<NodeId>();
-  for (let owner = ownerOf(graph, id); owner !== undefined && !visited.has(owner); owner = ownerOf(graph, owner)) {
+  for (
+    let owner = ownership.physicalOwner(id);
+    owner !== undefined && !visited.has(owner);
+    owner = ownership.physicalOwner(owner)
+  ) {
     if (owner === graph.system.trash) {
       return true;
     }
