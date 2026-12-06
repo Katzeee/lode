@@ -94,7 +94,6 @@ export const zhCNMessages: MessageCatalog = {
     "tag.loading": "正在搜索 Supertag…",
     "tag.unavailable": "标签检索暂时不可用。",
     "tag.create": (name) => `新建 #${name}`,
-    "tag.supertagBadge": "Supertag",
     "tag.convertToSupertag": "转为 Supertag",
     "tag.publishToSchema": "发布到 Schema",
     "schema.newSupertag": "新建 Supertag",

@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { addressKey, create, editText, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
-import { Box, Breadcrumbs, Flex, Outline, Page, toast } from "@cairn/ui";
+import { Box, Flex, Outline, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
 import type { LineDelta } from "./line-document.ts";
@@ -11,7 +11,7 @@ import type { PinFor } from "./node-menu.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { OutlineOverlays } from "./outline-overlays.tsx";
 import { OutlineRow } from "./outline-row.tsx";
-import { JournalNavigator, PageTagsBar } from "./outline-strips.tsx";
+import { JournalNavigator } from "./outline-strips.tsx";
 import { EmptyTrashView, SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
 import { JournalDefaultsSection } from "./schema-panel.tsx";
 import type { SaveStatus } from "./session.ts";
@@ -102,17 +102,25 @@ export function OutlinePage({
     }
   };
 
+  const homeTitle = nodeDisplayLabel(replica, replica.system.home, locale, t, "compact");
+  const homeCrumb = { label: homeTitle, onSelect: () => onOpenNode(replica.system.home), current: false };
+  const needsHomePrefix =
+    ancestors.length > 0 &&
+    (sameAddress(ancestors[0], replica.system.schema) || sameAddress(ancestors[0], replica.system.trash));
   const breadcrumbItems =
-    ancestors.length === 0
-      ? []
-      : [
+    ancestors.length > 0
+      ? [
+          ...(needsHomePrefix ? [homeCrumb] : []),
           ...ancestors.map((ancestor) => ({
             label: nodeDisplayLabel(replica, ancestor, locale, t, "compact"),
             onSelect: () => onOpenNode(ancestor),
             current: false,
           })),
           ...(journalDate === undefined ? [{ label: title, current: true }] : []),
-        ];
+        ]
+      : isSchemaRoot || isTrashRoot
+        ? [homeCrumb, { label: title, current: true }]
+        : [{ label: title, current: true }];
 
   const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, expandedOverrides);
   const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
@@ -239,6 +247,7 @@ export function OutlinePage({
       <Page.Root width="standard">
         <OutlinePageBar
           banner={pageBanner}
+          breadcrumbs={breadcrumbItems}
           closing={closing}
           offersChildInput={offersChildInput}
           onCopyReference={(node, label) => void interactions.copyReference(node, label, true)}
@@ -252,14 +261,7 @@ export function OutlinePage({
           root={root}
           title={title}
         />
-        <Page.Content>
-          <PageTagsBar
-            closing={closing}
-            onOpenAddTag={interactions.setAddTagHost}
-            onOpenNode={onOpenNode}
-            replica={replica}
-            root={root}
-          />
+        <Page.Content spacing="compact">
           <JournalNavigator
             closing={closing}
             onOpenNode={onOpenNode}
@@ -267,7 +269,6 @@ export function OutlinePage({
             replica={replica}
             root={root}
           />
-          {breadcrumbItems.length > 0 && <Breadcrumbs items={breadcrumbItems} />}
           {isTrashRoot && roots.length === 0 ? (
             <EmptyTrashView />
           ) : (

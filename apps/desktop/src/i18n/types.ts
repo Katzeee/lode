@@ -94,7 +94,6 @@ export type MessageCatalog = Readonly<{
     "tag.loading": string;
     "tag.unavailable": string;
     "tag.create": (name: string) => string;
-    "tag.supertagBadge": string;
     "tag.convertToSupertag": string;
     "tag.publishToSchema": string;
     "schema.newSupertag": string;

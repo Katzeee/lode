@@ -1,53 +1,10 @@
-// Purpose: Renders the page-level supertag badge strip and journal date navigation strip below the page title.
+// Purpose: Renders the journal date navigation strip for stepping across adjacent day, week, month, or year pages.
 
-import { findOrCreateAdjacentJournalPart, publish, type NodeAddress, type Workspace } from "@lode/core";
-import { Badge, Button, Flex, Icon, IconButton, Tooltip } from "@cairn/ui";
-import { Calendar, ChevronLeft, ChevronRight, Plus, Upload } from "lucide-react";
+import { findOrCreateAdjacentJournalPart, type NodeAddress, type Workspace } from "@lode/core";
+import { Button, Flex, Icon, IconButton, Tooltip } from "@cairn/ui";
+import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { journalNavigationLabels } from "./journal-format.ts";
-import { TagBadges } from "./tag-badges.tsx";
-
-type PageTagsBarProps = Readonly<{
-  replica: Workspace;
-  root: NodeAddress;
-  closing: boolean;
-  onOpenNode: (node: NodeAddress) => void;
-  onOpenAddTag: (host: NodeAddress) => void;
-}>;
-
-export function PageTagsBar({ replica, root, closing, onOpenNode, onOpenAddTag }: PageTagsBarProps) {
-  const { t } = useI18n();
-  const header = replica.readNodeHeader(root);
-  const showAdd = header.canTag && !closing;
-  if (!header.isSupertag && header.tags.length === 0 && !showAdd) {
-    return null;
-  }
-  return (
-    <Flex align="center" gap="1" wrap="wrap">
-      {header.isSupertag && <Badge size="sm">{t("tag.supertagBadge")}</Badge>}
-      {header.canPublish && !closing && (
-        <Button onClick={() => void replica.execute(publish, root)} size="sm" variant="secondary">
-          <Icon glyph={Upload} size="xs" />
-          {t("tag.publishToSchema")}
-        </Button>
-      )}
-      <TagBadges
-        canRemove={header.canRemoveTags}
-        closing={closing}
-        host={root}
-        onOpenNode={onOpenNode}
-        replica={replica}
-        tags={header.tags}
-      />
-      {showAdd && (
-        <Button onClick={() => onOpenAddTag(root)} size="sm" variant="ghost">
-          <Icon glyph={Plus} size="xs" />
-          {t("tag.add")}
-        </Button>
-      )}
-    </Flex>
-  );
-}
 
 type JournalNavigatorProps = Readonly<{
   replica: Workspace;

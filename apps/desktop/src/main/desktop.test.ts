@@ -387,6 +387,10 @@ test(
       const wsPath = await readLastWorkspace(profile);
       knownDaemons.push(await daemonPid(application));
 
+      // Verify Home has top breadcrumbs and no "+ 添加标签" button.
+      await page.getByRole("navigation", { name: "面包屑导航" }).waitFor();
+      strictEqual(await page.getByRole("button", { name: "添加标签" }).count(), 0);
+
       // 1. Open Supertags (Schema), create #任务 with template child 检查清单, and set up journal default tags.
       await page.getByRole("button", { name: "Supertags", exact: true }).click();
       await page.getByRole("list", { name: "Schema 大纲" }).waitFor();
@@ -399,6 +403,10 @@ test(
 
       // Add template child 检查清单 under 任务 (expanded after creation, using its nested placeholder).
       const taskRow = page.getByRole("list", { name: "Schema 大纲" }).getByRole("listitem").first();
+      const taskBullet = taskRow.locator('[data-marker="tag"]').first();
+      await taskBullet.waitFor();
+      const taskHue = await taskBullet.getAttribute("data-hue");
+      strictEqual(typeof taskHue === "string" && taskHue.length > 0, true);
       await taskRow.getByRole("button", { name: "新建节点" }).click();
       await page.keyboard.insertText("检查清单");
       await expectOutline(
@@ -412,15 +420,16 @@ test(
 
       // Set up default journal tags (#day / #week / #month / #year), open #day via badge, and add template child 每日计划.
       await page.getByRole("button", { name: "预置 #day / #week / #month / #year" }).click();
-      await page.getByRole("button", { name: "#day", exact: true }).click();
+      await page.getByRole("button", { name: "day", exact: true }).click();
       await page.getByRole("list", { name: "day 大纲" }).waitFor({ timeout: 5000 });
       await page.getByRole("button", { name: "新建节点" }).click();
       await page.keyboard.insertText("每日计划");
       await expectOutline(page, [["每日计划", 0]], "day");
 
-      // Open Today and verify #day badge + projected template child 每日计划 appear automatically.
+      // Open Today and verify #day badge + projected template child 每日计划 appear automatically, with no Add tag button.
       await page.getByRole("button", { name: "今日笔记", exact: true }).click();
       await page.getByRole("button", { name: "移除 #day" }).waitFor({ timeout: 5000 });
+      strictEqual(await page.getByRole("button", { name: "添加标签" }).count(), 0);
       await page.getByRole("textbox").filter({ hasText: "每日计划" }).first().waitFor({ timeout: 5000 });
 
       // 2. Go to Home, create two nodes, tag both via inline `#任务` completion popup, and locally edit one.
@@ -433,9 +442,16 @@ test(
       await page.keyboard.press("Enter");
       await listbox.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "移除 #任务" }).first().waitFor();
+      const homeList = page.getByRole("list", { name: "Workspace 大纲" });
+      const taggedBullet = homeList
+        .getByRole("listitem")
+        .filter({ hasText: "实例一" })
+        .first()
+        .locator(".cairn-OutlineBullet")
+        .first();
+      strictEqual(await taggedBullet.getAttribute("data-hue"), taskHue);
 
       // Create 实例二 at top level and tag with #任务 too.
-      const homeList = page.getByRole("list", { name: "Workspace 大纲" });
       const firstBox = homeList
         .getByRole("listitem")
         .filter({ hasText: "实例一" })
