@@ -2,11 +2,11 @@
 
 import { useEffect, useRef, useState } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
-import { Badge, Dialog, Flex, Icon, List, Text, TextField } from "@cairn/ui";
+import { Chip, Dialog, Flex, Icon, List, Text, TextField } from "@cairn/ui";
 import { FileText, Hash, Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { SearchHit } from "./session-search.ts";
-import { badgeColorProps, supertagHueByName } from "./supertag-hue.ts";
+import { supertagHueByName } from "./supertag-hue.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
 
 type SearchDialogProps = Readonly<{
@@ -148,14 +148,11 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
                       trailing={
                         entry.tags.length > 0 ? (
                           <Flex gap="1">
-                            {entry.tags.slice(0, 2).map((tag) => {
-                              const color = badgeColorProps(supertagHueByName(tag));
-                              return (
-                                <Badge {...color} key={tag} prefix="#" size="sm">
-                                  {tag}
-                                </Badge>
-                              );
-                            })}
+                            {entry.tags.slice(0, 2).map((tag) => (
+                              <Chip hue={supertagHueByName(tag)} inline key={tag} prefix="#">
+                                {tag}
+                              </Chip>
+                            ))}
                           </Flex>
                         ) : undefined
                       }

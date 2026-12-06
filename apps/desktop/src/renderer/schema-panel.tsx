@@ -10,11 +10,11 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Badge, Button, Dialog, DropdownMenu, Flex, Icon, List, Text, TextField } from "@cairn/ui";
+import { Button, Chip, Dialog, DropdownMenu, Flex, Icon, List, Text, TextField } from "@cairn/ui";
 import { Hash, Plus, Sparkles } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { MessageKey } from "../i18n/types.ts";
-import { badgeColorProps, supertagHue } from "./supertag-hue.ts";
+import { supertagHue } from "./supertag-hue.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 const GRANULARITIES: readonly Readonly<{ key: JournalGranularity; labelKey: MessageKey; defaultTagName: string }>[] = [
@@ -130,20 +130,19 @@ export function JournalDefaultsSection({ replica, closing, onOpenNode }: Journal
                   {configured.map((tagId) => {
                     const header = replica.readNodeHeader(tagId);
                     const tagName = plainText(header.name).trim() || t("nav.untitled");
-                    const color = badgeColorProps(supertagHue(tagId, tagName));
                     return (
-                      <Badge
-                        {...color}
+                      <Chip
                         disabled={closing}
+                        hue={supertagHue(tagId, tagName)}
+                        inline
                         key={tagId}
                         onRemove={closing ? undefined : () => void replica.execute(removeJournalDefaultTag, key, tagId)}
                         onSelect={() => onOpenNode(tagId)}
                         prefix="#"
                         removeLabel={t("tag.remove", tagName)}
-                        size="sm"
                       >
                         {tagName}
-                      </Badge>
+                      </Chip>
                     );
                   })}
                   <DropdownMenu.Root>

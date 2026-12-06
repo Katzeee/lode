@@ -41,10 +41,6 @@ export function supertagHueByName(name: string): Hue | undefined {
     : SUPERTAG_HUES[hashKey(normalized) % SUPERTAG_HUES.length];
 }
 
-export function badgeColorProps(hue: Hue | undefined): { hue: Hue } | { tone: "neutral" } {
-  return hue === undefined ? { tone: "neutral" } : { hue };
-}
-
 export function resolveRowBulletHue(
   node: NodeAddress,
   header: Pick<NodeHeader, "isSupertag" | "name" | "tags">,

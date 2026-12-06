@@ -21,7 +21,7 @@ import { formatShortcut } from "./keybindings.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { PinMenuItem, type PinFor } from "./node-menu.tsx";
-import { TagBadges } from "./tag-badges.tsx";
+import { TagChips } from "./tag-chips.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
 type EditablePageTitleProps = Readonly<{
@@ -255,7 +255,7 @@ export function OutlinePageBar({
       {header.tags.length > 0 && (
         <PageBar.Subtitle>
           <Flex align="center" gap="1" wrap="wrap">
-            <TagBadges
+            <TagChips
               canRemove={header.canRemoveTags}
               closing={closing}
               host={root}
