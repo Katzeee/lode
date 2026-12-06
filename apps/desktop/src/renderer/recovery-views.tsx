@@ -17,7 +17,17 @@ import {
   Page,
   PageBar,
 } from "@cairn/ui";
-import { AlertTriangle, Download, FolderOpen, FolderPlus, Plus, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import {
+  AlertTriangle,
+  CircleAlert,
+  Download,
+  FolderOpen,
+  FolderPlus,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+} from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
 import type { SaveStatus } from "./session.ts";
@@ -177,18 +187,20 @@ type SyncBannerProps = Readonly<{
 export function SyncRecoveryBanner({ status, onRetrySync, onExportSnapshot }: SyncBannerProps) {
   const { t } = useI18n();
   if (status.failed) {
+    // Intentional difference: the reference system lets users dismiss its connection warning.
+    // Here the recovery actions stay available while edits may be unsaved.
     return (
       <Callout.Root role="alert" tone="danger">
         <Callout.Icon>
-          <Icon glyph={AlertTriangle} size="sm" />
+          <Icon glyph={CircleAlert} size="sm" />
         </Callout.Icon>
         <Callout.Body>
           <Callout.Title>{t("recovery.errorTitle")}</Callout.Title>
           <Callout.Text>{t("recovery.errorDescription")}</Callout.Text>
         </Callout.Body>
         <Callout.Actions>
-          <Callout.Action icon={Download} label={t("recovery.exportSnapshot")} onSelect={onExportSnapshot} />
           <Callout.Action icon={RefreshCw} label={t("recovery.retry")} onSelect={onRetrySync} priority="primary" />
+          <Callout.Action icon={Download} label={t("recovery.exportSnapshot")} onSelect={onExportSnapshot} />
         </Callout.Actions>
       </Callout.Root>
     );
@@ -196,6 +208,9 @@ export function SyncRecoveryBanner({ status, onRetrySync, onExportSnapshot }: Sy
   if (!status.connected) {
     return (
       <Callout.Root role="status" tone="warning">
+        <Callout.Icon>
+          <Icon glyph={AlertTriangle} size="sm" />
+        </Callout.Icon>
         <Callout.Body>
           <Callout.Text>{t("outline.disconnectedNotice")}</Callout.Text>
         </Callout.Body>
