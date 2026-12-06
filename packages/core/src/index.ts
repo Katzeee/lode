@@ -30,7 +30,7 @@ export * from "./workspace/editor-commands.ts";
 export type { SupertagHomepage, SupertagHomepageEntry } from "./workspace/homepage.ts";
 export { shiftJournalDate, type JournalDate, type JournalGranularity } from "./journal/date.ts";
 export type { NavigationList } from "./workspace/navigation.ts";
-export { NodeSpace } from "./workspace/node-space.ts";
+export { NodeSpace, type ScopedNodeHeader } from "./workspace/node-space.ts";
 export type { PeerHistories, PeerHistory } from "./workspace/peer-history.ts";
 export type { PeerLease, PeerLeaseAuthority, PeerRecord } from "./workspace/peers.ts";
 export type { NodeReference } from "./store/reference.ts";

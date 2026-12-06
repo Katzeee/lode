@@ -6,7 +6,7 @@ import { searchQueryRead } from "../../graph/document-type.ts";
 import type { Graph } from "../../graph/graph.ts";
 import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
 import type { NodeId } from "../../store/node-id.ts";
-import type { CreationFacts } from "../../store/facts.ts";
+import { clearedTags, type CreationFacts } from "../../store/facts.ts";
 import { sharedViewRead } from "../../views/reads.ts";
 import { isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { associatedSubjectAt, holdersAt } from "../../projection/holders.ts";
@@ -15,6 +15,7 @@ import {
   definitionAt,
   inlineAt,
   inlineTargetAt,
+  isMetanodeAt,
   kindAt,
   metanodeCandidatesAt,
   ownerAt,
@@ -56,25 +57,42 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const inline = inlineAt(graph, address);
   const source = address.source;
   const stored = storedNode(address);
+  const owner = ownerAt(graph, address);
+  const kind = kindAt(graph, address);
+  const definition = definitionAt(graph, address);
   const searchQuery = searchQueryRead(graph, stored);
   const sharedView = sharedViewRead(graph, stored);
+  const clearedHost =
+    kind === "tuple" &&
+    definition !== undefined &&
+    storedNode(definition) === graph.system.tags &&
+    owner !== undefined &&
+    isMetanodeAt(graph, owner)
+      ? ownerAt(graph, owner)
+      : undefined;
+  const children = childrenOf(graph, address)
+    .map((line) => line.node)
+    .filter(
+      (child) =>
+        clearedHost === undefined || !clearedTags.isCleared(graph.store, storedNode(clearedHost), storedNode(child)),
+    );
   return {
     address,
-    owner: ownerAt(graph, address),
-    kind: kindAt(graph, address),
+    owner,
+    kind,
     description: descriptionRead(graph, stored),
     journalDate: journalDateRead(graph, stored),
     searchQuery,
     sharedView,
     sourceId: isProjected(source) ? storedNode(source) : source,
-    name: nameOf(graph, storedNode(address)).map((run) => {
+    name: nameOf(graph, stored).map((run) => {
       const ref = run.attributes?.ref;
       return inline.length > 0 && typeof ref === "string"
         ? { run, target: inlineTargetAt(graph, address, ref as NodeId) }
         : { run };
     }),
-    definition: definitionAt(graph, address),
-    children: childrenOf(graph, address).map((line) => line.node),
+    definition,
+    children,
     inline,
     holders: holdersAt(graph, address).map((holder) => ({ holder, subject: associatedSubjectAt(graph, holder) })),
     metanodes: metanodeCandidatesAt(graph, address),

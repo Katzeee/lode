@@ -10,7 +10,7 @@ import { deleteListings, insertListing, listingEntries } from "../store/listings
 import { readDocId } from "../store/doc-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { referenceTarget, type NodeReference } from "../store/reference.ts";
-import { relationRecords } from "../store/facts.ts";
+import { clearedTags, relationRecords } from "../store/facts.ts";
 import { applications, rawTagValues } from "../tags/fold.ts";
 import { addsTemplate, canTag, removesTemplate } from "./tag-guards.ts";
 import { addChild, removeChild, unlistFrom } from "./listing.ts";
@@ -57,6 +57,10 @@ export function addTemplate(writer: Writer, host: NodeId, tag: NodeId): void {
   const { graph } = writer;
   if (!addsTemplate(graph, host, tag)) {
     return;
+  }
+  if (clearedTags.isCleared(graph.store, host, tag)) {
+    writer.touch(host);
+    clearedTags.clear(graph.store, host, tag);
   }
   const metanode = effectiveMetanode(graph, host);
   const application = metanode === undefined ? undefined : applications(graph, metanode)[0];
@@ -162,16 +166,23 @@ export function addForeignTagReference(writer: Writer, host: NodeId, tag: NodeRe
     return false;
   }
   const key = referenceTarget(localDoc, tag);
-  const existing = metanodeTargets(graph, host).some((meta) =>
+  const listed = metanodeTargets(graph, host).some((meta) =>
     applications(graph, meta).some((app) => listingEntries(graph.store, app).includes(key)),
   );
-  if (existing) {
+  const cleared = clearedTags.isCleared(graph.store, host, key);
+  if (listed && !cleared) {
     return false;
   }
-  const metanode = effectiveMetanode(graph, host) ?? createMetanode(writer, host);
-  const application = applications(graph, metanode)[0] ?? createApplication(writer, metanode);
-  writer.touch(application);
-  insertListing(graph.store, application, key);
+  if (cleared) {
+    writer.touch(host);
+    clearedTags.clear(graph.store, host, key);
+  }
+  if (!listed) {
+    const metanode = effectiveMetanode(graph, host) ?? createMetanode(writer, host);
+    const application = applications(graph, metanode)[0] ?? createApplication(writer, metanode);
+    writer.touch(application);
+    insertListing(graph.store, application, key);
+  }
   return true;
 }
 
@@ -183,6 +194,9 @@ export function removeForeignTagReference(writer: Writer, host: NodeId, tag: Nod
     return false;
   }
   const key = referenceTarget(localDoc, tag);
+  if (clearedTags.isCleared(graph.store, host, key)) {
+    return false;
+  }
   let removed = false;
   for (const metanode of metanodeTargets(graph, host)) {
     for (const application of applications(graph, metanode)) {

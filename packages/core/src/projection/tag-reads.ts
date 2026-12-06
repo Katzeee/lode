@@ -1,6 +1,7 @@
 // Purpose: Reads tags and template sources at any address; a projected node's tag reads go through its projected metanode.
 
 import type { NodeId } from "../store/node-id.ts";
+import { clearedTags } from "../store/facts.ts";
 import { nameOf } from "../graph/content.ts";
 import { isEmpty } from "../graph/emptiness.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
@@ -47,8 +48,11 @@ export function rawTagValuesAt(graph: Graph, address: NodeAddress): NodeAddress[
       // Nominal, not structural: an application with no value is still the fold's seed.
       .filter((child) => kindAt(graph, child) === "tuple" && definitionAt(graph, child) === graph.system.tags),
   );
+  const host = storedNode(address);
   return foldApplications<Line>(
-    applications.map((application) => childrenOf(graph, application)),
+    applications.map((application) =>
+      childrenOf(graph, application).filter((line) => !clearedTags.isCleared(graph.store, host, storedNode(line.node))),
+    ),
     {
       same: (a, b) => sameAddress(a.node, b.node),
       isReference: (line) => line.link === "reference",

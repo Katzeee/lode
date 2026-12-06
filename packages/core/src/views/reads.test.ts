@@ -4,6 +4,8 @@ import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
   addTag,
+  convertToPlainNode,
+  convertToSearch,
   create,
   createSupertag,
   discardPersonalView,
@@ -173,4 +175,55 @@ test("materializing a projected template node copies its shared view without cha
   equal(w.readNodeView(p1Copy).config.viewType, "cards");
   equal(w.readNodeView(section).config.viewType, "table");
   equal(w.readNodeView(p2Section).config.viewType, "table");
+});
+
+test("readViewItems merges real children under a search node with derived hits, deduplicating and distinguishing ownership", (t) => {
+  const w = open(t);
+  const topic = w.execute(createSupertag, "Topic");
+  const search = named(w, "Topic search");
+  equal(
+    w.execute(
+      convertToSearch,
+      { parent: w.system.home, node: search },
+      { type: "supertag", tag: { workspace: w.id, node: topic } },
+      "Search",
+    ),
+    search,
+  );
+
+  const manualChild = named(w, "Handwritten note", search);
+  const ownedAndTagged = named(w, "Owned tagged note", search);
+  const externalHit = named(w, "External hit");
+  ok(w.execute(addTag, [ownedAndTagged, externalHit], topic));
+
+  const items = w.readViewItems(search).items;
+  deepStrictEqual(
+    items.map((item) => [item.target.node, item.link, item.source]),
+    [
+      [manualChild, "original", "child"],
+      [ownedAndTagged, "original", "child"],
+      [externalHit, "reference", "search"],
+    ],
+  );
+});
+
+test("convertToPlainNode clears personal view overrides as well as shared default, and Undo restores both", (t) => {
+  const w = open(t);
+  const search = named(w, "My search");
+  equal(w.execute(convertToSearch, { parent: w.system.home, node: search }, { type: "empty" }, "Search"), search);
+  ok(w.execute(setViewType, search, "table"));
+  ok(w.execute(setViewType, search, "cards", "alice"));
+  equal(w.readNodeView(search, "alice").config.viewType, "cards");
+  equal(w.readNodeView(search, "alice").source, "personal");
+
+  ok(w.execute(convertToPlainNode, search));
+  equal(w.readNodeView(search).source, "implicit");
+  equal(w.readNodeView(search, "alice").source, "implicit");
+  equal(w.readNodeView(search, "alice").config.viewType, "outline");
+  equal(w.readNodeView(search, "alice").hasPersonalOverride, false);
+
+  ok(w.undo());
+  equal(w.readNodeView(search).config.viewType, "table");
+  equal(w.readNodeView(search, "alice").source, "personal");
+  equal(w.readNodeView(search, "alice").config.viewType, "cards");
 });

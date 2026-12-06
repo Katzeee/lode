@@ -1,6 +1,6 @@
 // Purpose: Creates and maintains a supertag definition's ordered homepage container and default "Everything tagged" search node.
 
-import { nameString } from "../graph/content.ts";
+import { nameString, writableName } from "../graph/content.ts";
 import { homepageEntries } from "../graph/homepage.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
 import type { SearchQuery } from "../search/query.ts";
@@ -63,6 +63,9 @@ export function ensureDefaultSupertagSearch(writer: Writer, tag: NodeId): NodeId
     setOwner(writer, search, container);
     activateSearch(writer, search, query);
     sharedView.write(graph.store, search, writer.command, DEFAULT_SUPERTAG_SEARCH_VIEW);
+    if (title !== "" && nameString(graph, search) === "") {
+      writableName(graph, search).insert(0, title);
+    }
     listUnder(writer, search, container, 0);
   }
   return search;

@@ -7,17 +7,19 @@ import { lists } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { deleteMe } from "../operations/delete.ts";
-import { ensureHomepageContainer } from "../operations/homepage.ts";
+import { ensureDefaultSupertagSearch, ensureHomepageContainer } from "../operations/homepage.ts";
 import { listUnder } from "../operations/listing.ts";
 import { moveChildTo } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { isSupertagAt } from "../projection/tag-reads.ts";
 import type { SearchQuery } from "../search/query.ts";
 import { readDocId } from "../store/doc-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
-import { isSupertag } from "../tags/roles.ts";
 import type { NodeViewConfig, ViewType } from "../views/view.ts";
+import { nodeForWrite } from "./address.ts";
 
 export type AddSupertagSearchTabOptions = {
   readonly name?: string;
@@ -25,15 +27,35 @@ export type AddSupertagSearchTabOptions = {
   readonly viewType?: ViewType;
 };
 
-function editableSupertag(graph: Graph, address: NodeAddress): NodeId | undefined {
-  const tag = storedNode(resolveAddress(graph, address));
-  return isPresent(graph, tag) &&
-    isSupertag(graph, tag) &&
+function canEditSupertagHomepage(graph: Graph, address: NodeAddress): boolean {
+  const resolved = resolveAddress(graph, address);
+  const tag = storedNode(resolved);
+  return (
+    isPresent(graph, tag) &&
+    isSupertagAt(graph, resolved) &&
     !isInTrash(graph, tag) &&
     !isSystemNode(graph.system, tag) &&
-    !isNavigationContainer(graph.system, tag)
-    ? tag
-    : undefined;
+    !isNavigationContainer(graph.system, tag) &&
+    (!isProjected(resolved) || showsProjectedRow(graph, resolved))
+  );
+}
+
+/**
+ * Resolves and, for a live projected supertag, materializes it into the instance before editing its
+ * homepage so template definitions and sibling instances are never mutated through a projection.
+ */
+function supertagForHomepageWrite(writer: Writer, address: NodeAddress): NodeId | undefined {
+  const { graph } = writer;
+  if (!canEditSupertagHomepage(graph, address)) {
+    return undefined;
+  }
+  const resolved = resolveAddress(graph, address);
+  const projected = isProjected(resolved);
+  const tag = nodeForWrite(writer, resolved);
+  if (tag !== undefined && projected) {
+    ensureDefaultSupertagSearch(writer, tag);
+  }
+  return tag;
 }
 
 /** Adds an owned live search tab to `supertag`'s homepage, defaulting to matching `supertag` itself. */
@@ -43,9 +65,12 @@ export function addSupertagSearchTab(
   options: AddSupertagSearchTabOptions = {},
 ): NodeId | undefined {
   const { graph } = writer;
-  const tag = editableSupertag(graph, supertag);
   const workspace = readDocId(graph.store.doc);
-  if (tag === undefined || workspace === undefined) {
+  if (workspace === undefined) {
+    return undefined;
+  }
+  const tag = supertagForHomepageWrite(writer, supertag);
+  if (tag === undefined) {
     return undefined;
   }
   const container = ensureHomepageContainer(writer, tag);
@@ -73,7 +98,7 @@ export function addSupertagSearchTab(
 /** Adds an owned ordinary note/documentation tab to `supertag`'s homepage. */
 export function addSupertagNoteTab(writer: Writer, supertag: NodeAddress, name = ""): NodeId | undefined {
   const { graph } = writer;
-  const tag = editableSupertag(graph, supertag);
+  const tag = supertagForHomepageWrite(writer, supertag);
   if (tag === undefined) {
     return undefined;
   }
@@ -89,10 +114,10 @@ export function addSupertagNoteTab(writer: Writer, supertag: NodeAddress, name =
 /** Adds a reference to an existing node as a tab on `supertag`'s homepage without taking ownership. */
 export function addSupertagReferenceTab(writer: Writer, supertag: NodeAddress, target: NodeId): boolean {
   const { graph } = writer;
-  const tag = editableSupertag(graph, supertag);
+  const resolved = resolveAddress(graph, supertag);
   if (
-    tag === undefined ||
-    target === tag ||
+    !canEditSupertagHomepage(graph, resolved) ||
+    target === storedNode(resolved) ||
     target === graph.system.root ||
     !isPresent(graph, target) ||
     isInTrash(graph, target) ||
@@ -100,6 +125,16 @@ export function addSupertagReferenceTab(writer: Writer, supertag: NodeAddress, t
     isNavigationContainer(graph.system, target) ||
     isHomepageContainer(graph, target)
   ) {
+    return false;
+  }
+  if (!isProjected(resolved)) {
+    const existing = homepageContainerOf(graph, resolved);
+    if (existing !== undefined && lists(graph, existing, target)) {
+      return false;
+    }
+  }
+  const tag = supertagForHomepageWrite(writer, resolved);
+  if (tag === undefined || target === tag) {
     return false;
   }
   const container = ensureHomepageContainer(writer, tag);
@@ -116,8 +151,11 @@ export function addSupertagReferenceTab(writer: Writer, supertag: NodeAddress, t
  */
 export function removeSupertagTab(writer: Writer, supertag: NodeAddress, tabNode: NodeId): boolean {
   const { graph } = writer;
-  const tag = editableSupertag(graph, supertag);
-  const container = tag === undefined ? undefined : homepageContainerOf(graph, tag);
+  const resolved = resolveAddress(graph, supertag);
+  if (isProjected(resolved) || !canEditSupertagHomepage(graph, resolved)) {
+    return false;
+  }
+  const container = homepageContainerOf(graph, resolved);
   if (container === undefined || !lists(graph, container, tabNode)) {
     return false;
   }
@@ -128,8 +166,11 @@ export function removeSupertagTab(writer: Writer, supertag: NodeAddress, tabNode
 /** Reorders an existing tab within `supertag`'s homepage entries. */
 export function reorderSupertagTab(writer: Writer, supertag: NodeAddress, tabNode: NodeId, position: number): boolean {
   const { graph } = writer;
-  const tag = editableSupertag(graph, supertag);
-  const container = tag === undefined ? undefined : homepageContainerOf(graph, tag);
+  const resolved = resolveAddress(graph, supertag);
+  if (isProjected(resolved) || !canEditSupertagHomepage(graph, resolved)) {
+    return false;
+  }
+  const container = homepageContainerOf(graph, resolved);
   return container !== undefined && Number.isInteger(position) && position >= 0 && lists(graph, container, tabNode)
     ? moveChildTo(writer, tabNode, container, container, position)
     : false;

@@ -32,6 +32,29 @@ export function causalFrontier<V>(entries: readonly CausalEntry<V>[]): CausalEnt
   );
 }
 
+export function readCausalValue<V>(
+  facts: LoroMap | undefined,
+  prefix: string,
+  compare: (a: CausalEntry<V>, b: CausalEntry<V>) => number = (a, b) => compareCommands(a.command, b.command),
+): V | undefined {
+  return causalFrontier(readCausalEntries<V>(facts, prefix)).sort(compare)[0]?.value;
+}
+
+/** Writes `value` into every observed `<base><scope>|` causal register under `facts`. */
+export function writeAllCausalScopes<V>(facts: LoroMap, base: string, command: CommandId, value: V): void {
+  const scopes = new Set<string>();
+  for (const key of keysWithPrefix(facts, base)) {
+    const rest = key.slice(base.length);
+    const sep = rest.indexOf("|");
+    if (sep > 0) {
+      scopes.add(rest.slice(0, sep));
+    }
+  }
+  for (const scope of scopes) {
+    writeCausalEntry(facts, `${base}${scope}|`, command, value);
+  }
+}
+
 /**
  * Writes a causal entry under `prefix + command`, transitively observing and deleting visible
  * predecessors so later edits supersede earlier ones even if a remote Undo restores a predecessor.
