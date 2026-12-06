@@ -2,9 +2,20 @@
 
 import type { Delta, LoroMap, PeerID, Value } from "loro-crdt";
 import type { JournalDate } from "../journal/date.ts";
+import type { SearchQuery } from "../search/query.ts";
+import type { NodeViewConfig } from "../views/view.ts";
 import { peerOf, type CommandId } from "./command-id.ts";
+import {
+  causalFrontier,
+  compareCommands,
+  keysWithPrefix,
+  readCausalEntries,
+  writeCausalEntry,
+  type CausalEntry,
+} from "./causal-register.ts";
 import { recordChange, type ChangeSet } from "./dependencies.ts";
-import type { Kind } from "./kinds.ts";
+import type { DocId } from "./doc-id.ts";
+import type { Kind, KindChange, SearchGeneration } from "./kinds.ts";
 import type { NodeId } from "./node-id.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
 import type { Store } from "./store.ts";
@@ -44,6 +55,10 @@ const NAME_BASE = "nameBase";
 const NAME_SEEDED = "nameSeeded";
 const REAL = "real|";
 const SUPPORT = "sup|";
+const KIND = "kind|";
+const SHARED_VIEW = "view|shared|";
+const PERSONAL_VIEW = "view|user|";
+const LINKED_SPACE = "linkedSpace|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -59,9 +74,9 @@ function writableFacts(store: Store, id: NodeId): LoroMap {
   return store.doc.getMap(`${FACTS}${id}`);
 }
 
-/** Sets a plain value; facts never hold a container. */
-function put(facts: LoroMap, key: string, value: Value): void {
-  facts.set(key, value);
+/** Sets a plain JSON value; facts never hold a container. */
+function put(facts: LoroMap, key: string, value: unknown): void {
+  facts.set(key, value as Value);
 }
 
 /** The node whose facts map a root container's name names, for readers of document events. */
@@ -102,7 +117,7 @@ type CreationFact<T> = {
 };
 
 /** `stores` says whether a value is stored at all; one that is not reads as absent. */
-function creationFact<T extends Value>(key: string, stores: (value: T) => boolean = () => true): CreationFact<T> {
+function creationFact<T>(key: string, stores: (value: T) => boolean = () => true): CreationFact<T> {
   return {
     read: (store, id) => factsOf(store, id)?.get(key) as T | undefined,
     set(facts, value) {
@@ -120,6 +135,8 @@ export const creation = {
   description: creationFact<string>(DESCRIPTION, (value) => value !== ""),
   journalDate: creationFact<JournalDate>(JOURNAL_DATE),
   sourceId: creationFact<NodeId>("sourceId"),
+  searchQuery: creationFact<SearchQuery>("searchQuery"),
+  sharedView: creationFact<NodeViewConfig>("sharedView"),
   /** The copied name a derived copy reads until its text is first written, marks included. */
   nameBase: creationFact<Delta<string>[]>(NAME_BASE),
 };
@@ -161,23 +178,12 @@ function latch(key: string): Latch {
  */
 export const nameSeeded = latch(NAME_SEEDED);
 
-/** The candidate order of writers: numeric, so peer 9 comes before peer 10. */
-function comparePeers(a: PeerID, b: PeerID): number {
-  const difference = BigInt(a) - BigInt(b);
-  return difference < 0n ? -1 : difference > 0n ? 1 : 0;
-}
-
 /** A contribution's read rule over every writer's key, in the order the keys are stored. */
 type ReadRule<V, R> = (writers: Iterable<[PeerID, V]>) => R;
 
 /** The fact holds while any writer's key exists. */
 function anyWriter(writers: Iterable<[PeerID, unknown]>): boolean {
   return !writers[Symbol.iterator]().next().done;
-}
-
-/** The smallest writer's value, in peer order. */
-function smallestWriter<V>(writers: Iterable<[PeerID, V]>): V | undefined {
-  return [...writers].sort(([a], [b]) => comparePeers(a, b))[0]?.[1];
 }
 
 type PeerContribution<A extends unknown[], R> = {
@@ -229,11 +235,110 @@ export const support = {
  */
 export const real = peerContribution(REAL, () => true, anyWriter);
 
+type CausalRegister<V> = {
+  read(store: Store, id: NodeId): V | undefined;
+  write(store: Store, id: NodeId, command: CommandId, value: V): void;
+};
+
 /**
- * The kind a role setter assigned. The setter writes only when the node reads no kind, so every key
- * names the kind of its role; concurrent setters of two roles read the smallest peer's.
+ * Causal multi-writer register: each write observes and deletes visible predecessors so later edits
+ * supersede earlier ones (even if a remote Undo restores a predecessor), while concurrent frontier
+ * edits resolve deterministically via `compare` and Undo withdraws only that command's entry.
  */
-export const roleKind = peerContribution("kind|", (_command, kind: Kind) => kind, smallestWriter);
+function causalRegister<V>(
+  prefix: string,
+  compare: (a: CausalEntry<V>, b: CausalEntry<V>) => number = (a, b) => compareCommands(a.command, b.command),
+): CausalRegister<V> {
+  return {
+    read(store, id) {
+      return causalFrontier(readCausalEntries<V>(factsOf(store, id), prefix)).sort(compare)[0]?.value;
+    },
+    write(store, id, command, value) {
+      writeCausalEntry(writableFacts(store, id), prefix, command, value);
+    },
+  };
+}
+
+/**
+ * Document-type transitions. Later observed assignments supersede predecessors; on the concurrent
+ * frontier a non-search type (e.g. a Supertag conversion's `tagDef` or preserved `codeblock`) wins
+ * over a competing search or plain clear, and Undo reveals the other concurrent conversion.
+ */
+export const kindEdits = causalRegister<KindChange>(
+  KIND,
+  (a, b) => Number(b.value.type === "kind") - Number(a.value.type === "kind") || compareCommands(a.command, b.command),
+);
+
+/**
+ * Search query edits scoped to one search activation (`generation`). Causal frontier resolution means
+ * sequential edits on one peer never arbitrarily outrank a concurrent edit on another, and Undo
+ * withdraws only the undone edit.
+ */
+export const searchEdits = {
+  read(store: Store, id: NodeId, generation: SearchGeneration): SearchQuery | undefined {
+    const prefix = `search|${generation}|`;
+    return causalFrontier(readCausalEntries<SearchQuery>(factsOf(store, id), prefix)).sort((a, b) =>
+      compareCommands(a.command, b.command),
+    )[0]?.value;
+  },
+  write(store: Store, id: NodeId, generation: SearchGeneration, command: CommandId, value: SearchQuery): void {
+    writeCausalEntry(writableFacts(store, id), `search|${generation}|`, command, value);
+  },
+};
+
+/** Shared default view configuration attached to any node (`null` explicitly clears to implicit Outline). */
+export const sharedView = causalRegister<NodeViewConfig | null>(SHARED_VIEW);
+
+function personalViewPrefix(accountId: string): string {
+  return `${PERSONAL_VIEW}${encodeURIComponent(accountId)}|`;
+}
+
+/** Per-account personal view override attached to any node; independent of other accounts and shared default. */
+export const personalView = {
+  read(store: Store, id: NodeId, accountId: string): NodeViewConfig | null | undefined {
+    const prefix = personalViewPrefix(accountId);
+    return causalFrontier(readCausalEntries<NodeViewConfig | null>(factsOf(store, id), prefix)).sort((a, b) =>
+      compareCommands(a.command, b.command),
+    )[0]?.value;
+  },
+  write(store: Store, id: NodeId, accountId: string, command: CommandId, value: NodeViewConfig | null): void {
+    writeCausalEntry(writableFacts(store, id), personalViewPrefix(accountId), command, value);
+  },
+};
+
+/** Linked workspace ids stored on the workspace root for cross-workspace search scope. */
+export const linkedWorkspaces = {
+  read(store: Store, root: NodeId): DocId[] {
+    const facts = factsOf(store, root);
+    const ids = new Set<DocId>();
+    for (const key of keysWithPrefix(facts, LINKED_SPACE)) {
+      const rest = key.slice(LINKED_SPACE.length);
+      const sep = rest.lastIndexOf("|");
+      if (sep > 0) {
+        ids.add(rest.slice(0, sep) as DocId);
+      }
+    }
+    return [...ids].sort();
+  },
+  add(store: Store, root: NodeId, workspace: DocId, command: CommandId): void {
+    const peer = peerOf(command);
+    const facts = writableFacts(store, root);
+    const prefix = `${LINKED_SPACE}${workspace}|`;
+    for (const key of keysWithPrefix(facts, prefix)) {
+      if (peerOf(key.slice(prefix.length) as CommandId) === peer) {
+        facts.delete(key);
+      }
+    }
+    put(facts, `${prefix}${command}`, true);
+  },
+  remove(store: Store, root: NodeId, workspace: DocId): void {
+    const facts = factsOf(store, root);
+    const prefix = `${LINKED_SPACE}${workspace}|`;
+    for (const key of keysWithPrefix(facts, prefix)) {
+      facts!.delete(key);
+    }
+  },
+};
 
 /** Whether the node carries the entity flag. Add tag sets it, and no command clears it. */
 export const entity = peerContribution("entity|", () => true, anyWriter);

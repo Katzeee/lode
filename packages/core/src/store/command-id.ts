@@ -18,3 +18,7 @@ export function nextCommandId(doc: LoroDoc): CommandId {
 export function peerOf(command: CommandId): PeerID {
   return command.slice(0, command.indexOf("@")) as PeerID;
 }
+
+export function counterOf(command: CommandId): number {
+  return Number(command.slice(command.indexOf("@") + 1));
+}

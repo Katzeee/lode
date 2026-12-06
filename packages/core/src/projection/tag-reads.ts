@@ -7,7 +7,7 @@ import { isSystemNode } from "../graph/system-nodes.ts";
 import { nameLength } from "../store/text.ts";
 import type { Graph } from "../graph/graph.ts";
 import { foldApplications, rawTagValues } from "../tags/fold.ts";
-import { isNamedSupertag } from "../tags/roles.ts";
+import { hasSupertagRole, isNamedSupertag } from "../tags/roles.ts";
 import { templateSources, type SourceOrder } from "../tags/sources.ts";
 import { template, templates } from "../tags/templates.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "./address.ts";
@@ -82,7 +82,7 @@ export function tagBadgesAt(graph: Graph, address: NodeAddress): NodeAddress[] {
 
 export function isSupertagAt(graph: Graph, address: NodeAddress): boolean {
   address = resolveAddress(graph, address);
-  return templatesAt(graph, address)?.includes(graph.system.supertag) ?? false;
+  return hasSupertagRole(graph, storedNode(address), templatesAt(graph, address));
 }
 
 /** The field-definition role at an address: the first raw value is the field-definition system node. */

@@ -8,16 +8,20 @@ import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
+import { readLiveSearch, type LiveSearch, type SearchOptions } from "../search/reads.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
 import { support } from "../store/facts.ts";
 import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
+import { readNodeView, readViewItems, type NodeViewItems } from "../views/reads.ts";
+import type { EffectiveNodeView } from "../views/view.ts";
 import { readAncestors } from "./ancestors.ts";
 import { withCommandScope, type Command } from "./command-scope.ts";
 import { genesis, readGenesis } from "./genesis.ts";
+import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
 import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
 import { readJournalDefaultTags } from "./journal-defaults.ts";
-import { canNavigateTo, readNavigation, type NavigationList } from "./navigation.ts";
+import { canNavigateTo, readLinkedWorkspaces, readNavigation, type NavigationList } from "./navigation.ts";
 import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
 import {
@@ -41,6 +45,9 @@ import type { NodeChanges } from "../store/dependencies.ts";
 import type { NodeId } from "../store/node-id.ts";
 
 type WorkspaceCreation = { name?: string; authority?: PeerLeaseAuthority };
+
+/** Package-internal accessor used by `NodeSpace` for multi-workspace search and view reads. */
+export const WORKSPACE_GRAPH = Symbol("workspaceGraph");
 
 /** One editable replica. Public writes complete atomically for subscribers, including Undo/Redo. */
 export class Workspace {
@@ -145,6 +152,11 @@ export class Workspace {
     return readNavigation(this.#graph, list);
   }
 
+  readLinkedWorkspaces(): DocId[] {
+    this.#requireCommitted();
+    return readLinkedWorkspaces(this.#graph);
+  }
+
   canNavigateTo(node: NodeId): boolean {
     this.#requireCommitted();
     return canNavigateTo(this.#graph, node);
@@ -153,6 +165,32 @@ export class Workspace {
   readPublishedSupertags(): SearchEntry[] {
     this.#requireCommitted();
     return readPublishedSupertags(this.#graph);
+  }
+
+  readLiveSearch(address: NodeAddress, options?: SearchOptions): LiveSearch | undefined {
+    this.#requireCommitted();
+    return readLiveSearch(this.#graph, this.id, address, options);
+  }
+
+  readNodeView(address: NodeAddress, accountId?: string): EffectiveNodeView {
+    this.#requireCommitted();
+    return readNodeView(this.#graph, address, accountId);
+  }
+
+  readViewItems(address: NodeAddress, accountId?: string): NodeViewItems {
+    this.#requireCommitted();
+    return readViewItems(this.#graph, this.id, address, accountId);
+  }
+
+  readSupertagHomepage(address: NodeAddress, accountId?: string): SupertagHomepage | undefined {
+    this.#requireCommitted();
+    return readSupertagHomepage(this.#graph, address, accountId);
+  }
+
+  /** Package-internal committed graph read for `NodeSpace`. */
+  [WORKSPACE_GRAPH](): Graph {
+    this.#requireCommitted();
+    return this.#graph;
   }
 
   /** Whether the text classifier can create a tag here, or offer an existing candidate. */

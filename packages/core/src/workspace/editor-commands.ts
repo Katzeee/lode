@@ -2,16 +2,19 @@
 
 import * as alias from "../commands/alias.ts";
 import * as deletion from "../commands/delete.ts";
+import * as homepage from "../commands/homepage.ts";
 import * as inline from "../commands/inline.ts";
 import * as merge from "../commands/merge.ts";
 import * as outline from "../commands/outline.ts";
 import * as ownership from "../commands/ownership.ts";
 import * as reference from "../commands/reference.ts";
 import * as roles from "../commands/roles.ts";
+import * as search from "../commands/search.ts";
 import * as split from "../commands/split.ts";
 import * as tags from "../commands/tags.ts";
 import * as text from "../commands/text.ts";
 import * as values from "../commands/values.ts";
+import * as views from "../commands/views.ts";
 import { editorCommand } from "./command-scope.ts";
 import * as journal from "./journal.ts";
 import * as journalDefaults from "./journal-defaults.ts";
@@ -26,6 +29,26 @@ export const unpin = editorCommand(navigation.unpin);
 export const addWorkspaceArea = editorCommand(navigation.addWorkspaceArea);
 export const removeWorkspaceArea = editorCommand(navigation.removeWorkspaceArea);
 export const reorderNavigation = editorCommand(navigation.reorderNavigation);
+export const linkWorkspace = editorCommand(navigation.linkWorkspace);
+export const unlinkWorkspace = editorCommand(navigation.unlinkWorkspace);
+
+export const convertToSearch = editorCommand(search.convertToSearch);
+export const convertToPlainNode = editorCommand(search.convertToPlainNode);
+export const setSearchQuery = editorCommand(search.setSearchQuery);
+
+export const setNodeView = editorCommand(views.setNodeView);
+export const setViewType = editorCommand(views.setViewType);
+export const setViewSort = editorCommand(views.setViewSort);
+export const setViewFilters = editorCommand(views.setViewFilters);
+export const setViewColumns = editorCommand(views.setViewColumns);
+export const savePersonalViewAsDefault = editorCommand(views.savePersonalViewAsDefault);
+export const discardPersonalView = editorCommand(views.discardPersonalView);
+
+export const addSupertagSearchTab = editorCommand(homepage.addSupertagSearchTab);
+export const addSupertagNoteTab = editorCommand(homepage.addSupertagNoteTab);
+export const addSupertagReferenceTab = editorCommand(homepage.addSupertagReferenceTab);
+export const removeSupertagTab = editorCommand(homepage.removeSupertagTab);
+export const reorderSupertagTab = editorCommand(homepage.reorderSupertagTab);
 
 export const removeAlias = editorCommand(alias.removeAlias);
 export const setAlias = editorCommand(alias.setAlias);

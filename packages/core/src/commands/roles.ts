@@ -6,7 +6,8 @@ import { endOf } from "../operations/command-guards.ts";
 import { canList } from "../operations/guards.ts";
 import { addChild } from "../operations/listing.ts";
 import { setOwner } from "../operations/owner.ts";
-import { setSupertagRole } from "../operations/roles.ts";
+import { setSupertagRole } from "../operations/document-type.ts";
+import { ensureDefaultSupertagSearch } from "../operations/homepage.ts";
 import { offersConvertToSupertag } from "../operations/tag-guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { distinctAddresses, nodeForWrite } from "./address.ts";
@@ -14,11 +15,11 @@ import { distinctAddresses, nodeForWrite } from "./address.ts";
 /**
  * Converts every selected node to a supertag, `nodes[0]` being the focused node, as one command. Each
  * node is listed by `owner` if it is not (Schema when no owner is given; the command list passes the
- * focused node's own owner), gets the supertag role, which keeps any kind it has, and then has `owner`
- * as its owner, as the owner guard allows. A selection holding a supertag is not offered.
+ * focused node's own owner), gets the supertag role (keeping any non-search kind it has), receives its
+ * default "Everything tagged #..." Table search homepage entry, and then has `owner` as its owner, as
+ * the owner guard allows. A selection holding a supertag or search is not offered.
  *
- * The reference system also writes a colour value into the metanode and creates an "Everything tagged"
- * search node, both pending alignment, and then suggests fields, which is deferred.
+ * The reference system also writes a colour value into the metanode and suggests fields, both deferred.
  *
  * Returns whether the command was offered.
  */
@@ -41,6 +42,8 @@ function convertOne(writer: Writer, address: NodeAddress, owner: NodeAddress): v
     return;
   }
   addChild(writer, parent, node);
-  setSupertagRole(writer, node);
+  if (setSupertagRole(writer, node)) {
+    ensureDefaultSupertagSearch(writer, node);
+  }
   setOwner(writer, node, parent);
 }

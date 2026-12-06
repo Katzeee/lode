@@ -6,7 +6,10 @@ import { listedNodes } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { tupleValues } from "../graph/tuples.ts";
 import { applicationId, metanodeId, nextDerivedId } from "../store/derived-id.ts";
+import { deleteListings, insertListing, listingEntries } from "../store/listings.ts";
+import { readDocId } from "../store/doc-id.ts";
 import type { NodeId } from "../store/node-id.ts";
+import { referenceTarget, type NodeReference } from "../store/reference.ts";
 import { relationRecords } from "../store/facts.ts";
 import { applications, rawTagValues } from "../tags/fold.ts";
 import { addsTemplate, canTag, removesTemplate } from "./tag-guards.ts";
@@ -149,4 +152,46 @@ export function removeMetanodeIfEmpty(writer: Writer, host: NodeId): void {
   if (moveToTrash(writer, metanode)) {
     relationRecords.remove(graph.store, host, observed);
   }
+}
+
+/** Adds a qualified cross-workspace supertag reference into `host`'s tag application tuple. */
+export function addForeignTagReference(writer: Writer, host: NodeId, tag: NodeReference): boolean {
+  const { graph } = writer;
+  const localDoc = readDocId(graph.store.doc);
+  if (localDoc === undefined || tag.workspace === localDoc || !canTag(graph, host)) {
+    return false;
+  }
+  const key = referenceTarget(localDoc, tag);
+  const existing = metanodeTargets(graph, host).some((meta) =>
+    applications(graph, meta).some((app) => listingEntries(graph.store, app).includes(key)),
+  );
+  if (existing) {
+    return false;
+  }
+  const metanode = effectiveMetanode(graph, host) ?? createMetanode(writer, host);
+  const application = applications(graph, metanode)[0] ?? createApplication(writer, metanode);
+  writer.touch(application);
+  insertListing(graph.store, application, key);
+  return true;
+}
+
+/** Removes observed occurrences of a cross-workspace supertag reference from `host`'s tag applications. */
+export function removeForeignTagReference(writer: Writer, host: NodeId, tag: NodeReference): boolean {
+  const { graph } = writer;
+  const localDoc = readDocId(graph.store.doc);
+  if (localDoc === undefined || tag.workspace === localDoc || !canTag(graph, host)) {
+    return false;
+  }
+  const key = referenceTarget(localDoc, tag);
+  let removed = false;
+  for (const metanode of metanodeTargets(graph, host)) {
+    for (const application of applications(graph, metanode)) {
+      if (listingEntries(graph.store, application).includes(key)) {
+        writer.touch(application);
+        deleteListings(graph.store, application, key);
+        removed = true;
+      }
+    }
+  }
+  return removed;
 }

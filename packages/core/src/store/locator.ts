@@ -4,15 +4,25 @@ import type { LoroEvent, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
 import type { NodeId } from "./node-id.ts";
 
 const ID = "id";
+const CREATED_AT = "createdAt";
 export const NODE_TREE = "nodes";
 
-/** The NodeId a tree node carries: the only value a tree node's own map holds. */
+/** The NodeId a tree node carries. */
 export function idOf(node: LoroTreeNode): NodeId | undefined {
   return node.data.get(ID) as NodeId | undefined;
 }
 
 export function writeId(node: LoroTreeNode, id: NodeId): void {
   node.data.set(ID, id);
+}
+
+export function readCreatedAt(node: LoroTreeNode): number | undefined {
+  const value = node.data.get(CREATED_AT);
+  return typeof value === "number" ? value : undefined;
+}
+
+export function writeCreatedAt(node: LoroTreeNode, createdAt: number): void {
+  node.data.set(CREATED_AT, createdAt);
 }
 
 /** A new incarnation's id is also delivered as a map diff at its tree position. */

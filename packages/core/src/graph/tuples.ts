@@ -3,7 +3,8 @@
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "./graph.ts";
 import { occurrences, type Occurrence } from "./occurrences.ts";
-import { kindRead, tupleDefinitionRead } from "./presence.ts";
+import { kindRead } from "./document-type.ts";
+import { tupleDefinitionRead } from "./presence.ts";
 
 /**
  * Where a field use with no stored value takes its first value. Only concurrent deletes reach that

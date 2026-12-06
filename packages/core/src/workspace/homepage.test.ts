@@ -1,0 +1,186 @@
+// Purpose: Guards Supertag homepage entries, default "Everything tagged" Table search, template separation, and tab ownership/undo.
+
+import { deepStrictEqual, equal, ok } from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import {
+  addSupertagNoteTab,
+  addSupertagReferenceTab,
+  addSupertagSearchTab,
+  addTag,
+  convertToSupertag,
+  create,
+  createSupertag,
+  deleteOccurrence,
+  editText,
+  removeSupertagTab,
+  removeTag,
+  reorderSupertagTab,
+  Workspace,
+  type NodeId,
+} from "../index.ts";
+
+function open(t: TestContext, peer = 1n): Workspace {
+  const workspace = Workspace.create(peer);
+  t.after(() => workspace.close());
+  return workspace;
+}
+
+function named(workspace: Workspace, name: string, owner = workspace.system.home): NodeId {
+  return workspace.execute((scope) => {
+    const node = create(scope, owner);
+    ok(node);
+    editText(scope, node, [{ insert: name }]);
+    return node;
+  });
+}
+
+function exchange(a: Workspace, b: Workspace): void {
+  const fromA = a.version();
+  const fromB = b.version();
+  a.importUpdates(b.exportUpdates(fromA));
+  b.importUpdates(a.exportUpdates(fromB));
+}
+
+test("createSupertag builds default Everything tagged Table search sorted by createdAt desc while keeping Content Template separate", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Meeting");
+  const templateChild = named(w, "Agenda", tag);
+
+  // Content Template outline holds only template children, never homepage search tabs.
+  deepStrictEqual(
+    w.readOutline(tag).rows.map((row) => row.node),
+    [templateChild],
+  );
+
+  const homepage = w.readSupertagHomepage(tag);
+  ok(homepage);
+  equal(homepage.entries.length, 1);
+  const defaultTab = homepage.entries[0]!;
+  equal(defaultTab.link, "original");
+  equal(defaultTab.kind, "search");
+  equal(defaultTab.header.name.map((r) => r.text).join(""), "Everything tagged #Meeting");
+  equal(defaultTab.view.source, "shared");
+  equal(defaultTab.view.config.viewType, "table");
+  deepStrictEqual(defaultTab.view.config.sort, [{ field: { type: "createdAt" }, direction: "desc" }]);
+  deepStrictEqual(w.readAncestors(defaultTab.node), [tag, w.system.schema]);
+
+  // Tag two instances (second created later) and verify createdAt DESC ordering & live editing.
+  const first = named(w, "Standup 1");
+  const second = named(w, "Standup 2");
+  ok(w.execute(addTag, [first, second], tag));
+
+  const viewItems = w.readViewItems(defaultTab.node);
+  equal(viewItems.items.length, 2);
+  ok(viewItems.items[0]!.createdAt >= viewItems.items[1]!.createdAt);
+
+  // Editing a hit writes directly to the original node.
+  const hit = viewItems.items.find((item) => item.target.node === first)!;
+  ok(w.execute(editText, hit.target.node, [{ retain: 9 }, { insert: " updated" }]));
+  equal(
+    w
+      .readNodeHeader(first)
+      .name.map((r) => r.text)
+      .join(""),
+    "Standup 1 updated",
+  );
+
+  // Removing tag removes hit from results; Undo restores it.
+  ok(w.execute(removeTag, [first], tag));
+  deepStrictEqual(
+    w.readViewItems(defaultTab.node).items.map((item) => item.target.node),
+    [second],
+  );
+  ok(w.undo());
+  equal(w.readViewItems(defaultTab.node).items.length, 2);
+});
+
+test("convertToSupertag creates the default homepage search atomically and concurrent conversions converge on one tab", (t) => {
+  const a = open(t, 1n);
+  const node = named(a, "Idea");
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  ok(a.execute(convertToSupertag, [node], a.system.home));
+  ok(b.execute(convertToSupertag, [node], b.system.home));
+  exchange(a, b);
+
+  for (const w of [a, b]) {
+    const homepage = w.readSupertagHomepage(node);
+    ok(homepage);
+    equal(homepage.entries.length, 1);
+    equal(homepage.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Idea");
+    equal(homepage.entries[0]!.view.config.viewType, "table");
+  }
+
+  // Undoing one replica keeps the supertag and its single default tab alive via the other replica.
+  ok(a.undo());
+  exchange(a, b);
+  equal(a.readSupertagHomepage(node)?.entries.length, 1);
+  equal(b.readSupertagHomepage(node)?.entries.length, 1);
+
+  // Undoing both removes the supertag and homepage cleanly.
+  ok(b.undo());
+  exchange(a, b);
+  equal(a.readSupertagHomepage(node), undefined);
+  equal(b.readSupertagHomepage(node), undefined);
+});
+
+test("homepage supports owned search/note tabs, reference tabs, reordering, and ownership-aware deletion with Undo", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Decision");
+  const existingDoc = named(w, "Decision log");
+
+  const defaultTab = w.readSupertagHomepage(tag)!.entries[0]!.node;
+  const searchTab = w.execute(addSupertagSearchTab, tag, { name: "Open decisions", viewType: "outline" });
+  const noteTab = w.execute(addSupertagNoteTab, tag, "Guidelines");
+  ok(searchTab && noteTab);
+  ok(w.execute(addSupertagReferenceTab, tag, existingDoc));
+
+  const entries = w.readSupertagHomepage(tag)!.entries;
+  deepStrictEqual(
+    entries.map((e) => [e.node, e.link]),
+    [
+      [defaultTab, "original"],
+      [searchTab, "original"],
+      [noteTab, "original"],
+      [existingDoc, "reference"],
+    ],
+  );
+  equal(entries[1]!.view.config.viewType, "outline");
+
+  // Reorder moves noteTab to index 0.
+  ok(w.execute(reorderSupertagTab, tag, noteTab, 0));
+  deepStrictEqual(
+    w.readSupertagHomepage(tag)!.entries.map((e) => e.node),
+    [noteTab, defaultTab, searchTab, existingDoc],
+  );
+
+  // Removing a reference tab keeps existingDoc intact at Home.
+  ok(w.execute(removeSupertagTab, tag, existingDoc));
+  equal(w.readOutline(w.system.home).rows.find((row) => row.node === existingDoc)?.link, "original");
+  equal(
+    w.readOutline(w.system.trash).rows.some((row) => row.node === existingDoc),
+    false,
+  );
+  ok(w.undo());
+  ok(w.readSupertagHomepage(tag)!.entries.some((e) => e.node === existingDoc));
+
+  // Removing an owned tab moves it to Trash; Undo restores it.
+  ok(w.execute(removeSupertagTab, tag, searchTab));
+  ok(w.readOutline(w.system.trash).rows.some((row) => row.node === searchTab));
+  equal(
+    w.readSupertagHomepage(tag)!.entries.some((e) => e.node === searchTab),
+    false,
+  );
+  ok(w.undo());
+  equal(
+    w.readOutline(w.system.trash).rows.some((row) => row.node === searchTab),
+    false,
+  );
+  ok(w.readSupertagHomepage(tag)!.entries.some((e) => e.node === searchTab));
+
+  // Deleting the supertag definition moves its owned homepage tabs into Trash while referenced docs stay alive.
+  ok(w.execute(deleteOccurrence, { parent: w.system.schema, node: tag }));
+  equal(w.canNavigateTo(defaultTab), false);
+  equal(w.canNavigateTo(existingDoc), true);
+});

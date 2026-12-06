@@ -2,12 +2,18 @@
 
 import type { NodeId } from "../store/node-id.ts";
 import { hasName } from "../graph/content.ts";
+import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { template, templates } from "./templates.ts";
 
+/** The marker grants the supertag role whenever the effective document type is not a search. */
+export function hasSupertagRole(graph: Graph, node: NodeId, values: readonly unknown[] | undefined): boolean {
+  return kindRead(graph, node) !== "search" && (values?.includes(graph.system.supertag) ?? false);
+}
+
 /** Any raw value is the supertag system node. Roles are relations; a kind never grants one. */
 export function isSupertag(graph: Graph, node: NodeId): boolean {
-  return templates(graph, node)?.includes(graph.system.supertag) ?? false;
+  return hasSupertagRole(graph, node, templates(graph, node));
 }
 
 /** Only the first raw value counts: a field definition tagged with something first is not one. */

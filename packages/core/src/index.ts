@@ -1,16 +1,33 @@
 // Purpose: Exposes the workspace and editor commands through the core package entry point.
 
 export type { InlineRange, OccurrenceAddress } from "./commands/address.ts";
+export type { AddSupertagSearchTabOptions } from "./commands/homepage.ts";
 export type { ReferenceDestination } from "./commands/reference.ts";
 export type { ChangeListener } from "./events/notifications.ts";
 export type { SystemNodes } from "./graph/system-nodes.ts";
 export { addressKey, isProjected, sameAddress, type NodeAddress, type Projected } from "./projection/address.ts";
 export type { OutlineNameRun } from "./projection/line-text.ts";
+export type { SearchQuery } from "./search/query.ts";
+export type { LiveSearch, SearchMatch, SearchOptions, SearchScope } from "./search/reads.ts";
 export type { ChangeChannel, NodeChanges } from "./store/dependencies.ts";
 export { newDocId, type DocId } from "./store/doc-id.ts";
 export type { NodeId } from "./store/node-id.ts";
+export type { NodeViewItems, ViewItem } from "./views/reads.ts";
+export {
+  DEFAULT_SUPERTAG_SEARCH_VIEW,
+  IMPLICIT_NODE_VIEW,
+  VIEW_TYPES,
+  type EffectiveNodeView,
+  type NodeViewConfig,
+  type ViewFilter,
+  type ViewSort,
+  type ViewSortField,
+  type ViewSource,
+  type ViewType,
+} from "./views/view.ts";
 export type { Command, CommandScope } from "./workspace/command-scope.ts";
 export * from "./workspace/editor-commands.ts";
+export type { SupertagHomepage, SupertagHomepageEntry } from "./workspace/homepage.ts";
 export { shiftJournalDate, type JournalDate, type JournalGranularity } from "./journal/date.ts";
 export type { NavigationList } from "./workspace/navigation.ts";
 export { NodeSpace } from "./workspace/node-space.ts";

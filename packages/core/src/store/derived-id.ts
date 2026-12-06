@@ -20,6 +20,16 @@ export function applicationId(metanode: NodeId): NodeId {
   return `${metanode}:tags` as NodeId;
 }
 
+/** A supertag definition's ordered homepage entries container, distinct from its template children. */
+export function homepageId(tag: NodeId): NodeId {
+  return `${tag}:homepage` as NodeId;
+}
+
+/** A supertag definition's default "Everything tagged #..." live search node. */
+export function defaultSearchId(tag: NodeId): NodeId {
+  return `${tag}:homepage:default` as NodeId;
+}
+
 /**
  * Generation `n` of a derived id: `base`, then `base#1`, `base#2`. A retired node keeps its identity,
  * so a new one in its role takes a new generation, as the reference system makes a new node there.

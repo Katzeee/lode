@@ -1,8 +1,7 @@
 // Purpose: Decides whether a node is present and reads the facts presence gates, such as its owner and kind.
 
-import { creation, real, roleKind, support } from "../store/facts.ts";
+import { creation, real, support } from "../store/facts.ts";
 import type { JournalDate } from "../journal/date.ts";
-import type { Kind } from "../store/kinds.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "./graph.ts";
 
@@ -75,20 +74,6 @@ export function isInTrash(graph: Graph, id: NodeId): boolean {
  */
 function creationFactsRead(graph: Graph, id: NodeId): boolean {
   return isPresent(graph, id) && !real.read(graph.store, id);
-}
-
-/**
- * The creation kind while it reads, else the kind a role setter assigned. A setter's kind is a
- * command's write, not a creation fact: it is not hidden by `real`, since a node made real and then
- * given a role reads that role's kind; it is absent while the node is not present.
- */
-export function kindRead(graph: Graph, id: NodeId): Kind | undefined {
-  if (!isPresent(graph, id)) {
-    return undefined;
-  }
-  return (
-    (real.read(graph.store, id) ? undefined : creation.kind.read(graph.store, id)) ?? roleKind.read(graph.store, id)
-  );
 }
 
 export function tupleDefinitionRead(graph: Graph, id: NodeId): NodeId | undefined {
