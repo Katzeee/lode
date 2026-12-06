@@ -9,7 +9,7 @@ import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
 import { readDocId } from "../../store/doc-id.ts";
 import type { CreationFacts } from "../../store/facts.ts";
 import type { NodeId } from "../../store/node-id.ts";
-import { tagReferences } from "../../tags/templates.ts";
+import { activeTags } from "../../tags/templates.ts";
 import { sharedViewRead } from "../../views/reads.ts";
 import { isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { associatedSubjectAt, holdersAt } from "../../projection/holders.ts";
@@ -36,6 +36,13 @@ import {
 /** A holder the enumeration reader yields, with the subject its pair names. */
 export type HolderRead = { holder: NodeAddress; subject: NodeAddress | undefined };
 
+/** A projected tag entry preserving its source's stable entry id and Lamport order across copies. */
+export type ProjectedTagEntry = {
+  readonly entryId: string;
+  readonly target: ProjectedTarget;
+  readonly order: number;
+};
+
 /**
  * Everything one projection contributes to its copying, read on the state before the copying writes,
  * so a copy made meanwhile never changes what a projection of the same context reads: once the root's
@@ -58,7 +65,7 @@ export type ProjectionReads = {
   readonly children: readonly NodeAddress[];
   readonly inline: readonly NodeAddress[];
   readonly holders: readonly HolderRead[];
-  readonly tags: readonly ProjectedTarget[];
+  readonly tags: readonly ProjectedTagEntry[];
   readonly homepage: Projected | undefined;
 };
 
@@ -80,7 +87,7 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const searchQuery = rawQuery === undefined ? undefined : projectQuery(graph, address, rawQuery, remappedTargets);
   const sharedView = rawView === undefined ? undefined : projectViewConfig(graph, address, rawView, remappedTargets);
   const children = childrenOf(graph, address).map((line) => line.node);
-  const tags = projectedTagReferences(graph, address);
+  const tags = projectedTagEntries(graph, address);
   const homepageContainer = homepageContainerOf(graph, stored);
   const projectedHomepage =
     homepageContainer === undefined ? undefined : project(graph, contextOf(address), homepageContainer);
@@ -110,15 +117,21 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   };
 }
 
-/** Projects local tag targets through every nested projection layer while keeping foreign tag targets intact. */
-function projectedTagReferences(graph: Graph, address: NodeAddress): ProjectedTarget[] {
+/** Projects local tag targets through every nested projection layer while preserving source entry ids and order. */
+function projectedTagEntries(graph: Graph, address: NodeAddress): ProjectedTagEntry[] {
   if (!isProjected(address)) {
-    return tagReferences(graph, address);
+    return activeTags(graph, address);
   }
   const localDoc = readDocId(graph.store.doc);
   const context = contextOf(address);
-  return projectedTagReferences(graph, address.source).map((ref) =>
-    ref.workspace === localDoc ? { workspace: ref.workspace, node: throughBoundary(graph, context, ref.node) } : ref,
+  return projectedTagEntries(graph, address.source).map((entry) =>
+    entry.target.workspace === localDoc
+      ? {
+          entryId: entry.entryId,
+          target: { workspace: entry.target.workspace, node: throughBoundary(graph, context, entry.target.node) },
+          order: entry.order,
+        }
+      : entry,
   );
 }
 
@@ -136,7 +149,11 @@ export function creationFacts(
   const name = reads.name.map(({ run, target }): Delta<string> =>
     target === undefined ? run : { insert: run.insert ?? "", attributes: { ...run.attributes, ref: idOf(target) } },
   );
-  const tags = reads.tags.map((ref) => ({ workspace: ref.workspace, node: idOf(ref.node) }));
+  const tags = reads.tags.map((entry) => ({
+    entryId: entry.entryId,
+    target: { workspace: entry.target.workspace, node: idOf(entry.target.node) },
+    order: entry.order,
+  }));
   return {
     id,
     kind: reads.kind,

@@ -7,6 +7,7 @@ import type { DocId } from "./doc-id.ts";
 import type { NodeId } from "./node-id.ts";
 import type { NodeReference } from "./reference.ts";
 
+const TAG_BASE = "tagBase|";
 const TAG_ADD = "tagAdd|";
 const TAG_DEL = "tagDel|";
 
@@ -16,20 +17,32 @@ type StoredTagEntry = {
   readonly order: number;
 };
 
-/** One live tag membership entry on a host, carrying its unique entry id, target, and Lamport order. */
+/** One live tag membership entry on a host, carrying its stable entry id, target, and Lamport order. */
 export type TagEntryRecord = {
   readonly entryId: string;
   readonly target: NodeReference;
   readonly order: number;
 };
 
-/** Reads all active tag entries (creation-fact tags + undoable adds minus per-command tombstones) in deterministic order. */
-export function activeTagEntries(
-  facts: LoroMap | undefined,
-  creationTags: readonly NodeReference[] | undefined,
-): TagEntryRecord[] {
+/**
+ * Writes per-entry creation-fact tag entries (`tagBase|<entryId>`), gated by `!real`. Because each
+ * copied tag keeps its source's position-independent entry id under its own map key, concurrent
+ * materializations with different tag orders merge per entry without clobbering or shifting ids.
+ */
+export function writeTagBaseEntries(facts: LoroMap, entries: readonly TagEntryRecord[]): void {
+  for (const entry of entries) {
+    const stored: StoredTagEntry = { workspace: entry.target.workspace, node: entry.target.node, order: entry.order };
+    facts.set(`${TAG_BASE}${entry.entryId}`, stored);
+  }
+}
+
+/** Reads all active tag entries (creation-fact entries + undoable adds minus per-command tombstones) in deterministic order. */
+export function activeTagEntries(facts: LoroMap | undefined, includeBase: boolean): TagEntryRecord[] {
+  if (facts === undefined) {
+    return [];
+  }
+  const keys = facts.keys() as string[];
   const tombstoned = new Set<string>();
-  const keys = (facts?.keys() ?? []) as string[];
   for (const key of keys) {
     if (key.startsWith(TAG_DEL)) {
       const rest = key.slice(TAG_DEL.length);
@@ -40,43 +53,30 @@ export function activeTagEntries(
     }
   }
 
-  const active: TagEntryRecord[] = [];
-  if (creationTags !== undefined) {
-    for (const [index, target] of creationTags.entries()) {
-      const entryId = `base:${index}`;
-      if (!tombstoned.has(entryId)) {
-        active.push({ entryId, target, order: index });
-      }
+  const active = new Map<string, TagEntryRecord>();
+  for (const key of keys) {
+    let entryId: string | undefined;
+    if (includeBase && key.startsWith(TAG_BASE)) {
+      entryId = key.slice(TAG_BASE.length);
+    } else if (key.startsWith(TAG_ADD)) {
+      entryId = key.slice(TAG_ADD.length);
+    }
+    if (entryId === undefined || tombstoned.has(entryId) || active.has(entryId)) {
+      continue;
+    }
+    const raw = facts.get(key) as StoredTagEntry | undefined;
+    if (raw !== undefined) {
+      active.set(entryId, { entryId, target: { workspace: raw.workspace, node: raw.node }, order: raw.order });
     }
   }
-  if (facts !== undefined) {
-    for (const key of keys) {
-      if (!key.startsWith(TAG_ADD)) {
-        continue;
-      }
-      const entryId = key.slice(TAG_ADD.length);
-      if (tombstoned.has(entryId)) {
-        continue;
-      }
-      const raw = facts.get(key) as StoredTagEntry | undefined;
-      if (raw !== undefined) {
-        active.push({ entryId, target: { workspace: raw.workspace, node: raw.node }, order: raw.order });
-      }
-    }
-  }
-  return active.sort(compareTagEntries);
+  return [...active.values()].sort(compareTagEntries);
 }
 
 /** Appends a fresh observed tag entry with strictly increasing Lamport order so re-adds always append after prior tags. */
-export function addTagEntry(
-  facts: LoroMap,
-  creationTagCount: number,
-  target: NodeReference,
-  command: CommandId,
-): string {
-  let maxOrder = creationTagCount - 1;
+export function addTagEntry(facts: LoroMap, target: NodeReference, command: CommandId): string {
+  let maxOrder = -1;
   for (const key of facts.keys() as string[]) {
-    if (key.startsWith(TAG_ADD)) {
+    if (key.startsWith(TAG_BASE) || key.startsWith(TAG_ADD)) {
       const raw = facts.get(key) as StoredTagEntry | undefined;
       if (raw !== undefined && raw.order > maxOrder) {
         maxOrder = raw.order;
@@ -100,20 +100,27 @@ export function removeTagEntries(facts: LoroMap, entries: readonly TagEntryRecor
   }
 }
 
+function parseCommandEntry(entryId: string): { command: CommandId; sub: number } | undefined {
+  const sep = entryId.lastIndexOf(":");
+  if (sep <= 0) {
+    return undefined;
+  }
+  const command = entryId.slice(0, sep);
+  const sub = entryId.slice(sep + 1);
+  return /^\d+:\d+$/.test(command) && /^\d+$/.test(sub)
+    ? { command: command as CommandId, sub: Number(sub) }
+    : undefined;
+}
+
 function compareTagEntries(a: TagEntryRecord, b: TagEntryRecord): number {
   if (a.order !== b.order) {
     return a.order - b.order;
   }
-  const aBase = a.entryId.startsWith("base:");
-  const bBase = b.entryId.startsWith("base:");
-  if (aBase !== bBase) {
-    return aBase ? -1 : 1;
+  const aCmd = parseCommandEntry(a.entryId);
+  const bCmd = parseCommandEntry(b.entryId);
+  if (aCmd !== undefined && bCmd !== undefined) {
+    const byCmd = compareCommands(aCmd.command, bCmd.command);
+    return byCmd !== 0 ? byCmd : aCmd.sub - bCmd.sub;
   }
-  if (aBase) {
-    return Number(a.entryId.slice(5)) - Number(b.entryId.slice(5));
-  }
-  const aSep = a.entryId.lastIndexOf(":");
-  const bSep = b.entryId.lastIndexOf(":");
-  const byCmd = compareCommands(a.entryId.slice(0, aSep) as CommandId, b.entryId.slice(0, bSep) as CommandId);
-  return byCmd !== 0 ? byCmd : Number(a.entryId.slice(aSep + 1)) - Number(b.entryId.slice(bSep + 1));
+  return a.entryId < b.entryId ? -1 : a.entryId > b.entryId ? 1 : 0;
 }
