@@ -26,9 +26,10 @@ describe("supertag hue assignment", () => {
     assert.equal(supertagHue(projected, "Task"), first);
   });
 
-  it("picks the first non-neutral tag hue for a tagged row and own hue for a supertag row", () => {
+  it("intentional difference: uses the first non-neutral hue instead of segmenting marker colors for multiple tags", () => {
     const dayTag = "tag-day" as NodeId;
     const articleTag = "tag-article" as NodeId;
+    const projectTag = "tag-project" as NodeId;
     const host = "node-1" as NodeId;
 
     assert.equal(
@@ -38,6 +39,7 @@ describe("supertag hue assignment", () => {
         tags: [
           { node: dayTag, name: [{ text: "day" }] },
           { node: articleTag, name: [{ text: "Article" }] },
+          { node: projectTag, name: [{ text: "Project" }] },
         ],
       }),
       supertagHue(articleTag, "Article"),
