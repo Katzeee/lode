@@ -403,9 +403,8 @@ test(
 
       // Add template child 检查清单 under 任务 (expanded after creation, using its nested placeholder).
       const taskRow = page.getByRole("list", { name: "Schema 大纲" }).getByRole("listitem").first();
-      const taskBullet = taskRow.locator('[data-marker="tag"]').first();
-      await taskBullet.waitFor();
-      const taskHue = await taskBullet.getAttribute("data-hue");
+      strictEqual(await taskRow.getAttribute("data-marker"), "tag");
+      const taskHue = await taskRow.locator(".cairn-OutlineBulletSlot").first().getAttribute("data-hue");
       strictEqual(typeof taskHue === "string" && taskHue.length > 0, true);
       await taskRow.getByRole("button", { name: "新建节点" }).click();
       await page.keyboard.insertText("检查清单");
@@ -443,13 +442,13 @@ test(
       await listbox.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "移除 #任务" }).first().waitFor();
       const homeList = page.getByRole("list", { name: "Workspace 大纲" });
-      const taggedBullet = homeList
+      const taggedBulletSlot = homeList
         .getByRole("listitem")
         .filter({ hasText: "实例一" })
         .first()
-        .locator(".cairn-OutlineBullet")
+        .locator(".cairn-OutlineBulletSlot")
         .first();
-      strictEqual(await taggedBullet.getAttribute("data-hue"), taskHue);
+      strictEqual(await taggedBulletSlot.getAttribute("data-hue"), taskHue);
 
       // Create 实例二 at top level and tag with #任务 too.
       const firstBox = homeList
