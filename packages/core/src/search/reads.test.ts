@@ -800,3 +800,92 @@ test("concurrent materialization with reordered or expanded template tags preser
     );
   }
 });
+
+test("single execute adding a tag to a template row and then to its projection keeps both entries distinct", (t) => {
+  const a = open(t, 1n);
+  const tagX = a.execute(createSupertag, "X");
+  const tagY = a.execute(createSupertag, "Y");
+  const container = a.execute(createSupertag, "Container");
+  const templateRow = named(a, "Template row", container);
+
+  const inst = named(a, "Instance");
+  ok(a.execute(addTag, [inst], container));
+  const proj = a.readOutline(inst).rows[0]!.node;
+  ok(isProjected(proj));
+
+  a.execute((scope) => {
+    ok(addTag(scope, [templateRow], tagX));
+    ok(addTag(scope, [proj], tagY));
+  });
+
+  const copy = a.readOutline(inst).rows[0]!.node;
+  equal(isProjected(copy), false);
+  const reopened = Workspace.open(a.snapshot(), 2n);
+  t.after(() => reopened.close());
+  for (const replica of [a, reopened]) {
+    deepStrictEqual(
+      replica.readNodeHeader(copy).tags.map((tag) => tag.node),
+      [tagX, tagY],
+    );
+  }
+
+  // Removing either tag leaves the other intact because each entry has a distinct command-scoped id.
+  ok(a.execute(removeTag, [copy], tagY));
+  deepStrictEqual(
+    a.readNodeHeader(copy).tags.map((tag) => tag.node),
+    [tagX],
+  );
+  ok(a.undo());
+  ok(a.execute(removeTag, [copy], tagX));
+  deepStrictEqual(
+    a.readNodeHeader(copy).tags.map((tag) => tag.node),
+    [tagY],
+  );
+  ok(a.undo());
+
+  // Undo and Redo of the combined execute stay consistent.
+  ok(a.undo());
+  ok(isProjected(a.readOutline(inst).rows[0]!.node));
+  deepStrictEqual(a.readNodeHeader(templateRow).tags, []);
+  ok(a.redo());
+  deepStrictEqual(
+    a.readNodeHeader(copy).tags.map((tag) => tag.node),
+    [tagX, tagY],
+  );
+});
+
+test("concurrent same-order tag additions break ties numerically by peer id rather than lexically", (t) => {
+  const origin = open(t, 1n);
+  const tagX = origin.execute(createSupertag, "X");
+  const tagY = origin.execute(createSupertag, "Y");
+  const first = named(origin, "First");
+  const second = named(origin, "Second");
+
+  const p2 = Workspace.open(origin.snapshot(), 2n);
+  const p10 = Workspace.open(origin.snapshot(), 10n);
+  t.after(() => {
+    p2.close();
+    p10.close();
+  });
+
+  // Peer 2 < Peer 10 numerically (whereas "10" < "2" lexically) in both tag assignments.
+  ok(p2.execute(addTag, [first], tagX));
+  ok(p10.execute(addTag, [first], tagY));
+  ok(p10.execute(addTag, [second], tagX));
+  ok(p2.execute(addTag, [second], tagY));
+
+  exchange(p2, p10);
+  const reopened = Workspace.open(p2.snapshot(), 3n);
+  t.after(() => reopened.close());
+
+  for (const replica of [p2, p10, reopened]) {
+    deepStrictEqual(
+      replica.readNodeHeader(first).tags.map((tag) => tag.node),
+      [tagX, tagY],
+    );
+    deepStrictEqual(
+      replica.readNodeHeader(second).tags.map((tag) => tag.node),
+      [tagY, tagX],
+    );
+  }
+});
