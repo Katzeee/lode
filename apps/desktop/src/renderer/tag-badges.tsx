@@ -34,7 +34,7 @@ export function TagBadges({ replica, host, tags, canRemove, closing, onOpenNode 
             onSelect={() => onOpenNode(tag.node)}
             prefix="#"
             removeLabel={t("tag.remove", name)}
-            size="sm"
+            variant="subtle"
           >
             {name}
           </Badge>

@@ -12,6 +12,16 @@
 .lode-line-editor .ProseMirror p {
   margin: 0;
 }
+/* Share line boxes with the badges while keeping them outside the editable DOM. */
+.lode-line-editor[data-inline="true"],
+.lode-line-editor[data-inline="true"] .ProseMirror:not([data-empty="true"]),
+.lode-line-editor[data-inline="true"] .ProseMirror:not([data-empty="true"]) p {
+  display: inline;
+}
+.lode-line-editor[data-inline="true"] .ProseMirror[data-empty="true"] {
+  display: inline-block;
+  min-inline-size: 1ch;
+}
 .lode-line-editor .ProseMirror strong {
   font-weight: var(--cairn-weight-semibold);
 }

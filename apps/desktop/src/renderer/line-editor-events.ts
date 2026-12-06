@@ -25,6 +25,7 @@ export type LineEditorProps = {
   runs: readonly OutlineNameRun[];
   focus: Focus | undefined;
   writable: boolean;
+  inline?: boolean;
   label?: string;
   placeholder?: string;
   immediatePlaceholder?: boolean;
