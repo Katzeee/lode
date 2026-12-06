@@ -36,84 +36,82 @@ test("the development seed reopens the current copy and starts a distinct worksp
 
 function verifyTemplateScenarios(workspace: Workspace): void {
   const { home, schema } = workspace.system;
-  const live = child(workspace, home, "界面对齐");
-  const edited = child(workspace, home, "验收记录");
+  const live = child(workspace, home, "发布说明");
+  const edited = reviewRow(workspace);
+  const draft = child(workspace, home, "草稿");
   const definition = child(workspace, schema, "任务");
-  const published = child(workspace, schema, "界面复核");
-  const publishedReference = child(workspace, home, "界面复核");
-  deepStrictEqual([published.isSupertag, published.link], [true, "original"]);
-  deepStrictEqual([publishedReference.node, publishedReference.link], [published.node, "reference"]);
-  const review = workspace.readOutline(home).rows.find((row) => title(row.name).startsWith("发布前复核 ·"));
-  ok(review);
+  const published = child(workspace, schema, "界面");
+  const publishedReference = child(workspace, home, "界面");
+  deepStrictEqual(draft.tags, []);
   deepStrictEqual(
-    review.tags.map((tag) => tag.node),
+    live.tags.map(({ node }) => node),
+    [definition.node],
+  );
+  deepStrictEqual([published.isSupertag, published.link], [true, "original"]);
+  deepStrictEqual(
+    [publishedReference.node, publishedReference.isSupertag, publishedReference.link],
+    [published.node, true, "reference"],
+  );
+  deepStrictEqual(
+    edited.tags.map(({ node }) => node),
     [definition.node, published.node],
   );
-  child(workspace, review.node, "复核窗口尺寸");
+  ok(isProjected(child(workspace, edited.node, "间距").node));
 
-  const sourceBranch = child(workspace, definition.node, "检查清单");
-  const liveBranch = child(workspace, live.node, "检查清单");
-  const editedBranch = child(workspace, edited.node, "检查清单");
-  const liveItem = child(workspace, liveBranch.node, "核对顶部面包屑");
-  const editedItem = child(workspace, editedBranch.node, "已在窄窗口核对面包屑");
+  const sourceBranch = child(workspace, definition.node, "清单");
+  const liveBranch = child(workspace, live.node, "清单");
+  const editedBranch = child(workspace, edited.node, "清单");
+  const liveItem = child(workspace, liveBranch.node, "面包屑");
+  const editedItem = child(workspace, editedBranch.node, "已查面包屑");
   ok(isProjected(liveItem.node));
   ok(!isProjected(editedItem.node));
-  const sourceItem = child(workspace, sourceBranch.node, "核对顶部面包屑");
-  const sourceSibling = child(workspace, sourceBranch.node, "核对标题与正文间距");
-  const separateBranch = child(workspace, definition.node, "待确认的问题");
-  workspace.execute(editText, sourceItem.node, [{ insert: "重新" }]);
-  workspace.execute(editText, sourceSibling.node, [{ insert: "重新" }]);
-  workspace.execute(editText, separateBranch.node, [{ insert: "重新整理" }]);
-  child(workspace, liveBranch.node, "重新核对顶部面包屑");
-  child(workspace, liveBranch.node, "重新核对标题与正文间距");
-  child(workspace, editedBranch.node, "已在窄窗口核对面包屑");
-  child(workspace, editedBranch.node, "核对标题与正文间距");
-  child(workspace, live.node, "重新整理待确认的问题");
-  child(workspace, edited.node, "重新整理待确认的问题");
+  const sourceItem = child(workspace, sourceBranch.node, "面包屑");
+  const sourceSibling = child(workspace, sourceBranch.node, "圆点");
+  const separateBranch = child(workspace, definition.node, "备注");
+  workspace.execute(editText, sourceItem.node, [{ insert: "复查" }]);
+  workspace.execute(editText, sourceSibling.node, [{ insert: "复查" }]);
+  workspace.execute(editText, separateBranch.node, [{ insert: "补充" }]);
+  child(workspace, liveBranch.node, "复查面包屑");
+  child(workspace, liveBranch.node, "复查圆点");
+  child(workspace, editedBranch.node, "已查面包屑");
+  child(workspace, editedBranch.node, "圆点");
+  child(workspace, live.node, "补充备注");
+  child(workspace, edited.node, "补充备注");
 }
 
 function verifyReleaseScenarios(workspace: Workspace): void {
   const { home, trash } = workspace.system;
-  const releases = child(workspace, home, "交付记录");
-  const design = child(workspace, releases.node, "设计交付");
-  const draft = child(workspace, releases.node, "草稿区");
-  const handoff = child(workspace, releases.node, "交接清单");
-  const original = child(workspace, design.node, "Design Notes");
-  const plain = child(workspace, handoff.node, "Design Notes");
-  const references = child(workspace, home, "验收资料");
-  const alias = child(workspace, references.node, "设计参考");
-  const tagged = child(workspace, references.node, "界面对齐");
-  const trashed = child(workspace, trash, "旧版发布说明");
+  const draft = child(workspace, home, "草稿");
+  const live = child(workspace, home, "发布说明");
+  const original = child(workspace, draft.node, "发布说明");
+  const plain = child(workspace, live.node, "发布说明");
+  const edited = reviewRow(workspace);
+  const alias = child(workspace, edited.node, "草稿链接");
+  const trashed = child(workspace, trash, "旧稿");
   deepStrictEqual([original.link, original.hasChildren], ["original", true]);
   deepStrictEqual([plain.node, plain.link, plain.hasAlias], [original.node, "reference", false]);
+  deepStrictEqual(
+    plain.tags.map((tag) => title(tag.name)),
+    ["界面"],
+  );
   deepStrictEqual([alias.node, alias.link, alias.hasAlias], [original.node, "reference", true]);
-  deepStrictEqual([tagged.link, tagged.tags.map((tag) => title(tag.name))], ["reference", ["任务"]]);
-  child(workspace, references.node, "");
-  child(workspace, trashed.node, "保留的旧版截图清单");
+  child(workspace, draft.node, "");
+  child(workspace, trashed.node, "附注");
+  ok(edited.name.some((run) => run.bold && run.text === "Release candidate"));
+  ok(edited.name.some((run) => run.italic && run.text === "键盘导航与中文输入"));
+  ok(edited.name.some((run) => run.strike && run.text === "旧快捷键"));
+  ok(edited.name.some((run) => run.code && run.text === "Ctrl+K"));
 
   const index = new SearchIndex(":memory:");
   try {
     index.advance(workspace);
     const search = (query: string) => index.search(workspace, { type: "searchNodes", query, limit: 50 });
-    const releaseNotes = [
-      child(workspace, design.node, "发布说明").node,
-      child(workspace, draft.node, "发布说明").node,
-    ];
+    deepStrictEqual(new Set(search("发布说明").map(({ node }) => node)), new Set([live.node, original.node]));
     deepStrictEqual(
-      new Set(
-        search("发布说明")
-          .filter((entry) => entry.name === "发布说明")
-          .map(({ node }) => node),
-      ),
-      new Set(releaseNotes),
+      search("Release").map(({ node }) => node),
+      [edited.node],
     );
-    deepStrictEqual(
-      search("Design")
-        .filter((entry) => entry.name === "Design Notes")
-        .map(({ node }) => node),
-      [original.node],
-    );
-    deepStrictEqual(search("旧版发布说明"), []);
+    deepStrictEqual(search("旧稿"), []);
   } finally {
     index.close();
   }
@@ -122,10 +120,10 @@ function verifyReleaseScenarios(workspace: Workspace): void {
 function verifyJournalScenarios(workspace: Workspace): void {
   const date = "2025-03-12";
   const examples = [
-    ["day", "每日计划"],
-    ["week", "本周重点"],
-    ["month", "本月回顾"],
-    ["year", "年度目标"],
+    ["day", "日计划"],
+    ["week", "周计划"],
+    ["month", "月计划"],
+    ["year", "年计划"],
   ] as const;
   for (const [granularity, template] of examples) {
     const [tag] = workspace.readJournalDefaultTags(granularity);
@@ -138,6 +136,14 @@ function verifyJournalScenarios(workspace: Workspace): void {
     );
     ok(isProjected(child(workspace, period, template).node));
   }
+}
+
+function reviewRow(workspace: Workspace) {
+  const row = workspace
+    .readOutline(workspace.system.home)
+    .rows.find(({ name }) => title(name).startsWith("桌面发布复核"));
+  ok(row);
+  return row;
 }
 
 function child(workspace: Workspace, parent: NodeAddress, name: string) {
