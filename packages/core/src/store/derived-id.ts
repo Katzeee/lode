@@ -38,6 +38,24 @@ export function generation(base: NodeId, n: number): NodeId {
   return (n === 0 ? base : `${base}#${n}`) as NodeId;
 }
 
+/** The generation index of `node` relative to `base` (`0` for `base`, `n` for `base#n`), or undefined. */
+export function generationNumber(base: NodeId, node: NodeId): number | undefined {
+  if (node === base) {
+    return 0;
+  }
+  const prefix = `${base}#`;
+  if (!node.startsWith(prefix)) {
+    return undefined;
+  }
+  const suffix = node.slice(prefix.length);
+  return /^[1-9]\d*$/.test(suffix) ? Number(suffix) : undefined;
+}
+
+/** Whether `node` is any derived generation of `base`. */
+export function isGenerationOf(base: NodeId, node: NodeId): boolean {
+  return generationNumber(base, node) !== undefined;
+}
+
 /** Every allocated generation of `base`, oldest first; they are allocated without gaps. */
 export function allocatedGenerations(store: Store, base: NodeId): NodeId[] {
   const ids: NodeId[] = [];

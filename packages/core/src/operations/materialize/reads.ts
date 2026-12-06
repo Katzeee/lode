@@ -4,10 +4,8 @@ import type { Delta } from "loro-crdt";
 import { nameOf } from "../../graph/content.ts";
 import { searchQueryRead } from "../../graph/document-type.ts";
 import type { Graph } from "../../graph/graph.ts";
-import { homepageContainerOf } from "../../graph/homepage.ts";
-import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
-import type { SearchQuery } from "../../search/query.ts";
-import { readDocId, type DocId } from "../../store/doc-id.ts";
+import { homepageContainerOf, homepageEntries, isHomepageContainer } from "../../graph/homepage.ts";
+import { descriptionRead, journalDateRead, ownerOf } from "../../graph/presence.ts";
 import { clearedTags, type CreationFacts } from "../../store/facts.ts";
 import { listingEntries } from "../../store/listings.ts";
 import type { NodeId } from "../../store/node-id.ts";
@@ -25,8 +23,15 @@ import {
   kindAt,
   metanodeCandidatesAt,
   ownerAt,
-  throughBoundary,
 } from "../../projection/readers.ts";
+import {
+  materializeQuery,
+  materializeViewConfig,
+  projectQuery,
+  projectViewConfig,
+  type ProjectedSearchQuery,
+  type ProjectedViewConfig,
+} from "./remap.ts";
 
 /** A holder the enumeration reader yields, with the subject its pair names. */
 export type HolderRead = { holder: NodeAddress; subject: NodeAddress | undefined };
@@ -34,15 +39,6 @@ export type HolderRead = { holder: NodeAddress; subject: NodeAddress | undefined
 /** A listed child to copy: either an addressable workspace node or a qualified cross-workspace tag target. */
 export type ChildRead =
   { readonly kind: "node"; readonly address: NodeAddress } | { readonly kind: "foreign"; readonly target: NodeId };
-
-type ProjectedTarget = { readonly workspace: DocId; readonly node: NodeAddress };
-
-type ProjectedSearchQuery =
-  | { readonly type: "empty" }
-  | { readonly type: "supertag"; readonly tag: ProjectedTarget }
-  | { readonly type: "childOf"; readonly parent: ProjectedTarget | "context" }
-  | { readonly type: "ownedBy"; readonly owner: ProjectedTarget | "context" }
-  | { readonly type: "and"; readonly clauses: readonly ProjectedSearchQuery[] };
 
 /**
  * Everything one projection contributes to its copying, read on the state before the copying writes,
@@ -57,8 +53,8 @@ export type ProjectionReads = {
   readonly description: string | undefined;
   readonly journalDate: CreationFacts["journalDate"];
   readonly searchQuery: ProjectedSearchQuery | undefined;
-  readonly queryTargets: readonly NodeAddress[];
-  readonly sharedView: CreationFacts["sharedView"];
+  readonly sharedView: ProjectedViewConfig | undefined;
+  readonly remappedTargets: readonly NodeAddress[];
   readonly sourceId: NodeId;
   /** The copied name's runs, each mention with the address its target reads as when the name is mapped. */
   readonly name: readonly { run: Delta<string>; target?: NodeAddress }[];
@@ -83,9 +79,10 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const kind = kindAt(graph, address);
   const definition = definitionAt(graph, address);
   const rawQuery = searchQueryRead(graph, stored);
-  const queryTargets: NodeAddress[] = [];
-  const searchQuery = rawQuery === undefined ? undefined : projectQuery(graph, address, rawQuery, queryTargets);
-  const sharedView = sharedViewRead(graph, stored);
+  const rawView = sharedViewRead(graph, stored);
+  const remappedTargets: NodeAddress[] = [];
+  const searchQuery = rawQuery === undefined ? undefined : projectQuery(graph, address, rawQuery, remappedTargets);
+  const sharedView = rawView === undefined ? undefined : projectViewConfig(graph, address, rawView, remappedTargets);
   const clearedHost =
     kind === "tuple" &&
     definition !== undefined &&
@@ -106,8 +103,8 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     description: descriptionRead(graph, stored),
     journalDate: journalDateRead(graph, stored),
     searchQuery,
-    queryTargets,
     sharedView,
+    remappedTargets,
     sourceId: isProjected(source) ? storedNode(source) : source,
     name: nameOf(graph, stored).map((run) => {
       const ref = run.attributes?.ref;
@@ -133,6 +130,15 @@ function readChildren(
 ): ChildRead[] {
   const localLines = childrenOf(graph, address);
   if (clearedHost === undefined) {
+    if (isHomepageContainer(graph, stored)) {
+      const ownerTag = ownerOf(graph, stored);
+      if (ownerTag !== undefined) {
+        const visible = new Set(homepageEntries(graph, ownerTag).map((entry) => entry.node));
+        return localLines
+          .filter((line) => visible.has(storedNode(line.node)))
+          .map((line) => ({ kind: "node", address: line.node }));
+      }
+    }
     return localLines.map((line) => ({ kind: "node", address: line.node }));
   }
   const hostId = storedNode(clearedHost);
@@ -169,7 +175,7 @@ export function creationFacts(
   reads: ProjectionReads,
   id: NodeId,
   idOf: (address: NodeAddress) => NodeId,
-  queryIdOf: (address: NodeAddress) => NodeId = idOf,
+  softIdOf: (address: NodeAddress) => NodeId = idOf,
 ): CreationFacts {
   const name = reads.name.map(({ run, target }): Delta<string> =>
     target === undefined ? run : { insert: run.insert ?? "", attributes: { ...run.attributes, ref: idOf(target) } },
@@ -180,75 +186,9 @@ export function creationFacts(
     tupleDefinitionId: reads.definition === undefined ? undefined : idOf(reads.definition),
     description: reads.description,
     journalDate: reads.journalDate,
-    searchQuery: reads.searchQuery === undefined ? undefined : materializeQuery(reads.searchQuery, queryIdOf),
-    sharedView: reads.sharedView,
+    searchQuery: reads.searchQuery === undefined ? undefined : materializeQuery(reads.searchQuery, softIdOf),
+    sharedView: reads.sharedView === undefined ? undefined : materializeViewConfig(reads.sharedView, softIdOf),
     sourceId: reads.sourceId,
     nameBase: name.length > 0 ? name : undefined,
   };
-}
-
-function projectTarget(
-  graph: Graph,
-  address: Projected,
-  target: { readonly workspace: DocId; readonly node: NodeId },
-  collected: NodeAddress[],
-): ProjectedTarget {
-  const localDoc = readDocId(graph.store.doc);
-  if (target.workspace !== localDoc) {
-    return target;
-  }
-  const mapped = throughBoundary(graph, contextOf(address), target.node);
-  if (isProjected(mapped)) {
-    collected.push(mapped);
-  }
-  return { workspace: target.workspace, node: mapped };
-}
-
-function projectQuery(
-  graph: Graph,
-  address: Projected,
-  query: SearchQuery,
-  collected: NodeAddress[],
-): ProjectedSearchQuery {
-  switch (query.type) {
-    case "empty":
-      return query;
-    case "supertag":
-      return { type: "supertag", tag: projectTarget(graph, address, query.tag, collected) };
-    case "childOf":
-      return {
-        type: "childOf",
-        parent: query.parent === "context" ? "context" : projectTarget(graph, address, query.parent, collected),
-      };
-    case "ownedBy":
-      return {
-        type: "ownedBy",
-        owner: query.owner === "context" ? "context" : projectTarget(graph, address, query.owner, collected),
-      };
-    case "and":
-      return { type: "and", clauses: query.clauses.map((clause) => projectQuery(graph, address, clause, collected)) };
-  }
-}
-
-function materializeQuery(query: ProjectedSearchQuery, idOf: (address: NodeAddress) => NodeId): SearchQuery {
-  switch (query.type) {
-    case "empty":
-      return query;
-    case "supertag":
-      return { type: "supertag", tag: { workspace: query.tag.workspace, node: idOf(query.tag.node) } };
-    case "childOf":
-      return {
-        type: "childOf",
-        parent:
-          query.parent === "context" ? "context" : { workspace: query.parent.workspace, node: idOf(query.parent.node) },
-      };
-    case "ownedBy":
-      return {
-        type: "ownedBy",
-        owner:
-          query.owner === "context" ? "context" : { workspace: query.owner.workspace, node: idOf(query.owner.node) },
-      };
-    case "and":
-      return { type: "and", clauses: query.clauses.map((clause) => materializeQuery(clause, idOf)) };
-  }
 }

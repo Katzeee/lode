@@ -1,6 +1,6 @@
 // Purpose: Identifies a supertag definition's homepage entries container and reads its ordered entry occurrences.
 
-import { homepageId } from "../store/derived-id.ts";
+import { defaultSearchId, generationNumber, homepageId, isGenerationOf } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "./graph.ts";
 import { occurrences, type Occurrence } from "./occurrences.ts";
@@ -20,8 +20,34 @@ export function homepageContainerOf(graph: Graph, tag: NodeId): NodeId | undefin
     : undefined;
 }
 
-/** Ordered homepage entry occurrences of `tag`, distinct from `tag`'s template outline children. */
+/**
+ * Ordered homepage entry occurrences of `tag`, distinct from `tag`'s template outline children.
+ *
+ * Concurrent policy: replicas with different prior conversion/undo histories can concurrently
+ * allocate different generations of `defaultSearchId(tag)`. Only the smallest live generation is
+ * exposed so every replica and reopened snapshot converges on one default "Everything tagged" entry.
+ */
 export function homepageEntries(graph: Graph, tag: NodeId): Occurrence[] {
   const container = homepageContainerOf(graph, tag);
-  return container === undefined ? [] : occurrences(graph, container);
+  if (container === undefined) {
+    return [];
+  }
+  const raw = occurrences(graph, container);
+  const defaultBase = defaultSearchId(tag);
+  let canonical: NodeId | undefined;
+  let canonicalGen = Number.POSITIVE_INFINITY;
+  let defaultCount = 0;
+  for (const entry of raw) {
+    const gen = generationNumber(defaultBase, entry.node);
+    if (gen !== undefined) {
+      defaultCount += 1;
+      if (gen < canonicalGen) {
+        canonicalGen = gen;
+        canonical = entry.node;
+      }
+    }
+  }
+  return defaultCount <= 1
+    ? raw
+    : raw.filter((entry) => entry.node === canonical || !isGenerationOf(defaultBase, entry.node));
 }

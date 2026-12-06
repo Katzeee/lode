@@ -186,6 +186,9 @@ export function tagReferencesOf(graph: Graph, workspace: DocId, node: NodeId): N
           continue;
         }
         const ref = readReference(workspace, entry);
+        if (ref.workspace === workspace && !lists(graph, application, ref.node)) {
+          continue;
+        }
         const key = `${ref.workspace}:${ref.node}`;
         if (seen.has(key)) {
           continue;

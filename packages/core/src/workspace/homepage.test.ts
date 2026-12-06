@@ -16,6 +16,7 @@ import {
   removeSupertagTab,
   removeTag,
   reorderSupertagTab,
+  setViewFilters,
   Workspace,
   type NodeId,
 } from "../index.ts";
@@ -241,8 +242,69 @@ test("concurrent convertToSupertag after Undo converges on one default search wi
   }
 });
 
-test("projected supertag homepage materialization copies full tabs, remaps search targets, and refuses stale projections", (t) => {
+test("concurrent convertToSupertag with divergent prior undo histories converges on one default search across reopen, reorder, remove, and undo", (t) => {
+  const a = open(t, 1n);
+  const node = named(a, "Topic");
+  // Fork B BEFORE A converts and undoes, so A allocates generation 1 while B allocates generation 0 offline.
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  ok(a.execute(convertToSupertag, [node], a.system.home));
+  ok(a.undo());
+  equal(a.readSupertagHomepage(node), undefined);
+
+  ok(a.execute(convertToSupertag, [node], a.system.home));
+  ok(b.execute(convertToSupertag, [node], b.system.home));
+  exchange(a, b);
+
+  const reopened = Workspace.open(a.snapshot(), 3n);
+  t.after(() => reopened.close());
+  const expectedTab = a.readSupertagHomepage(node)?.entries[0]?.node;
+  ok(expectedTab);
+  for (const replica of [a, b, reopened]) {
+    const homepage = replica.readSupertagHomepage(node);
+    ok(homepage);
+    equal(homepage.entries.length, 1);
+    equal(homepage.entries[0]!.node, expectedTab);
+    equal(homepage.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Topic");
+  }
+
+  // Reordering and removing the canonical default tab operate cleanly without exposing hidden duplicate generations.
+  const notesTab = a.execute(addSupertagNoteTab, node, "Notes");
+  ok(notesTab);
+  ok(a.execute(reorderSupertagTab, node, expectedTab, 1));
+  deepStrictEqual(
+    a.readSupertagHomepage(node)!.entries.map((e) => e.node),
+    [notesTab, expectedTab],
+  );
+  ok(a.execute(removeSupertagTab, node, expectedTab));
+  deepStrictEqual(
+    a.readSupertagHomepage(node)!.entries.map((e) => e.node),
+    [notesTab],
+  );
+  ok(a.undo());
+  deepStrictEqual(
+    a.readSupertagHomepage(node)!.entries.map((e) => e.node),
+    [notesTab, expectedTab],
+  );
+  ok(a.undo());
+  ok(a.undo());
+  exchange(a, b);
+
+  // Undoing B's generation-0 conversion leaves A's generation-1 default search seamlessly visible on both replicas.
+  ok(b.undo());
+  exchange(a, b);
+  for (const replica of [a, b]) {
+    const homepage = replica.readSupertagHomepage(node);
+    ok(homepage);
+    equal(homepage.entries.length, 1);
+    equal(homepage.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Topic");
+  }
+});
+
+test("projected supertag homepage materialization copies full tabs, remaps search and view filter targets, and refuses stale projections", (t) => {
   const w = open(t);
+  const externalTag = w.execute(createSupertag, "External");
   const containerTag = w.execute(createSupertag, "Container");
   const nestedTag = named(w, "NestedTag", containerTag);
   ok(w.execute(convertToSupertag, [nestedTag], containerTag));
@@ -254,6 +316,12 @@ test("projected supertag homepage materialization copies full tabs, remaps searc
   ok(guideStep);
   ok(w.execute(addSupertagReferenceTab, nestedTag, sharedDoc));
   const sourceDefaultTab = w.readSupertagHomepage(nestedTag)!.entries[0]!.node;
+  ok(
+    w.execute(setViewFilters, sourceDefaultTab, [
+      { type: "supertag", tag: { workspace: w.id, node: nestedTag } },
+      { type: "supertag", tag: { workspace: w.id, node: externalTag } },
+    ]),
+  );
 
   const instA = named(w, "Instance A");
   const instB = named(w, "Instance B");
@@ -302,17 +370,31 @@ test("projected supertag homepage materialization copies full tabs, remaps searc
     ["Step 1"],
   );
 
-  // The cloned default search targets copyA rather than the template source nestedTag.
+  // The cloned default search remaps both its query and sharedView filters to copyA while keeping externalTag.
+  deepStrictEqual(copyHomepage.entries[0]!.view.config.filters, [
+    { type: "supertag", tag: { workspace: w.id, node: copyA } },
+    { type: "supertag", tag: { workspace: w.id, node: externalTag } },
+  ]);
   const taggedWithCopy = named(w, "Tagged Copy");
   const taggedWithSource = named(w, "Tagged Source");
   ok(w.execute(addTag, [taggedWithCopy], copyA));
+  ok(w.execute(addTag, [taggedWithCopy], externalTag));
   ok(w.execute(addTag, [taggedWithSource], nestedTag));
+  ok(w.execute(addTag, [taggedWithSource], externalTag));
   deepStrictEqual(
     w.readLiveSearch(copyDefaultTab)?.matches.map((m) => m.target.node),
     [taggedWithCopy],
   );
   deepStrictEqual(
+    w.readViewItems(copyDefaultTab).items.map((item) => item.target.node),
+    [taggedWithCopy],
+  );
+  deepStrictEqual(
     w.readLiveSearch(sourceDefaultTab)?.matches.map((m) => m.target.node),
+    [taggedWithSource],
+  );
+  deepStrictEqual(
+    w.readViewItems(sourceDefaultTab).items.map((item) => item.target.node),
     [taggedWithSource],
   );
 

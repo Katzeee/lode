@@ -4,7 +4,7 @@ import type { NodeId } from "../store/node-id.ts";
 import { hasName, nameString } from "./content.ts";
 import type { Graph } from "./graph.ts";
 import { metanodeTargets } from "./metanode.ts";
-import { listedNodes } from "./occurrences.ts";
+import { hasForeignListings, listedNodes } from "./occurrences.ts";
 import { descriptionRead, tupleDefinitionRead } from "./presence.ts";
 import { liveAssocRecords } from "./relations.ts";
 import { isInputPosition, isTuple, isTupleList, isTupleType, tupleValue, type ValueSlot } from "./tuples.ts";
@@ -48,14 +48,20 @@ export function holderIsEmpty(graph: Graph, holder: NodeId): boolean {
   return (
     exists(graph, holder) &&
     listedNodes(graph, holder).length === 0 &&
+    !hasForeignListings(graph, holder) &&
     nameString(graph, holder).trim() === "" &&
     (descriptionRead(graph, holder)?.trim() ?? "") === "" &&
     liveAssocRecords(graph, holder).length === 0 &&
-    metanodeTargets(graph, holder).every((metanode) => listedNodes(graph, metanode).length === 0)
+    metanodeTargets(graph, holder).every(
+      (metanode) => listedNodes(graph, metanode).length === 0 && !hasForeignListings(graph, metanode),
+    )
   );
 }
 
 function tupleIsEmpty(graph: Graph, id: NodeId, checkDefinition: boolean): boolean {
+  if (hasForeignListings(graph, id)) {
+    return false;
+  }
   const value = tupleValue(graph, id);
   if (isTupleList(graph, id) || (value && !isInputPosition(value) && value.link === "reference")) {
     return false;
@@ -68,13 +74,14 @@ function tupleIsEmpty(graph: Graph, id: NodeId, checkDefinition: boolean): boole
 }
 
 function nodeIsEmpty(graph: Graph, id: NodeId): boolean {
-  if (!exists(graph, id) || hasName(graph, id)) {
+  if (!exists(graph, id) || hasName(graph, id) || hasForeignListings(graph, id)) {
     return false;
   }
   const children = listedNodes(graph, id);
   const hasNonTupleChildren = children.some((child) => !isTupleType(graph, child));
+  const hasForeignTupleValues = children.some((child) => isTupleType(graph, child) && hasForeignListings(graph, child));
   const hasTupleValues = [...tupleValueMap(graph, children).values()].some((value) => hasName(graph, value));
-  return !hasNonTupleChildren && !hasTupleValues;
+  return !hasNonTupleChildren && !hasForeignTupleValues && !hasTupleValues;
 }
 
 /**

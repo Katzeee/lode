@@ -16,6 +16,7 @@ import {
   type SearchScope,
 } from "../search/reads.ts";
 import type { DocId } from "../store/doc-id.ts";
+import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { readViewItemsInScope, type NodeViewItems } from "../views/reads.ts";
@@ -109,21 +110,24 @@ export class NodeSpace {
     const base = workspace.readNodeHeader(address);
     const graph = workspace[WORKSPACE_GRAPH]();
     const resolved = resolveAddress(graph, address);
-    const seen = new Set<string>();
-    const tags: { target: NodeReference; name: OutlineNameRun[] }[] = [];
-
+    const localNames = new Map<NodeId, OutlineNameRun[]>();
     for (const local of base.tags) {
-      const ref: NodeReference = { workspace: workspaceId, node: storedNode(local.node) };
-      const key = `${ref.workspace}:${ref.node}`;
-      if (!seen.has(key)) {
-        seen.add(key);
-        tags.push({ target: ref, name: local.name });
-      }
+      localNames.set(storedNode(local.node), local.name);
     }
 
+    const seen = new Set<string>();
+    const tags: { target: NodeReference; name: OutlineNameRun[] }[] = [];
     for (const ref of tagReferencesAt(graph, workspaceId, resolved)) {
       const key = `${ref.workspace}:${ref.node}`;
       if (seen.has(key)) {
+        continue;
+      }
+      if (ref.workspace === workspaceId) {
+        const name = localNames.get(ref.node);
+        if (name !== undefined) {
+          seen.add(key);
+          tags.push({ target: ref, name });
+        }
         continue;
       }
       const tagWorkspace = this.workspace(ref.workspace);
