@@ -1,6 +1,7 @@
 // Purpose: Provides workspace storage access to the document and its ownership and holder indexes.
 
 import { LoroDoc } from "loro-crdt";
+import type { CommandId } from "./command-id.ts";
 import { ReadDependencies } from "./dependencies.ts";
 import { HolderIndex } from "./holder-index.ts";
 import { Locator, NODE_TREE } from "./locator.ts";
@@ -20,6 +21,7 @@ export class Store {
   readonly ownership: Ownership;
   readonly holders: HolderIndex;
   readonly #unsubscribe: () => void;
+  #commandSequence: { command: CommandId; next: number } | undefined;
 
   constructor(doc: LoroDoc) {
     this.doc = doc;
@@ -48,5 +50,12 @@ export class Store {
   /** Allocated: some tree node carries the id. Says nothing about presence. */
   has(id: NodeId): boolean {
     return this.ownership.has(id);
+  }
+
+  /** Allocates a monotonic per-command sequence number unique across every host in this store. */
+  nextCommandSequence(command: CommandId): number {
+    const next = this.#commandSequence?.command === command ? this.#commandSequence.next : 0;
+    this.#commandSequence = { command, next: next + 1 };
+    return next;
   }
 }

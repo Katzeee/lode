@@ -319,7 +319,7 @@ export const tagEntries = {
     return facts === undefined ? [] : activeTagEntries(facts, !real.read(store, host));
   },
   add(store: Store, host: NodeId, target: NodeReference, command: CommandId): string {
-    return addTagEntry(writableFacts(store, host), target, command);
+    return addTagEntry(writableFacts(store, host), target, command, () => store.nextCommandSequence(command));
   },
   removeTarget(store: Store, host: NodeId, target: NodeReference, command: CommandId): boolean {
     const observed = tagEntries

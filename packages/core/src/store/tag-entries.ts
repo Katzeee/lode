@@ -2,7 +2,7 @@
 
 import type { LoroMap } from "loro-crdt";
 import { compareCommands } from "./causal-register.ts";
-import type { CommandId } from "./command-id.ts";
+import { parseCommandId, type CommandId } from "./command-id.ts";
 import type { DocId } from "./doc-id.ts";
 import type { NodeId } from "./node-id.ts";
 import type { NodeReference } from "./reference.ts";
@@ -73,7 +73,12 @@ export function activeTagEntries(facts: LoroMap | undefined, includeBase: boolea
 }
 
 /** Appends a fresh observed tag entry with strictly increasing Lamport order so re-adds always append after prior tags. */
-export function addTagEntry(facts: LoroMap, target: NodeReference, command: CommandId): string {
+export function addTagEntry(
+  facts: LoroMap,
+  target: NodeReference,
+  command: CommandId,
+  nextSequence: () => number,
+): string {
   let maxOrder = -1;
   for (const key of facts.keys() as string[]) {
     if (key.startsWith(TAG_BASE) || key.startsWith(TAG_ADD)) {
@@ -83,9 +88,12 @@ export function addTagEntry(facts: LoroMap, target: NodeReference, command: Comm
       }
     }
   }
-  let sub = 0;
-  while (facts.get(`${TAG_ADD}${command}:${sub}`) !== undefined) {
-    sub += 1;
+  let sub = nextSequence();
+  while (
+    facts.get(`${TAG_ADD}${command}:${sub}`) !== undefined ||
+    facts.get(`${TAG_BASE}${command}:${sub}`) !== undefined
+  ) {
+    sub = nextSequence();
   }
   const entryId = `${command}:${sub}`;
   const stored: StoredTagEntry = { workspace: target.workspace, node: target.node, order: maxOrder + 1 };
@@ -105,11 +113,9 @@ function parseCommandEntry(entryId: string): { command: CommandId; sub: number }
   if (sep <= 0) {
     return undefined;
   }
-  const command = entryId.slice(0, sep);
+  const command = parseCommandId(entryId.slice(0, sep));
   const sub = entryId.slice(sep + 1);
-  return /^\d+:\d+$/.test(command) && /^\d+$/.test(sub)
-    ? { command: command as CommandId, sub: Number(sub) }
-    : undefined;
+  return command !== undefined && /^\d+$/.test(sub) ? { command, sub: Number(sub) } : undefined;
 }
 
 function compareTagEntries(a: TagEntryRecord, b: TagEntryRecord): number {
@@ -121,6 +127,9 @@ function compareTagEntries(a: TagEntryRecord, b: TagEntryRecord): number {
   if (aCmd !== undefined && bCmd !== undefined) {
     const byCmd = compareCommands(aCmd.command, bCmd.command);
     return byCmd !== 0 ? byCmd : aCmd.sub - bCmd.sub;
+  }
+  if (aCmd !== undefined || bCmd !== undefined) {
+    return aCmd === undefined ? -1 : 1;
   }
   return a.entryId < b.entryId ? -1 : a.entryId > b.entryId ? 1 : 0;
 }
