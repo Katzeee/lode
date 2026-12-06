@@ -7,9 +7,8 @@ import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
-import { storedNode, type NodeAddress } from "../projection/address.ts";
-import { resolveAddress } from "../projection/resolve.ts";
-import { readLiveSearch, tagReferencesOf, type LiveSearch, type SearchOptions } from "../search/reads.ts";
+import type { NodeAddress } from "../projection/address.ts";
+import { readLiveSearch, tagReferencesAt, type LiveSearch, type SearchOptions } from "../search/reads.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
 import { support } from "../store/facts.ts";
 import { Store } from "../store/store.ts";
@@ -180,8 +179,7 @@ export class Workspace {
 
   readTagReferences(address: NodeAddress): NodeReference[] {
     this.#requireCommitted();
-    const node = storedNode(resolveAddress(this.#graph, address));
-    return tagReferencesOf(this.#graph, this.id, node);
+    return tagReferencesAt(this.#graph, this.id, address);
   }
 
   readViewItems(address: NodeAddress, accountId?: string, options?: SearchOptions): NodeViewItems {

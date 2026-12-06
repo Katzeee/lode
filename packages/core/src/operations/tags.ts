@@ -53,17 +53,17 @@ function createMetanode(writer: Writer, host: NodeId): NodeId {
  * node, so an unnamed contentless tag definition in first place too) is replaced, anything else gets the
  * tag appended. With no application, a new one is created, in a metanode itself created when missing.
  */
+function writableApplication(graph: Writer["graph"], host: NodeId, metanode: NodeId): NodeId | undefined {
+  return applications(graph, metanode).find((app) => !clearedTags.hasApplicationClears(graph.store, host, app));
+}
+
 export function addTemplate(writer: Writer, host: NodeId, tag: NodeId): void {
   const { graph } = writer;
   if (!addsTemplate(graph, host, tag)) {
     return;
   }
-  if (clearedTags.isCleared(graph.store, host, tag)) {
-    writer.touch(host);
-    clearedTags.clear(graph.store, host, tag);
-  }
   const metanode = effectiveMetanode(graph, host);
-  const application = metanode === undefined ? undefined : applications(graph, metanode)[0];
+  const application = metanode === undefined ? undefined : writableApplication(graph, host, metanode);
   if (application === undefined) {
     const created = createApplication(writer, metanode ?? createMetanode(writer, host));
     addChild(writer, created, tag);
@@ -158,7 +158,7 @@ export function removeMetanodeIfEmpty(writer: Writer, host: NodeId): void {
   }
 }
 
-/** Adds a qualified cross-workspace supertag reference into `host`'s tag application tuple. */
+/** Adds a qualified cross-workspace supertag reference into a fresh or un-cleared tag application tuple. */
 export function addForeignTagReference(writer: Writer, host: NodeId, tag: NodeReference): boolean {
   const { graph } = writer;
   const localDoc = readDocId(graph.store.doc);
@@ -166,27 +166,22 @@ export function addForeignTagReference(writer: Writer, host: NodeId, tag: NodeRe
     return false;
   }
   const key = referenceTarget(localDoc, tag);
-  const listed = metanodeTargets(graph, host).some((meta) =>
-    applications(graph, meta).some((app) => listingEntries(graph.store, app).includes(key)),
+  const active = metanodeTargets(graph, host).some((meta) =>
+    applications(graph, meta).some(
+      (app) => listingEntries(graph.store, app).includes(key) && !clearedTags.isCleared(graph.store, host, app, key),
+    ),
   );
-  const cleared = clearedTags.isCleared(graph.store, host, key);
-  if (listed && !cleared) {
+  if (active) {
     return false;
   }
-  if (cleared) {
-    writer.touch(host);
-    clearedTags.clear(graph.store, host, key);
-  }
-  if (!listed) {
-    const metanode = effectiveMetanode(graph, host) ?? createMetanode(writer, host);
-    const application = applications(graph, metanode)[0] ?? createApplication(writer, metanode);
-    writer.touch(application);
-    insertListing(graph.store, application, key);
-  }
+  const metanode = effectiveMetanode(graph, host) ?? createMetanode(writer, host);
+  const application = writableApplication(graph, host, metanode) ?? createApplication(writer, metanode);
+  writer.touch(application);
+  insertListing(graph.store, application, key);
   return true;
 }
 
-/** Removes observed occurrences of a cross-workspace supertag reference from `host`'s tag applications. */
+/** Removes observed active occurrences of a cross-workspace supertag reference from `host`'s tag applications. */
 export function removeForeignTagReference(writer: Writer, host: NodeId, tag: NodeReference): boolean {
   const { graph } = writer;
   const localDoc = readDocId(graph.store.doc);
@@ -194,13 +189,13 @@ export function removeForeignTagReference(writer: Writer, host: NodeId, tag: Nod
     return false;
   }
   const key = referenceTarget(localDoc, tag);
-  if (clearedTags.isCleared(graph.store, host, key)) {
-    return false;
-  }
   let removed = false;
   for (const metanode of metanodeTargets(graph, host)) {
     for (const application of applications(graph, metanode)) {
-      if (listingEntries(graph.store, application).includes(key)) {
+      if (
+        !clearedTags.isCleared(graph.store, host, application, key) &&
+        listingEntries(graph.store, application).includes(key)
+      ) {
         writer.touch(application);
         deleteListings(graph.store, application, key);
         removed = true;

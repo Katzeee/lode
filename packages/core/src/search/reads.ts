@@ -11,6 +11,7 @@ import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { DocId } from "../store/doc-id.ts";
 import { clearedTags } from "../store/facts.ts";
@@ -171,7 +172,7 @@ function matchesQuery(
   }
 }
 
-/** Reads every raw tag target on `node`, including qualified cross-workspace references resolved in `NodeSpace`. */
+/** Reads every active raw tag target on `node`, including qualified cross-workspace references. */
 export function tagReferencesOf(graph: Graph, workspace: DocId, node: NodeId): NodeReference[] {
   if (!isPresent(graph, node) || isMetanode(graph, node)) {
     return [];
@@ -181,7 +182,7 @@ export function tagReferencesOf(graph: Graph, workspace: DocId, node: NodeId): N
   for (const metanode of metanodeTargets(graph, node)) {
     for (const application of applications(graph, metanode)) {
       for (const entry of listingEntries(graph.store, application)) {
-        if (clearedTags.isCleared(graph.store, node, entry)) {
+        if (clearedTags.isCleared(graph.store, node, application, entry)) {
           continue;
         }
         const ref = readReference(workspace, entry);
@@ -195,6 +196,14 @@ export function tagReferencesOf(graph: Graph, workspace: DocId, node: NodeId): N
     }
   }
   return refs;
+}
+
+/** Reads every active raw tag target at a real or projected address, returning empty for stale projections. */
+export function tagReferencesAt(graph: Graph, workspace: DocId, address: NodeAddress): NodeReference[] {
+  const resolved = resolveAddress(graph, address);
+  return isProjected(resolved) && !showsProjectedRow(graph, resolved)
+    ? []
+    : tagReferencesOf(graph, workspace, storedNode(resolved));
 }
 
 function isLiveSupertag(scope: SearchScope, ref: NodeReference): boolean {

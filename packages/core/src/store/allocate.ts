@@ -12,7 +12,12 @@ import type { Store } from "./store.ts";
  * A node a command creates under its owner `parent`, or ownerless with none; `listed` lists it there
  * too, at entry `index` or at the end.
  */
-export type Allocation = CreationFacts & { parent?: NodeId; index?: number; listed: boolean; createdAt?: number };
+export type Allocation = CreationFacts & {
+  parent?: NodeId;
+  index?: number;
+  listed: boolean;
+  createdAt?: number;
+};
 
 /** A relation the creating command establishes toward a node it creates, such as a host's metanode. */
 export type AllocatedRelation = { host: NodeId; relation: Relation };

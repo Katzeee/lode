@@ -209,11 +209,51 @@ test("convertToSupertag → Undo → convertToSupertag restores the default Ever
   equal(reopened.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Topic");
 });
 
-test("projected supertag homepage edits materialize into the instance only, and stale projections are refused", (t) => {
+test("concurrent convertToSupertag after Undo converges on one default search without doubling its title", (t) => {
+  const a = open(t, 1n);
+  const node = named(a, "Topic");
+  ok(a.execute(convertToSupertag, [node], a.system.home));
+  ok(a.undo());
+  equal(a.readSupertagHomepage(node), undefined);
+
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+  ok(a.execute(convertToSupertag, [node], a.system.home));
+  ok(b.execute(convertToSupertag, [node], b.system.home));
+  exchange(a, b);
+
+  for (const replica of [a, b]) {
+    const homepage = replica.readSupertagHomepage(node);
+    ok(homepage);
+    equal(homepage.entries.length, 1);
+    equal(homepage.entries[0]!.view.config.viewType, "table");
+    equal(homepage.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Topic");
+  }
+
+  // Single-replica Undo leaves the other replica's concurrent conversion intact.
+  ok(a.undo());
+  exchange(a, b);
+  for (const replica of [a, b]) {
+    const homepage = replica.readSupertagHomepage(node);
+    ok(homepage);
+    equal(homepage.entries.length, 1);
+    equal(homepage.entries[0]!.header.name.map((r) => r.text).join(""), "Everything tagged #Topic");
+  }
+});
+
+test("projected supertag homepage materialization copies full tabs, remaps search targets, and refuses stale projections", (t) => {
   const w = open(t);
   const containerTag = w.execute(createSupertag, "Container");
   const nestedTag = named(w, "NestedTag", containerTag);
   ok(w.execute(convertToSupertag, [nestedTag], containerTag));
+
+  const sharedDoc = named(w, "Shared Guide");
+  const guideTab = w.execute(addSupertagNoteTab, nestedTag, "Usage Guide");
+  ok(guideTab);
+  const guideStep = named(w, "Step 1", guideTab);
+  ok(guideStep);
+  ok(w.execute(addSupertagReferenceTab, nestedTag, sharedDoc));
+  const sourceDefaultTab = w.readSupertagHomepage(nestedTag)!.entries[0]!.node;
 
   const instA = named(w, "Instance A");
   const instB = named(w, "Instance B");
@@ -223,15 +263,62 @@ test("projected supertag homepage edits materialize into the instance only, and 
   const projB = w.readOutline(instB).rows[0]!.node;
   ok(isProjected(projA));
   ok(isProjected(projB));
+  equal(w.readSupertagHomepage(projA)?.entries.length, 3);
+  equal(w.readSupertagHomepage(projB)?.entries.length, 3);
 
-  // Editing homepage via instA's live projection materializes instA's copy; source and instB stay untouched.
+  // Editing homepage via instA's live projection copies all existing tabs in order and appends the new tab.
   const noteTab = w.execute(addSupertagNoteTab, projA, "A-only tab");
   ok(noteTab);
   const copyA = w.readOutline(instA).rows[0]!.node;
-  equal(isProjected(copyA), false);
-  equal(w.readSupertagHomepage(copyA)?.entries.length, 2);
-  equal(w.readSupertagHomepage(nestedTag)?.entries.length, 1);
-  equal(w.readSupertagHomepage(projB)?.entries.length, 1);
+  if (isProjected(copyA)) {
+    throw new Error("expected materialized copy");
+  }
+
+  const copyHomepage = w.readSupertagHomepage(copyA);
+  ok(copyHomepage);
+  deepStrictEqual(
+    copyHomepage.entries.map((e) => e.header.name.map((r) => r.text).join("")),
+    ["Everything tagged #NestedTag", "Usage Guide", "Shared Guide", "A-only tab"],
+  );
+  deepStrictEqual(
+    copyHomepage.entries.map((e) => e.link),
+    ["original", "original", "reference", "original"],
+  );
+
+  // Owned tabs were cloned (distinct nodes, children preserved), while external reference tabs stay references.
+  const copyDefaultTab = copyHomepage.entries[0]!.node;
+  const copyGuideTab = copyHomepage.entries[1]!.node;
+  const copySharedTab = copyHomepage.entries[2]!.node;
+  ok(copyDefaultTab !== sourceDefaultTab);
+  ok(copyGuideTab !== guideTab);
+  equal(copySharedTab, sharedDoc);
+  deepStrictEqual(
+    w.readOutline(copyGuideTab).rows.map((r) =>
+      w
+        .readNodeHeader(r.node)
+        .name.map((run) => run.text)
+        .join(""),
+    ),
+    ["Step 1"],
+  );
+
+  // The cloned default search targets copyA rather than the template source nestedTag.
+  const taggedWithCopy = named(w, "Tagged Copy");
+  const taggedWithSource = named(w, "Tagged Source");
+  ok(w.execute(addTag, [taggedWithCopy], copyA));
+  ok(w.execute(addTag, [taggedWithSource], nestedTag));
+  deepStrictEqual(
+    w.readLiveSearch(copyDefaultTab)?.matches.map((m) => m.target.node),
+    [taggedWithCopy],
+  );
+  deepStrictEqual(
+    w.readLiveSearch(sourceDefaultTab)?.matches.map((m) => m.target.node),
+    [taggedWithSource],
+  );
+
+  // Template source and instB remain untouched.
+  equal(w.readSupertagHomepage(nestedTag)?.entries.length, 3);
+  equal(w.readSupertagHomepage(projB)?.entries.length, 3);
 
   // Removing containerTag from instB invalidates cached projB: reads return undefined and writes are refused.
   ok(w.execute(removeTag, [instB], containerTag));
@@ -239,5 +326,5 @@ test("projected supertag homepage edits materialize into the instance only, and 
   equal(w.execute(addSupertagNoteTab, projB, "Should fail"), undefined);
   equal(w.execute(addSupertagSearchTab, projB, { name: "Should fail" }), undefined);
   equal(w.execute(addSupertagReferenceTab, projB, instA), false);
-  equal(w.readSupertagHomepage(nestedTag)?.entries.length, 1);
+  equal(w.readSupertagHomepage(nestedTag)?.entries.length, 3);
 });

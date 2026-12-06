@@ -80,11 +80,12 @@ function add<V>(folded: V[][], value: V, values: FoldValues<V>): void {
  */
 export function rawTagValues(graph: Graph, host: NodeId): TagValue[] {
   const lists = metanodeTargets(graph, host).flatMap((metanode) =>
-    applications(graph, metanode).map((application) =>
-      tupleValues(graph, application)
-        .filter((occurrence) => !clearedTags.isCleared(graph.store, host, occurrence.node))
-        .map((occurrence) => ({ application, occurrence })),
-    ),
+    applications(graph, metanode).flatMap((application) => {
+      const values = tupleValues(graph, application)
+        .filter((occurrence) => !clearedTags.isCleared(graph.store, host, application, occurrence.node))
+        .map((occurrence) => ({ application, occurrence }));
+      return values.length === 0 && clearedTags.hasApplicationClears(graph.store, host, application) ? [] : [values];
+    }),
   );
   return foldApplications<TagProvenance>(lists, {
     same: (a, b) => a.occurrence.node === b.occurrence.node,
