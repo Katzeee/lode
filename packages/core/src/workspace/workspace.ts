@@ -28,7 +28,14 @@ import {
   type WorkspaceVersion,
 } from "./replication.ts";
 import type { NodeReference } from "../store/reference.ts";
-import { readPublishedSupertags, readSearchIndexRecord, type SearchEntry, type SearchIndexRecord } from "./search.ts";
+import {
+  readPublishedSupertags,
+  readSearchIndexRecord,
+  readTextTagSuggestions,
+  type SearchEntry,
+  type SearchIndexRecord,
+  type TextTagSuggestions,
+} from "./search.ts";
 import { indexChanges } from "../store/index-changes.ts";
 import type { NodeChanges } from "../store/dependencies.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -152,6 +159,12 @@ export class Workspace {
   canTagFromText(host: NodeAddress, tag?: NodeId): boolean {
     this.#requireCommitted();
     return tag === undefined ? offersTextTagging(this.#graph, host) : offersTypedTag(this.#graph, host, tag);
+  }
+
+  /** Filters indexed candidates against one committed outline view before limiting the result. */
+  readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
+    this.#requireCommitted();
+    return readTextTagSuggestions(this.#graph, host, matches, limit);
   }
 
   searchIndexNodes(): IterableIterator<NodeId> {

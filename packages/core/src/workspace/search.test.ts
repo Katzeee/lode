@@ -115,6 +115,17 @@ test("a remote removal of a template projection invalidates tag candidates and c
   ok(isProjected(projected));
   equal(workspace.canTagFromText(projected), true);
   equal(workspace.canTagFromText(projected, pick), true);
+  let hostResolutions = 0;
+  const requestHost = {
+    ...projected,
+    get instance() {
+      hostResolutions++;
+      return projected.instance;
+    },
+  };
+  const matches = [pick, template].map((node) => workspace.readSearchIndexRecord(node).entry!);
+  deepStrictEqual(workspace.readTextTagSuggestions(requestHost, matches, 2), { entries: matches, canCreate: true });
+  equal(hostResolutions, 1);
   const before = workspace.version();
   const remote = Workspace.open(workspace.snapshot(), 2n);
   try {

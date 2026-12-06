@@ -5,7 +5,8 @@ import type { Graph } from "../graph/graph.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
-import { storedNode } from "../projection/address.ts";
+import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { isTypedTagCandidate, textTaggingHost } from "../operations/tag-guards.ts";
 import { tagBadgesAt } from "../projection/tag-reads.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { canNavigateTo } from "./navigation.ts";
@@ -14,12 +15,39 @@ import type { NodeChanges } from "../store/dependencies.ts";
 
 export type SearchEntry = Readonly<{ node: NodeId; name: string; tags: string[]; isSupertag: boolean }>;
 export type SearchIndexRecord = Readonly<{ entry: SearchEntry | undefined; dependencies: NodeChanges }>;
+export type TextTagSuggestions = { entries: SearchEntry[]; canCreate: boolean };
 
 export function readPublishedSupertags(graph: Graph): SearchEntry[] {
   const { schema } = graph.system;
   return occurrences(graph, schema)
     .filter(({ node }) => ownerOf(graph, node) === schema && isSupertag(graph, node))
     .map(({ node }) => readEntry(graph, node));
+}
+
+export function readTextTagSuggestions(
+  graph: Graph,
+  host: NodeAddress,
+  matches: Iterable<SearchEntry>,
+  limit: number,
+): TextTagSuggestions {
+  const checkedHost = textTaggingHost(graph, host);
+  if (checkedHost === undefined) {
+    return { entries: [], canCreate: false };
+  }
+  const entries: SearchEntry[] = [];
+  if (limit <= 0) {
+    return { entries, canCreate: true };
+  }
+  for (const entry of matches) {
+    if (!isTypedTagCandidate(graph, checkedHost, entry.node)) {
+      continue;
+    }
+    entries.push(entry);
+    if (entries.length >= limit) {
+      break;
+    }
+  }
+  return { entries, canCreate: true };
 }
 
 export function readSearchIndexRecord(graph: Graph, node: NodeId): SearchIndexRecord {
