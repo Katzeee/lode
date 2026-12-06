@@ -43,6 +43,11 @@ export const zhCNMessages: MessageCatalog = {
     "search.title": "搜索工作区",
     "search.placeholder": "搜索节点或标签…",
     "search.empty": "未找到匹配节点。",
+    "search.waiting": "正在更新搜索索引…",
+    "search.unavailable": "搜索暂时不可用。",
+    "search.opening": "正在打开节点…",
+    "search.gone": "这个节点已无法打开。",
+    "search.openPending": "这个节点仍在同步，请重试。",
     "status.openingWorkspace": "正在打开工作区…",
     "recovery.errorTitle": "无法保存更改",
     "recovery.errorDescription":

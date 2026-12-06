@@ -6,8 +6,10 @@ import type { Graph } from "../graph/graph.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
+import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
+import { support } from "../store/facts.ts";
 import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
 import { readAncestors } from "./ancestors.ts";
@@ -18,9 +20,24 @@ import { readJournalDefaultTags } from "./journal-defaults.ts";
 import { canNavigateTo, readNavigation, type NavigationList } from "./navigation.ts";
 import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
-import { Replication, type WorkspaceSnapshot, type WorkspaceUpdate, type WorkspaceVersion } from "./replication.ts";
+import {
+  coversVersion,
+  Replication,
+  type WorkspaceSnapshot,
+  type WorkspaceUpdate,
+  type WorkspaceVersion,
+} from "./replication.ts";
 import type { NodeReference } from "../store/reference.ts";
-import { searchNodes, type SearchEntry } from "./search.ts";
+import {
+  readPublishedSupertags,
+  readSearchIndexRecord,
+  readTextTagSuggestions,
+  type SearchEntry,
+  type SearchIndexRecord,
+  type TextTagSuggestions,
+} from "./search.ts";
+import { indexChanges } from "../store/index-changes.ts";
+import type { NodeChanges } from "../store/dependencies.ts";
 import type { NodeId } from "../store/node-id.ts";
 
 type WorkspaceCreation = { name?: string; authority?: PeerLeaseAuthority };
@@ -133,9 +150,42 @@ export class Workspace {
     return canNavigateTo(this.#graph, node);
   }
 
-  searchNodes(query: string, limit = 30): SearchEntry[] {
+  readPublishedSupertags(): SearchEntry[] {
     this.#requireCommitted();
-    return searchNodes(this.#graph, query, limit);
+    return readPublishedSupertags(this.#graph);
+  }
+
+  /** Whether the text classifier can create a tag here, or offer an existing candidate. */
+  canTagFromText(host: NodeAddress, tag?: NodeId): boolean {
+    this.#requireCommitted();
+    return tag === undefined ? offersTextTagging(this.#graph, host) : offersTypedTag(this.#graph, host, tag);
+  }
+
+  /** Filters indexed candidates against one committed outline view before limiting the result. */
+  readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
+    this.#requireCommitted();
+    return readTextTagSuggestions(this.#graph, host, matches, limit);
+  }
+
+  searchIndexNodes(): IterableIterator<NodeId> {
+    this.#requireCommitted();
+    return this.#graph.store.ownership.ids();
+  }
+
+  readSearchIndexRecord(node: NodeId): SearchIndexRecord {
+    this.#requireCommitted();
+    return readSearchIndexRecord(this.#graph, node);
+  }
+
+  /** Direct support as observed by index dependencies, independent of the supporting command's identity. */
+  readSearchIndexSupport(node: NodeId): boolean {
+    this.#requireCommitted();
+    return support.read(this.#graph.store, node);
+  }
+
+  changedSearchIndexNodes(since: WorkspaceVersion): NodeChanges | undefined {
+    this.#requireCommitted();
+    return coversVersion(this.version(), since) ? indexChanges(this.#graph.store, since.version) : undefined;
   }
 
   readOutline(address: NodeAddress): Outline {

@@ -10,8 +10,11 @@ export class Authority {
   readonly store: WorkspaceStore;
   readonly active = new Set<string>();
   #replica: Workspace;
+  readonly #onCommit: () => void;
+  #maintenance: NodeJS.Immediate | undefined;
 
-  constructor(directory: string, create?: { name: string }) {
+  constructor(directory: string, create: { name: string } | undefined, onCommit: () => void) {
+    this.#onCommit = onCommit;
     this.store = new WorkspaceStore(
       directory,
       create && (() => Workspace.create(authorityPeer, { name: create.name })),
@@ -47,6 +50,7 @@ export class Authority {
     const histories = this.version().histories;
     const before = histories[peer]?.end ?? 0;
     checkFrame(update, peer, histories);
+    let committed = false;
     try {
       const { pending } = this.#replica.importUpdates(update);
       if (pending !== null && pending.size > 0) {
@@ -55,14 +59,28 @@ export class Authority {
       const history = this.version().histories[peer];
       if (history !== undefined && history.end > before) {
         this.store.append(update, lease, history);
+        committed = true;
       }
     } catch (error) {
       this.#replica.close();
       this.#replica = this.#load();
       throw error;
     }
-    if (this.store.shouldCompact()) {
-      this.compact();
+    if (committed) {
+      this.#onCommit();
+      this.#maintenance ??= setImmediate(() => this.#maintain());
+    }
+  }
+
+  #maintain(): void {
+    this.#maintenance = undefined;
+    try {
+      if (this.store.shouldCompact()) {
+        this.compact();
+      }
+    } catch (error) {
+      // Snapshot maintenance follows the committed acknowledgement. The update log remains the source for retry.
+      process.stderr.write(`Workspace compaction failed: ${String(error)}\n`);
     }
   }
 
@@ -71,6 +89,7 @@ export class Authority {
   }
 
   close(): void {
+    clearImmediate(this.#maintenance);
     this.#replica.close();
     this.store.close();
   }

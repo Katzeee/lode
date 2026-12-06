@@ -2,7 +2,7 @@
 
 import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, create, editText } from "@lode/core";
+import { Workspace, coversVersion, create, deleteOccurrence, editText } from "@lode/core";
 import type { Response, WorkspaceRequest } from "@lode/daemon/protocol";
 import type { StoredSnapshot } from "@lode/store/snapshot";
 import type { WorkspaceConnection } from "../bridge.ts";
@@ -21,6 +21,8 @@ function fakeDaemon() {
   let disconnectListener: (() => void) | undefined;
 
   const connection: WorkspaceConnection = {
+    search: () => Promise.resolve({ status: "unavailable" }),
+    cancelSearch() {},
     snapshot: () => stored,
     connect() {
       if (!online) {
@@ -34,18 +36,21 @@ function fakeDaemon() {
         return Promise.reject(new Error("Daemon disconnected"));
       }
       if (message.type === "hello") {
+        const version = authority.version();
         return Promise.resolve({
           type: "opened",
           lease: { peer: message.peer ?? 1, token: message.token },
-          updates: [],
-          version: authority.version(),
+          updates: coversVersion(stored.version, version) ? [] : [authority.exportUpdates(stored.version)],
+          version,
         });
       }
       if (message.type === "sync") {
         if (message.push !== undefined) {
           authority.importUpdates(message.push);
         }
-        return Promise.resolve({ type: "ack", version: authority.version() });
+        const version = authority.version();
+        const pull = coversVersion(message.version, version) ? undefined : authority.exportUpdates(message.version);
+        return Promise.resolve({ type: "ack", version, pull });
       }
       if (message.type === "release") {
         released = true;
@@ -112,6 +117,30 @@ test("persistent sync failures escalate to error state and recover on retry; clo
         .rows.map((row) => row.name.map((run) => run.text).join(""))[0],
       "Offline note",
     );
+  } finally {
+    session.finalizeClose();
+    daemon.authority.close();
+  }
+});
+
+test("opening a search hit pulls the indexed version and distinguishes a removed node from a disconnected replica", async () => {
+  const daemon = fakeDaemon();
+  const session = await WorkspaceSession.open(daemon.connection, () => {});
+  try {
+    const { authority } = daemon;
+    const { home } = authority.system;
+    const node = authority.execute(create, home)!;
+    const hit = { workspace: authority.id, node, version: authority.version() };
+    strictEqual(session.replica.canNavigateTo(node), false);
+    const opened = await session.openSearchHit(hit);
+    strictEqual(opened.status, "opened");
+    strictEqual(session.replica.canNavigateTo(node), true);
+    authority.execute(deleteOccurrence, { parent: home, node });
+    const newer = { ...hit, version: authority.version() };
+    daemon.setOnline(false);
+    strictEqual((await session.openSearchHit(newer)).status, "notCaughtUp");
+    daemon.setOnline(true);
+    strictEqual((await session.openSearchHit(newer)).status, "gone");
   } finally {
     session.finalizeClose();
     daemon.authority.close();

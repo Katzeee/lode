@@ -1,6 +1,7 @@
 // Purpose: Exposes the workspace and editor commands through the core package entry point.
 
 export type { InlineRange, OccurrenceAddress } from "./commands/address.ts";
+export type { ReferenceDestination } from "./commands/reference.ts";
 export type { ChangeListener } from "./events/notifications.ts";
 export type { SystemNodes } from "./graph/system-nodes.ts";
 export { addressKey, isProjected, sameAddress, type NodeAddress, type Projected } from "./projection/address.ts";
@@ -16,7 +17,12 @@ export { NodeSpace } from "./workspace/node-space.ts";
 export type { PeerHistories, PeerHistory } from "./workspace/peer-history.ts";
 export type { PeerLease, PeerLeaseAuthority, PeerRecord } from "./workspace/peers.ts";
 export type { NodeReference } from "./store/reference.ts";
-export type { SearchEntry } from "./workspace/search.ts";
+export type { SearchEntry, SearchIndexRecord } from "./workspace/search.ts";
 export type { NodeHeader, Outline, OutlineRow } from "./workspace/outline.ts";
-export type { WorkspaceSnapshot, WorkspaceUpdate, WorkspaceVersion } from "./workspace/replication.ts";
+export {
+  coversVersion,
+  type WorkspaceSnapshot,
+  type WorkspaceUpdate,
+  type WorkspaceVersion,
+} from "./workspace/replication.ts";
 export { Workspace } from "./workspace/workspace.ts";

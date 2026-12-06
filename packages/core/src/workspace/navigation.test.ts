@@ -65,7 +65,12 @@ test("navigation containers store real references and keep mount availability se
     root.execute(unpin, external);
     deepStrictEqual(root.readNavigation("pinned"), [local]);
     ok(root.undo());
-    deepStrictEqual(space.searchNodes("draft"), [{ ...external, name: "Draft", tags: [], isSupertag: false }]);
+    deepStrictEqual(other.readSearchIndexRecord(external.node).entry, {
+      node: external.node,
+      name: "Draft",
+      tags: [],
+      isSupertag: false,
+    });
     space.unmount(other.id);
     strictEqual(space.resolve(external), undefined);
     deepStrictEqual(root.readNavigation("pinned"), [external, local]);

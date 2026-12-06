@@ -4,7 +4,6 @@ import type { DocId } from "../store/doc-id.ts";
 import type { NavigationList } from "./navigation.ts";
 import type { NodeHeader } from "./outline.ts";
 import type { NodeReference } from "../store/reference.ts";
-import type { SearchEntry } from "./search.ts";
 import type { Workspace } from "./workspace.ts";
 
 export class NodeSpace {
@@ -51,16 +50,5 @@ export class NodeSpace {
       const workspace = this.resolve(reference);
       return { reference, target: workspace && { workspace, header: workspace.readNodeHeader(reference.node) } };
     });
-  }
-
-  searchNodes(query: string, limit = 30): (SearchEntry & { workspace: DocId })[] {
-    const results: (SearchEntry & { workspace: DocId })[] = [];
-    for (const [workspace, replica] of this.#workspaces) {
-      results.push(...replica.searchNodes(query, limit - results.length).map((entry) => ({ ...entry, workspace })));
-      if (results.length >= limit) {
-        break;
-      }
-    }
-    return results;
   }
 }

@@ -2,10 +2,11 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
-import { isInTrash } from "../graph/presence.ts";
+import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { sameAddress, type NodeAddress } from "../projection/address.ts";
+import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
+import { showsProjectedRow } from "../projection/outline.ts";
 import { childrenOf, isTupleAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
@@ -77,8 +78,17 @@ export function offersTagging(graph: Graph, focused: NodeAddress): boolean {
 
 /** Whether typing `#` in the node's text opens the tag list: everywhere but a chat and a system node. */
 export function offersTextTagging(graph: Graph, host: NodeAddress): boolean {
+  return textTaggingHost(graph, host) !== undefined;
+}
+
+/** Resolves and checks the row once before reading its existing tag candidates. */
+export function textTaggingHost(graph: Graph, host: NodeAddress): NodeAddress | undefined {
   const node = resolveAddress(graph, host);
-  return canTag(graph, endOf(node)) && kindAt(graph, node) !== "chat";
+  return (isProjected(node) ? showsProjectedRow(graph, node) : isPresent(graph, node)) &&
+    canTag(graph, endOf(node)) &&
+    kindAt(graph, node) !== "chat"
+    ? node
+    : undefined;
 }
 
 /**
@@ -109,8 +119,13 @@ export function offersAddTag(graph: Graph, focused: NodeAddress, tag: NodeId): b
  * only a chat, and the capture that shows no Add tag on a field definition covers the command list only.
  */
 export function offersTypedTag(graph: Graph, host: NodeAddress, tag: NodeId): boolean {
-  const node = resolveAddress(graph, host);
-  return offersTextTagging(graph, node) && isTagCandidate(graph, node, tag) && !isInTrash(graph, tag);
+  const node = textTaggingHost(graph, host);
+  return node !== undefined && isTypedTagCandidate(graph, node, tag);
+}
+
+/** Candidate eligibility for a host that already passed the text-tagging guard at this version. */
+export function isTypedTagCandidate(graph: Graph, checkedHost: NodeAddress, tag: NodeId): boolean {
+  return isTagCandidate(graph, checkedHost, tag) && !isInTrash(graph, tag);
 }
 
 /**

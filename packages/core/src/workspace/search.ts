@@ -2,36 +2,68 @@
 
 import { nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
-import { kindRead } from "../graph/presence.ts";
+import { ownerOf } from "../graph/presence.ts";
+import { occurrences } from "../graph/occurrences.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
-import { storedNode } from "../projection/address.ts";
+import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { isTypedTagCandidate, textTaggingHost } from "../operations/tag-guards.ts";
 import { tagBadgesAt } from "../projection/tag-reads.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { canNavigateTo } from "./navigation.ts";
+import { isSupertag } from "../tags/roles.ts";
+import type { NodeChanges } from "../store/dependencies.ts";
 
 export type SearchEntry = Readonly<{ node: NodeId; name: string; tags: string[]; isSupertag: boolean }>;
+export type SearchIndexRecord = Readonly<{ entry: SearchEntry | undefined; dependencies: NodeChanges }>;
+export type TextTagSuggestions = { entries: SearchEntry[]; canCreate: boolean };
 
-export function searchNodes(graph: Graph, query: string, limit: number): SearchEntry[] {
-  const term = query.trim().toLowerCase();
-  if (term === "" || limit <= 0) {
-    return [];
+export function readPublishedSupertags(graph: Graph): SearchEntry[] {
+  const { schema } = graph.system;
+  return occurrences(graph, schema)
+    .filter(({ node }) => ownerOf(graph, node) === schema && isSupertag(graph, node))
+    .map(({ node }) => readEntry(graph, node));
+}
+
+export function readTextTagSuggestions(
+  graph: Graph,
+  host: NodeAddress,
+  matches: Iterable<SearchEntry>,
+  limit: number,
+): TextTagSuggestions {
+  const checkedHost = textTaggingHost(graph, host);
+  if (checkedHost === undefined) {
+    return { entries: [], canCreate: false };
   }
-  const matches: SearchEntry[] = [];
-  for (const node of graph.store.ownership.ids()) {
-    if (isSystemNode(graph.system, node) || !canNavigateTo(graph, node)) {
+  const entries: SearchEntry[] = [];
+  if (limit <= 0) {
+    return { entries, canCreate: true };
+  }
+  for (const entry of matches) {
+    if (!isTypedTagCandidate(graph, checkedHost, entry.node)) {
       continue;
     }
-    if (node === graph.system.schema) {
-      continue;
-    }
-    const name = nameString(graph, node);
-    const tags = tagBadgesAt(graph, node).map((tag) => nameString(graph, storedNode(tag)));
-    if (name.toLowerCase().includes(term) || tags.some((tag) => tag.toLowerCase().includes(term))) {
-      matches.push({ node, name, tags, isSupertag: kindRead(graph, node) === "tagDef" });
-      if (matches.length >= limit) {
-        break;
-      }
+    entries.push(entry);
+    if (entries.length >= limit) {
+      break;
     }
   }
-  return matches;
+  return { entries, canCreate: true };
+}
+
+export function readSearchIndexRecord(graph: Graph, node: NodeId): SearchIndexRecord {
+  const { value, dependencies } = graph.store.reads.capture(() => {
+    return isSystemNode(graph.system, node) || node === graph.system.schema || !canNavigateTo(graph, node)
+      ? undefined
+      : readEntry(graph, node);
+  });
+  return { entry: value, dependencies };
+}
+
+function readEntry(graph: Graph, node: NodeId): SearchEntry {
+  return {
+    node,
+    name: nameString(graph, node),
+    tags: tagBadgesAt(graph, node).map((tag) => nameString(graph, storedNode(tag))),
+    isSupertag: isSupertag(graph, node),
+  };
 }
