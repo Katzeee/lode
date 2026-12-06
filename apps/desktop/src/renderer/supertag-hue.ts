@@ -48,6 +48,8 @@ export function resolveRowBulletHue(
   if (header.isSupertag) {
     return supertagHue(node, plainText(header.name));
   }
+  // Intentional difference: the reference system segments colors for multiple tags. A single hue
+  // keeps the marker legible at its small size, with each applied tag's color still visible in its chip.
   for (const tag of header.tags) {
     const hue = supertagHue(tag.node, plainText(tag.name));
     if (hue !== undefined) {

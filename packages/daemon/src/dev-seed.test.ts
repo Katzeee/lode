@@ -5,9 +5,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { editText, isProjected, Workspace, type NodeAddress, type OutlineNameRun } from "@lode/core";
+import { addressKey, editText, isProjected, Workspace, type NodeAddress, type OutlineNameRun } from "@lode/core";
 import { latestSnapshot } from "@lode/store/snapshot";
-import { seedWorkspace } from "./dev-seed.ts";
+import { readSeedOutlinePreset, seedWorkspace } from "./dev-seed.ts";
 import { SearchIndex } from "./search-index.ts";
 
 test("the development seed reopens the current copy and starts a distinct workspace on request", async () => {
@@ -18,6 +18,18 @@ test("the development seed reopens the current copy and starts a distinct worksp
     const initial = latestSnapshot(original);
     const workspace = Workspace.open(initial.snapshot, 2n);
     try {
+      const { home } = workspace.system;
+      const draft = child(workspace, home, "草稿");
+      const live = child(workspace, home, "发布说明");
+      deepStrictEqual(await readSeedOutlinePreset(original), {
+        workspace: workspace.id,
+        collapsedKeys: [
+          draft.node,
+          reviewRow(workspace).node,
+          child(workspace, live.node, "发布说明").node,
+          child(workspace, home, "界面").node,
+        ].map(addressKey),
+      });
       verifyTemplateScenarios(workspace);
       verifyReleaseScenarios(workspace);
       verifyJournalScenarios(workspace);
@@ -27,7 +39,9 @@ test("the development seed reopens the current copy and starts a distinct worksp
     const fresh = await seedWorkspace(root, { fresh: true });
     notStrictEqual(fresh, original);
     strictEqual(await seedWorkspace(root), fresh);
-    notStrictEqual(latestSnapshot(fresh).version.id, initial.version.id);
+    const freshId = latestSnapshot(fresh).version.id;
+    notStrictEqual(freshId, initial.version.id);
+    strictEqual((await readSeedOutlinePreset(fresh))?.workspace, freshId);
     strictEqual(latestSnapshot(original).version.id, initial.version.id);
   } finally {
     await rm(root, { recursive: true, force: true });

@@ -27,12 +27,13 @@ const journalTemplates = [
   ["year", "年计划"],
 ] as const satisfies readonly (readonly [JournalGranularity, string])[];
 
-export function populateM2Seed(workspace: Workspace): void {
-  populateOutline(workspace);
+export function populateM2Seed(workspace: Workspace): readonly NodeId[] {
+  const collapsed = populateOutline(workspace);
   populateCalendar(workspace);
+  return collapsed;
 }
 
-function populateOutline(workspace: Workspace): void {
+function populateOutline(workspace: Workspace): readonly NodeId[] {
   const { home } = workspace.system;
   const task = workspace.execute(createSupertag, "任务");
   const checklist = createNamedNode(workspace, task, "清单");
@@ -85,6 +86,8 @@ function populateOutline(workspace: Workspace): void {
   const obsolete = createNamedNode(workspace, draft, "旧稿");
   createNamedNode(workspace, obsolete, "附注");
   assert(workspace.execute(deleteOccurrence, { parent: draft, node: obsolete }), "Could not seed Trash");
+
+  return [draft, edited, draftNotes, interfaceTag];
 }
 
 function populateCalendar(workspace: Workspace): void {

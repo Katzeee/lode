@@ -14,6 +14,7 @@ import { OutlineRow } from "./outline-row.tsx";
 import { JournalNavigator } from "./outline-strips.tsx";
 import { EmptyTrashView, SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
 import { JournalDefaultsSection } from "./schema-panel.tsx";
+import { seedExpandedOverrides } from "./seed-outline.ts";
 import type { SaveStatus } from "./session.ts";
 import { useOutlineInteractions } from "./use-outline-interactions.ts";
 import { buildOutlineTree, plainText } from "./workspace-helpers.ts";
@@ -51,7 +52,7 @@ export function OutlinePage({
   const { locale, t } = useI18n();
   const [focus, setFocus] = useState<Focus>();
   const [draftParent, setDraftParent] = useState<NodeAddress>();
-  const [expandedOverrides, setExpandedOverrides] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const [expandedOverrides, setExpandedOverrides] = useState(() => seedExpandedOverrides(replica.id));
   const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
 
   useEffect(() => {

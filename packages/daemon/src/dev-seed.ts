@@ -3,7 +3,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { Workspace, coversVersion } from "@lode/core";
+import { Workspace, addressKey, coversVersion } from "@lode/core";
 import { latestSnapshot } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
 import { populateM2Seed } from "./dev-seed-m2.ts";
@@ -11,6 +11,20 @@ import { protocolVersion } from "./protocol.ts";
 import { serve } from "./serve.ts";
 
 export const developmentSeedRoot = resolve(import.meta.dirname, "../../../_local/dev-seed");
+const outlinePresetFile = "seed-outline.json";
+
+type SeedOutlinePreset = Readonly<{ workspace: string; collapsedKeys: readonly string[] }>;
+
+export async function readSeedOutlinePreset(directory: string): Promise<SeedOutlinePreset | undefined> {
+  try {
+    return JSON.parse(await readFile(join(directory, outlinePresetFile), "utf8")) as SeedOutlinePreset;
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 export async function seedWorkspace(root: string, { fresh = false }: { fresh?: boolean } = {}): Promise<string> {
   await mkdir(root, { recursive: true });
@@ -58,12 +72,13 @@ async function initialize(directory: string): Promise<void> {
     if (written.status === "rejected") {
       throw written.reason;
     }
+    await writeFile(join(directory, outlinePresetFile), JSON.stringify(written.value));
   } finally {
     await rm(profile, { recursive: true, force: true });
   }
 }
 
-async function persistSeed(profile: string, directory: string): Promise<void> {
+async function persistSeed(profile: string, directory: string): Promise<SeedOutlinePreset> {
   const connection = await DaemonConnection.connect(profile);
   try {
     const mounted = await connection.request({ type: "mount", directory, create: { name: "Lode M2 Seed" } });
@@ -87,7 +102,7 @@ async function persistSeed(profile: string, directory: string): Promise<void> {
     }
     const workspace = Workspace.open(base.snapshot, BigInt(opened.lease.peer));
     try {
-      populateM2Seed(workspace);
+      const collapsed = populateM2Seed(workspace);
       const version = workspace.version();
       const ack = await connection.request({
         type: "sync",
@@ -101,6 +116,7 @@ async function persistSeed(profile: string, directory: string): Promise<void> {
       if (released.type !== "released") {
         throw new Error("The daemon did not release the development seed peer");
       }
+      return { workspace: workspace.id, collapsedKeys: collapsed.map(addressKey) };
     } finally {
       workspace.close();
     }

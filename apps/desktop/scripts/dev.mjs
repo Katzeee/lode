@@ -14,12 +14,19 @@ if (values.fresh && !values.seed) {
 await import("./build.mjs");
 const server = await createServer({ server: { host: "127.0.0.1", port: values.seed ? 0 : 5173, strictPort: true } });
 await server.listen();
-const rendererUrl = server.resolvedUrls.local[0];
+const rendererUrl = new URL(server.resolvedUrls.local[0]);
 const args = ["."];
 try {
   if (values.seed) {
-    const { developmentSeedRoot, seedWorkspace } = await import("@lode/daemon/dev-seed");
+    const { developmentSeedRoot, readSeedOutlinePreset, seedWorkspace } = await import("@lode/daemon/dev-seed");
     const workspace = await seedWorkspace(developmentSeedRoot, { fresh: values.fresh });
+    const outlinePreset = await readSeedOutlinePreset(workspace);
+    if (outlinePreset !== undefined) {
+      rendererUrl.searchParams.set("seed-workspace", outlinePreset.workspace);
+      for (const key of outlinePreset.collapsedKeys) {
+        rendererUrl.searchParams.append("seed-collapse", key);
+      }
+    }
     const profile = join(developmentSeedRoot, "electron", basename(workspace));
     args.push("--user-data-dir=" + profile, "--workspace=" + workspace);
   }
@@ -28,7 +35,7 @@ try {
   throw error;
 }
 const child = spawn(electron, args, {
-  env: { ...process.env, LODE_RENDERER_URL: rendererUrl },
+  env: { ...process.env, LODE_RENDERER_URL: rendererUrl.href },
   stdio: "inherit",
 });
 child.once("error", (error) => {
