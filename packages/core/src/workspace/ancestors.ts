@@ -1,6 +1,7 @@
 // Purpose: Reads the physical owner chain of a stored node up to its workspace container.
 
 import type { Graph } from "../graph/graph.ts";
+import { isHomepageContainer } from "../graph/homepage.ts";
 import { isProjected, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -21,7 +22,9 @@ export function readAncestors(graph: Graph, address: NodeAddress): NodeId[] {
     if (owner === undefined || visited.has(owner) || !ownership.has(owner)) {
       break;
     }
-    ancestors.push(owner);
+    if (!isHomepageContainer(graph, owner)) {
+      ancestors.push(owner);
+    }
     visited.add(owner);
     child = owner;
   }

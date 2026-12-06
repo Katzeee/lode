@@ -7,7 +7,8 @@ import { rawTagValues } from "../tags/fold.ts";
 import type { NodeAddress } from "../projection/address.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { initialize } from "../operations/materialize/initialize.ts";
-import { setSupertagRole } from "../operations/roles.ts";
+import { setSupertagRole } from "../operations/document-type.ts";
+import { ensureDefaultSupertagSearch } from "../operations/homepage.ts";
 import {
   canTag,
   offersAddTag,
@@ -68,8 +69,8 @@ export function createAndApplyTag(writer: Writer, nodes: readonly NodeAddress[],
 }
 
 /**
- * A new node in Schema given the supertag role. The colour value and the "Everything tagged" search
- * node the reference system also writes are pending alignment, and its field suggestions are deferred.
+ * A new node in Schema given the supertag role and its default "Everything tagged #..." Table search
+ * homepage entry in one command. Colour value and field suggestions remain deferred.
  */
 export function createSupertag(writer: Writer, name: string): NodeId {
   const { graph } = writer;
@@ -78,7 +79,9 @@ export function createSupertag(writer: Writer, name: string): NodeId {
   if (name !== "") {
     writableName(graph, tag).insert(0, name);
   }
-  setSupertagRole(writer, tag);
+  if (setSupertagRole(writer, tag)) {
+    ensureDefaultSupertagSearch(writer, tag);
+  }
   return tag;
 }
 

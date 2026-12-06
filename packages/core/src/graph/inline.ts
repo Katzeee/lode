@@ -4,7 +4,8 @@ import type { NodeId } from "../store/node-id.ts";
 import { inlineMentions } from "../store/text.ts";
 import { nameOf } from "./content.ts";
 import type { Graph } from "./graph.ts";
-import { kindRead, ownerOf } from "./presence.ts";
+import { kindRead } from "./document-type.ts";
+import { ownerOf } from "./presence.ts";
 
 /**
  * Mentioned targets in text order, one entry per mention, so a target mentioned twice appears twice.

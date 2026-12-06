@@ -12,7 +12,7 @@ import type { Store } from "./store.ts";
  * A node a command creates under its owner `parent`, or ownerless with none; `listed` lists it there
  * too, at entry `index` or at the end.
  */
-export type Allocation = CreationFacts & { parent?: NodeId; index?: number; listed: boolean };
+export type Allocation = CreationFacts & { parent?: NodeId; index?: number; listed: boolean; createdAt?: number };
 
 /** A relation the creating command establishes toward a node it creates, such as a host's metanode. */
 export type AllocatedRelation = { host: NodeId; relation: Relation };
@@ -52,7 +52,7 @@ export function writeAllocation(
 ): void {
   checkAllocation(store, nodes, relations);
   for (const spec of nodes) {
-    store.ownership.create(spec.id, spec.parent);
+    store.ownership.create(spec.id, spec.parent, spec.createdAt);
     writeCreationFacts(store, spec);
     if (spec.parent !== undefined && spec.listed) {
       insertListing(store, spec.parent, spec.id, spec.index);

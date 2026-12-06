@@ -10,7 +10,8 @@ import { Store } from "../store/store.ts";
 import { child, command, id, replicas, type Replica } from "./graph.test-support.ts";
 import { send, sync } from "../store/replicas.test-support.ts";
 import { listedNodes, occurrences } from "./occurrences.ts";
-import { descriptionRead, isPresent, kindRead, ownerOf, sourceRead, tupleDefinitionRead } from "./presence.ts";
+import { kindRead } from "./document-type.ts";
+import { descriptionRead, isPresent, ownerOf, sourceRead, tupleDefinitionRead } from "./presence.ts";
 import { nameString, writableName } from "./content.ts";
 
 const created = () =>

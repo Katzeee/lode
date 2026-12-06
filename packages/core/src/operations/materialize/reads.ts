@@ -2,10 +2,12 @@
 
 import type { Delta } from "loro-crdt";
 import { nameOf } from "../../graph/content.ts";
+import { searchQueryRead } from "../../graph/document-type.ts";
 import type { Graph } from "../../graph/graph.ts";
 import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import type { CreationFacts } from "../../store/facts.ts";
+import { sharedViewRead } from "../../views/reads.ts";
 import { isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { associatedSubjectAt, holdersAt } from "../../projection/holders.ts";
 import {
@@ -33,6 +35,8 @@ export type ProjectionReads = {
   readonly kind: CreationFacts["kind"];
   readonly description: string | undefined;
   readonly journalDate: CreationFacts["journalDate"];
+  readonly searchQuery: CreationFacts["searchQuery"];
+  readonly sharedView: CreationFacts["sharedView"];
   readonly sourceId: NodeId;
   /** The copied name's runs, each mention with the address its target reads as when the name is mapped. */
   readonly name: readonly { run: Delta<string>; target?: NodeAddress }[];
@@ -51,12 +55,17 @@ export type ProjectionReads = {
 export function readProjection(graph: Graph, address: Projected): ProjectionReads {
   const inline = inlineAt(graph, address);
   const source = address.source;
+  const stored = storedNode(address);
+  const searchQuery = searchQueryRead(graph, stored);
+  const sharedView = sharedViewRead(graph, stored);
   return {
     address,
     owner: ownerAt(graph, address),
     kind: kindAt(graph, address),
-    description: descriptionRead(graph, storedNode(address)),
-    journalDate: journalDateRead(graph, storedNode(address)),
+    description: descriptionRead(graph, stored),
+    journalDate: journalDateRead(graph, stored),
+    searchQuery,
+    sharedView,
     sourceId: isProjected(source) ? storedNode(source) : source,
     name: nameOf(graph, storedNode(address)).map((run) => {
       const ref = run.attributes?.ref;
@@ -91,6 +100,8 @@ export function creationFacts(
     tupleDefinitionId: reads.definition === undefined ? undefined : idOf(reads.definition),
     description: reads.description,
     journalDate: reads.journalDate,
+    searchQuery: reads.searchQuery,
+    sharedView: reads.sharedView,
     sourceId: reads.sourceId,
     nameBase: name.length > 0 ? name : undefined,
   };

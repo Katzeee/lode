@@ -64,7 +64,7 @@ export function genesis(docId: DocId, name = "Workspace"): Store {
   writeDocId(doc, docId);
   for (const { role, parent, listed = false, kind, name: systemName, tag } of SPECS) {
     const id = ids[role];
-    writeAllocation(store, command, [{ id, parent: parent && ids[parent], listed, kind }]);
+    writeAllocation(store, command, [{ id, parent: parent && ids[parent], listed, kind, createdAt: 0 }]);
     // System nodes are named directly: they are not copies, so they have no name base.
     const label = role === "home" ? name : systemName;
     if (label) {
@@ -91,8 +91,8 @@ function writeTag(store: Store, host: NodeId, ids: SystemNodes, tag: NodeId, com
     store,
     command,
     [
-      { id: metanode, parent: host, listed: false, kind: "metanode" },
-      { id: application, parent: metanode, listed: true, kind: "tuple", tupleDefinitionId: ids.tags },
+      { id: metanode, parent: host, listed: false, kind: "metanode", createdAt: 0 },
+      { id: application, parent: metanode, listed: true, kind: "tuple", tupleDefinitionId: ids.tags, createdAt: 0 },
     ],
     [{ host, relation: { type: "meta", target: metanode } }],
   );

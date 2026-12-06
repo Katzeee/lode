@@ -159,7 +159,12 @@ export function offersConvertToSupertag(graph: Graph, nodes: readonly NodeAddres
     nodes.length > 0 &&
     nodes.every((each) => {
       const node = resolveAddress(graph, each);
-      return commandListAllows(graph, node) && endOf(node) !== graph.system.home && !isSupertagAt(graph, node);
+      return (
+        commandListAllows(graph, node) &&
+        endOf(node) !== graph.system.home &&
+        kindAt(graph, node) !== "search" &&
+        !isSupertagAt(graph, node)
+      );
     })
   );
 }

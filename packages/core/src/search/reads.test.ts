@@ -1,0 +1,343 @@
+// Purpose: Guards Tana-aligned search conversion, unnamed/contextual/cross-workspace queries, causal edits, and concurrent Supertag role convergence.
+
+import { deepStrictEqual, equal, ok } from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import {
+  addTag,
+  convertToPlainNode,
+  convertToSearch,
+  convertToSupertag,
+  create,
+  createSupertag,
+  editText,
+  insertReference,
+  isProjected,
+  linkWorkspace,
+  NodeSpace,
+  removeTag,
+  setSearchQuery,
+  setViewType,
+  unlinkWorkspace,
+  Workspace,
+  type NodeId,
+  type SearchQuery,
+} from "../index.ts";
+import { newNodeId } from "../store/node-id.ts";
+import { editorCommand } from "../workspace/command-scope.ts";
+
+function open(t: TestContext, peer = 1n): Workspace {
+  const workspace = Workspace.create(peer);
+  t.after(() => workspace.close());
+  return workspace;
+}
+
+function named(workspace: Workspace, name: string, owner = workspace.system.home): NodeId {
+  return workspace.execute((scope) => {
+    const node = create(scope, owner);
+    ok(node);
+    editText(scope, node, [{ insert: name }]);
+    return node;
+  });
+}
+
+function withTag(workspace: Workspace, tag: NodeId): SearchQuery {
+  return { type: "supertag", tag: { workspace: workspace.id, node: tag } };
+}
+
+function exchange(a: Workspace, b: Workspace): void {
+  const fromA = a.version();
+  const fromB = b.version();
+  a.importUpdates(b.exportUpdates(fromA));
+  b.importUpdates(a.exportUpdates(fromB));
+}
+
+test("conversion keeps identity, title, and references across Undo and Redo", (t) => {
+  const w = open(t);
+  const folder = named(w, "Folder");
+  const node = named(w, "Subject");
+  const topic = w.execute(createSupertag, "Topic");
+  ok(w.execute(insertReference, { workspace: w.id, node }, { kind: "insert", parent: folder }));
+
+  const query = withTag(w, topic);
+  equal(w.execute(convertToSearch, { parent: w.system.home, node }, query, "Search"), node);
+  equal(w.readOutline(w.system.home).rows.find((row) => row.node === node)?.kind, "search");
+  deepStrictEqual(w.readLiveSearch(node)?.query, query);
+  equal(w.readOutline(folder).rows.find((row) => row.node === node)?.link, "reference");
+
+  ok(w.undo());
+  equal(w.readOutline(w.system.home).rows.find((row) => row.node === node)?.kind, undefined);
+  equal(w.readLiveSearch(node), undefined);
+  equal(w.readOutline(folder).rows.find((row) => row.node === node)?.link, "reference");
+
+  ok(w.redo());
+  equal(w.readOutline(w.system.home).rows.find((row) => row.node === node)?.kind, "search");
+  deepStrictEqual(w.readLiveSearch(node)?.query, query);
+});
+
+test("inherited template rows do not block conversion, but local children or references do", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Template");
+  named(w, "Default line", tag);
+  const instance = named(w, "Leaf instance");
+  ok(w.execute(addTag, [instance], tag));
+  equal(w.readOutline(instance).rows.length, 1);
+
+  const query = withTag(w, tag);
+  equal(w.execute(convertToSearch, { parent: w.system.home, node: instance }, query, "Search"), instance);
+
+  const withChild = named(w, "Has child");
+  named(w, "Child", withChild);
+  equal(w.execute(convertToSearch, { parent: w.system.home, node: withChild }, query, "Search"), undefined);
+
+  const withRef = named(w, "Has ref");
+  const target = named(w, "Target");
+  ok(w.execute(insertReference, { workspace: w.id, node: target }, { kind: "insert", parent: withRef }));
+  equal(w.execute(convertToSearch, { parent: w.system.home, node: withRef }, query, "Search"), undefined);
+});
+
+test("intentional difference from the reference system: convertToPlainNode clears type, view, and tags directly without trashing the metanode, and Undo restores all", (t) => {
+  const w = open(t);
+  const urlNode = w.execute(
+    editorCommand((writer) => {
+      const id = newNodeId();
+      writer.create([{ id, parent: writer.graph.system.home, listed: true, kind: "url" }]);
+      return id;
+    }),
+  );
+  ok(w.execute(editText, urlNode, [{ insert: "https://lode.example" }]));
+  const topic = w.execute(createSupertag, "Topic");
+  ok(w.execute(addTag, [urlNode], topic));
+
+  const query = withTag(w, topic);
+  equal(w.execute(convertToSearch, { parent: w.system.home, node: urlNode }, query, "Search"), urlNode);
+  ok(w.execute(setViewType, urlNode, "table"));
+  ok(w.execute(convertToPlainNode, urlNode));
+
+  equal(w.readOutline(w.system.home).rows.find((row) => row.node === urlNode)?.kind, undefined);
+  equal(w.readLiveSearch(urlNode), undefined);
+  deepStrictEqual(w.readNodeHeader(urlNode).tags, []);
+  equal(w.readNodeView(urlNode).config.viewType, "outline");
+  // Intentional difference: internal metanode is not deposited into Trash.
+  equal(w.readOutline(w.system.trash).rows.length, 0);
+
+  ok(w.undo());
+  equal(w.readOutline(w.system.home).rows.find((row) => row.node === urlNode)?.kind, "search");
+  deepStrictEqual(w.readLiveSearch(urlNode)?.query, query);
+  deepStrictEqual(
+    w.readNodeHeader(urlNode).tags.map((tag) => tag.node),
+    [topic],
+  );
+  equal(w.readNodeView(urlNode).config.viewType, "table");
+});
+
+test("unnamed tagged nodes match supertag searches, aligned with reference KS and Ime", (t) => {
+  const w = open(t);
+  const parent = w.execute(createSupertag, "Work");
+  const childTag = w.execute(createSupertag, "Task");
+  ok(w.execute(addTag, [childTag], parent));
+
+  const namedHit = named(w, "Write spec");
+  const unnamedHit = w.execute(create, w.system.home);
+  ok(unnamedHit);
+  ok(w.execute(addTag, [namedHit], parent));
+  ok(w.execute(addTag, [unnamedHit], childTag));
+
+  const search = named(w, "All work");
+  equal(w.execute(convertToSearch, { parent: w.system.home, node: search }, withTag(w, parent), "Search"), search);
+
+  const hits = w.readLiveSearch(search)?.matches.map((m) => m.target.node) ?? [];
+  ok(hits.includes(namedHit), "named direct instance matches");
+  ok(hits.includes(unnamedHit), "unnamed extended instance matches");
+  ok(!hits.includes(childTag), "extending supertag definition is not itself a result");
+
+  // Renaming the supertag preserves query identity.
+  ok(w.execute(editText, parent, [{ retain: 4 }, { insert: " Stream" }]));
+  const hitsAfterRename = w.readLiveSearch(search)?.matches.map((m) => m.target.node) ?? [];
+  deepStrictEqual(hitsAfterRename, hits);
+});
+
+test("a projected template search evaluates relative to each instance context without materializing", (t) => {
+  const w = open(t);
+  const project = w.execute(createSupertag, "Project");
+  const task = w.execute(createSupertag, "Task");
+  const templateSearch = named(w, "Project tasks", project);
+  const query: SearchQuery = {
+    type: "and",
+    clauses: [withTag(w, task), { type: "ownedBy", owner: "context" }],
+  };
+  equal(w.execute(convertToSearch, { parent: project, node: templateSearch }, query, "Search"), templateSearch);
+
+  const alpha = named(w, "Alpha");
+  const beta = named(w, "Beta");
+  ok(w.execute(addTag, [alpha], project));
+  ok(w.execute(addTag, [beta], project));
+
+  const alphaTask = named(w, "Alpha task", alpha);
+  const betaTask = named(w, "Beta task", beta);
+  const outsideTask = named(w, "Outside task");
+  ok(w.execute(addTag, [alphaTask, betaTask, outsideTask], task));
+
+  const alphaProjected = w.readOutline(alpha).rows[0]!.node;
+  const betaProjected = w.readOutline(beta).rows[0]!.node;
+  ok(isProjected(alphaProjected));
+  ok(isProjected(betaProjected));
+
+  deepStrictEqual(
+    w.readLiveSearch(alphaProjected)?.matches.map((m) => m.target.node),
+    [alphaTask],
+  );
+  deepStrictEqual(
+    w.readLiveSearch(betaProjected)?.matches.map((m) => m.target.node),
+    [betaTask],
+  );
+
+  // Editing the projected query forks only Alpha's copy; Beta and template stay unchanged.
+  ok(w.execute(setSearchQuery, alphaProjected, withTag(w, task)));
+  const alphaCopy = w.readOutline(alpha).rows[0]!.node;
+  equal(isProjected(alphaCopy), false);
+  equal(w.readLiveSearch(alphaCopy)?.matches.length, 3);
+  deepStrictEqual(
+    w.readLiveSearch(betaProjected)?.matches.map((m) => m.target.node),
+    [betaTask],
+  );
+});
+
+test("concurrent query edits resolve causally so multiple serial edits do not outrank a concurrent peer", (t) => {
+  const a = open(t, 2n);
+  const node = named(a, "Saved search");
+  const tag1 = a.execute(createSupertag, "Tag1");
+  const tag2 = a.execute(createSupertag, "Tag2");
+  const tag3 = a.execute(createSupertag, "Tag3");
+  equal(a.execute(convertToSearch, { parent: a.system.home, node }, withTag(a, tag1), "Search"), node);
+
+  const b = Workspace.open(a.snapshot(), 1n);
+  t.after(() => b.close());
+
+  // Peer 2 makes two serial edits; peer 1 makes one concurrent edit.
+  ok(a.execute(setSearchQuery, node, withTag(a, tag2)));
+  ok(a.execute(setSearchQuery, node, withTag(a, tag3)));
+  ok(b.execute(setSearchQuery, node, withTag(b, tag2)));
+
+  exchange(a, b);
+  // Smaller peer (1n) wins on the concurrent frontier despite peer 2 having two serial edits.
+  deepStrictEqual(a.readLiveSearch(node)?.query, withTag(a, tag2));
+  deepStrictEqual(b.readLiveSearch(node)?.query, withTag(b, tag2));
+
+  // Undoing peer 1 exposes peer 2's surviving edit cleanly.
+  ok(b.undo());
+  exchange(a, b);
+  deepStrictEqual(a.readLiveSearch(node)?.query, withTag(a, tag3));
+  deepStrictEqual(b.readLiveSearch(node)?.query, withTag(b, tag3));
+});
+
+test("concurrent Supertag conversion beats search/plain conversions and stays taggable both with and without initial tags", (t) => {
+  for (const initiallyTagged of [true, false]) {
+    const a = open(t, 1n);
+    const host = named(a, "Instance");
+    const node = named(a, "Subject");
+    const topic = a.execute(createSupertag, "Topic");
+    const query = withTag(a, topic);
+    if (initiallyTagged) {
+      ok(a.execute(addTag, [node], topic));
+    }
+    const b = Workspace.open(a.snapshot(), 2n);
+    t.after(() => b.close());
+
+    const at = { parent: a.system.home, node };
+    if (!initiallyTagged) {
+      ok(a.execute(addTag, [node], topic));
+    }
+    ok(a.execute(convertToSearch, at, query, "Search"));
+    ok(a.execute(convertToPlainNode, node));
+    ok(a.execute(convertToSearch, at, query, "Search"));
+
+    ok(b.execute(convertToSupertag, [node], b.system.home));
+
+    let peer = 10n;
+    const check = (granted: boolean) => {
+      exchange(a, b);
+      for (const replica of [a, b]) {
+        const reopened = Workspace.open(replica.snapshot(), peer++);
+        try {
+          equal(
+            reopened.readOutline(reopened.system.home).rows.find((row) => row.node === node)?.kind,
+            granted ? "tagDef" : "search",
+          );
+          equal(reopened.readNodeHeader(node).isSupertag, granted);
+          equal(reopened.canTagFromText(host, node), granted);
+          equal(reopened.execute(addTag, [host], node), granted);
+          deepStrictEqual(reopened.readNodeHeader(node).tags, []);
+          deepStrictEqual(reopened.readLiveSearch(node)?.query, granted ? undefined : query);
+          if (granted) {
+            ok(reopened.execute(removeTag, [node], reopened.system.supertag));
+            equal(reopened.readNodeHeader(node).isSupertag, false);
+            equal(reopened.readOutline(reopened.system.home).rows.find((row) => row.node === node)?.kind, "tagDef");
+            ok(reopened.undo());
+            equal(reopened.readNodeHeader(node).isSupertag, true);
+          }
+        } finally {
+          reopened.close();
+        }
+      }
+    };
+
+    check(true);
+    ok(b.undo());
+    check(false);
+    ok(b.redo());
+    check(true);
+  }
+});
+
+test("NodeSpace evaluates searches across linked workspaces and excludes mounted unlinked workspaces", (t) => {
+  const a = open(t, 1n);
+  const b = open(t, 2n);
+  const c = open(t, 3n);
+  const space = new NodeSpace(a);
+  space.mount(b);
+  space.mount(c);
+
+  const topic = a.execute(createSupertag, "Topic");
+  const topicRef = { workspace: a.id, node: topic };
+  const aLocal = named(a, "Local in A");
+  const bItem = named(b, "Original in B");
+  const cItem = named(c, "Original in C");
+
+  ok(space.addTag(a.id, [aLocal], topicRef));
+  ok(space.addTag(b.id, [bItem], topicRef));
+  ok(space.addTag(c.id, [cItem], topicRef));
+
+  // Link B from A, leaving C mounted but unlinked.
+  ok(a.execute(linkWorkspace, b.id));
+  deepStrictEqual(a.readLinkedWorkspaces(), [b.id]);
+
+  const homepage = a.readSupertagHomepage(topic);
+  ok(homepage);
+  const defaultSearch = homepage.entries[0]!.node;
+
+  const hits = space.readLiveSearch(a.id, defaultSearch)?.matches.map((m) => m.target) ?? [];
+  equal(hits.length, 2);
+  ok(hits.some((ref) => ref.workspace === a.id && ref.node === aLocal));
+  ok(hits.some((ref) => ref.workspace === b.id && ref.node === bItem));
+  ok(!hits.some((ref) => ref.workspace === c.id && ref.node === cItem), "unlinked workspace C must be excluded");
+
+  // Editing the cross-workspace match writes back to B's original node.
+  const bHit = hits.find((ref) => ref.workspace === b.id)!;
+  ok(space.workspace(bHit.workspace)!.execute(editText, bHit.node, [{ retain: 13 }, { insert: " (edited)" }]));
+  equal(
+    b
+      .readNodeHeader(bItem)
+      .name.map((r) => r.text)
+      .join(""),
+    "Original in B (edited)",
+  );
+
+  // Unlinking B removes B's matches from A's default search scope; Undo restores them.
+  ok(a.execute(unlinkWorkspace, b.id));
+  deepStrictEqual(
+    space.readLiveSearch(a.id, defaultSearch)?.matches.map((m) => m.target),
+    [{ workspace: a.id, node: aLocal }],
+  );
+  ok(a.undo());
+  equal(space.readLiveSearch(a.id, defaultSearch)?.matches.length, 2);
+});

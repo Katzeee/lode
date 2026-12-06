@@ -2,7 +2,7 @@
 
 import type { LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
 import type { ReadDependencies } from "./dependencies.ts";
-import { idOf, writeId, type Locator } from "./locator.ts";
+import { idOf, readCreatedAt, writeCreatedAt, writeId, type Locator } from "./locator.ts";
 import type { NodeId } from "./node-id.ts";
 
 /**
@@ -34,11 +34,19 @@ export class Ownership {
    * Creates a tree node carrying `id` under `parent`'s canonical incarnation, or as a root, and indexes
    * it at once, so reads inside the open transaction already find it.
    */
-  create(id: NodeId, parent: NodeId | undefined): void {
+  create(id: NodeId, parent: NodeId | undefined, createdAt = Date.now()): void {
     const under = parent === undefined ? undefined : this.#canonical(parent);
     const node = under ? under.createNode() : this.#tree.createNode();
     writeId(node, id);
+    writeCreatedAt(node, createdAt);
     this.#locator.index(node);
+  }
+
+  /** Concurrent allocations of one identity use the canonical incarnation's creation time. */
+  createdAt(id: NodeId): number | undefined {
+    this.#reads.record(id, "node");
+    const node = this.#locator.incarnations(id)[0];
+    return node && readCreatedAt(node);
   }
 
   /** The tree parent of each incarnation as a NodeId, canonical first. */
