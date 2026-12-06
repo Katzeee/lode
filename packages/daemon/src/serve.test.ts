@@ -15,10 +15,12 @@ import {
   deleteOccurrence,
   editText,
   findOrCreateJournalPart,
+  isProjected,
   newDocId,
   pin,
   removeTag,
   type WorkspaceVersion,
+  type DocId,
 } from "@lode/core";
 import { databasePath, latestSnapshot } from "@lode/store/snapshot";
 import { WorkspaceStore } from "@lode/store";
@@ -242,15 +244,8 @@ test(
       const model = Workspace.open(base.snapshot, 1n);
       replica = model;
 
-      async function search(request: SearchRequest) {
-        const query = await connect(directory);
-        try {
-          const response = await query.request({ ...request, workspace: workspace.id });
-          ok(response.type === "searchResult");
-          return response.result;
-        } finally {
-          query.close();
-        }
+      function search(request: SearchRequest) {
+        return searchWorkspace(directory, workspace.id, request);
       }
 
       async function save(): Promise<void> {
@@ -394,6 +389,67 @@ test("a failed snapshot compaction cannot turn a durable sync into an error", { 
   }
 });
 
+test(
+  "a nested projected row returns a full page of tag suggestions through the worker",
+  { timeout: 15_000 },
+  async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "lode-tag-search-")));
+    const daemon = serve(directory, { idleMs: 80 });
+    let sync: DaemonConnection | undefined;
+    let model: Workspace | undefined;
+    try {
+      sync = await connect(directory);
+      const { id } = await mount(sync, directory, "Tag search");
+      await attach(sync, { id, directory });
+      const base = latestSnapshot(directory);
+      const opened = await hello(sync, base.generation, base.version);
+      model = Workspace.open(base.snapshot, BigInt(opened.lease.peer));
+      const { home } = model.system;
+      const instance = model.execute(create, home)!;
+      const template = model.execute(createAndApplyTag, [instance], "Daily")!;
+      for (let group = 0; group < 50; group++) {
+        const branch = model.execute(create, template)!;
+        model.execute(editText, branch, [{ insert: `Group ${group}` }]);
+        for (let leaf = 0; leaf < 8; leaf++) {
+          const row = model.execute(create, branch)!;
+          model.execute(editText, row, [{ insert: `Detail ${leaf}` }]);
+        }
+      }
+      for (let tag = 0; tag < 30; tag++) {
+        const other = model.execute(create, home)!;
+        ok(model.execute(createAndApplyTag, [other], `Topic ${tag}`));
+      }
+      const branch = model.readOutline(instance).rows[0]!.node;
+      const host = model.readOutline(branch).rows[0]!.node;
+      ok(isProjected(host));
+      const version = model.version();
+      const ack = await sync.request({ type: "sync", version, push: model.exportUpdates(opened.version) });
+      ok(ack.type === "ack");
+      const warmup = { type: "searchNodes", query: "Group", minVersion: version } as const;
+      let ready = await searchWorkspace(directory, id, warmup);
+      for (let retry = 0; retry < 5 && ready.status !== "ready"; retry++) {
+        ready = await searchWorkspace(directory, id, warmup);
+      }
+      ok(ready.status === "ready");
+      const result = await searchWorkspace(directory, id, {
+        type: "searchTags",
+        query: "Topic",
+        host,
+        minVersion: version,
+      });
+      ok(result.status === "ready" && result.kind === "tags");
+      strictEqual(result.entries.length, 30);
+      strictEqual(result.canCreate, true);
+      await sync.request({ type: "release" });
+    } finally {
+      model?.close();
+      sync?.close();
+      await daemon;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 async function mount(connection: DaemonConnection, directory: string, name: string): Promise<MountedWorkspace> {
   const response = await connection.request({ type: "mount", directory, create: { name } });
   ok(response.type === "mounted");
@@ -434,6 +490,17 @@ async function connect(directory: string): Promise<DaemonConnection> {
       }
       await delay(10);
     }
+  }
+}
+
+async function searchWorkspace(directory: string, workspace: DocId, request: SearchRequest) {
+  const connection = await connect(directory);
+  try {
+    const response = await connection.request({ ...request, workspace });
+    ok(response.type === "searchResult");
+    return response.result;
+  } finally {
+    connection.close();
   }
 }
 

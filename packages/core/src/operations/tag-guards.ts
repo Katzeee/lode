@@ -78,15 +78,17 @@ export function offersTagging(graph: Graph, focused: NodeAddress): boolean {
 
 /** Whether typing `#` in the node's text opens the tag list: everywhere but a chat and a system node. */
 export function offersTextTagging(graph: Graph, host: NodeAddress): boolean {
-  return textTaggingAllowed(graph, resolveAddress(graph, host));
+  return textTaggingHost(graph, host) !== undefined;
 }
 
-function textTaggingAllowed(graph: Graph, node: NodeAddress): boolean {
-  return (
-    (isProjected(node) ? showsProjectedRow(graph, node) : isPresent(graph, node)) &&
+/** Resolves and checks the row once before reading its existing tag candidates. */
+export function textTaggingHost(graph: Graph, host: NodeAddress): NodeAddress | undefined {
+  const node = resolveAddress(graph, host);
+  return (isProjected(node) ? showsProjectedRow(graph, node) : isPresent(graph, node)) &&
     canTag(graph, endOf(node)) &&
     kindAt(graph, node) !== "chat"
-  );
+    ? node
+    : undefined;
 }
 
 /**
@@ -117,8 +119,13 @@ export function offersAddTag(graph: Graph, focused: NodeAddress, tag: NodeId): b
  * only a chat, and the capture that shows no Add tag on a field definition covers the command list only.
  */
 export function offersTypedTag(graph: Graph, host: NodeAddress, tag: NodeId): boolean {
-  const node = resolveAddress(graph, host);
-  return textTaggingAllowed(graph, node) && isTagCandidate(graph, node, tag) && !isInTrash(graph, tag);
+  const node = textTaggingHost(graph, host);
+  return node !== undefined && isTypedTagCandidate(graph, node, tag);
+}
+
+/** Candidate eligibility for a host that already passed the text-tagging guard at this version. */
+export function isTypedTagCandidate(graph: Graph, checkedHost: NodeAddress, tag: NodeId): boolean {
+  return isTagCandidate(graph, checkedHost, tag) && !isInTrash(graph, tag);
 }
 
 /**

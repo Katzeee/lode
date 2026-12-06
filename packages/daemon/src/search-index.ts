@@ -108,17 +108,33 @@ export class SearchIndex {
     return version;
   }
 
-  search(workspace: Workspace, request: SearchRequest, accepts?: (node: NodeId) => boolean): SearchEntry[] {
+  search(workspace: Workspace, request: Extract<SearchRequest, { type: "searchNodes" }>): SearchEntry[] {
     return this.#recover(
-      () => this.#search(request, accepts),
+      () => {
+        const entries: SearchEntry[] = [];
+        for (const entry of this.#matches(request)) {
+          entries.push(entry);
+          if (entries.length >= (request.limit ?? 30)) {
+            break;
+          }
+        }
+        return entries;
+      },
       () => this.#advance(workspace),
     );
   }
 
-  #search(request: SearchRequest, accepts?: (node: NodeId) => boolean): SearchEntry[] {
+  suggestTags(workspace: Workspace, request: Extract<SearchRequest, { type: "searchTags" }>) {
+    return this.#recover(
+      () => workspace.readTextTagSuggestions(request.host, this.#matches(request), request.limit ?? 30),
+      () => this.#advance(workspace),
+    );
+  }
+
+  *#matches(request: SearchRequest): IterableIterator<SearchEntry> {
     const term = fold(request.query.trim());
     if (term === "" && request.type === "searchNodes") {
-      return [];
+      return;
     }
     const matched = term === "" ? "" : "JOIN terms ON terms.rowid = nodes.id WHERE terms MATCH ?";
     const tagTable = request.type === "searchTags" ? "JOIN tags ON tags.id = nodes.id" : "";
@@ -127,7 +143,6 @@ export class SearchIndex {
     );
     const grams = [...new Set(tokens(term, Array.from(term).length > 1))];
     const rows = term === "" ? query.iterate() : query.iterate(grams.join(" AND "));
-    const results: SearchEntry[] = [];
     for (const row of rows) {
       const node = row.node as NodeId;
       const name = row.name as string;
@@ -138,15 +153,8 @@ export class SearchIndex {
       ) {
         continue;
       }
-      if (accepts !== undefined && !accepts(node)) {
-        continue;
-      }
-      results.push({ node, name, tags, isSupertag: row.is_supertag === 1 });
-      if (results.length >= (request.limit ?? 30)) {
-        break;
-      }
+      yield { node, name, tags, isSupertag: row.is_supertag === 1 };
     }
-    return results;
   }
 
   close(): void {

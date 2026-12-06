@@ -70,14 +70,13 @@ function search(model: Workspace, index: SearchIndex, version: WorkspaceVersion,
   if (request.type === "searchNodes") {
     return { status: "ready", kind: "nodes", version, entries: index.search(model, request) };
   }
-  const { host } = request;
-  const allowed = model.canTagFromText(host);
+  const { entries, canCreate } = index.suggestTags(model, request);
   return {
     status: "ready",
     kind: "tags",
     version,
-    entries: allowed ? index.search(model, request, (tag) => model.canTagFromText(host, tag)) : [],
-    canCreate: allowed && request.query.trim() !== "",
+    entries,
+    canCreate: canCreate && request.query.trim() !== "",
   };
 }
 
