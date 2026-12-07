@@ -1,13 +1,15 @@
-// Purpose: Presents any workspace node (including Supertag Homepages, Table/Outline views, Schema, and Trash) with editable interactions and recovery banners.
+// Purpose: Presents any workspace node (including Supertag Homepages, 2nd-level Configure pages, Table/Outline views, Schema, and Trash) with quiet, clean controls.
 
-import type { ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { addressKey, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
 import { Box, Flex, Outline, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
+import type { PageMode } from "./navigation-history.ts";
 import type { PinFor } from "./node-menu.tsx";
 import { NodeTableView } from "./node-table-view.tsx";
 import { collectCandidateFields, LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { OutlineOverlays } from "./outline-overlays.tsx";
@@ -17,6 +19,7 @@ import { EmptyTrashView, SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner 
 import { JournalDefaultsSection } from "./schema-panel.tsx";
 import { seedExpandedOverrides } from "./seed-outline.ts";
 import type { SaveStatus } from "./session.ts";
+import { SupertagConfigurePage } from "./supertag-configure.tsx";
 import { SupertagPage } from "./supertag-page.tsx";
 import { useOutlineTree } from "./use-outline-tree.tsx";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
@@ -25,11 +28,13 @@ type OutlinePageProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
   root: NodeAddress;
+  mode?: PageMode;
   status: SaveStatus;
   closing: boolean;
   pinFor: PinFor;
   onZoomOut: () => void;
   onOpenNode: (node: NodeAddress) => void;
+  onOpenConfigure: (node: NodeAddress) => void;
   onOpenToday: () => void;
   onRetrySync: () => void;
   onExportSnapshot: () => void;
@@ -39,18 +44,25 @@ export function OutlinePage({
   sessions,
   replica,
   root,
+  mode,
   status,
   closing,
   pinFor,
   onZoomOut,
   onOpenNode,
+  onOpenConfigure,
   onOpenToday,
   onRetrySync,
   onExportSnapshot,
 }: OutlinePageProps) {
   const { locale, t } = useI18n();
+  const [showToolbar, setShowToolbar] = useState(false);
+
+  useEffect(() => {
+    setShowToolbar(false);
+  }, [replica, root]);
+
   const title = nodeDisplayLabel(replica, root, locale, t);
-  const journalDate = replica.readJournalDate(root);
   const ancestors = [...replica.readAncestors(root)].reverse();
   const isSchemaRoot = sameAddress(root, replica.system.schema);
   const isTrashRoot = sameAddress(root, replica.system.trash);
@@ -64,6 +76,7 @@ export function OutlinePage({
     }
   };
 
+  // Breadcrumbs show only ancestor path segments on child/section pages (never repeating the large page title).
   const homeTitle = nodeDisplayLabel(replica, replica.system.home, locale, t, "compact");
   const homeCrumb = { label: homeTitle, onSelect: () => onOpenNode(replica.system.home), current: false };
   const needsHomePrefix =
@@ -78,10 +91,9 @@ export function OutlinePage({
             onSelect: () => onOpenNode(ancestor),
             current: false,
           })),
-          ...(journalDate === undefined ? [{ label: title, current: true }] : []),
         ]
       : isSchemaRoot || isTrashRoot
-        ? [homeCrumb, { label: title, current: true }]
+        ? [homeCrumb]
         : [{ label: title, current: true }];
 
   const isSupertagHomepage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
@@ -128,23 +140,43 @@ export function OutlinePage({
   if (homepage !== undefined) {
     return (
       <>
-        <SupertagPage
-          banner={pageBanner}
-          breadcrumbs={breadcrumbItems}
-          closing={closing}
-          homepage={homepage}
-          onCopyReference={(node, label) => void tree.interactions.copyReference(node, label, true)}
-          onHistory={tree.history}
-          onOpenAddTag={tree.interactions.setAddTagHost}
-          onOpenNode={onOpenNode}
-          onPasteReferenceInRoot={() => tree.interactions.pasteInParent(root)}
-          onZoomOut={onZoomOut}
-          pinFor={pinFor}
-          replica={replica}
-          root={root}
-          sessions={sessions}
-          title={title}
-        />
+        {mode === "configure" ? (
+          <SupertagConfigurePage
+            banner={pageBanner}
+            breadcrumbs={breadcrumbItems}
+            closing={closing}
+            onBack={() => onOpenNode(root)}
+            onCopyReference={(node, label) => void tree.interactions.copyReference(node, label, true)}
+            onHistory={tree.history}
+            onOpenAddTag={tree.interactions.setAddTagHost}
+            onOpenNode={onOpenNode}
+            onPasteReferenceInRoot={() => tree.interactions.pasteInParent(root)}
+            pinFor={pinFor}
+            replica={replica}
+            sessions={sessions}
+            supertag={root}
+            title={title}
+          />
+        ) : (
+          <SupertagPage
+            banner={pageBanner}
+            breadcrumbs={breadcrumbItems}
+            closing={closing}
+            homepage={homepage}
+            onCopyReference={(node, label) => void tree.interactions.copyReference(node, label, true)}
+            onHistory={tree.history}
+            onOpenAddTag={tree.interactions.setAddTagHost}
+            onOpenConfigure={() => onOpenConfigure(root)}
+            onOpenNode={onOpenNode}
+            onPasteReferenceInRoot={() => tree.interactions.pasteInParent(root)}
+            onZoomOut={onZoomOut}
+            pinFor={pinFor}
+            replica={replica}
+            root={root}
+            sessions={sessions}
+            title={title}
+          />
+        )}
         <OutlineOverlays
           interactions={tree.interactions}
           isSchemaRoot={false}
@@ -157,6 +189,13 @@ export function OutlinePage({
   }
 
   const isTableMode = viewItems !== undefined && viewItems.view.config.viewType === "table";
+  const showInlineToolbar =
+    viewItems !== undefined &&
+    (showToolbar ||
+      isTableMode ||
+      viewItems.view.config.filters.length > 0 ||
+      viewItems.view.config.sort.length > 0 ||
+      viewItems.view.hasPersonalOverride);
 
   return (
     <div>
@@ -176,6 +215,19 @@ export function OutlinePage({
           replica={replica}
           root={root}
           title={title}
+          titleActions={
+            viewItems === undefined ? undefined : (
+              <NodeViewMenu
+                address={root}
+                candidateFields={candidateFields}
+                closing={closing}
+                onShowToolbarChange={setShowToolbar}
+                replica={replica}
+                showToolbar={showToolbar}
+                view={viewItems.view}
+              />
+            )
+          }
         />
         <Page.Content spacing="compact">
           <JournalNavigator
@@ -185,7 +237,7 @@ export function OutlinePage({
             replica={replica}
             root={root}
           />
-          {viewItems !== undefined && (
+          {showInlineToolbar && (
             <Box pb="2">
               <NodeViewToolbar
                 address={root}

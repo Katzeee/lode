@@ -1,46 +1,75 @@
-// Purpose: Renders the Configure Supertag Inspector panel (Extend from, Content template, Optional fields, Show checkbox, and Done state mapping).
+// Purpose: Renders the 2nd-level Configure Supertag page (Extend from, unified Content template with Default content, Optional fields, Show checkbox, and collapsible Done state mapping).
 
+import { useEffect, useState, type ReactNode } from "react";
 import {
   addressKey,
   addTag,
+  clearDoneStateMapping,
   removeTag,
   sameAddress,
   setShowCheckbox,
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
-import { Box, Button, Card, Chip, DropdownMenu, Flex, Heading, Icon, IconButton, List, Switch, Text } from "@cairn/ui";
-import { Hash, Plus, X } from "lucide-react";
+import {
+  Badge,
+  Button,
+  Card,
+  Chip,
+  DropdownMenu,
+  Flex,
+  Heading,
+  Icon,
+  Page,
+  Separator,
+  Switch,
+  Text,
+  type BreadcrumbItem,
+} from "@cairn/ui";
+import { Hash, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { EmbeddedOutline } from "./embedded-outline.tsx";
 import type { PinFor } from "./node-menu.tsx";
+import { OutlinePageBar } from "./outline-header.tsx";
 import { DoneMappingEditor } from "./supertag-done-mapping.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { SupertagOptionalFieldsSection } from "./supertag-optional-fields.tsx";
 import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
-type SupertagConfigurePanelProps = Readonly<{
+type SupertagConfigurePageProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
   supertag: NodeAddress;
+  title: string;
+  breadcrumbs: readonly BreadcrumbItem[];
+  banner?: ReactNode;
   closing: boolean;
   pinFor: PinFor;
+  onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
-  onZoomOut: () => void;
-  onClose: () => void;
+  onOpenAddTag: (host: NodeAddress) => void;
+  onCopyReference: (node: NodeAddress, label: string) => void;
+  onPasteReferenceInRoot: () => void;
+  onBack: () => void;
 }>;
 
-export function SupertagConfigurePanel({
+export function SupertagConfigurePage({
   sessions,
   replica,
   supertag,
+  title,
+  breadcrumbs,
+  banner,
   closing,
   pinFor,
+  onHistory,
   onOpenNode,
-  onZoomOut,
-  onClose,
-}: SupertagConfigurePanelProps) {
+  onOpenAddTag,
+  onCopyReference,
+  onPasteReferenceInRoot,
+  onBack,
+}: SupertagConfigurePageProps) {
   const { t } = useI18n();
   const header = replica.readNodeHeader(supertag);
   const supertagName = plainText(header.name).trim() || t("nav.untitled");
@@ -51,131 +80,208 @@ export function SupertagConfigurePanel({
   );
   const doneState = replica.readDoneState(supertag);
   const doneMapping = replica.readDoneStateMapping(supertag);
+  const hasStoredMapping = doneMapping.checked.length > 0 || doneMapping.unchecked.length > 0;
+  const [mappingOpen, setMappingOpen] = useState(hasStoredMapping);
   const candidateFields = replica.readCandidateFields(supertag);
 
-  return (
-    <Box p="4">
-      <Flex direction="column" gap="4">
-        <Flex align="center" justify="between">
-          <Heading as="h2" size="title">
-            {t("configure.title")}
-          </Heading>
-          <IconButton aria-label={t("homepage.closeConfigure")} onClick={onClose} size="sm" variant="ghost">
-            <Icon glyph={X} size="sm" />
-          </IconButton>
-        </Flex>
+  useEffect(() => {
+    setMappingOpen(hasStoredMapping);
+  }, [replica, supertag, hasStoredMapping]);
 
-        <Flex direction="column" gap="2">
-          <Heading as="h3" size="label">
-            {t("configure.extendTitle")}
-          </Heading>
-          <Card size="sm">
-            <Flex align="center" gap="1" wrap="wrap">
-              {appliedTags.map((tag) => {
-                const tagName = plainText(tag.name).trim() || t("nav.untitled");
-                return (
-                  <Chip
-                    disabled={closing}
-                    hue={supertagHue(tag.node, tagName)}
-                    inline
-                    key={addressKey(tag.node)}
-                    onRemove={
-                      closing || !header.canRemoveTags
-                        ? undefined
-                        : () => void replica.execute(removeTag, [supertag], tag.node)
-                    }
-                    onSelect={() => onOpenNode(tag.node)}
-                    prefix="#"
-                    removeLabel={t("tag.remove", tagName)}
-                  >
-                    {tagName}
-                  </Chip>
-                );
-              })}
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger>
-                  <Button disabled={closing} size="sm" variant="ghost">
-                    <Icon glyph={Plus} size="xs" />
-                    {t("configure.addParentTag")}
-                  </Button>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Content align="start">
-                  {availableParentTags.length === 0 ? (
-                    <DropdownMenu.Item disabled>
-                      <Text size="label" tone="muted">
-                        {t("schema.noAvailableTags")}
-                      </Text>
-                    </DropdownMenu.Item>
-                  ) : (
-                    availableParentTags.map((entry) => (
-                      <DropdownMenu.Item
-                        key={entry.node}
-                        onSelect={() => void replica.execute(addTag, [supertag], entry.node)}
-                      >
-                        <Icon glyph={Hash} size="sm" />
-                        {t("outline.tag", entry.name)}
+  const configureBreadcrumbs: readonly BreadcrumbItem[] = [
+    ...breadcrumbs,
+    { label: t("outline.tag", supertagName), onSelect: onBack, current: false },
+  ];
+
+  const handleMappingToggle = (checked: boolean) => {
+    setMappingOpen(checked);
+    if (!checked && hasStoredMapping) {
+      replica.execute(clearDoneStateMapping, supertag);
+    }
+  };
+
+  return (
+    <Page.Root width="reading">
+      <OutlinePageBar
+        back={{ label: t("homepage.backToHomepage", supertagName), onSelect: onBack }}
+        banner={banner}
+        breadcrumbs={configureBreadcrumbs}
+        closing={closing}
+        headerActions={
+          <Flex align="center" gap="2">
+            <Badge size="sm" tone="neutral">
+              {t("configure.title")}
+            </Badge>
+          </Flex>
+        }
+        offersChildInput={false}
+        onCopyReference={onCopyReference}
+        onHistory={onHistory}
+        onOpenAddTag={onOpenAddTag}
+        onOpenNode={onOpenNode}
+        onPasteReferenceInRoot={onPasteReferenceInRoot}
+        pinFor={pinFor}
+        replica={replica}
+        root={supertag}
+        title={title}
+      />
+      <Page.Content>
+        <Flex direction="column" gap="4">
+          <Card size="md">
+            <Flex direction="column" gap="3">
+              <Flex direction="column" gap="1">
+                <Heading as="h2" size="title">
+                  {t("configure.extendTitle")}
+                </Heading>
+                <Text size="caption" tone="muted">
+                  {t("configure.extendDescription")}
+                </Text>
+              </Flex>
+              <Flex align="center" gap="1" wrap="wrap">
+                {appliedTags.map((tag) => {
+                  const tagName = plainText(tag.name).trim() || t("nav.untitled");
+                  return (
+                    <Chip
+                      disabled={closing}
+                      hue={supertagHue(tag.node, tagName)}
+                      inline
+                      key={addressKey(tag.node)}
+                      onRemove={
+                        closing || !header.canRemoveTags
+                          ? undefined
+                          : () => void replica.execute(removeTag, [supertag], tag.node)
+                      }
+                      onSelect={() => onOpenNode(tag.node)}
+                      prefix="#"
+                      removeLabel={t("tag.remove", tagName)}
+                    >
+                      {tagName}
+                    </Chip>
+                  );
+                })}
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger>
+                    <Button disabled={closing} size="sm" variant="secondary">
+                      <Icon glyph={Plus} size="xs" />
+                      {t("configure.addParentTag")}
+                    </Button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Content align="start">
+                    {availableParentTags.length === 0 ? (
+                      <DropdownMenu.Item disabled>
+                        <Text size="label" tone="muted">
+                          {t("schema.noAvailableTags")}
+                        </Text>
                       </DropdownMenu.Item>
-                    ))
-                  )}
-                </DropdownMenu.Content>
-              </DropdownMenu.Root>
+                    ) : (
+                      availableParentTags.map((entry) => (
+                        <DropdownMenu.Item
+                          key={entry.node}
+                          onSelect={() => void replica.execute(addTag, [supertag], entry.node)}
+                        >
+                          <Icon glyph={Hash} size="sm" />
+                          {t("outline.tag", entry.name)}
+                        </DropdownMenu.Item>
+                      ))
+                    )}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Root>
+              </Flex>
             </Flex>
           </Card>
-          <Text size="caption" tone="muted">
-            {t("configure.extendDescription")}
-          </Text>
-        </Flex>
 
-        <Flex direction="column" gap="2">
-          <Heading as="h3" size="label">
-            {t("configure.templateTitle")}
-          </Heading>
-          <Card size="sm">
-            <EmbeddedOutline
-              closing={closing}
-              onOpenNode={onOpenNode}
-              onZoomOut={onZoomOut}
-              pinFor={pinFor}
-              replica={replica}
-              root={supertag}
-              sessions={sessions}
-              title={supertagName}
-            />
-          </Card>
-          <Text size="caption" tone="muted">
-            {t("configure.templateDescription")}
-          </Text>
-        </Flex>
+          <Card size="md">
+            <Flex direction="column" gap="4">
+              <Flex direction="column" gap="1">
+                <Heading as="h2" size="title">
+                  {t("configure.templateTitle")}
+                </Heading>
+                <Text size="caption" tone="muted">
+                  {t("configure.templateDescription")}
+                </Text>
+              </Flex>
 
-        <SupertagOptionalFieldsSection closing={closing} replica={replica} supertag={supertag} />
+              <Separator />
 
-        <Flex direction="column" gap="2">
-          <List.Section description={t("configure.doneDescription")} title={t("configure.doneTitle")}>
-            <List.Item
-              control={
+              <Flex direction="column" gap="2">
+                <Heading as="h3" size="label">
+                  {t("configure.defaultContent")}
+                </Heading>
+                <Card size="sm" variant="muted">
+                  <EmbeddedOutline
+                    closing={closing}
+                    onOpenNode={onOpenNode}
+                    onZoomOut={onBack}
+                    pinFor={pinFor}
+                    replica={replica}
+                    root={supertag}
+                    sessions={sessions}
+                    title={supertagName}
+                  />
+                </Card>
+              </Flex>
+
+              <Separator />
+
+              <SupertagOptionalFieldsSection closing={closing} replica={replica} supertag={supertag} />
+
+              <Separator />
+
+              <Flex align="center" gap="3" justify="between">
+                <Flex direction="column" gap="1">
+                  <Heading as="h3" size="label">
+                    {t("configure.showCheckbox")}
+                  </Heading>
+                  <Text size="caption" tone="muted">
+                    {t("configure.doneDescription")}
+                  </Text>
+                </Flex>
                 <Switch
+                  aria-label={t("configure.showCheckbox")}
                   checked={doneState.showCheckbox}
                   disabled={closing}
                   onCheckedChange={(checked) => void replica.execute(setShowCheckbox, supertag, checked ? true : null)}
                 />
-              }
-            >
-              {t("configure.showCheckbox")}
-            </List.Item>
-          </List.Section>
-          {(doneState.showCheckbox || doneMapping.checked.length > 0 || doneMapping.unchecked.length > 0) && (
-            <Card size="sm">
-              <DoneMappingEditor
-                candidateFields={candidateFields}
-                closing={closing}
-                mapping={doneMapping}
-                replica={replica}
-                supertag={supertag}
-              />
-            </Card>
-          )}
+              </Flex>
+
+              {(doneState.showCheckbox || hasStoredMapping) && (
+                <>
+                  <Separator />
+                  <Flex direction="column" gap="3">
+                    <Flex align="center" gap="3" justify="between">
+                      <Flex direction="column" gap="1">
+                        <Heading as="h3" size="label">
+                          {t("configure.mapToggleLabel")}
+                        </Heading>
+                        <Text size="caption" tone="muted">
+                          {t("configure.mapToggleDescription")}
+                        </Text>
+                      </Flex>
+                      <Switch
+                        aria-label={t("configure.mapToggleLabel")}
+                        checked={mappingOpen}
+                        disabled={closing}
+                        onCheckedChange={handleMappingToggle}
+                      />
+                    </Flex>
+                    {mappingOpen && (
+                      <Card size="sm" variant="muted">
+                        <DoneMappingEditor
+                          candidateFields={candidateFields}
+                          closing={closing}
+                          mapping={doneMapping}
+                          replica={replica}
+                          supertag={supertag}
+                        />
+                      </Card>
+                    )}
+                  </Flex>
+                </>
+              )}
+            </Flex>
+          </Card>
         </Flex>
-      </Flex>
-    </Box>
+      </Page.Content>
+    </Page.Root>
   );
 }

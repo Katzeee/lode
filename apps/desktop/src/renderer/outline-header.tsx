@@ -136,6 +136,9 @@ type OutlinePageBarProps = Readonly<{
   offersChildInput: boolean;
   pinFor: PinFor;
   banner?: ReactNode;
+  back?: Readonly<{ label: string; onSelect: () => void }>;
+  titleActions?: ReactNode;
+  headerActions?: ReactNode;
   extraActions?: ReactNode;
   tabs?: ReactNode;
   onHistory: (action: "undo" | "redo") => void;
@@ -155,6 +158,9 @@ export function OutlinePageBar({
   offersChildInput,
   pinFor,
   banner,
+  back,
+  titleActions,
+  headerActions,
   extraActions,
   tabs,
   onHistory,
@@ -233,13 +239,14 @@ export function OutlinePageBar({
 
   return (
     <PageBar.Root rowAlignment="pane" titleDisplay="large">
+      {back !== undefined && <PageBar.Back label={back.label} onSelect={back.onSelect} />}
       {breadcrumbs.length > 0 && (
         <PageBar.Breadcrumbs>
           <Breadcrumbs items={breadcrumbs} />
         </PageBar.Breadcrumbs>
       )}
       {banner !== undefined && <PageBar.Banner>{banner}</PageBar.Banner>}
-      <PageBar.Title contextMenu={contextMenu}>
+      <PageBar.Title contextMenu={contextMenu} trailing={titleActions}>
         <Flex align="center" gap="1">
           {header.isSupertag && <Icon glyph={Hash} size="md" />}
           <Box flexGrow="1" minWidth="0">
@@ -256,17 +263,22 @@ export function OutlinePageBar({
           </Box>
         </Flex>
       </PageBar.Title>
-      {header.tags.length > 0 && (
+      {(header.tags.length > 0 || headerActions !== undefined) && (
         <PageBar.Subtitle>
-          <Flex align="center" gap="1" wrap="wrap">
-            <TagChips
-              canRemove={header.canRemoveTags}
-              closing={closing}
-              host={root}
-              onOpenNode={onOpenNode}
-              replica={replica}
-              tags={header.tags}
-            />
+          <Flex direction="column" gap="2">
+            {header.tags.length > 0 && (
+              <Flex align="center" gap="1" wrap="wrap">
+                <TagChips
+                  canRemove={header.canRemoveTags}
+                  closing={closing}
+                  host={root}
+                  onOpenNode={onOpenNode}
+                  replica={replica}
+                  tags={header.tags}
+                />
+              </Flex>
+            )}
+            {headerActions}
           </Flex>
         </PageBar.Subtitle>
       )}

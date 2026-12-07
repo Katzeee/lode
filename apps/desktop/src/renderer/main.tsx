@@ -227,7 +227,9 @@ function DesktopShell() {
                 <OutlinePage
                   closing={closing}
                   key={view.workspace.id}
+                  mode={view.mode}
                   onExportSnapshot={() => void exportEmergencySnapshot()}
+                  onOpenConfigure={(node) => selectNode(view.workspace, node, "configure")}
                   onOpenNode={(node) => selectNode(view.workspace, node)}
                   onOpenToday={() => openToday(view.workspace)}
                   onRetrySync={() => sessions.retryAll()}

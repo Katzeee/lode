@@ -3,9 +3,12 @@
 import assert from "node:assert/strict";
 import {
   addJournalDefaultTag,
+  addSupertagNoteTab,
+  addSupertagSearchTab,
   addTag,
   convertToSupertag,
   create,
+  createOptionalField,
   createSupertag,
   deleteOccurrence,
   editLineText,
@@ -15,6 +18,8 @@ import {
   isProjected,
   publish,
   setAlias,
+  setDone,
+  setShowCheckbox,
   type JournalGranularity,
   type NodeId,
   type Workspace,
@@ -40,6 +45,26 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
   createNamedNode(workspace, checklist, "面包屑");
   createNamedNode(workspace, checklist, "圆点");
   createNamedNode(workspace, task, "备注");
+  assert(workspace.execute(setShowCheckbox, task, true), "Could not enable task checkbox");
+  assert(workspace.execute(createOptionalField, task, "负责人") !== undefined, "Could not create owner optional field");
+  assert(workspace.execute(createOptionalField, task, "截止日期") !== undefined, "Could not create due optional field");
+  assert(
+    workspace.execute(addSupertagSearchTab, task, {
+      name: "未完成任务",
+      query: {
+        type: "and",
+        clauses: [
+          { type: "supertag", tag: task },
+          { type: "done", done: false },
+        ],
+      },
+      viewType: "table",
+    }) !== undefined,
+    "Could not add open-tasks homepage tab",
+  );
+  const guideTab = workspace.execute(addSupertagNoteTab, task, "使用说明");
+  assert(guideTab !== undefined, "Could not add task guide tab");
+  createNamedNode(workspace, guideTab, "新任务可直接点击标题下方的「新建」按钮创建，按 Ctrl+Enter 快速切换完成状态。");
 
   const draft = createNamedNode(workspace, home, "草稿");
   const live = createNamedNode(workspace, home, "发布说明");
@@ -65,6 +90,7 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
   createNamedNode(workspace, interfaceTag, "间距");
   assert(workspace.execute(publish, interfaceTag), "Could not publish the interface tag");
   assert(workspace.execute(addTag, [live, edited], task), "Could not apply the task tag");
+  assert(workspace.execute(setDone, live, true), "Could not mark the live release notes task done");
   assert(workspace.execute(addTag, [edited], interfaceTag), "Could not apply the interface tag");
 
   const branch = workspace.readOutline(edited).rows.find((row) => row.name[0]?.text === "清单");

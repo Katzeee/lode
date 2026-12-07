@@ -2,9 +2,12 @@
 
 import { sameAddress, type DocId, type NodeAddress } from "@lode/core";
 
+export type PageMode = "default" | "configure";
+
 export type HistoryEntry = Readonly<{
   workspaceId: DocId;
   node: NodeAddress;
+  mode?: PageMode;
 }>;
 
 export type NavigationHistoryState = Readonly<{
@@ -15,7 +18,9 @@ export type NavigationHistoryState = Readonly<{
 const MAX_HISTORY_ENTRIES = 200;
 
 export function sameHistoryEntry(a: HistoryEntry, b: HistoryEntry): boolean {
-  return a.workspaceId === b.workspaceId && sameAddress(a.node, b.node);
+  return (
+    a.workspaceId === b.workspaceId && sameAddress(a.node, b.node) && (a.mode ?? "default") === (b.mode ?? "default")
+  );
 }
 
 export function initialHistory(entry: HistoryEntry): NavigationHistoryState {

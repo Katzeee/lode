@@ -404,7 +404,7 @@ test(
         "Schema",
       );
 
-      // Set up default journal tags (#day / #week / #month / #year), open #day Homepage, open Configure Inspector, and add template child 每日计划.
+      // Set up default journal tags (#day / #week / #month / #year), open #day Homepage, open 2nd-level Configure page, and add template child 每日计划.
       await page.getByRole("button", { name: "预置 #day / #week / #month / #year" }).click();
       await page.getByRole("button", { name: "day", exact: true }).click();
       await page.getByRole("button", { name: "配置", exact: true }).click();
@@ -412,7 +412,6 @@ test(
       await page.getByRole("list", { name: "day 大纲" }).getByRole("button", { name: "新建节点" }).click();
       await page.keyboard.insertText("每日计划");
       await expectOutline(page, [["每日计划", 0]], "day");
-      await page.locator('[aria-label="配置 Supertag"]').getByRole("button", { name: "关闭配置" }).click();
 
       // Open Today and verify #day badge + projected template child 每日计划 appear automatically, with no Add tag button.
       await clickNavigationButton(page, "今日笔记");
@@ -619,7 +618,10 @@ test(
       const page = await createDefaultWorkspace(application);
       knownDaemons.push(await daemonPid(application));
 
-      // 1. Create #任务 in Schema, open its Supertag Homepage, and configure Show checkbox + Optional field 备注.
+      // 1. Verify plain Home page stays clean without a permanent view toolbar.
+      strictEqual(await page.getByRole("button", { name: "表格", exact: true }).count(), 0);
+
+      // Create #任务 in Schema, open its Supertag Homepage, and configure Show checkbox + Optional field 备注 on the 2nd-level Configure page.
       await clickNavigationButton(page, "Supertags");
       await page.getByRole("list", { name: "Schema 大纲" }).waitFor();
       await page.getByRole("button", { name: "新建 Supertag", exact: true }).click();
@@ -634,13 +636,13 @@ test(
       await page.getByRole("table", { name: "Everything tagged #任务 表格" }).waitFor({ timeout: 5000 });
 
       await page.getByRole("button", { name: "配置", exact: true }).click();
-      const inspector = page.locator('[aria-label="配置 Supertag"]');
-      await inspector.waitFor({ timeout: 5000 });
-      await inspector.getByRole("switch", { name: "显示复选框" }).click();
-      await inspector.getByRole("textbox", { name: "添加可选字段" }).fill("备注");
-      await inspector.getByRole("button", { name: "添加可选字段" }).click();
-      await inspector.getByText("备注", { exact: true }).waitFor({ timeout: 5000 });
-      await inspector.getByRole("button", { name: "关闭配置" }).click();
+      await page.getByRole("button", { name: "返回 #任务" }).waitFor({ timeout: 5000 });
+      await page.getByRole("switch", { name: "显示复选框" }).click();
+      await page.getByRole("textbox", { name: "添加可选字段" }).fill("备注");
+      await page.getByRole("button", { name: "添加可选字段" }).click();
+      await page.getByText("备注", { exact: true }).waitFor({ timeout: 5000 });
+      await page.getByRole("button", { name: "返回 #任务" }).click();
+      await page.getByRole("table", { name: "Everything tagged #任务 表格" }).waitFor({ timeout: 5000 });
 
       // 2. Add two #任务 instances via Table "+ 新建行", edit their names inline, and mark the first done.
       await page.getByRole("button", { name: "新建行" }).click();
@@ -677,7 +679,7 @@ test(
       await page.getByRole("tab", { name: "项目说明" }).waitFor({ timeout: 5000 });
 
       // 4. Switch to Home: verify inline Table edit landed on originals, test Cmd/Ctrl+Enter 3-state cycling,
-      //    and test Outline <-> Table view switch + Save for everyone / Discard.
+      //    and test Outline <-> Table view switch via the quiet "..." view menu + Save for everyone / Discard.
       await clickNavigationButton(page, "Workspace");
       const homeList = page.getByRole("list", { name: "Workspace 大纲" });
       await homeList.getByRole("textbox").filter({ hasText: "任务甲" }).waitFor({ timeout: 5000 });
@@ -692,8 +694,10 @@ test(
       await page.keyboard.press(`${modKey}+Enter`);
       strictEqual(await plainCheckbox.getAttribute("aria-checked"), "true");
 
-      // Switch Home to Table, save as shared default, then test Discard on a personal switch back to Outline.
-      await page.getByRole("button", { name: "表格", exact: true }).click();
+      // Switch Home to Table via View options -> View as -> Table, save as shared default, then test Discard.
+      await page.getByRole("button", { name: "视图选项" }).click();
+      await page.getByRole("menuitem", { name: "显示为" }).hover();
+      await page.getByRole("menuitem", { name: "表格" }).click();
       await page.getByRole("table", { name: "Workspace 表格" }).waitFor({ timeout: 5000 });
       await page.getByRole("button", { name: "保存为共享默认" }).click();
       await page.getByRole("button", { name: "保存为共享默认" }).waitFor({ state: "hidden", timeout: 5000 });
