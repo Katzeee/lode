@@ -13,9 +13,12 @@ import {
   cycleDoneState,
   deleteOccurrence,
   editText,
+  enter,
   enterReference,
   insertOptionalField,
   isProjected,
+  mergeBackward,
+  mergeForward,
   removeTag,
   setDone,
   setDoneStateMapping,
@@ -31,6 +34,7 @@ import { listedNodes } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { addChild, unlistFrom } from "../operations/listing.ts";
 import { newNodeId } from "../store/node-id.ts";
+import { writeMention } from "../store/text.ts";
 import { editorCommand } from "../workspace/command-scope.ts";
 
 function open(t: TestContext, peer = 1n): Workspace {
@@ -508,6 +512,11 @@ test("removeTag re-syncs done state against remaining supertag mappings and refu
   ok(w.canNavigateTo(trashed));
 });
 
+const appendMention = editorCommand((writer, host: NodeId, target: NodeId, index: number) => {
+  writer.touch(host);
+  writeMention(writableName(writer.graph, host), index, target);
+});
+
 const readOwner = editorCommand((writer, node: NodeId) => ownerOf(writer.graph, node));
 
 test("checking a mapped task replaces only the first tuple value and preserves additional hand-written values and their subtrees", (t) => {
@@ -819,4 +828,88 @@ test("single-source doneState prevents mode-switching flips across mapping edits
   ok(typeof w.readDoneState(taskC).doneAt === "number");
   ok(w.undo());
   equal(w.readDoneState(taskC).isDone, false);
+});
+
+test("keyboard merge (Backspace/Delete) and split unwrap on mapped field values sync doneState atomically across Search, Views, snapshots, and Undo", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const status = w.execute(createStatusField, taskTag, "Status", ["Todo", "Done"]);
+  const doneOpt = status.options[1]!;
+
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  const folder = named(w, "Board");
+  const task = named(w, "Merge task", folder);
+  w.execute(addTag, [task], taskTag);
+  const local = w.execute(createEmptyTupleOnNode, task, status.field);
+  ok(w.execute(enterReference, { parent: local.tuple, node: local.value }, doneOpt, "pick"));
+  // Insert a hand-written note before Done so Status is [Note, Done].
+  const note = w.execute((scope) => {
+    const id = create(scope, local.tuple, 0);
+    ok(id);
+    editText(scope, id, [{ insert: "Note " }]);
+    return id;
+  });
+  const doneSearchHost = named(w, "Done tasks");
+  const doneSearch = w.execute(
+    convertToSearch,
+    { parent: w.system.home, node: doneSearchHost },
+    { type: "done", done: true },
+    "Done tasks",
+  );
+  ok(doneSearch);
+  ok(w.execute(setViewFilters, folder, [{ type: "done", done: true }], "alice"));
+
+  equal(w.readDoneState(task).isDone, true);
+  ok((w.readLiveSearch(doneSearch)?.matches ?? []).some((m) => m.node === task));
+  ok(w.readViewItems(folder, "alice").items.some((item) => item.node === task));
+
+  // Backspace at start of Done merges Done into Note -> Status no longer lists Done -> task becomes unchecked.
+  ok(w.execute(mergeBackward, { parent: local.tuple, node: doneOpt }, note));
+  equal(w.readDoneState(task).isDone, false);
+  deepStrictEqual(w.readLiveSearch(doneSearch)?.matches ?? [], []);
+  deepStrictEqual(w.readViewItems(folder, "alice").items, []);
+
+  const reopened = Workspace.open(w.snapshot(), 9n);
+  t.after(() => reopened.close());
+  equal(reopened.readDoneState(task).isDone, false);
+  deepStrictEqual(reopened.readLiveSearch(doneSearch)?.matches ?? [], []);
+
+  // Single Undo of mergeBackward restores [Note, Done] and done = true.
+  ok(w.undo());
+  equal(w.readDoneState(task).isDone, true);
+  deepStrictEqual(
+    w.readOutline(local.tuple).rows.map((r) => r.node),
+    [note, doneOpt],
+  );
+  ok((w.readLiveSearch(doneSearch)?.matches ?? []).some((m) => m.node === task));
+
+  // Delete at end of Note absorbs Done -> Status no longer lists Done -> task becomes unchecked; single Undo restores.
+  ok(w.execute(mergeForward, { parent: local.tuple, node: note }, doneOpt, false));
+  equal(w.readDoneState(task).isDone, false);
+  deepStrictEqual(w.readLiveSearch(doneSearch)?.matches ?? [], []);
+  deepStrictEqual(w.readViewItems(folder, "alice").items, []);
+
+  ok(w.undo());
+  equal(w.readDoneState(task).isDone, true);
+  ok((w.readLiveSearch(doneSearch)?.matches ?? []).some((m) => m.node === task));
+
+  // Splitting a tuple value whose right half is a single mention of Done unwraps Done into Status -> task becomes done.
+  const task2 = named(w, "Split unwrap task", folder);
+  w.execute(addTag, [task2], taskTag);
+  const local2 = w.execute(createEmptyTupleOnNode, task2, status.field);
+  w.execute(editText, local2.value, [{ insert: "Note " }]);
+  w.execute(appendMention, local2.value, doneOpt, 5);
+  equal(w.readDoneState(task2).isDone, false);
+  const splitTarget = w.execute(enter, { parent: local2.tuple, node: local2.value }, { start: 5, end: 5 }, false);
+  equal(splitTarget, doneOpt);
+  equal(w.readDoneState(task2).isDone, true);
+  ok(w.undo());
+  equal(w.readDoneState(task2).isDone, false);
 });

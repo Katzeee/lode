@@ -1,8 +1,10 @@
 // Purpose: Merges a line into the line shown above it (Backspace at its start) or absorbs the line shown below (Delete at its end), each as one command.
 
 import type { Delta } from "loro-crdt";
+import { syncDoneState } from "../done/sync.ts";
 import { nameOf, writableName } from "../graph/content.ts";
 import { inlineNodes } from "../graph/inline.ts";
+import { isTupleType } from "../graph/tuples.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { mentionInsert, nameLength } from "../store/text.ts";
 import type { NodeAddress } from "../projection/address.ts";
@@ -83,7 +85,14 @@ export function mergeForward(writer: Writer, at: OccurrenceAddress, below: NodeA
 
 function wrappedForWrite(writer: Writer, parent: NodeAddress, node: NodeAddress): NodeId | undefined {
   const occurrence = occurrenceForWrite(writer, { parent, node });
-  return occurrence === undefined ? undefined : wrapReference(writer, occurrence.parent, occurrence.node);
+  if (occurrence === undefined) {
+    return undefined;
+  }
+  const wrapped = wrapReference(writer, occurrence.parent, occurrence.node);
+  if (isTupleType(writer.graph, occurrence.parent)) {
+    syncDoneState(writer, occurrence.parent);
+  }
+  return wrapped;
 }
 
 /**
@@ -100,5 +109,9 @@ function absorb(writer: Writer, into: NodeId, node: NodeId, from: NodeId, contri
   if (contributes === "text") {
     transferInline(writer, node, into, inlineNodes(graph, node));
   }
+  const syncFrom = isTupleType(graph, from) || isTupleType(graph, node);
   deleteMe(writer, node, from);
+  if (syncFrom) {
+    syncDoneState(writer, from);
+  }
 }
