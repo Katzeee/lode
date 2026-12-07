@@ -1,7 +1,7 @@
-// Purpose: Renders an embedded editable Outline tree (with draft creation, keyboard actions, and tag overlays) for pages, homepage tabs, and supertag templates.
+// Purpose: Renders an embedded editable Outline tree (with draft creation, keyboard actions, and tag overlays) for pages, homepage tabs, supertag templates, and table cells.
 
 import { addressKey, type NodeAddress, type NodeViewItems, type Workspace } from "@lode/core";
-import { Outline } from "@cairn/ui";
+import { Outline, type OutlineInset } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { PinFor } from "./node-menu.tsx";
 import { OutlineOverlays } from "./outline-overlays.tsx";
@@ -13,7 +13,11 @@ type EmbeddedOutlineProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
   root: NodeAddress;
-  title: string;
+  title?: string;
+  inset?: OutlineInset;
+  defaultCollapseTopLevel?: boolean;
+  showPlaceholder?: boolean;
+  ancestorPath?: ReadonlySet<string>;
   closing: boolean;
   pinFor: PinFor;
   viewItems?: NodeViewItems;
@@ -26,6 +30,10 @@ export function EmbeddedOutline({
   replica,
   root,
   title,
+  inset = "gutter",
+  defaultCollapseTopLevel = false,
+  showPlaceholder = true,
+  ancestorPath,
   closing,
   pinFor,
   viewItems,
@@ -38,16 +46,19 @@ export function EmbeddedOutline({
     root,
     closing,
     viewItems,
+    defaultCollapseTopLevel,
+    ancestorPath,
     onOpenNode,
     onZoomOut,
   });
 
   return (
     <>
-      <Outline.Root busy={closing} label={t("outline.region", title)}>
+      <Outline.Root busy={closing} inset={inset} label={title === undefined ? undefined : t("outline.region", title)}>
         {tree.roots.map((row) => (
           <OutlineRow
             actionContext={tree.actionContext}
+            ancestorPath={ancestorPath}
             closing={closing}
             focus={tree.focus}
             interactions={tree.interactions.rowInteractions}
@@ -61,9 +72,10 @@ export function EmbeddedOutline({
             renderPlaceholder={tree.renderPlaceholder}
             replica={replica}
             row={row}
+            sessions={sessions}
           />
         ))}
-        {tree.offersChildInput && tree.renderPlaceholder(root)}
+        {showPlaceholder && tree.offersChildInput && tree.renderPlaceholder(root)}
       </Outline.Root>
       <OutlineOverlays
         interactions={tree.interactions}

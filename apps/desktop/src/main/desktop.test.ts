@@ -720,7 +720,15 @@ test(
       const viewOptionsMenu = page.getByRole("menu", { name: "视图选项" });
       await viewOptionsMenu.getByRole("menuitem", { name: "显示为" }).hover();
       await page.getByRole("menuitem", { name: "表格" }).click();
-      await page.getByRole("table", { name: "Workspace 表格" }).waitFor({ timeout: 5000 });
+      const homeTable = page.getByRole("table", { name: "Workspace 表格" });
+      await homeTable.waitFor({ timeout: 5000 });
+
+      // Expand a Table row right inside the Table's first column to verify it reuses OutlineRow (and nests its inline Table).
+      const plainTableRow = homeTable.getByRole("listitem").filter({ hasText: "普通待办" }).first();
+      await plainTableRow.hover();
+      await plainTableRow.getByRole("button", { name: "展开节点" }).click();
+      await homeTable.getByRole("table", { name: "普通待办 表格" }).waitFor({ timeout: 5000 });
+
       await page.getByRole("button", { name: "保存为共享默认" }).click();
       await page.getByRole("button", { name: "保存为共享默认" }).waitFor({ state: "hidden", timeout: 5000 });
 

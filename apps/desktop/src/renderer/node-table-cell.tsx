@@ -1,40 +1,50 @@
-// Purpose: Renders table row context menus and node-centric field cells inside NodeTableView.
+// Purpose: Renders node-centric table field cells (reusing EmbeddedOutline/OutlineRow for values) and the table's add-column header control.
 
 import {
   addressKey,
   create,
   deleteOccurrence,
-  editLineText,
   enterReference,
   insertOptionalField,
   isProjected,
   sameAddress,
-  setShowCheckbox,
-  toggleDone,
   type NodeAddress,
   type NodeId,
-  type ViewItem,
   type Workspace,
 } from "@lode/core";
-import { Box, Button, ContextMenu, DropdownMenu, Flex, Icon, IconButton, Outline, Table, Text } from "@cairn/ui";
-import { ArrowUpRight, CheckSquare, ChevronDown, Plus, Square, Trash2 } from "lucide-react";
+import { Box, Button, DropdownMenu, Flex, Icon, IconButton, Outline, Table, Text } from "@cairn/ui";
+import { ChevronDown, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { LineEditor } from "./line-editor.tsx";
-import { resolveRowBulletHue } from "./supertag-hue.ts";
-import { TagChips } from "./tag-chips.tsx";
+import { EmbeddedOutline } from "./embedded-outline.tsx";
+import type { PinFor } from "./node-menu.tsx";
 import { plainText } from "./workspace-helpers.ts";
+import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type TableFieldCellProps = Readonly<{
+  sessions: WorkspaceSessions;
   replica: Workspace;
-  item: ViewItem;
+  itemAddress: NodeAddress;
   fieldId: NodeId;
+  ancestorPath: ReadonlySet<string>;
   closing: boolean;
+  pinFor: PinFor;
   onOpenNode: (node: NodeAddress) => void;
+  onZoomOut: () => void;
 }>;
 
-export function TableFieldCell({ replica, item, fieldId, closing, onOpenNode }: TableFieldCellProps) {
+export function TableFieldCell({
+  sessions,
+  replica,
+  itemAddress,
+  fieldId,
+  ancestorPath,
+  closing,
+  pinFor,
+  onOpenNode,
+  onZoomOut,
+}: TableFieldCellProps) {
   const { t } = useI18n();
-  const rows = replica.readOutline(item.address).rows;
+  const rows = replica.readOutline(itemAddress).rows;
   const tupleRow = rows.find(
     (row) => row.kind === "tuple" && row.definition !== undefined && sameAddress(row.definition, fieldId),
   );
@@ -43,18 +53,22 @@ export function TableFieldCell({ replica, item, fieldId, closing, onOpenNode }: 
     .rows.filter((row) => row.kind !== "tuple" && !isProjected(row.node));
 
   if (tupleRow === undefined) {
-    const canInsertOptional = replica
-      .readAvailableOptionalFields(item.address)
-      .some((entry) => entry.field === fieldId);
+    const canInsertOptional = replica.readAvailableOptionalFields(itemAddress).some((entry) => entry.field === fieldId);
     if (!canInsertOptional) {
-      return <Outline.Bullet placeholder />;
+      return (
+        <Outline.Root inset="inline">
+          <Outline.Placeholder disabled />
+        </Outline.Root>
+      );
     }
     return (
-      <Outline.Bullet
-        label={t("view.tableAddField")}
-        onClick={closing ? undefined : () => void replica.execute(insertOptionalField, item.address, fieldId)}
-        placeholder
-      />
+      <Outline.Root inset="inline">
+        <Outline.Placeholder
+          disabled={closing}
+          label={t("view.tableAddField")}
+          onActivate={() => void replica.execute(insertOptionalField, itemAddress, fieldId)}
+        />
+      </Outline.Root>
     );
   }
 
@@ -80,60 +94,38 @@ export function TableFieldCell({ replica, item, fieldId, closing, onOpenNode }: 
     }
   };
 
-  if (primaryValue === undefined) {
+  if (values.length === 0) {
     return (
-      <Outline.Bullet
-        label={t("view.tableAddField")}
-        onClick={closing ? undefined : () => void replica.execute(create, tupleRow.node)}
-        placeholder
-      />
+      <Outline.Root inset="inline">
+        <Outline.Placeholder
+          disabled={closing}
+          label={t("view.tableAddField")}
+          onActivate={() => void replica.execute(create, tupleRow.node)}
+        />
+      </Outline.Root>
     );
   }
 
-  const isEmptyValue = plainText(primaryValue.name).trim() === "" && primaryValue.tags.length === 0;
-  const valueHue = resolveRowBulletHue(primaryValue.node, primaryValue);
+  const cellAncestorPath = new Set(ancestorPath);
+  cellAncestorPath.add(addressKey(itemAddress));
+  cellAncestorPath.add(addressKey(tupleRow.node));
 
   return (
-    <Flex align="center" gap="1">
-      {isEmptyValue ? (
-        <Outline.Bullet placeholder />
-      ) : (
-        <Outline.Bullet
-          hue={valueHue}
-          label={primaryValue.link === "reference" ? t("outline.openReference") : t("outline.openNode")}
-          marker={primaryValue.isSupertag ? "tag" : primaryValue.kind === "search" ? "search" : "dot"}
-          onClick={() => onOpenNode(primaryValue.node)}
-          reference={primaryValue.link === "reference"}
-        />
-      )}
+    <Flex align="start" gap="1">
       <Box flexGrow="1" minWidth="0">
-        <Flex align="center" gap="1" wrap="wrap">
-          <LineEditor
-            act={(action) => {
-              if (action === "undo") {
-                replica.undo();
-              } else if (action === "redo") {
-                replica.redo();
-              }
-            }}
-            edit={(delta) => replica.execute(editLineText, primaryValue, delta)}
-            focus={undefined}
-            inline={primaryValue.tags.length > 0}
-            placeholder={t("outline.emptyHint")}
-            runs={primaryValue.name}
-            writable={!closing && primaryValue.canEditName}
-          />
-          {primaryValue.tags.length > 0 && (
-            <TagChips
-              canRemove={primaryValue.canRemoveTags}
-              closing={closing}
-              host={primaryValue.node}
-              onOpenNode={onOpenNode}
-              replica={replica}
-              tags={primaryValue.tags}
-            />
-          )}
-        </Flex>
+        <EmbeddedOutline
+          ancestorPath={cellAncestorPath}
+          closing={closing}
+          defaultCollapseTopLevel
+          inset="inline"
+          onOpenNode={onOpenNode}
+          onZoomOut={onZoomOut}
+          pinFor={pinFor}
+          replica={replica}
+          root={tupleRow.node}
+          sessions={sessions}
+          showPlaceholder={false}
+        />
       </Box>
       {fieldOptions.length > 0 && (
         <Table.RowActions>
@@ -161,58 +153,6 @@ export function TableFieldCell({ replica, item, fieldId, closing, onOpenNode }: 
         </Table.RowActions>
       )}
     </Flex>
-  );
-}
-
-type TableRowMenuProps = Readonly<{
-  replica: Workspace;
-  address: NodeAddress;
-  item: ViewItem;
-  closing: boolean;
-  onOpenNode: (node: NodeAddress) => void;
-}>;
-
-export function TableRowMenu({ replica, address, item, closing, onOpenNode }: TableRowMenuProps) {
-  const { t } = useI18n();
-  const doneState = replica.readDoneState(item.address);
-
-  return (
-    <>
-      <ContextMenu.Item onSelect={() => onOpenNode(item.address)}>
-        <Icon glyph={ArrowUpRight} size="sm" />
-        {item.link === "reference" ? t("outline.openReference") : t("outline.openNode")}
-      </ContextMenu.Item>
-      <ContextMenu.Separator />
-      <ContextMenu.Item
-        disabled={closing}
-        onSelect={() => {
-          const nextShow = doneState.showCheckbox ? (doneState.inheritedShowCheckbox ? false : null) : true;
-          replica.execute(setShowCheckbox, item.address, nextShow);
-        }}
-      >
-        <Icon glyph={doneState.showCheckbox ? Square : CheckSquare} size="sm" />
-        {doneState.showCheckbox ? t("done.hideCheckbox") : t("done.showCheckbox")}
-      </ContextMenu.Item>
-      {doneState.showCheckbox && (
-        <ContextMenu.Item disabled={closing} onSelect={() => void replica.execute(toggleDone, item.address)}>
-          <Icon glyph={doneState.isDone ? Square : CheckSquare} size="sm" />
-          {doneState.isDone ? t("done.markNotDone") : t("done.markDone")}
-        </ContextMenu.Item>
-      )}
-      {item.source === "child" && (
-        <>
-          <ContextMenu.Separator />
-          <ContextMenu.Item
-            disabled={closing}
-            onSelect={() => void replica.execute(deleteOccurrence, { parent: address, node: item.address })}
-            variant="destructive"
-          >
-            <Icon glyph={Trash2} size="sm" />
-            {item.link === "reference" ? t("outline.removeReference") : t("outline.deleteNode")}
-          </ContextMenu.Item>
-        </>
-      )}
-    </>
   );
 }
 

@@ -125,7 +125,7 @@ export function SupertagTabBody({
             reference={entry.link === "reference"}
           />
           <Box minWidth="0">
-            <Text as="div" size="title" weight="semibold">
+            <Text as="div" size="body" weight="semibold">
               <LineEditor
                 act={(action) => {
                   if (action === "undo") {
@@ -226,7 +226,10 @@ export function SupertagTabBody({
           closing={closing}
           createRowSignal={createRowSignal}
           onOpenNode={onOpenNode}
+          onZoomOut={onZoomOut}
+          pinFor={pinFor}
           replica={replica}
+          sessions={sessions}
           title={tabTitle}
           viewItems={viewItems}
         />

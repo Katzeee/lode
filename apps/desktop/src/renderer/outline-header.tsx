@@ -138,7 +138,6 @@ type OutlinePageBarProps = Readonly<{
   banner?: ReactNode;
   back?: Readonly<{ label: string; onSelect: () => void }>;
   titleActions?: ReactNode;
-  headerActions?: ReactNode;
   extraActions?: ReactNode;
   tabs?: ReactNode;
   onHistory: (action: "undo" | "redo") => void;
@@ -160,7 +159,6 @@ export function OutlinePageBar({
   banner,
   back,
   titleActions,
-  headerActions,
   extraActions,
   tabs,
   onHistory,
@@ -263,22 +261,17 @@ export function OutlinePageBar({
           </Box>
         </Flex>
       </PageBar.Title>
-      {(header.tags.length > 0 || headerActions !== undefined) && (
+      {header.tags.length > 0 && (
         <PageBar.Subtitle>
-          <Flex direction="column" gap="2">
-            {header.tags.length > 0 && (
-              <Flex align="center" gap="1" wrap="wrap">
-                <TagChips
-                  canRemove={header.canRemoveTags}
-                  closing={closing}
-                  host={root}
-                  onOpenNode={onOpenNode}
-                  replica={replica}
-                  tags={header.tags}
-                />
-              </Flex>
-            )}
-            {headerActions}
+          <Flex align="center" gap="1" wrap="wrap">
+            <TagChips
+              canRemove={header.canRemoveTags}
+              closing={closing}
+              host={root}
+              onOpenNode={onOpenNode}
+              replica={replica}
+              tags={header.tags}
+            />
           </Flex>
         </PageBar.Subtitle>
       )}

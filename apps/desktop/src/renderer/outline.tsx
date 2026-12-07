@@ -255,7 +255,10 @@ export function OutlinePage({
               address={root}
               closing={closing}
               onOpenNode={onOpenNode}
+              onZoomOut={onZoomOut}
+              pinFor={pinFor}
               replica={replica}
+              sessions={sessions}
               title={title}
               viewItems={viewItems}
             />
@@ -277,6 +280,7 @@ export function OutlinePage({
                   renderPlaceholder={tree.renderPlaceholder}
                   replica={replica}
                   row={row}
+                  sessions={sessions}
                 />
               ))}
               {tree.offersChildInput && tree.renderPlaceholder(root)}
