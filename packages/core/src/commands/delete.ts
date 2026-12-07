@@ -1,5 +1,6 @@
 // Purpose: Deletes an occurrence, where a reference loses only that occurrence and an original goes to Trash with its owned subtree, and deletes a node from its owner on its own page.
 
+import { syncDoneState } from "../done/sync.ts";
 import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { isProjected, type NodeAddress } from "../projection/address.ts";
@@ -25,6 +26,7 @@ export function deleteOccurrence(writer: Writer, at: OccurrenceAddress): boolean
     return false;
   }
   deleteMe(writer, occurrence.node, occurrence.parent);
+  syncDoneState(writer, occurrence.parent);
   return !lists(writer.graph, occurrence.parent, occurrence.node);
 }
 
@@ -42,5 +44,6 @@ export function deleteFromOwner(writer: Writer, node: NodeAddress): boolean {
     return false;
   }
   deleteMe(writer, subject, owner);
+  syncDoneState(writer, owner);
   return ownerOf(graph, subject) === graph.system.trash;
 }

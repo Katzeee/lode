@@ -1,5 +1,6 @@
 // Purpose: Initializes an instance after a tag is added: materializes each projected field whose first template value is not empty, one at a time, then sets the entity flag when due.
 
+import { syncDoneState } from "../../done/sync.ts";
 import type { Graph } from "../../graph/graph.ts";
 import { isSystemNode } from "../../graph/system-nodes.ts";
 import type { NodeId } from "../../store/node-id.ts";
@@ -40,6 +41,7 @@ export function initialize(writer: Writer, instance: NodeId): void {
     writer.touch(instance);
     entity.write(writer.graph.store, instance, writer.command);
   }
+  syncDoneState(writer, instance);
 }
 
 /**

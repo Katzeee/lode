@@ -4,6 +4,7 @@ import { nameString, writableName } from "../graph/content.ts";
 import { searchGenerationRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { endOf } from "../operations/command-guards.ts";
@@ -114,6 +115,7 @@ function canEditSearchAt(graph: Graph, address: NodeAddress): boolean {
     !isSystemNode(graph.system, node) &&
     !isNavigationContainer(graph.system, node) &&
     !isHomepageContainer(graph, node) &&
+    !isOptionalFieldsContainer(graph, node) &&
     !isInTrash(graph, node) &&
     (!isProjected(address) || showsProjectedRow(graph, address))
   );
@@ -130,6 +132,8 @@ export function acceptsSearchQuery(graph: Graph, query: SearchQuery): boolean {
       return query.parent === "context" || (graph.store.has(query.parent) && !isInTrash(graph, query.parent));
     case "ownedBy":
       return query.owner === "context" || (graph.store.has(query.owner) && !isInTrash(graph, query.owner));
+    case "done":
+      return true;
     case "and":
       return query.clauses.length > 0 && query.clauses.every((clause) => acceptsSearchQuery(graph, clause));
   }

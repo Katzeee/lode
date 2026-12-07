@@ -1,8 +1,16 @@
 // Purpose: Composes the editor's workspace reads, commands, history, notifications and replica lifecycle.
 
 import type { ImportStatus, UndoManager } from "loro-crdt";
+import { readDoneState, readDoneStateMapping } from "../done/reads.ts";
+import type { EffectiveDoneMapping, EffectiveDoneState } from "../done/types.ts";
 import { Notifications, type ChangeListener } from "../events/notifications.ts";
 import type { Graph } from "../graph/graph.ts";
+import {
+  readAvailableOptionalFields,
+  readCandidateFields,
+  readSupertagOptionalFields,
+  type OptionalFieldEntry,
+} from "../graph/optional-fields.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
@@ -177,6 +185,31 @@ export class Workspace {
   readSupertagHomepage(address: NodeAddress, accountId?: string): SupertagHomepage | undefined {
     this.#requireCommitted();
     return readSupertagHomepage(this.#graph, address, accountId);
+  }
+
+  readSupertagOptionalFields(address: NodeAddress): OptionalFieldEntry[] {
+    this.#requireCommitted();
+    return readSupertagOptionalFields(this.#graph, address);
+  }
+
+  readAvailableOptionalFields(address: NodeAddress): OptionalFieldEntry[] {
+    this.#requireCommitted();
+    return readAvailableOptionalFields(this.#graph, address);
+  }
+
+  readCandidateFields(address: NodeAddress): NodeId[] {
+    this.#requireCommitted();
+    return readCandidateFields(this.#graph, address);
+  }
+
+  readDoneState(address: NodeAddress): EffectiveDoneState {
+    this.#requireCommitted();
+    return readDoneState(this.#graph, address);
+  }
+
+  readDoneStateMapping(address: NodeAddress): EffectiveDoneMapping {
+    this.#requireCommitted();
+    return readDoneStateMapping(this.#graph, address);
   }
 
   /** Whether the text classifier can create a tag here, or offer an existing candidate. */

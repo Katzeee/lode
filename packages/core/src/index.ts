@@ -2,8 +2,17 @@
 
 export type { InlineRange, OccurrenceAddress } from "./commands/address.ts";
 export type { AddSupertagSearchTabOptions } from "./commands/homepage.ts";
+export type { CreatedOptionalField } from "./commands/optional-fields.ts";
 export type { ReferenceDestination } from "./commands/reference.ts";
+export type {
+  DoneMappingConfig,
+  DoneMappingRule,
+  DoneRecord,
+  EffectiveDoneMapping,
+  EffectiveDoneState,
+} from "./done/types.ts";
 export type { ChangeListener } from "./events/notifications.ts";
+export type { OptionalFieldEntry } from "./graph/optional-fields.ts";
 export type { SystemNodes } from "./graph/system-nodes.ts";
 export { addressKey, isProjected, sameAddress, type NodeAddress, type Projected } from "./projection/address.ts";
 export type { OutlineNameRun } from "./projection/line-text.ts";

@@ -1,0 +1,506 @@
+// Purpose: Guards Done state checkboxes, 3-state cycling, bidirectional field mappings, intentional differences, Search/View filtering & sorting, Undo, and CRDT convergence.
+
+import { deepStrictEqual, equal, ok } from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import {
+  addTag,
+  clearDoneStateMapping,
+  convertToSearch,
+  create,
+  createOptionalField,
+  createSupertag,
+  cycleDoneState,
+  deleteOccurrence,
+  editText,
+  enterReference,
+  insertOptionalField,
+  removeTag,
+  setDone,
+  setDoneStateMapping,
+  setShowCheckbox,
+  setViewFilters,
+  setViewSort,
+  toggleDone,
+  Workspace,
+  type NodeId,
+} from "../index.ts";
+import { writableName } from "../graph/content.ts";
+import { listedNodes } from "../graph/occurrences.ts";
+import { addChild, unlistFrom } from "../operations/listing.ts";
+import { newNodeId } from "../store/node-id.ts";
+import { editorCommand } from "../workspace/command-scope.ts";
+
+function open(t: TestContext, peer = 1n): Workspace {
+  const workspace = Workspace.create(peer);
+  t.after(() => workspace.close());
+  return workspace;
+}
+
+function named(workspace: Workspace, name: string, owner = workspace.system.home): NodeId {
+  return workspace.execute((scope) => {
+    const node = create(scope, owner);
+    ok(node);
+    editText(scope, node, [{ insert: name }]);
+    return node;
+  });
+}
+
+const createStatusField = editorCommand(
+  (
+    writer,
+    tag: NodeId,
+    fieldName: string,
+    optionNames: readonly string[],
+    defaultOptionIndex?: number,
+  ): { tuple: NodeId; field: NodeId; options: NodeId[] } => {
+    const tuple = newNodeId();
+    const field = newNodeId();
+    const optionsTuple = newNodeId();
+    const optionIds = optionNames.map(() => newNodeId());
+    const emptyVal = defaultOptionIndex === undefined ? newNodeId() : undefined;
+    writer.create([
+      { id: tuple, parent: tag, listed: true, kind: "tuple", tupleDefinitionId: field },
+      {
+        id: field,
+        parent: tuple,
+        listed: false,
+        tags: [{ entryId: `${writer.command}:0`, tag: writer.graph.system.fieldDefinition, order: 0 }],
+      },
+      {
+        id: optionsTuple,
+        parent: field,
+        listed: true,
+        kind: "tuple",
+        tupleDefinitionId: writer.graph.system.options,
+      },
+      ...optionIds.map((id) => ({ id, parent: optionsTuple, listed: true })),
+      ...(emptyVal !== undefined ? [{ id: emptyVal, parent: tuple, listed: true }] : []),
+    ]);
+    writableName(writer.graph, field).insert(0, fieldName);
+    for (let i = 0; i < optionNames.length; i++) {
+      writableName(writer.graph, optionIds[i]!).insert(0, optionNames[i]!);
+    }
+    if (defaultOptionIndex !== undefined) {
+      addChild(writer, tuple, optionIds[defaultOptionIndex]!);
+    }
+    return { tuple, field, options: optionIds };
+  },
+);
+
+const createEmptyTupleOnNode = editorCommand(
+  (writer, host: NodeId, field: NodeId): { tuple: NodeId; value: NodeId } => {
+    const tuple = newNodeId();
+    const value = newNodeId();
+    writer.create([
+      { id: tuple, parent: host, listed: true, kind: "tuple", tupleDefinitionId: field },
+      { id: value, parent: tuple, listed: true },
+    ]);
+    return { tuple, value };
+  },
+);
+
+const setOptionalTupleDefault = editorCommand((writer, tuple: NodeId, value: NodeId) => {
+  for (const child of listedNodes(writer.graph, tuple)) {
+    unlistFrom(writer, child, tuple);
+  }
+  addChild(writer, tuple, value);
+});
+
+function exchange(a: Workspace, b: Workspace): void {
+  const fromA = a.version();
+  const fromB = b.version();
+  a.importUpdates(b.exportUpdates(fromA));
+  b.importUpdates(a.exportUpdates(fromB));
+}
+
+test("checkbox display inherits from supertag, supports own override/clear, solidifies on completion, and cycles 3 states on plain nodes", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  // Idempotent write returns false and adds no Undo step.
+  equal(w.execute(setShowCheckbox, taskTag, true), false);
+
+  const task = named(w, "Buy milk");
+  w.execute(addTag, [task], taskTag);
+  deepStrictEqual(w.readDoneState(task), {
+    isDone: false,
+    doneAt: undefined,
+    showCheckbox: true,
+    ownShowCheckbox: undefined,
+    inheritedShowCheckbox: true,
+    hasMapping: false,
+    mappingSource: undefined,
+  });
+
+  // Checking off solidifies ownShowCheckbox so untagging preserves the completed checkbox.
+  ok(w.execute(toggleDone, task));
+  equal(w.readDoneState(task).isDone, true);
+  ok(typeof w.readDoneState(task).doneAt === "number");
+  equal(w.readDoneState(task).ownShowCheckbox, true);
+
+  w.execute(removeTag, [task], taskTag);
+  equal(w.readDoneState(task).showCheckbox, true);
+  equal(w.readDoneState(task).isDone, true);
+
+  // Explicit hide overrides inheritance; null clears back to inherit.
+  const task2 = named(w, "Hidden checkbox");
+  w.execute(addTag, [task2], taskTag);
+  ok(w.execute(setShowCheckbox, task2, false));
+  equal(w.readDoneState(task2).showCheckbox, false);
+  ok(w.execute(setShowCheckbox, task2, null));
+  equal(w.readDoneState(task2).showCheckbox, true);
+
+  // 3-state cycle on a plain node: none -> unchecked -> checked -> cleared.
+  const plain = named(w, "Quick note");
+  equal(w.readDoneState(plain).showCheckbox, false);
+  ok(w.execute(cycleDoneState, plain));
+  equal(w.readDoneState(plain).showCheckbox, true);
+  equal(w.readDoneState(plain).isDone, false);
+  ok(w.execute(cycleDoneState, plain));
+  equal(w.readDoneState(plain).showCheckbox, true);
+  equal(w.readDoneState(plain).isDone, true);
+  ok(w.execute(cycleDoneState, plain));
+  equal(w.readDoneState(plain).showCheckbox, false);
+  equal(w.readDoneState(plain).isDone, false);
+  // Undo restores checked state + checkbox in one step.
+  ok(w.undo());
+  equal(w.readDoneState(plain).showCheckbox, true);
+  equal(w.readDoneState(plain).isDone, true);
+
+  // On a node whose supertag supplies the checkbox, cycleDoneState toggles done without removing the checkbox.
+  const tagTask = named(w, "Supertag task");
+  w.execute(addTag, [tagTask], taskTag);
+  ok(w.execute(cycleDoneState, tagTask));
+  equal(w.readDoneState(tagTask).isDone, true);
+  ok(w.execute(cycleDoneState, tagTask));
+  equal(w.readDoneState(tagTask).isDone, false);
+  equal(w.readDoneState(tagTask).showCheckbox, true);
+});
+
+test("bidirectional done-state mapping syncs checkbox <-> field values atomically with single-step Undo", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const status = w.execute(createStatusField, taskTag, "Status", ["Todo", "In Progress", "Done"]);
+  const [todoOpt, inProgressOpt, doneOpt] = status.options as [NodeId, NodeId, NodeId];
+
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [{ field: status.field, action: "setValues", values: [todoOpt] }],
+    }),
+  );
+
+  // Checkbox -> Field (creates field tuple when absent, and unchecking writes unchecked mapping).
+  const task = named(w, "Build bidirectional sync");
+  const childNote = named(w, "Details", task);
+  w.execute(addTag, [task], taskTag);
+  ok(w.execute(setDone, task, true));
+
+  equal(w.readDoneState(task).isDone, true);
+  const rowsAfterCheck = w.readOutline(task).rows;
+  equal(rowsAfterCheck[0]!.definition, status.field);
+  equal(rowsAfterCheck[1]!.node, childNote);
+  deepStrictEqual(
+    w.readOutline(rowsAfterCheck[0]!.node).rows.map((r) => r.node),
+    [doneOpt],
+  );
+
+  // Single Undo reverts BOTH done state and mapped field write.
+  ok(w.undo());
+  equal(w.readDoneState(task).isDone, false);
+  equal(w.readOutline(rowsAfterCheck[0]!.node).rows.length, 0);
+
+  // Redo, then uncheck -> sets Status = Todo.
+  ok(w.redo());
+  ok(w.execute(setDone, task, false));
+  equal(w.readDoneState(task).isDone, false);
+  deepStrictEqual(
+    w.readOutline(w.readOutline(task).rows[0]!.node).rows.map((r) => r.node),
+    [todoOpt],
+  );
+
+  // Field -> Checkbox: setting Status to Done via enterReference marks task done in the same Undo step.
+  const task2 = named(w, "Field driven task");
+  w.execute(addTag, [task2], taskTag);
+  const projectedStatusTuple = w.readOutline(task2).rows[0]!.node;
+  const projectedEmptyValue = w.readOutline(projectedStatusTuple).rows[0]!.node;
+  ok(w.execute(enterReference, { parent: projectedStatusTuple, node: projectedEmptyValue }, doneOpt, "pick"));
+  equal(w.readDoneState(task2).isDone, true);
+  equal(w.readDoneState(task2).ownShowCheckbox, true);
+
+  // Single Undo reverts both the picked option and the synced done state.
+  ok(w.undo());
+  equal(w.readDoneState(task2).isDone, false);
+  ok(w.redo());
+  equal(w.readDoneState(task2).isDone, true);
+
+  // Deleting the mapped value from the field unchecks the task.
+  const materializedTuple = w.readOutline(task2).rows[0]!.node;
+  ok(w.execute(deleteOccurrence, { parent: materializedTuple, node: doneOpt }));
+  equal(w.readDoneState(task2).isDone, false);
+
+  // Changing to In Progress keeps it unchecked.
+  const emptyAfterDelete = w.execute(createEmptyTupleOnNode, task2, status.field);
+  ok(
+    w.execute(enterReference, { parent: emptyAfterDelete.tuple, node: emptyAfterDelete.value }, inProgressOpt, "pick"),
+  );
+  equal(w.readDoneState(task2).isDone, false);
+
+  // Clearing mapping leaves checkbox intact but stops mapping.
+  ok(w.execute(clearDoneStateMapping, taskTag));
+  equal(w.readDoneState(task2).hasMapping, false);
+});
+
+test("intentional difference (defect correction): checking a task with an existing empty field tuple still writes the mapped value", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const status = w.execute(createStatusField, taskTag, "Status", ["Todo", "Done"]);
+  const [, doneOpt] = status.options as [NodeId, NodeId];
+
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [{ field: status.field, action: "clear" }],
+    }),
+  );
+
+  // Pre-create an empty local Status tuple on the instance (where the reference system's
+  // `a?.tupleValue?.isEmpty || ...` check silently skips writing).
+  const task = named(w, "Empty field task");
+  const localTuple = w.execute(createEmptyTupleOnNode, task, status.field);
+  w.execute(addTag, [task], taskTag);
+
+  ok(w.execute(setDone, task, true));
+  deepStrictEqual(
+    w.readOutline(localTuple.tuple).rows.map((r) => r.node),
+    [doneOpt],
+  );
+
+  // Unchecking with action: "clear" removes the field tuple cleanly.
+  ok(w.execute(setDone, task, false));
+  equal(w.readDoneState(task).isDone, false);
+  equal(
+    w.readOutline(task).rows.some((r) => r.node === localTuple.tuple),
+    false,
+  );
+});
+
+test("intentional difference: child supertag done-state mapping overrides parent supertag mapping (even when inheriting showCheckbox)", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const bugTag = w.execute(createSupertag, "Bug");
+  w.execute(addTag, [bugTag], taskTag);
+
+  const status = w.execute(createStatusField, taskTag, "Status", ["Todo", "Done", "Closed"]);
+  const [, doneOpt, closedOpt] = status.options as [NodeId, NodeId, NodeId];
+
+  // #Task enables checkbox and maps Status -> Done; #Bug inherits checkbox and overrides Status -> Closed.
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [],
+    }),
+  );
+  ok(
+    w.execute(setDoneStateMapping, bugTag, {
+      checked: [{ field: status.field, action: "setValues", values: [closedOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  const bug = named(w, "Memory leak");
+  w.execute(addTag, [bug], bugTag);
+  equal(w.readDoneState(bug).mappingSource, bugTag);
+  deepStrictEqual(w.readDoneStateMapping(bug).checked, [
+    { field: status.field, action: "setValues", values: [closedOpt] },
+  ]);
+
+  ok(w.execute(setDone, bug, true));
+  const statusTuple = w.readOutline(bug).rows[0]!.node;
+  deepStrictEqual(
+    w.readOutline(statusTuple).rows.map((r) => r.node),
+    [closedOpt],
+  );
+
+  // Explicitly disabling checkbox on #Bug deactivates #Bug's mapping and falls back to #Task.
+  ok(w.execute(setShowCheckbox, bugTag, false));
+  equal(w.readDoneState(bug).mappingSource, taskTag);
+});
+
+test("initialize and insertOptionalField trigger done-state sync when default values satisfy doneStateMapping", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const status = w.execute(createStatusField, taskTag, "Status", ["Todo", "Done"], 1);
+  const doneOpt = status.options[1]!;
+
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  // Applying a supertag whose template default is Status = Done syncs done = true during initialize.
+  const preDone = named(w, "Already finished");
+  w.execute(addTag, [preDone], taskTag);
+  equal(w.readDoneState(preDone).isDone, true);
+  // The supertag definition itself is NOT marked done.
+  equal(w.readDoneState(taskTag).isDone, false);
+
+  // Inserting an optional field whose default value matches doneStateMapping also syncs done = true.
+  const reviewTag = w.execute(createSupertag, "Review");
+  const approvedOpt = named(w, "Approved", w.system.schema);
+  const verdict = w.execute(createOptionalField, reviewTag, "Verdict");
+  ok(verdict);
+  w.execute(setOptionalTupleDefault, verdict.tuple, approvedOpt);
+  ok(w.execute(setShowCheckbox, reviewTag, true));
+  ok(
+    w.execute(setDoneStateMapping, reviewTag, {
+      checked: [{ field: verdict.field, action: "setValues", values: [approvedOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  const pr = named(w, "PR #42");
+  w.execute(addTag, [pr], reviewTag);
+  equal(w.readDoneState(pr).isDone, false);
+  ok(w.execute(insertOptionalField, pr, verdict.field));
+  equal(w.readDoneState(pr).isDone, true);
+});
+
+test("SearchQuery and ViewFilter/ViewSort support filtering and sorting by done and doneAt", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  ok(w.execute(setShowCheckbox, taskTag, true));
+
+  const folder = named(w, "Sprint");
+  const t1 = named(w, "Alpha", folder);
+  const t2 = named(w, "Beta", folder);
+  const t3 = named(w, "Gamma", folder);
+  w.execute(addTag, [t1, t2, t3], taskTag);
+  ok(w.execute(setDone, t2, true));
+
+  // SearchQuery: #Task AND done === false
+  const searchNode = named(w, "Open tasks");
+  const search = w.execute(
+    convertToSearch,
+    { parent: w.system.home, node: searchNode },
+    {
+      type: "and",
+      clauses: [
+        { type: "supertag", tag: taskTag },
+        { type: "done", done: false },
+      ],
+    },
+    "Open tasks",
+  );
+  ok(search);
+  deepStrictEqual(new Set(w.readLiveSearch(search)?.matches.map((m) => m.node)), new Set([t1, t3]));
+
+  // ViewFilter: done === true on folder
+  ok(w.execute(setViewFilters, folder, [{ type: "done", done: true }], "alice"));
+  deepStrictEqual(
+    w.readViewItems(folder, "alice").items.map((item) => item.node),
+    [t2],
+  );
+
+  // ViewSort: sort by done desc puts completed items first
+  ok(w.execute(setViewFilters, folder, [], "alice"));
+  ok(w.execute(setViewSort, folder, [{ field: { type: "done" }, direction: "desc" }], "alice"));
+  equal(w.readViewItems(folder, "alice").items[0]!.node, t2);
+});
+
+test("concurrent done toggles and mapping edits converge deterministically and isolate Undo per peer", (t) => {
+  const a = open(t, 1n);
+  const taskTag = a.execute(createSupertag, "Task");
+  const task = named(a, "Shared task");
+  a.execute(addTag, [task], taskTag);
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  // Concurrent showCheckbox and done toggles converge identically on both replicas.
+  ok(a.execute(setShowCheckbox, task, true));
+  ok(a.execute(setDone, task, true));
+  ok(b.execute(setShowCheckbox, task, false));
+  exchange(a, b);
+
+  deepStrictEqual(a.readDoneState(task), b.readDoneState(task));
+
+  // Peer B undoing its own showCheckbox edit withdraws only B's causal entry, revealing A's `true`.
+  ok(b.undo());
+  exchange(a, b);
+  equal(a.readDoneState(task).ownShowCheckbox, true);
+  equal(b.readDoneState(task).ownShowCheckbox, true);
+  equal(a.readDoneState(task).isDone, true);
+  equal(b.readDoneState(task).isDone, true);
+});
+
+test("removeTag re-syncs done state against remaining supertag mappings and refused writes consume no Undo step", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const bugTag = w.execute(createSupertag, "Bug");
+  const status = w.execute(createStatusField, taskTag, "Status", ["Todo", "Done", "Closed"]);
+  const [, doneOpt, closedOpt] = status.options as [NodeId, NodeId, NodeId];
+
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  ok(w.execute(setShowCheckbox, bugTag, true));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [],
+    }),
+  );
+  ok(
+    w.execute(setDoneStateMapping, bugTag, {
+      checked: [{ field: status.field, action: "setValues", values: [closedOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  // Node has both #Bug (first) and #Task (second); checking off sets Status = Closed and done = true.
+  const item = named(w, "Fix flaky test");
+  w.execute(addTag, [item], bugTag);
+  w.execute(addTag, [item], taskTag);
+  ok(w.execute(setDone, item, true));
+  equal(w.readDoneState(item).isDone, true);
+
+  // Removing #Bug leaves #Task's mapping (Status -> Done), which does not match Closed -> done becomes false.
+  ok(w.execute(removeTag, [item], bugTag));
+  equal(w.readDoneState(item).isDone, false);
+
+  // Refused done/mapping writes leave Undo history untouched.
+  const trashed = named(w, "Trashed");
+  ok(w.execute(deleteOccurrence, { parent: w.system.home, node: trashed }));
+  const statusTuple = w.readOutline(item).rows[0]!.node;
+  equal(w.execute(setDone, statusTuple, true), false);
+  equal(w.execute(setDone, item, false), false);
+  equal(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [] }],
+      unchecked: [],
+    }),
+    false,
+  );
+  equal(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: trashed, action: "setValues", values: [doneOpt] }],
+      unchecked: [],
+    }),
+    false,
+  );
+  equal(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [trashed] }],
+      unchecked: [],
+    }),
+    false,
+  );
+
+  // Top Undo step is still the trash deletion of `trashed`, proving refused calls wrote nothing.
+  ok(w.undo());
+  ok(w.canNavigateTo(trashed));
+});

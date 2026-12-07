@@ -1,10 +1,12 @@
 // Purpose: Evaluates structured search queries against a workspace, returning original node ids.
 
+import { isDoneRead } from "../done/reads.ts";
 import { effectivePair } from "../graph/associations.ts";
 import { hasName } from "../graph/content.ts";
 import { searchQueryRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
+import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { lists } from "../graph/occurrences.ts";
 import { isInTrash, ownerOf } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
@@ -84,6 +86,7 @@ function isSearchCandidate(graph: Graph, node: NodeId): boolean {
     owner !== undefined &&
     !isSystemNode(graph.system, node) &&
     !isHomepageContainer(graph, node) &&
+    !isInsideOptionalFieldsContainer(graph, node) &&
     effectivePair(graph, node) === undefined &&
     !isSupertag(graph, node) &&
     !(isFieldDefinition(graph, node) && !lists(graph, owner, node)) &&
@@ -105,6 +108,8 @@ function matchesQuery(graph: Graph, node: NodeId, query: SearchQuery, context: N
       const owner = query.owner === "context" ? context : query.owner;
       return owner !== undefined && ownerOf(graph, node) === owner;
     }
+    case "done":
+      return isDoneRead(graph, node) === query.done;
     case "and":
       return query.clauses.length > 0 && query.clauses.every((clause) => matchesQuery(graph, node, clause, context));
   }

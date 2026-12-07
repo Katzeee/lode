@@ -2,14 +2,16 @@
 
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "../graph/graph.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { isTuple } from "../graph/tuples.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 
 /**
  * A shared node is shown and copied as itself: a field definition, or an option, whose owner chain is
- * exactly option → options field tuple → field definition → tuple → supertag. The third clause of the
- * reference system, a per-node never-proxy flag, has no producer in Lode and is not read.
+ * option → options field tuple → field definition → tuple → (optionalFields container →) supertag.
+ * The third clause of the reference system, a per-node never-proxy flag, has no producer in Lode and
+ * is not read.
  */
 export function materializeAsSelf(graph: Graph, node: NodeId): boolean {
   if (isFieldDefinition(graph, node)) {
@@ -25,7 +27,9 @@ export function materializeAsSelf(graph: Graph, node: NodeId): boolean {
   }
   const definition = ownerOf(graph, optionsTuple);
   const outerTuple = definition === undefined ? undefined : ownerOf(graph, definition);
-  const supertag = outerTuple === undefined ? undefined : ownerOf(graph, outerTuple);
+  const outerHost = outerTuple === undefined ? undefined : ownerOf(graph, outerTuple);
+  const supertag =
+    outerHost !== undefined && isOptionalFieldsContainer(graph, outerHost) ? ownerOf(graph, outerHost) : outerHost;
   return (
     definition !== undefined &&
     isFieldDefinition(graph, definition) &&

@@ -1,10 +1,13 @@
 // Purpose: Reads what a projection's copy is created with and the relations its copying follows, before the copying writes anything.
 
 import type { Delta } from "loro-crdt";
+import { ownClearDoneStateMapping, ownDoneRecord, ownDoneStateMapping, ownShowCheckbox } from "../../done/reads.ts";
+import type { DoneRecord } from "../../done/types.ts";
 import { nameOf } from "../../graph/content.ts";
 import { searchQueryRead } from "../../graph/document-type.ts";
 import type { Graph } from "../../graph/graph.ts";
 import { homepageContainerOf } from "../../graph/homepage.ts";
+import { optionalFieldsContainerOf } from "../../graph/optional-fields.ts";
 import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
 import type { CreationFacts } from "../../store/facts.ts";
 import type { NodeId } from "../../store/node-id.ts";
@@ -23,10 +26,13 @@ import {
   throughBoundary,
 } from "../../projection/readers.ts";
 import {
+  materializeDoneMappingRules,
   materializeQuery,
   materializeViewConfig,
+  projectDoneMappingRules,
   projectQuery,
   projectViewConfig,
+  type ProjectedDoneMappingRule,
   type ProjectedSearchQuery,
   type ProjectedViewConfig,
 } from "./remap.ts";
@@ -62,6 +68,10 @@ export type ProjectionReads = {
   readonly journalDate: CreationFacts["journalDate"];
   readonly searchQuery: ProjectedSearchQuery | undefined;
   readonly sharedView: ProjectedViewConfig | undefined;
+  readonly doneState: DoneRecord | undefined;
+  readonly showCheckbox: boolean | undefined;
+  readonly doneStateMapping: readonly ProjectedDoneMappingRule[] | undefined;
+  readonly clearDoneStateMapping: readonly ProjectedDoneMappingRule[] | undefined;
   readonly tableFieldDefaults: readonly ProjectedTableFieldDefault[];
   readonly remappedTargets: readonly NodeAddress[];
   readonly sourceId: NodeId;
@@ -73,6 +83,7 @@ export type ProjectionReads = {
   readonly holders: readonly HolderRead[];
   readonly tags: readonly ProjectedTagEntry[];
   readonly homepage: Projected | undefined;
+  readonly optionalFields: Projected | undefined;
 };
 
 /**
@@ -89,10 +100,20 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const definition = definitionAt(graph, address);
   const rawQuery = searchQueryRead(graph, stored);
   const rawView = sharedViewRead(graph, stored);
+  const rawDone = ownDoneRecord(graph, stored);
+  const rawShowCheckbox = ownShowCheckbox(graph, stored);
+  const rawDoneMapping = ownDoneStateMapping(graph, stored);
+  const rawClearDoneMapping = ownClearDoneStateMapping(graph, stored);
   const rawFieldDefaults = tableFieldDefaultEntriesRead(graph, stored);
   const remappedTargets: NodeAddress[] = [];
   const searchQuery = rawQuery === undefined ? undefined : projectQuery(graph, address, rawQuery, remappedTargets);
   const sharedView = rawView === undefined ? undefined : projectViewConfig(graph, address, rawView, remappedTargets);
+  const doneStateMapping =
+    rawDoneMapping === undefined ? undefined : projectDoneMappingRules(graph, address, rawDoneMapping, remappedTargets);
+  const clearDoneStateMapping =
+    rawClearDoneMapping === undefined
+      ? undefined
+      : projectDoneMappingRules(graph, address, rawClearDoneMapping, remappedTargets);
   const tableFieldDefaults = rawFieldDefaults.map((entry): ProjectedTableFieldDefault => {
     const mapped = throughBoundary(graph, contextOf(address), entry.field);
     if (isProjected(mapped)) {
@@ -106,6 +127,11 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const projectedHomepage =
     homepageContainer === undefined ? undefined : project(graph, contextOf(address), homepageContainer);
   const homepage = projectedHomepage !== undefined && isProjected(projectedHomepage) ? projectedHomepage : undefined;
+  const optionalContainer = optionalFieldsContainerOf(graph, stored);
+  const projectedOptional =
+    optionalContainer === undefined ? undefined : project(graph, contextOf(address), optionalContainer);
+  const optionalFields =
+    projectedOptional !== undefined && isProjected(projectedOptional) ? projectedOptional : undefined;
   return {
     address,
     owner,
@@ -114,6 +140,10 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     journalDate: journalDateRead(graph, stored),
     searchQuery,
     sharedView,
+    doneState: rawDone.done ? rawDone : undefined,
+    showCheckbox: rawShowCheckbox,
+    doneStateMapping,
+    clearDoneStateMapping,
     tableFieldDefaults,
     remappedTargets,
     sourceId: isProjected(source) ? storedNode(source) : source,
@@ -129,6 +159,7 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     holders: holdersAt(graph, address).map((holder) => ({ holder, subject: associatedSubjectAt(graph, holder) })),
     tags,
     homepage,
+    optionalFields,
   };
 }
 
@@ -177,6 +208,14 @@ export function creationFacts(
     journalDate: reads.journalDate,
     searchQuery: reads.searchQuery === undefined ? undefined : materializeQuery(reads.searchQuery, softIdOf),
     sharedView: reads.sharedView === undefined ? undefined : materializeViewConfig(reads.sharedView, softIdOf),
+    doneState: reads.doneState,
+    showCheckbox: reads.showCheckbox,
+    doneStateMapping:
+      reads.doneStateMapping === undefined ? undefined : materializeDoneMappingRules(reads.doneStateMapping, softIdOf),
+    clearDoneStateMapping:
+      reads.clearDoneStateMapping === undefined
+        ? undefined
+        : materializeDoneMappingRules(reads.clearDoneStateMapping, softIdOf),
     tableFieldDefaults: tableFieldDefaults.length > 0 ? tableFieldDefaults : undefined,
     tags: tags.length > 0 ? tags : undefined,
     sourceId: reads.sourceId,

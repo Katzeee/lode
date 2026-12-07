@@ -3,6 +3,7 @@
 import { nameString, writableName } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { homepageContainerOf, isHomepageContainer } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { lists } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
@@ -121,7 +122,8 @@ export function addSupertagReferenceTab(writer: Writer, supertag: NodeAddress, t
     isInTrash(graph, target) ||
     isSystemNode(graph.system, target) ||
     isNavigationContainer(graph.system, target) ||
-    isHomepageContainer(graph, target)
+    isHomepageContainer(graph, target) ||
+    isOptionalFieldsContainer(graph, target)
   ) {
     return false;
   }

@@ -1,5 +1,6 @@
 // Purpose: Creates nodes in an outline and moves occurrences: indent, outdent and move, all composed from the move primitive.
 
+import { syncDoneState } from "../done/sync.ts";
 import { entryIndexForInsert } from "../graph/occurrences.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { sameAddress, type NodeAddress } from "../projection/address.ts";
@@ -68,16 +69,23 @@ export function move(writer: Writer, at: OccurrenceAddress, to: NodeAddress, pos
     return false;
   }
   const owner = nodeForWrite(writer, to);
-  return (
-    owner !== undefined &&
-    moveChildTo(
+  if (
+    owner === undefined ||
+    !moveChildTo(
       writer,
       occurrence.node,
       occurrence.parent,
       owner,
       visiblePositionAt(graph, owner, position, occurrence.node),
     )
-  );
+  ) {
+    return false;
+  }
+  syncDoneState(writer, occurrence.parent);
+  if (owner !== occurrence.parent) {
+    syncDoneState(writer, owner);
+  }
+  return true;
 }
 
 /** The outline position a request names, clamped to the parent's last line. */

@@ -3,6 +3,7 @@
 import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
@@ -42,6 +43,7 @@ function canEditViewAt(graph: Graph, address: NodeAddress): boolean {
     !isSystemNode(graph.system, node) &&
     !isNavigationContainer(graph.system, node) &&
     !isHomepageContainer(graph, node) &&
+    !isOptionalFieldsContainer(graph, node) &&
     !isInTrash(graph, node) &&
     (!isProjected(resolved) || showsProjectedRow(graph, resolved))
   );

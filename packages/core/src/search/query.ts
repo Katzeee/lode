@@ -13,6 +13,7 @@ export type SearchQuery =
   | { readonly type: "supertag"; readonly tag: NodeId }
   | { readonly type: "childOf"; readonly parent: NodeId | "context" }
   | { readonly type: "ownedBy"; readonly owner: NodeId | "context" }
+  | { readonly type: "done"; readonly done: boolean }
   | { readonly type: "and"; readonly clauses: readonly SearchQuery[] };
 
 export function sameSearchQuery(first: SearchQuery, second: SearchQuery): boolean {
@@ -28,6 +29,8 @@ export function sameSearchQuery(first: SearchQuery, second: SearchQuery): boolea
       return first.parent === (second as typeof first).parent;
     case "ownedBy":
       return first.owner === (second as typeof first).owner;
+    case "done":
+      return first.done === (second as typeof first).done;
     case "and": {
       const other = (second as typeof first).clauses;
       return (

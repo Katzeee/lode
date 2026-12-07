@@ -3,7 +3,7 @@
 import { ownerOf } from "../../graph/presence.ts";
 import { lists } from "../../graph/occurrences.ts";
 import type { LaterFact } from "../../store/allocate.ts";
-import { homepageId, nextDerivedId } from "../../store/derived-id.ts";
+import { homepageId, nextDerivedId, optionalFieldsId } from "../../store/derived-id.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { copyId, isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { resolveThrough } from "../../projection/resolve.ts";
@@ -81,6 +81,7 @@ export class Copier {
       ...reads.inline,
       ...reads.tags.map((tag) => tag.tag),
       reads.homepage,
+      reads.optionalFields,
     ]) {
       if (next !== undefined) {
         this.#read(next);
@@ -183,7 +184,10 @@ export class Copier {
       }
     }
     if (reads.homepage !== undefined) {
-      this.#ownHomepage(id, reads.homepage);
+      this.#ownDerivedContainer(id, reads.homepage, homepageId(id));
+    }
+    if (reads.optionalFields !== undefined) {
+      this.#ownDerivedContainer(id, reads.optionalFields, optionalFieldsId(id));
     }
     return id;
   }
@@ -253,17 +257,17 @@ export class Copier {
   }
 
   /**
-   * Copies a projected supertag's homepage container under `homepageId(host)` so every owned tab is
-   * cloned (with order, views, and remapped queries) and external reference tabs stay references.
+   * Copies a projected supertag's derived container (homepage or optional fields) under `targetId`
+   * so owned entries are cloned and external references stay references.
    */
-  #ownHomepage(host: NodeId, homepage: Projected): void {
-    const resolved = this.resolve(homepage);
+  #ownDerivedContainer(host: NodeId, container: Projected, targetId: NodeId): void {
+    const resolved = this.resolve(container);
     if (!isProjected(resolved)) {
       return;
     }
     const base = copyId(resolved);
     if (!this.#reserved.has(base)) {
-      this.#reserved.set(base, homepageId(host));
+      this.#reserved.set(base, targetId);
     }
     this.#visit(resolved, { parent: host, listed: false });
   }

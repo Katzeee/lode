@@ -2,9 +2,11 @@
 
 import * as alias from "../commands/alias.ts";
 import * as deletion from "../commands/delete.ts";
+import * as done from "../commands/done.ts";
 import * as homepage from "../commands/homepage.ts";
 import * as inline from "../commands/inline.ts";
 import * as merge from "../commands/merge.ts";
+import * as optionalFields from "../commands/optional-fields.ts";
 import * as outline from "../commands/outline.ts";
 import * as ownership from "../commands/ownership.ts";
 import * as reference from "../commands/reference.ts";
@@ -47,6 +49,20 @@ export const addSupertagNoteTab = editorCommand(homepage.addSupertagNoteTab);
 export const addSupertagReferenceTab = editorCommand(homepage.addSupertagReferenceTab);
 export const removeSupertagTab = editorCommand(homepage.removeSupertagTab);
 export const reorderSupertagTab = editorCommand(homepage.reorderSupertagTab);
+
+export const addOptionalField = editorCommand(optionalFields.addOptionalField);
+export const createOptionalField = editorCommand(optionalFields.createOptionalField);
+export const removeOptionalField = editorCommand(optionalFields.removeOptionalField);
+export const moveFieldToOptional = editorCommand(optionalFields.moveFieldToOptional);
+export const promoteOptionalFieldToTemplate = editorCommand(optionalFields.promoteOptionalFieldToTemplate);
+export const insertOptionalField = editorCommand(optionalFields.insertOptionalField);
+
+export const setShowCheckbox = editorCommand(done.setShowCheckbox);
+export const setDone = editorCommand(done.setDone);
+export const toggleDone = editorCommand(done.toggleDone);
+export const cycleDoneState = editorCommand(done.cycleDoneState);
+export const setDoneStateMapping = editorCommand(done.setDoneStateMapping);
+export const clearDoneStateMapping = editorCommand(done.clearDoneStateMappingCommand);
 
 export const removeAlias = editorCommand(alias.removeAlias);
 export const setAlias = editorCommand(alias.setAlias);
