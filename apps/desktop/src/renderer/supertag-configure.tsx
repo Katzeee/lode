@@ -108,13 +108,6 @@ export function SupertagConfigurePage({
         banner={banner}
         breadcrumbs={configureBreadcrumbs}
         closing={closing}
-        headerActions={
-          <Flex align="center" gap="2">
-            <Badge size="sm" tone="neutral">
-              {t("configure.title")}
-            </Badge>
-          </Flex>
-        }
         offersChildInput={false}
         onCopyReference={onCopyReference}
         onHistory={onHistory}
@@ -125,6 +118,11 @@ export function SupertagConfigurePage({
         replica={replica}
         root={supertag}
         title={title}
+        titleActions={
+          <Badge size="sm" tone="neutral">
+            {t("configure.title")}
+          </Badge>
+        }
       />
       <Page.Content>
         <Flex direction="column" gap="4">

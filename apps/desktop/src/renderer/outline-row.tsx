@@ -11,6 +11,7 @@ import {
   sameAddress,
   toggleDone,
   type NodeAddress,
+  type NodeId,
   type NodeReference,
   type Workspace,
 } from "@lode/core";
@@ -31,6 +32,7 @@ import { TagChips } from "./tag-chips.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
 import { plainText, type TreeRow } from "./workspace-helpers.ts";
+import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type RowInteractionHandlers = Readonly<{
   onKeyIntercept: (event: KeyboardEvent) => boolean;
@@ -42,11 +44,14 @@ export type RowInteractionHandlers = Readonly<{
 }>;
 
 type OutlineRowProps = Readonly<{
+  sessions: WorkspaceSessions;
   replica: Workspace;
   row: TreeRow;
   focus: Focus | undefined;
   closing: boolean;
   isTrashRoot: boolean;
+  hiddenTagId?: NodeId;
+  ancestorPath?: ReadonlySet<string>;
   pinFor: PinFor;
   actionContext: ActionContext;
   interactions: RowInteractionHandlers;
@@ -58,11 +63,14 @@ type OutlineRowProps = Readonly<{
 }>;
 
 export function OutlineRow({
+  sessions,
   replica,
   row,
   focus,
   closing,
   isTrashRoot,
+  hiddenTagId,
+  ancestorPath,
   pinFor,
   actionContext,
   interactions,
@@ -87,15 +95,17 @@ export function OutlineRow({
   const canInlineTag = !closing && !line.hasAlias && line.kind !== "tuple" && replica.canTagFromText(line.node);
 
   const bulletHue = resolveRowBulletHue(line.node, line);
+  const visibleTags =
+    hiddenTagId === undefined ? line.tags : line.tags.filter((tag) => !sameAddress(tag.node, hiddenTagId));
   const tags =
-    line.tags.length === 0 ? undefined : (
+    visibleTags.length === 0 ? undefined : (
       <TagChips
         canRemove={line.canRemoveTags}
         closing={closing}
         host={line.node}
         onOpenNode={onOpenNode}
         replica={replica}
-        tags={line.tags}
+        tags={visibleTags}
       />
     );
 
@@ -206,15 +216,22 @@ export function OutlineRow({
     line.kind !== "tuple" &&
     replica.readNodeView(line.node, LOCAL_VIEW_ACCOUNT).config.viewType === "table";
   const inlineTableItems = expanded && isTableView ? replica.readViewItems(line.node, LOCAL_VIEW_ACCOUNT) : undefined;
+  const childAncestorPath = new Set(ancestorPath);
+  childAncestorPath.add(addressKey(line.parent));
+  childAncestorPath.add(key);
 
   const childContent =
     inlineTableItems !== undefined ? (
       <Box py="2">
         <NodeTableView
           address={line.node}
+          ancestorPath={childAncestorPath}
           closing={closing}
           onOpenNode={onOpenNode}
+          onZoomOut={actionContext.onGoBack}
+          pinFor={pinFor}
           replica={replica}
+          sessions={sessions}
           title={rawName.trim() || t("nav.untitled")}
           viewItems={inlineTableItems}
         />
@@ -225,6 +242,7 @@ export function OutlineRow({
         {children.map((child) => (
           <OutlineRow
             actionContext={actionContext}
+            ancestorPath={childAncestorPath}
             closing={closing}
             focus={focus}
             interactions={interactions}
@@ -238,6 +256,7 @@ export function OutlineRow({
             renderPlaceholder={renderPlaceholder}
             replica={replica}
             row={child}
+            sessions={sessions}
           />
         ))}
         {optionalInsertRow}
@@ -260,7 +279,7 @@ export function OutlineRow({
       empty={isEmptyRow}
       expandLabel={t("outline.expandNode")}
       expanded={expanded}
-      hasChildren={line.hasChildren || isTableView}
+      hasChildren={row.hasVisibleChildren || isTableView}
       hue={bulletHue}
       leading={leadingCheckbox}
       marker={line.isSupertag ? "tag" : line.kind === "search" ? "search" : "dot"}

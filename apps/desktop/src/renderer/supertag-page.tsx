@@ -156,7 +156,6 @@ export function SupertagPage({
             banner={banner}
             breadcrumbs={breadcrumbs}
             closing={closing}
-            headerActions={headerActions}
             offersChildInput={false}
             onCopyReference={onCopyReference}
             onHistory={onHistory}
@@ -168,6 +167,7 @@ export function SupertagPage({
             root={root}
             tabs={tabsRow}
             title={title}
+            titleActions={headerActions}
           />
           <Page.Content spacing="compact">
             {activeEntry === undefined ? (

@@ -1,8 +1,10 @@
-// Purpose: Builds the editor's visible outline rows (including filtered/sorted/search views and inline table nodes) and reads their text runs.
+// Purpose: Builds the editor's visible outline rows (including filtered/sorted/search views, inline table nodes, and table-column tuple filtering) and reads their text runs.
 
 import {
   addressKey,
+  isProjected,
   type NodeAddress,
+  type NodeId,
   type NodeViewItems,
   type OutlineNameRun,
   type OutlineRow,
@@ -17,10 +19,22 @@ export type TreeRow = {
   siblingCount: number;
   grandparent: NodeAddress | undefined;
   previousSibling: OutlineRow | undefined;
+  hasVisibleChildren: boolean;
   canExpand: boolean;
   expanded: boolean;
   children: TreeRow[];
 };
+
+export type BuildOutlineOptions = Readonly<{
+  viewItems?: NodeViewItems;
+  accountId?: string;
+  /** Table rows start collapsed at top level (depth 0) until explicitly expanded, matching the reference system. */
+  defaultCollapseTopLevel?: boolean;
+  /** Tuple definitions already shown as columns in an enclosing Table are omitted from depth-0 expanded children. */
+  excludeFieldDefinitions?: ReadonlySet<NodeId>;
+  /** Ancestor node keys from enclosing Outline/Table views so cross-view reference cycles cannot expand infinitely. */
+  ancestorPath?: ReadonlySet<string>;
+}>;
 
 function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeViewItems): OutlineRow[] {
   const outline = replica.readOutline(parent);
@@ -50,15 +64,36 @@ function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeVi
   });
 }
 
+function filterDisplayedColumnTuples(
+  rows: readonly OutlineRow[],
+  excludeFieldDefinitions: ReadonlySet<NodeId> | undefined,
+): readonly OutlineRow[] {
+  return excludeFieldDefinitions === undefined || excludeFieldDefinitions.size === 0
+    ? rows
+    : rows.filter(
+        (child) =>
+          child.kind !== "tuple" ||
+          child.definition === undefined ||
+          isProjected(child.definition) ||
+          !excludeFieldDefinitions.has(child.definition),
+      );
+}
+
 export function buildOutlineTree(
   replica: Workspace,
   root: NodeAddress,
   expandedOverrides: ReadonlyMap<string, boolean>,
-  viewItems?: NodeViewItems,
-  accountId = "local",
+  options: BuildOutlineOptions = {},
 ): { roots: TreeRow[]; visible: TreeRow[]; offersChildInput: boolean } {
+  const {
+    viewItems,
+    accountId = "local",
+    defaultCollapseTopLevel = false,
+    excludeFieldDefinitions,
+    ancestorPath,
+  } = options;
   const visible: TreeRow[] = [];
-  const path = new Set<string>();
+  const path = new Set<string>(ancestorPath);
 
   function visit(
     parent: NodeAddress,
@@ -67,6 +102,7 @@ export function buildOutlineTree(
     grandparent?: NodeAddress,
   ): TreeRow[] {
     const parentKey = addressKey(parent);
+    const addedParent = !path.has(parentKey);
     path.add(parentKey);
     const rows: TreeRow[] = [];
     for (const [index, line] of lines.entries()) {
@@ -74,8 +110,18 @@ export function buildOutlineTree(
       const isInlineTable =
         line.kind !== "tuple" && replica.readNodeView(line.node, accountId).config.viewType === "table";
       const isSearchLine = line.kind === "search";
-      const defaultExpanded = (line.hasChildren || isInlineTable) && line.kind !== "journal" && !isSearchLine;
-      const canExpand = (line.hasChildren || line.offersChildInput || isSearchLine || isInlineTable) && !path.has(key);
+      const excludeAtDepth = depth === 0 ? excludeFieldDefinitions : undefined;
+      const filteredDirectChildren =
+        !isSearchLine && line.hasChildren && excludeAtDepth !== undefined && excludeAtDepth.size > 0
+          ? filterDisplayedColumnTuples(replica.readOutline(line.node).rows, excludeAtDepth)
+          : undefined;
+      const hasVisibleChildren =
+        filteredDirectChildren !== undefined ? filteredDirectChildren.length > 0 : line.hasChildren;
+      const collapseByDefault = defaultCollapseTopLevel && depth === 0;
+      const defaultExpanded =
+        !collapseByDefault && (hasVisibleChildren || isInlineTable) && line.kind !== "journal" && !isSearchLine;
+      const canExpand =
+        (hasVisibleChildren || line.offersChildInput || isSearchLine || isInlineTable) && !path.has(key);
       const expanded = canExpand && (expandedOverrides.get(key) ?? defaultExpanded);
       const row: TreeRow = {
         line,
@@ -85,6 +131,7 @@ export function buildOutlineTree(
         siblingCount: lines.length,
         grandparent,
         previousSibling: index > 0 ? lines[index - 1] : undefined,
+        hasVisibleChildren,
         canExpand,
         expanded,
         children: [],
@@ -95,12 +142,16 @@ export function buildOutlineTree(
         if (isSearchLine) {
           const searchItems = replica.readViewItems(line.node, accountId);
           row.children = visit(line.node, viewItemRows(replica, line.node, searchItems), depth + 1, parent);
+        } else if (filteredDirectChildren !== undefined) {
+          row.children = visit(line.node, filteredDirectChildren, depth + 1, parent);
         } else if (line.hasChildren) {
           row.children = visit(line.node, replica.readOutline(line.node).rows, depth + 1, parent);
         }
       }
     }
-    path.delete(parentKey);
+    if (addedParent) {
+      path.delete(parentKey);
+    }
     return rows;
   }
 

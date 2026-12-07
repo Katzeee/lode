@@ -1,4 +1,4 @@
-// Purpose: Manages shared outline focus, draft creation, expansion overrides, and row action context for pages and embedded outlines.
+// Purpose: Manages shared outline focus, draft creation, expansion overrides, and row action context for pages, embedded outlines, and node tables.
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
@@ -7,6 +7,7 @@ import {
   editText,
   sameAddress,
   type NodeAddress,
+  type NodeId,
   type NodeViewItems,
   type Workspace,
 } from "@lode/core";
@@ -24,12 +25,28 @@ type Options = Readonly<{
   root: NodeAddress;
   closing: boolean;
   viewItems?: NodeViewItems;
+  defaultCollapseTopLevel?: boolean;
+  excludeFieldDefinitions?: ReadonlySet<NodeId>;
+  ancestorPath?: ReadonlySet<string>;
+  createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
   initialExpanded?: () => ReadonlyMap<string, boolean>;
   onOpenNode: (node: NodeAddress) => void;
   onZoomOut: () => void;
 }>;
 
-export function useOutlineTree({ replica, root, closing, viewItems, initialExpanded, onOpenNode, onZoomOut }: Options) {
+export function useOutlineTree({
+  replica,
+  root,
+  closing,
+  viewItems,
+  defaultCollapseTopLevel,
+  excludeFieldDefinitions,
+  ancestorPath,
+  createDraftNode,
+  initialExpanded,
+  onOpenNode,
+  onZoomOut,
+}: Options) {
   const { t } = useI18n();
   const [focus, setFocus] = useState<Focus>();
   const [draftParent, setDraftParent] = useState<NodeAddress>();
@@ -71,7 +88,12 @@ export function useOutlineTree({ replica, root, closing, viewItems, initialExpan
   };
   const history = (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo());
 
-  const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, expandedOverrides, viewItems);
+  const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, expandedOverrides, {
+    viewItems,
+    defaultCollapseTopLevel,
+    excludeFieldDefinitions,
+    ancestorPath,
+  });
   const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
   const actionContext = {
     replica,
@@ -94,11 +116,16 @@ export function useOutlineTree({ replica, root, closing, viewItems, initialExpan
     clearDraft: () => setDraftParent(undefined),
   });
 
+  const spawnDraft = (parent: NodeAddress): NodeAddress | undefined =>
+    createDraftNode !== undefined && sameAddress(parent, root)
+      ? createDraftNode(parent)
+      : replica.execute(create, parent);
+
   const materializeDraft = (parent: NodeAddress, delta: LineDelta[], caret: number) => {
     if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
       return;
     }
-    const node = replica.execute(create, parent);
+    const node = spawnDraft(parent);
     if (node !== undefined) {
       replica.execute(editText, node, delta);
       setDraftParent(undefined);
@@ -108,7 +135,7 @@ export function useOutlineTree({ replica, root, closing, viewItems, initialExpan
 
   const actDraft = (parent: NodeAddress, action: LineAction) => {
     if (action === "enter") {
-      const created = replica.execute(create, parent);
+      const created = spawnDraft(parent);
       if (created !== undefined) {
         setDraftParent(undefined);
         directFocus(created, 0);
@@ -139,7 +166,7 @@ export function useOutlineTree({ replica, root, closing, viewItems, initialExpan
     }
   };
 
-  function renderPlaceholder(parent: NodeAddress): ReactNode {
+  function renderPlaceholder(parent: NodeAddress, label?: string): ReactNode {
     if (draftParent !== undefined && sameAddress(draftParent, parent)) {
       const key = draftFocusKey(parent);
       return (
@@ -161,7 +188,11 @@ export function useOutlineTree({ replica, root, closing, viewItems, initialExpan
       );
     }
     return (
-      <Outline.Placeholder disabled={closing} label={t("outline.addNode")} onActivate={() => activateDraft(parent)} />
+      <Outline.Placeholder
+        disabled={closing}
+        label={label ?? t("outline.addNode")}
+        onActivate={() => activateDraft(parent)}
+      />
     );
   }
 
@@ -171,6 +202,7 @@ export function useOutlineTree({ replica, root, closing, viewItems, initialExpan
     offersChildInput,
     actionContext,
     interactions,
+    activateDraft,
     directFocus,
     resetGoal,
     setExpanded,
