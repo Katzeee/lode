@@ -1,4 +1,4 @@
-// Purpose: Renders the Optional fields management section inside the Configure Supertag Inspector.
+// Purpose: Renders the unified Optional fields block inside the Configure Supertag Content template card.
 
 import { useState } from "react";
 import {
@@ -16,9 +16,10 @@ import {
   Card,
   DropdownMenu,
   Flex,
+  Heading,
   Icon,
   IconButton,
-  List,
+  Separator,
   Text,
   TextField,
   Tooltip,
@@ -54,13 +55,22 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
 
   return (
     <Flex direction="column" gap="2">
-      <List.Section description={t("configure.optionalDescription")} title={t("configure.optionalTitle")}>
-        {optionalFields.map((entry) => {
-          const fieldName = plainText(replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled");
-          return (
-            <List.Item
-              key={entry.field}
-              trailing={
+      <Flex direction="column" gap="1">
+        <Heading as="h3" size="label">
+          {t("configure.optionalTitle")}
+        </Heading>
+        <Text size="caption" tone="muted">
+          {t("configure.optionalDescription")}
+        </Text>
+      </Flex>
+
+      <Card size="sm" variant="muted">
+        <Flex direction="column" gap="2">
+          {optionalFields.map((entry) => {
+            const fieldName = plainText(replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled");
+            return (
+              <Flex align="center" gap="2" justify="between" key={entry.field}>
+                <Text size="body">{fieldName}</Text>
                 <Flex align="center" gap="1">
                   {entry.inherited ? (
                     <Badge size="sm" tone="neutral">
@@ -93,16 +103,13 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
                     </>
                   )}
                 </Flex>
-              }
-            >
-              {fieldName}
-            </List.Item>
-          );
-        })}
-      </List.Section>
-      <Card size="sm">
-        <Flex direction="column" gap="2">
-          <Flex align="center" gap="1">
+              </Flex>
+            );
+          })}
+
+          {optionalFields.length > 0 && <Separator />}
+
+          <Flex align="center" gap="2" wrap="wrap">
             <Box flexGrow="1" minWidth="0">
               <TextField.Root
                 aria-label={t("configure.createOptional")}
@@ -127,8 +134,6 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
             >
               {t("configure.createOptional")}
             </Button>
-          </Flex>
-          <Flex justify="start">
             <DropdownMenu.Root>
               <DropdownMenu.Trigger>
                 <Button disabled={closing} size="sm" variant="ghost">
@@ -136,7 +141,7 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
                   {t("configure.addExistingField")}
                 </Button>
               </DropdownMenu.Trigger>
-              <DropdownMenu.Content align="start">
+              <DropdownMenu.Content align="end">
                 {existingFieldCandidates.length === 0 ? (
                   <DropdownMenu.Item disabled>
                     <Text size="label" tone="muted">

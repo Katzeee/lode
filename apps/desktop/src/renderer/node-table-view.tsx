@@ -7,6 +7,7 @@ import {
   create,
   cycleDoneState,
   editText,
+  sameAddress,
   toggleDone,
   type NodeAddress,
   type NodeViewItems,
@@ -30,10 +31,19 @@ type NodeTableViewProps = Readonly<{
   title: string;
   viewItems: NodeViewItems;
   closing: boolean;
+  createRowSignal?: number;
   onOpenNode: (node: NodeAddress) => void;
 }>;
 
-export function NodeTableView({ replica, address, title, viewItems, closing, onOpenNode }: NodeTableViewProps) {
+export function NodeTableView({
+  replica,
+  address,
+  title,
+  viewItems,
+  closing,
+  createRowSignal = 0,
+  onOpenNode,
+}: NodeTableViewProps) {
   const { t } = useI18n();
   const [focus, setFocus] = useState<Focus>();
   const [draftOpen, setDraftOpen] = useState(false);
@@ -55,6 +65,12 @@ export function NodeTableView({ replica, address, title, viewItems, closing, onO
       sequence: (previous?.sequence ?? 0) + 1,
     }));
   };
+
+  useEffect(() => {
+    if (createRowSignal > 0 && canAddRow) {
+      startDraftRow();
+    }
+  }, [createRowSignal, canAddRow]);
 
   const materializeDraftRow = (delta: LineDelta[], caret: number) => {
     if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
@@ -87,7 +103,6 @@ export function NodeTableView({ replica, address, title, viewItems, closing, onO
             >
               {t("view.tableNameColumn")}
             </Table.Head>
-            <Table.Head>{t("view.tableTagsColumn")}</Table.Head>
             {columns.map((fieldId) => {
               const fieldName = plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled");
               const sortField = { type: "field", field: fieldId } as const;
@@ -106,7 +121,7 @@ export function NodeTableView({ replica, address, title, viewItems, closing, onO
         <Table.Body>
           {items.length === 0 && !draftOpen ? (
             <Table.Row>
-              <Table.Cell colSpan={columns.length + 2}>
+              <Table.Cell colSpan={columns.length + 1}>
                 <Text size="label" tone="muted">
                   {t("view.tableEmpty")}
                 </Text>
@@ -118,10 +133,12 @@ export function NodeTableView({ replica, address, title, viewItems, closing, onO
               const doneState = replica.readDoneState(item.address);
               const key = addressKey(item.address);
               const labelText = plainText(header.name).trim() || t("nav.untitled");
+              const visibleTags =
+                queryTag === undefined ? header.tags : header.tags.filter((tag) => !sameAddress(tag.node, queryTag));
               return (
-                <Table.Row key={key}>
+                <Table.Row interactive key={key}>
                   <Table.Cell>
-                    <Flex align="center" gap="1">
+                    <Flex align="center" gap="2">
                       {doneState.showCheckbox && (
                         <Checkbox
                           aria-label={t("done.checkboxLabel", labelText)}
@@ -132,50 +149,49 @@ export function NodeTableView({ replica, address, title, viewItems, closing, onO
                         />
                       )}
                       <Box flexGrow="1" minWidth="0">
-                        <LineEditor
-                          act={(action) => {
-                            if (action === "cycle-done") {
-                              replica.execute(cycleDoneState, item.address);
-                            } else if (action === "zoom-in") {
-                              onOpenNode(item.address);
-                            } else if (action === "undo") {
-                              replica.undo();
-                            } else if (action === "redo") {
-                              replica.redo();
-                            }
-                          }}
-                          edit={(delta) => replica.execute(editText, item.address, delta)}
-                          focus={focus?.key === key ? focus : undefined}
-                          placeholder={t("nav.untitled")}
-                          runs={header.name}
-                          writable={!closing && header.canEditName}
-                        />
+                        <Flex align="center" gap="1" wrap="wrap">
+                          <LineEditor
+                            act={(action) => {
+                              if (action === "cycle-done") {
+                                replica.execute(cycleDoneState, item.address);
+                              } else if (action === "zoom-in") {
+                                onOpenNode(item.address);
+                              } else if (action === "undo") {
+                                replica.undo();
+                              } else if (action === "redo") {
+                                replica.redo();
+                              }
+                            }}
+                            edit={(delta) => replica.execute(editText, item.address, delta)}
+                            focus={focus?.key === key ? focus : undefined}
+                            inline={visibleTags.length > 0}
+                            placeholder={t("nav.untitled")}
+                            runs={header.name}
+                            writable={!closing && header.canEditName}
+                          />
+                          {visibleTags.length > 0 && (
+                            <TagChips
+                              canRemove={header.canRemoveTags}
+                              closing={closing}
+                              host={item.address}
+                              onOpenNode={onOpenNode}
+                              replica={replica}
+                              tags={visibleTags}
+                            />
+                          )}
+                        </Flex>
                       </Box>
-                      <IconButton
-                        aria-label={t("outline.openNode")}
-                        onClick={() => onOpenNode(item.address)}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        <Icon glyph={ArrowUpRight} size="xs" />
-                      </IconButton>
+                      <Table.RowActions>
+                        <IconButton
+                          aria-label={t("outline.openNode")}
+                          onClick={() => onOpenNode(item.address)}
+                          size="sm"
+                          variant="ghost"
+                        >
+                          <Icon glyph={ArrowUpRight} size="xs" />
+                        </IconButton>
+                      </Table.RowActions>
                     </Flex>
-                  </Table.Cell>
-                  <Table.Cell>
-                    {header.tags.length > 0 ? (
-                      <Flex align="center" gap="1" wrap="wrap">
-                        <TagChips
-                          canRemove={header.canRemoveTags}
-                          closing={closing}
-                          host={item.address}
-                          onOpenNode={onOpenNode}
-                          replica={replica}
-                          tags={header.tags}
-                        />
-                      </Flex>
-                    ) : (
-                      <Text tone="subtle">{"—"}</Text>
-                    )}
                   </Table.Cell>
                   {columns.map((fieldId) => (
                     <Table.Cell key={fieldId}>
@@ -188,7 +204,7 @@ export function NodeTableView({ replica, address, title, viewItems, closing, onO
           )}
           {draftOpen && (
             <Table.Row>
-              <Table.Cell colSpan={columns.length + 2}>
+              <Table.Cell colSpan={columns.length + 1}>
                 <LineEditor
                   act={(action) => {
                     if (action === "escape") {

@@ -12,10 +12,11 @@ import {
   stepHistory,
   type HistoryEntry,
   type NavigationHistoryState,
+  type PageMode,
 } from "./navigation-history.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
-export type ActiveView = Readonly<{ workspace: Workspace; node: NodeAddress }>;
+export type ActiveView = Readonly<{ workspace: Workspace; node: NodeAddress; mode?: PageMode }>;
 type CachedPath = Readonly<{ workspace: DocId; node: NodeAddress; ancestors: readonly NodeId[]; wasInTrash: boolean }>;
 
 export function useDesktopNavigation(
@@ -49,9 +50,9 @@ export function useDesktopNavigation(
     [sessions],
   );
 
-  const selectNode = useCallback((workspace: Workspace, node: NodeAddress) => {
-    setView({ workspace, node });
-    setHistoryState((current) => pushHistory(current, { workspaceId: workspace.id, node }));
+  const selectNode = useCallback((workspace: Workspace, node: NodeAddress, mode?: PageMode) => {
+    setView({ workspace, node, mode });
+    setHistoryState((current) => pushHistory(current, { workspaceId: workspace.id, node, mode }));
   }, []);
 
   const stepNav = useCallback(
@@ -62,7 +63,7 @@ export function useDesktopNavigation(
         return false;
       }
       setHistoryState(stepped.state);
-      setView({ workspace, node: stepped.entry.node });
+      setView({ workspace, node: stepped.entry.node, mode: stepped.entry.mode });
       return true;
     },
     [historyState, isEntryNavigable, sessions],
@@ -70,6 +71,10 @@ export function useDesktopNavigation(
 
   const zoomOutOrBack = useCallback(() => {
     if (!stepNav("back") && view !== undefined) {
+      if (view.mode === "configure") {
+        selectNode(view.workspace, view.node);
+        return;
+      }
       const parent = view.workspace.readAncestors(view.node)[0];
       if (parent !== undefined) {
         selectNode(view.workspace, parent);
