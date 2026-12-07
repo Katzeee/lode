@@ -2,7 +2,7 @@
 
 import type { ImportStatus, UndoManager } from "loro-crdt";
 import { Notifications, type ChangeListener } from "../events/notifications.ts";
-import type { Graph } from "../graph/graph.ts";
+import { combinePeerGraphs, type Graph, type PeerGraphs } from "../graph/graph.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
@@ -46,14 +46,18 @@ import type { NodeId } from "../store/node-id.ts";
 
 type WorkspaceCreation = { name?: string; authority?: PeerLeaseAuthority };
 
-/** Package-internal accessor used by `NodeSpace` for multi-workspace search and view reads. */
+/** Package-internal accessors used by `NodeSpace` for multi-workspace reads and peer wiring. */
 export const WORKSPACE_GRAPH = Symbol("workspaceGraph");
+export const WORKSPACE_PEER_GRAPH = Symbol("workspacePeerGraph");
+export const ATTACH_PEERS = Symbol("attachPeers");
+export const DETACH_PEERS = Symbol("detachPeers");
 
 /** One editable replica. Public writes complete atomically for subscribers, including Undo/Redo. */
 export class Workspace {
   readonly id: DocId;
   readonly system: SystemNodes;
   readonly #graph: Graph;
+  readonly #peerSources = new Set<PeerGraphs>();
   readonly #history: History;
   readonly #undo: UndoManager;
   readonly #notifications: Notifications;
@@ -64,7 +68,7 @@ export class Workspace {
     const { id, system } = readGenesis(store.doc);
     this.id = id;
     this.system = system;
-    this.#graph = { store, system };
+    this.#graph = { store, system, peers: combinePeerGraphs(id, this.#peerSources) };
     this.#replication = new Replication(store.doc, id, peer, authority, snapshot);
     let undo: UndoManager | undefined;
     try {
@@ -198,6 +202,19 @@ export class Workspace {
     return this.#graph;
   }
 
+  /** Package-internal read-only peer graph accessor that returns undefined once closed. */
+  [WORKSPACE_PEER_GRAPH](): Graph | undefined {
+    return this.#closed ? undefined : this.#graph;
+  }
+
+  [ATTACH_PEERS](peers: PeerGraphs): void {
+    this.#peerSources.add(peers);
+  }
+
+  [DETACH_PEERS](peers: PeerGraphs): void {
+    this.#peerSources.delete(peers);
+  }
+
   /** Whether the text classifier can create a tag here, or offer an existing candidate. */
   canTagFromText(host: NodeAddress, tag?: NodeId): boolean {
     this.#requireCommitted();
@@ -308,6 +325,7 @@ export class Workspace {
   close(): void {
     if (!this.#closed) {
       this.#notifications.requireIdle();
+      this.#peerSources.clear();
       this.#replication.close();
       this.#notifications.close();
       this.#undo.free();

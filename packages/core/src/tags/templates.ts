@@ -5,12 +5,13 @@ import { tagEntries } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
 import type { TagEntryRecord } from "../store/tag-entries.ts";
-import type { Graph } from "../graph/graph.ts";
+import { graphOf, type Graph } from "../graph/graph.ts";
 import { isPresent } from "../graph/presence.ts";
 
 /** Every active tag entry on `node` with its stable entry id and Lamport order, empty while not present. */
 export function activeTags(graph: Graph, node: NodeId): TagEntryRecord[] {
-  return isPresent(graph, node) ? tagEntries.read(graph.store, node) : [];
+  const target = graphOf(graph, node);
+  return isPresent(target, node) ? tagEntries.read(target.store, node) : [];
 }
 
 /**
@@ -31,16 +32,23 @@ export function tagReferences(graph: Graph, node: NodeId): NodeReference[] {
 }
 
 /**
- * The node's local templates (tags belonging to this workspace), in their active order; undefined
- * when the node has none.
+ * The node's resolvable templates: local tags belonging to the node's workspace plus cross-workspace
+ * tags whose workspace is currently mounted in `graph.peers`, in their active order; undefined when
+ * the node has none.
  */
 export function templates(graph: Graph, node: NodeId): NodeId[] | undefined {
-  const localDoc = readDocId(graph.store.doc);
-  if (localDoc === undefined) {
+  const target = graphOf(graph, node);
+  const targetDoc = readDocId(target.store.doc);
+  if (targetDoc === undefined) {
     return undefined;
   }
-  const values = tagReferences(graph, node)
-    .filter((ref) => ref.workspace === localDoc)
+  const values = tagReferences(target, node)
+    .filter(
+      (ref) =>
+        ref.workspace === targetDoc ||
+        graph.peers?.byWorkspace(ref.workspace) !== undefined ||
+        target.peers?.byWorkspace(ref.workspace) !== undefined,
+    )
     .map((ref) => ref.node);
   return values.length > 0 ? values : undefined;
 }

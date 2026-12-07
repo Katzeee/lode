@@ -3,7 +3,7 @@
 import type { Delta } from "loro-crdt";
 import { nameOf } from "../../graph/content.ts";
 import { searchQueryRead } from "../../graph/document-type.ts";
-import type { Graph } from "../../graph/graph.ts";
+import { graphOf, type Graph } from "../../graph/graph.ts";
 import { homepageContainerOf } from "../../graph/homepage.ts";
 import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
 import { readDocId } from "../../store/doc-id.ts";
@@ -140,16 +140,20 @@ function projectedTagEntries(graph: Graph, address: NodeAddress): ProjectedTagEn
     return activeTags(graph, address);
   }
   const localDoc = readDocId(graph.store.doc);
+  const sourceDoc = readDocId(graphOf(graph, storedNode(address.source)).store.doc);
   const context = contextOf(address);
-  return projectedTagEntries(graph, address.source).map((entry) =>
-    entry.target.workspace === localDoc
-      ? {
-          entryId: entry.entryId,
-          target: { workspace: entry.target.workspace, node: throughBoundary(graph, context, entry.target.node) },
-          order: entry.order,
-        }
-      : entry,
-  );
+  return projectedTagEntries(graph, address.source).map((entry) => {
+    if (entry.target.workspace !== sourceDoc) {
+      return entry;
+    }
+    const mappedNode = throughBoundary(graph, context, entry.target.node);
+    const targetWorkspace = isProjected(mappedNode) ? (localDoc ?? entry.target.workspace) : entry.target.workspace;
+    return {
+      entryId: entry.entryId,
+      target: { workspace: targetWorkspace, node: mappedNode },
+      order: entry.order,
+    };
+  });
 }
 
 /**

@@ -2,7 +2,7 @@
 
 import type { HolderRecord } from "../store/holder-index.ts";
 import type { NodeId } from "../store/node-id.ts";
-import type { Graph } from "./graph.ts";
+import { graphOf, type Graph } from "./graph.ts";
 import { compareIds, isLive, liveAssocRecords, type AssocRecord } from "./relations.ts";
 
 /** A (host, subject) pair: the host's association for one subject. */
@@ -47,7 +47,8 @@ export function unadoptedRecords(graph: Graph, host: NodeId, subject: NodeId): A
 
 /** Every live record naming `holder`, from any host. */
 export function liveHolderRecords(graph: Graph, holder: NodeId): HolderRecord[] {
-  return graph.store.holders.recordsOf(holder).filter((record) => isLive(graph, record.host, record));
+  const target = graphOf(graph, holder);
+  return target.store.holders.recordsOf(holder).filter((record) => isLive(target, record.host, record));
 }
 
 /** Subjects `host` holds an effective association for. */

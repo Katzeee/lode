@@ -1,5 +1,6 @@
 // Purpose: Adds and removes local and cross-workspace tags via CRDT-native Observed-Remove ordered tag entries, and replaces tuple values.
 
+import { graphOf } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { readDocId } from "../store/doc-id.ts";
@@ -34,12 +35,12 @@ export function addTemplate(writer: Writer, host: NodeId, tag: NodeId): void {
  */
 export function removeTemplate(writer: Writer, host: NodeId, tag: NodeId): void {
   const { graph } = writer;
-  const localDoc = readDocId(graph.store.doc);
-  if (localDoc === undefined || !removesTemplate(graph, host, tag)) {
+  const targetDoc = readDocId(graphOf(graph, tag).store.doc) ?? readDocId(graph.store.doc);
+  if (targetDoc === undefined || !removesTemplate(graph, host, tag)) {
     return;
   }
   writer.touch(host);
-  tagEntries.removeTarget(graph.store, host, { workspace: localDoc, node: tag }, writer.command);
+  tagEntries.removeTarget(graph.store, host, { workspace: targetDoc, node: tag }, writer.command);
 }
 
 /** Adds a cross-workspace supertag reference to `host` as a fresh observed tag entry. */

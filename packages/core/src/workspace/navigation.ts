@@ -1,6 +1,6 @@
 // Purpose: Reads and writes the real, ordered reference listings behind Pinned and Workspaces.
 
-import type { Graph } from "../graph/graph.ts";
+import { isForeignNode, type Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { systemNodes } from "../graph/system-nodes.ts";
@@ -63,6 +63,7 @@ export function reorderNavigation(writer: Writer, list: NavigationList, target: 
 export function canNavigateTo(graph: Graph, node: NodeId): boolean {
   const { root, pins, pinned, sidebarAreas, trash } = graph.system;
   return (
+    !isForeignNode(graph, node) &&
     ![root, pins, pinned, sidebarAreas, trash].includes(node) &&
     isPresent(graph, node) &&
     !isInTrash(graph, node) &&

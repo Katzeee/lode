@@ -2,9 +2,11 @@
 
 import { addTag, removeTag } from "./editor-commands.ts";
 import { hasName } from "../graph/content.ts";
+import type { PeerGraphs } from "../graph/graph.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { endOf } from "../operations/command-guards.ts";
+import { initialize } from "../operations/materialize/initialize.ts";
 import { canTag } from "../operations/tag-guards.ts";
 import { addForeignTagReference, removeForeignTagReference } from "../operations/tags.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
@@ -19,7 +21,6 @@ import {
   type SearchScope,
 } from "../search/reads.ts";
 import type { DocId } from "../store/doc-id.ts";
-import { entity } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
 import { isSupertag } from "../tags/roles.ts";
@@ -28,7 +29,7 @@ import { readViewItemsInScope, type NodeViewItems } from "../views/reads.ts";
 import { editorCommand } from "./command-scope.ts";
 import type { NavigationList } from "./navigation.ts";
 import type { NodeHeader } from "./outline.ts";
-import { WORKSPACE_GRAPH, type Workspace } from "./workspace.ts";
+import { ATTACH_PEERS, DETACH_PEERS, WORKSPACE_GRAPH, WORKSPACE_PEER_GRAPH, type Workspace } from "./workspace.ts";
 import { addressForWrite, distinctAddresses, nodeForWrite } from "../commands/address.ts";
 
 export type ScopedNodeHeader = Omit<NodeHeader, "tags"> & {
@@ -60,7 +61,7 @@ const applyForeignTag = editorCommand((writer, nodes: readonly NodeAddress[], ta
     }
     const node = nodeForWrite(writer, address);
     if (node !== undefined && addForeignTagReference(writer, node, tag)) {
-      entity.write(graph.store, node, writer.command);
+      initialize(writer, node);
       changed = true;
     }
   }
@@ -86,6 +87,7 @@ const clearForeignTag = editorCommand((writer, nodes: readonly NodeAddress[], ta
 export class NodeSpace {
   readonly root: Workspace;
   readonly #workspaces = new Map<DocId, Workspace>();
+  readonly #peerHandles = new Map<DocId, PeerGraphs>();
 
   constructor(root: Workspace) {
     this.root = root;
@@ -98,11 +100,23 @@ export class NodeSpace {
     if (current !== undefined && current !== workspace) {
       throw new Error("A different replica of this workspace is already mounted");
     }
+    if (current === workspace) {
+      return;
+    }
     this.#workspaces.set(workspace.id, workspace);
+    const peers = this.#peersFor(workspace.id);
+    this.#peerHandles.set(workspace.id, peers);
+    workspace[ATTACH_PEERS](peers);
   }
 
   unmount(id: DocId): void {
     if (id !== this.root.id) {
+      const workspace = this.#workspaces.get(id);
+      const handle = this.#peerHandles.get(id);
+      if (workspace !== undefined && handle !== undefined) {
+        workspace[DETACH_PEERS](handle);
+      }
+      this.#peerHandles.delete(id);
       this.#workspaces.delete(id);
     }
   }
@@ -235,7 +249,12 @@ export class NodeSpace {
     if (contextWorkspace === undefined) {
       return undefined;
     }
-    const graphs = new Map([...this.#workspaces.entries()].map(([id, ws]) => [id, ws[WORKSPACE_GRAPH]()]));
+    const graphs = new Map(
+      [...this.#workspaces.entries()].map(([id, ws]) => {
+        const base = ws[WORKSPACE_GRAPH]();
+        return [id, { store: base.store, system: base.system, peers: this.#peersFor(id) }];
+      }),
+    );
     const allowedWorkspaces = new Set<DocId>([contextWorkspaceId]);
     for (const linked of contextWorkspace.readLinkedWorkspaces()) {
       if (graphs.has(linked)) {
@@ -243,5 +262,23 @@ export class NodeSpace {
       }
     }
     return { graphs, allowedWorkspaces };
+  }
+
+  #peersFor(excludeWorkspace?: DocId): PeerGraphs {
+    return {
+      byWorkspace: (id) => (id === excludeWorkspace ? undefined : this.#workspaces.get(id)?.[WORKSPACE_PEER_GRAPH]()),
+      byNode: (nodeId) => {
+        for (const [wsId, ws] of this.#workspaces.entries()) {
+          if (wsId === excludeWorkspace) {
+            continue;
+          }
+          const graph = ws[WORKSPACE_PEER_GRAPH]();
+          if (graph !== undefined && graph.store.has(nodeId)) {
+            return graph;
+          }
+        }
+        return undefined;
+      },
+    };
   }
 }

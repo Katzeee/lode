@@ -1,6 +1,6 @@
 // Purpose: Decides which name edits and structural writes the workspace allows.
 
-import type { Graph } from "../graph/graph.ts";
+import { isForeignNode, type Graph } from "../graph/graph.ts";
 import { journalDateRead, ownerOf } from "../graph/presence.ts";
 import {
   isJournalRoot,
@@ -34,7 +34,12 @@ export function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
 export function canEditName(graph: Graph, node: End): boolean {
   const { system } = graph;
   return !stored(node, (id) => {
-    if (isSystemNode(system, id) || isSpecialRootNode(graph, id) || isJournalRoot(system, id)) {
+    if (
+      isForeignNode(graph, id) ||
+      isSystemNode(system, id) ||
+      isSpecialRootNode(graph, id) ||
+      isJournalRoot(system, id)
+    ) {
       return true;
     }
     const calendar = journalRoot(system);
@@ -75,8 +80,12 @@ export function protectsOwnerIdentity(graph: Graph, node: End, owner: End | unde
   return stored(
     node,
     (id) =>
-      id === system.root || isSystemNode(system, id) || isJournalRoot(system, id) || isNavigationContainer(system, id),
-  ) || stored(owner, (id) => isSystemNode(system, id) || isNavigationContainer(system, id))
+      isForeignNode(graph, id) ||
+      id === system.root ||
+      isSystemNode(system, id) ||
+      isJournalRoot(system, id) ||
+      isNavigationContainer(system, id),
+  ) || stored(owner, (id) => isForeignNode(graph, id) || isSystemNode(system, id) || isNavigationContainer(system, id))
     ? false
     : !(stored(node, (id) => isSpecialRootNode(graph, id)) && owner !== system.root);
 }
@@ -99,7 +108,10 @@ export function canRemoveChild(graph: Graph, parent: End, node: End): boolean {
  * keeps the system nodes in a read-only file of their own, so no workspace write reaches their listings.
  */
 export function canList(graph: Graph, parent: End): boolean {
-  return !stored(parent, (id) => isSystemNode(graph.system, id) || isNavigationContainer(graph.system, id));
+  return !stored(
+    parent,
+    (id) => isForeignNode(graph, id) || isSystemNode(graph.system, id) || isNavigationContainer(graph.system, id),
+  );
 }
 
 /**
