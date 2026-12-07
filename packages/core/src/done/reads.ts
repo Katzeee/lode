@@ -56,8 +56,7 @@ export function isUsableDoneMappingValue(graph: Graph, value: NodeId): boolean {
 
 /**
  * Filters `rules` to live, enforceable value-matching rules (usable field + at least one usable
- * target value). Used symmetrically by both read evaluation and checkbox writes so a trashed field
- * or trashed target value never leaves `setDone` producing an invisible write.
+ * target value) so `syncDoneState` ignores rules whose field or targets were moved to Trash.
  */
 export function activeValueMappingRules(graph: Graph, rules: readonly DoneMappingRule[]): DoneMappingRule[] {
   const active: DoneMappingRule[] = [];
@@ -74,35 +73,21 @@ export function activeValueMappingRules(graph: Graph, rules: readonly DoneMappin
 }
 
 /**
- * Effective completion state of `node`.
+ * Effective completion state of `node`: always reads the node's own `doneState` causal register
+ * (single source of truth, matching the reference system's reactive `InfoNode.isDone`).
  *
- * Concurrent CRDT policy: when a non-supertag node has at least one live value-based rule in its
- * effective `doneStateMapping`, completion derives from the current merged field values
- * (`evaluateMappedDone`, matching the reference system's `doneStateApi.isDone()`), so concurrent
- * field deletions/edits and checkbox toggles never converge to a stale "done without mapped field"
- * state. The stored `doneState` register retains `doneAt`, preserves completion when the supertag
- * is removed, handles dead/trashed mapping targets without blocking checkbox toggles, and honors an
- * explicit serial uncheck (`overrideMapped`) when no `clearDoneStateMapping` clears the field.
+ * Concurrent CRDT policy (Category C): `doneState` and mapped field tuples are independent CRDT
+ * facts that merge without cross-fact sweeping. When replica A checks a mapped task (`done = true`
+ * + `Status = Done`) concurrently with replica B deleting the `Status` tuple, both replicas
+ * converge on `isDone = true` with no `Status` tuple (preserving A's completion intent); each
+ * replica's Undo withdraws only its own causal writes, and removing tags or editing/trashing
+ * mapping options never causes mode-switching state flips.
  */
 export function isDoneRead(graph: Graph, node: NodeId): boolean {
-  if (!isPresent(graph, node)) {
-    return false;
-  }
-  const own = ownDoneRecord(graph, node);
-  if (!isSupertag(graph, node)) {
-    const mapping = effectiveDoneStateMapping(graph, node);
-    const activeRules = mapping === undefined ? [] : activeValueMappingRules(graph, mapping.rules);
-    if (activeRules.length > 0) {
-      return evaluateMappedDone(graph, node, activeRules) ? !(own.overrideMapped === true && !own.done) : false;
-    }
-  }
-  return own.done;
+  return ownDoneRecord(graph, node).done;
 }
 
 export function doneAtRead(graph: Graph, node: NodeId): number | undefined {
-  if (!isDoneRead(graph, node)) {
-    return undefined;
-  }
   const record = ownDoneRecord(graph, node);
   return record.done ? record.doneAt : undefined;
 }

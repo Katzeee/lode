@@ -147,55 +147,15 @@ export function syncDoneState(writer: Writer, target: NodeId | undefined): void 
     return;
   }
   const mapped = evaluateMappedDone(graph, target, activeRules);
-  const own = ownDoneRecord(graph, target);
-  if (mapped && (!own.done || own.overrideMapped)) {
+  const current = ownDoneRecord(graph, target).done;
+  if (!current && mapped) {
     writer.touch(target);
     doneState.write(graph.store, target, writer.command, { done: true, doneAt: Date.now() });
     if (ownShowCheckbox(graph, target) === undefined && effectiveShowCheckbox(graph, target)) {
       showCheckbox.write(graph.store, target, writer.command, true);
     }
-  } else if (!mapped && (own.done || own.overrideMapped)) {
+  } else if (current && !mapped) {
     writer.touch(target);
     doneState.write(graph.store, target, writer.command, { done: false });
-  }
-}
-
-/**
- * Keeps `node`'s completion state consistent after a tag removal: if another supertag still
- * supplies live value-mapping rules, syncs against it; otherwise persists the exact visible
- * completion state the user saw before untagging so a stale concurrent `doneState` register never
- * resurfaces when the last mapping tag is removed.
- */
-export function syncDoneAfterTagRemoval(
-  writer: Writer,
-  node: NodeId,
-  previousDone: boolean,
-  previousDoneAt: number | undefined,
-): void {
-  const { graph } = writer;
-  if (
-    !isPresent(graph, node) ||
-    isInTrash(graph, node) ||
-    isSystemNode(graph.system, node) ||
-    isNavigationContainer(graph.system, node) ||
-    isSupertag(graph, node) ||
-    isHomepageContainer(graph, node) ||
-    isInsideOptionalFieldsContainer(graph, node)
-  ) {
-    return;
-  }
-  const mapping = effectiveDoneStateMapping(graph, node);
-  const activeRules = mapping === undefined ? [] : activeValueMappingRules(graph, mapping.rules);
-  if (activeRules.length > 0) {
-    syncDoneState(writer, node);
-    return;
-  }
-  const own = ownDoneRecord(graph, node);
-  if (!previousDone && (own.done || own.overrideMapped)) {
-    writer.touch(node);
-    doneState.write(graph.store, node, writer.command, { done: false });
-  } else if (previousDone && (!own.done || own.overrideMapped)) {
-    writer.touch(node);
-    doneState.write(graph.store, node, writer.command, { done: true, doneAt: previousDoneAt ?? Date.now() });
   }
 }
