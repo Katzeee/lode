@@ -11,6 +11,7 @@ import {
   removeAlias,
   sameAddress,
   setShowCheckbox,
+  setViewType,
   toggleDone,
   unlink,
   type NodeAddress,
@@ -26,11 +27,13 @@ import {
   ClipboardPaste,
   Copy,
   Hash,
+  List,
   LocateFixed,
   PencilLine,
   Plus,
   RotateCcw,
   Square,
+  Table2,
   Tag,
   Unlink,
   Upload,
@@ -39,6 +42,7 @@ import { useI18n } from "../i18n/react.tsx";
 import { formatShortcut } from "./keybindings.ts";
 import { inlineMentionItems } from "./line-document.ts";
 import { DeleteOccurrenceItem, PinMenuItem, type PinFor } from "./node-menu.tsx";
+import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
 import { plainText, type TreeRow } from "./workspace-helpers.ts";
 
@@ -88,6 +92,10 @@ export function OutlineRowMenu({
   const canMoveFieldToOptional =
     !isTrashRoot && line.kind === "tuple" && !isProjected(line.node) && replica.readNodeHeader(line.parent).isSupertag;
   const availableOptional = !isTrashRoot && line.kind !== "tuple" ? replica.readAvailableOptionalFields(line.node) : [];
+  const canSwitchView = !isTrashRoot && line.kind !== "tuple" && !isProjected(line.node);
+  const currentViewType = canSwitchView
+    ? replica.readNodeView(line.node, LOCAL_VIEW_ACCOUNT).config.viewType
+    : undefined;
   const hasFieldOrDoneActions = doneState !== undefined || canMoveFieldToOptional || availableOptional.length > 0;
 
   return (
@@ -101,6 +109,33 @@ export function OutlineRowMenu({
           <Icon glyph={expanded ? ChevronRight : ChevronDown} size="sm" />
           {expanded ? t("outline.collapseNode") : t("outline.expandNode")}
         </ContextMenu.Item>
+      )}
+      {canSwitchView && (
+        <ContextMenu.Sub>
+          <ContextMenu.SubTrigger disabled={closing}>
+            <Icon glyph={currentViewType === "table" ? Table2 : List} size="sm" />
+            {t("view.viewAs")}
+          </ContextMenu.SubTrigger>
+          <ContextMenu.SubContent>
+            <ContextMenu.Item
+              disabled={closing || currentViewType === "outline"}
+              onSelect={() => void replica.execute(setViewType, line.node, "outline", LOCAL_VIEW_ACCOUNT)}
+            >
+              <Icon glyph={List} size="sm" />
+              {t("view.outline")}
+            </ContextMenu.Item>
+            <ContextMenu.Item
+              disabled={closing || currentViewType === "table"}
+              onSelect={() => {
+                replica.execute(setViewType, line.node, "table", LOCAL_VIEW_ACCOUNT);
+                onToggleExpand(key, true);
+              }}
+            >
+              <Icon glyph={Table2} size="sm" />
+              {t("view.table")}
+            </ContextMenu.Item>
+          </ContextMenu.SubContent>
+        </ContextMenu.Sub>
       )}
       {pinAction !== undefined && <PinMenuItem action={pinAction} disabled={closing} />}
 

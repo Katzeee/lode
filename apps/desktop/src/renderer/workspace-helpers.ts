@@ -1,4 +1,4 @@
-// Purpose: Builds the editor's visible outline rows and reads their text runs.
+// Purpose: Builds the editor's visible outline rows (including filtered/sorted/search views and inline table nodes) and reads their text runs.
 
 import {
   addressKey,
@@ -22,11 +22,40 @@ export type TreeRow = {
   children: TreeRow[];
 };
 
+function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeViewItems): OutlineRow[] {
+  const outline = replica.readOutline(parent);
+  const childByKey = new Map(outline.rows.map((row) => [addressKey(row.node), row]));
+  return viewItems.items.map((item) => {
+    const existing = item.source === "child" ? childByKey.get(addressKey(item.address)) : undefined;
+    if (existing !== undefined) {
+      return existing;
+    }
+    const header = replica.readNodeHeader(item.address);
+    const sub = replica.readOutline(item.address);
+    const isSearch = replica.readLiveSearch(item.address) !== undefined;
+    return {
+      parent,
+      node: item.address,
+      link: item.link,
+      ...header,
+      kind: isSearch ? "search" : undefined,
+      definition: undefined,
+      hasChildren: sub.rows.length > 0 || sub.input !== undefined || isSearch,
+      offersChildInput: !isSearch && sub.offersChildInput,
+      canDelete: false,
+      canPromote: false,
+      canSetAlias: false,
+      hasAlias: false,
+    };
+  });
+}
+
 export function buildOutlineTree(
   replica: Workspace,
   root: NodeAddress,
   expandedOverrides: ReadonlyMap<string, boolean>,
   viewItems?: NodeViewItems,
+  accountId = "local",
 ): { roots: TreeRow[]; visible: TreeRow[]; offersChildInput: boolean } {
   const visible: TreeRow[] = [];
   const path = new Set<string>();
@@ -42,8 +71,11 @@ export function buildOutlineTree(
     const rows: TreeRow[] = [];
     for (const [index, line] of lines.entries()) {
       const key = addressKey(line.node);
-      const defaultExpanded = line.hasChildren && line.kind !== "journal";
-      const canExpand = (line.hasChildren || line.offersChildInput) && !path.has(key);
+      const isInlineTable =
+        line.kind !== "tuple" && replica.readNodeView(line.node, accountId).config.viewType === "table";
+      const isSearchLine = line.kind === "search";
+      const defaultExpanded = (line.hasChildren || isInlineTable) && line.kind !== "journal" && !isSearchLine;
+      const canExpand = (line.hasChildren || line.offersChildInput || isSearchLine || isInlineTable) && !path.has(key);
       const expanded = canExpand && (expandedOverrides.get(key) ?? defaultExpanded);
       const row: TreeRow = {
         line,
@@ -59,8 +91,13 @@ export function buildOutlineTree(
       };
       rows.push(row);
       visible.push(row);
-      if (expanded && line.hasChildren) {
-        row.children = visit(line.node, replica.readOutline(line.node).rows, depth + 1, parent);
+      if (expanded && !isInlineTable) {
+        if (isSearchLine) {
+          const searchItems = replica.readViewItems(line.node, accountId);
+          row.children = visit(line.node, viewItemRows(replica, line.node, searchItems), depth + 1, parent);
+        } else if (line.hasChildren) {
+          row.children = visit(line.node, replica.readOutline(line.node).rows, depth + 1, parent);
+        }
       }
     }
     path.delete(parentKey);
@@ -76,31 +113,8 @@ export function buildOutlineTree(
     return { roots: visit(root, outline.rows, 0), visible, offersChildInput: outline.offersChildInput };
   }
 
-  const childByKey = new Map(outline.rows.map((row) => [addressKey(row.node), row]));
-  const topLines: OutlineRow[] = viewItems.items.map((item) => {
-    const existing = item.source === "child" ? childByKey.get(addressKey(item.address)) : undefined;
-    if (existing !== undefined) {
-      return existing;
-    }
-    const header = replica.readNodeHeader(item.address);
-    const sub = replica.readOutline(item.address);
-    return {
-      parent: root,
-      node: item.address,
-      link: item.link,
-      ...header,
-      kind: undefined,
-      definition: undefined,
-      hasChildren: sub.rows.length > 0 || sub.input !== undefined,
-      offersChildInput: sub.offersChildInput,
-      canDelete: false,
-      canPromote: false,
-      canSetAlias: false,
-      hasAlias: false,
-    };
-  });
   return {
-    roots: visit(root, topLines, 0),
+    roots: visit(root, viewItemRows(replica, root, viewItems), 0),
     visible,
     offersChildInput: !isSearch && outline.offersChildInput,
   };

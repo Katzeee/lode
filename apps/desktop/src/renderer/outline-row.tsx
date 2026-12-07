@@ -21,6 +21,8 @@ import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type CopyReferencePayload, type Focus } from "./line-editor.tsx";
 import type { PinFor } from "./node-menu.tsx";
+import { NodeTableView } from "./node-table-view.tsx";
+import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
 import { OutlineRowMenu } from "./outline-row-menu.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
@@ -199,8 +201,26 @@ export function OutlineRow({
       </Box>
     ) : undefined;
 
+  const isTableView =
+    !isTrashRoot &&
+    line.kind !== "tuple" &&
+    replica.readNodeView(line.node, LOCAL_VIEW_ACCOUNT).config.viewType === "table";
+  const inlineTableItems = expanded && isTableView ? replica.readViewItems(line.node, LOCAL_VIEW_ACCOUNT) : undefined;
+
   const childContent =
-    children.length > 0 ? (
+    inlineTableItems !== undefined ? (
+      <Box py="2">
+        <NodeTableView
+          address={line.node}
+          closing={closing}
+          onOpenNode={onOpenNode}
+          replica={replica}
+          title={rawName.trim() || t("nav.untitled")}
+          viewItems={inlineTableItems}
+        />
+        {optionalInsertRow}
+      </Box>
+    ) : children.length > 0 ? (
       <>
         {children.map((child) => (
           <OutlineRow
@@ -240,10 +260,10 @@ export function OutlineRow({
       empty={isEmptyRow}
       expandLabel={t("outline.expandNode")}
       expanded={expanded}
-      hasChildren={line.hasChildren}
+      hasChildren={line.hasChildren || isTableView}
       hue={bulletHue}
       leading={leadingCheckbox}
-      marker={line.isSupertag ? "tag" : "dot"}
+      marker={line.isSupertag ? "tag" : line.kind === "search" ? "search" : "dot"}
       onBulletClick={() => onOpenNode(line.node)}
       onToggleExpand={canExpand ? () => onToggleExpand(key, !expanded) : undefined}
       reference={line.link === "reference"}

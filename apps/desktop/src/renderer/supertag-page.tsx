@@ -1,9 +1,18 @@
-// Purpose: Renders a Supertag Homepage with clean header actions, underlined view tabs, and navigation to the 2nd-level Configure page.
+// Purpose: Renders a Supertag Homepage with clean header actions, underlined search view tabs matching the reference "+ Add view" flow, and navigation to the 2nd-level Configure page.
 
 import { useEffect, useState, type ReactNode } from "react";
-import { addTag, create, type NodeAddress, type NodeId, type SupertagHomepage, type Workspace } from "@lode/core";
+import {
+  addSupertagSearchTab,
+  addTag,
+  create,
+  type NodeAddress,
+  type NodeId,
+  type SupertagHomepage,
+  type ViewType,
+  type Workspace,
+} from "@lode/core";
 import { Button, DropdownMenu, EmptyState, Flex, Icon, Page, PageBar, Tabs, type BreadcrumbItem } from "@cairn/ui";
-import { FileText, Link2, Plus, Search as SearchIcon, SlidersHorizontal } from "lucide-react";
+import { List as ListIcon, Plus, Search as SearchIcon, SlidersHorizontal, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { PinFor } from "./node-menu.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
@@ -66,6 +75,13 @@ export function SupertagPage({
   const existingTabIds = new Set(homepage.entries.map((entry) => entry.node));
   const isTable = activeEntry?.view.config.viewType === "table";
 
+  const createQuickSearchView = (viewType: ViewType) => {
+    const created = replica.execute(addSupertagSearchTab, root, { viewType });
+    if (created !== undefined) {
+      setSelectedTab(created);
+    }
+  };
+
   const handleCreateInstance = () => {
     if (isTable && activeEntry !== undefined && replica.readLiveSearch(activeEntry.node) !== undefined) {
       setCreateRowSignal((count) => count + 1);
@@ -78,6 +94,7 @@ export function SupertagPage({
     }
   };
 
+  // Matches the reference "$pt → onAddTabClick": "+ Add view" creates search views for everything tagged #<name>.
   const addTabMenu = (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
@@ -87,17 +104,21 @@ export function SupertagPage({
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="start">
+        <DropdownMenu.Group>
+          <DropdownMenu.Label>{t("homepage.addViewHeading", title)}</DropdownMenu.Label>
+          <DropdownMenu.Item onSelect={() => createQuickSearchView("outline")}>
+            <Icon glyph={ListIcon} size="sm" />
+            {t("view.outline")}
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => createQuickSearchView("table")}>
+            <Icon glyph={Table2} size="sm" />
+            {t("view.table")}
+          </DropdownMenu.Item>
+        </DropdownMenu.Group>
+        <DropdownMenu.Separator />
         <DropdownMenu.Item onSelect={() => setDialogMode("search")}>
           <Icon glyph={SearchIcon} size="sm" />
           {t("homepage.addSearchTab")}
-        </DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={() => setDialogMode("note")}>
-          <Icon glyph={FileText} size="sm" />
-          {t("homepage.addNoteTab")}
-        </DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={() => setDialogMode("reference")}>
-          <Icon glyph={Link2} size="sm" />
-          {t("homepage.addReferenceTab")}
         </DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu.Root>
@@ -154,9 +175,14 @@ export function SupertagPage({
                 <EmptyState.Title>{t("homepage.emptyTitle")}</EmptyState.Title>
                 <EmptyState.Description>{t("homepage.emptyDescription")}</EmptyState.Description>
                 <EmptyState.Actions>
-                  <Button disabled={closing} onClick={() => setDialogMode("search")} size="sm" variant="secondary">
+                  <Button
+                    disabled={closing}
+                    onClick={() => createQuickSearchView("table")}
+                    size="sm"
+                    variant="secondary"
+                  >
                     <Icon glyph={Plus} size="sm" />
-                    {t("homepage.addTab")}
+                    {t("homepage.addView")}
                   </Button>
                 </EmptyState.Actions>
               </EmptyState>
@@ -168,6 +194,7 @@ export function SupertagPage({
                 entryCount={homepage.entries.length}
                 entryIndex={activeIndex}
                 onOpenNode={onOpenNode}
+                onQuickCreate={handleCreateInstance}
                 onShowToolbarChange={setShowToolbar}
                 onTabRemoved={() => setSelectedTab(undefined)}
                 onZoomOut={onZoomOut}

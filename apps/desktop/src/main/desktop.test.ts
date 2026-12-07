@@ -656,8 +656,10 @@ test(
         "true",
       );
 
-      // 3. Add a custom Search tab (未完成任务, filtered to 未完成) and a Note tab (项目说明).
+      // 3. Verify "+ Add view" only creates search views (matching the reference system), add a custom Search tab,
+      //    and add a Note shortcut via Configure → Advanced options → Shortcuts.
       await page.getByRole("button", { name: "添加标签页" }).click();
+      strictEqual(await page.getByRole("menuitem", { name: "新建说明标签页…" }).count(), 0);
       await page.getByRole("menuitem", { name: "新建查询标签页…" }).click();
       const searchTabDialog = page.getByRole("dialog", { name: "新建查询标签页" });
       await searchTabDialog.getByRole("textbox", { name: "新建查询标签页" }).fill("未完成任务");
@@ -670,12 +672,20 @@ test(
       await openTable.getByRole("textbox").filter({ hasText: "任务乙" }).waitFor({ timeout: 5000 });
       strictEqual(await openTable.getByRole("textbox").filter({ hasText: "任务甲" }).count(), 0);
 
-      await page.getByRole("button", { name: "添加标签页" }).click();
-      await page.getByRole("menuitem", { name: "新建说明标签页…" }).click();
+      // Edit the Search Node title inline directly inside the tab body.
+      const tabTitleEditor = page.getByRole("textbox", { name: "编辑标题" });
+      await tabTitleEditor.click();
+      await page.keyboard.press("End");
+      await page.keyboard.insertText("列表");
+      await page.getByRole("tab", { name: "未完成任务列表" }).waitFor({ timeout: 5000 });
+
+      await page.getByRole("button", { name: "配置", exact: true }).click();
+      await page.getByRole("button", { name: "新建说明标签页…" }).click();
       const noteTabDialog = page.getByRole("dialog", { name: "新建说明标签页" });
       await noteTabDialog.getByRole("textbox", { name: "新建说明标签页" }).fill("项目说明");
       await noteTabDialog.getByRole("button", { name: "创建", exact: true }).click();
       await noteTabDialog.waitFor({ state: "hidden" });
+      await page.getByRole("button", { name: "返回 #任务" }).click();
       await page.getByRole("tab", { name: "项目说明" }).waitFor({ timeout: 5000 });
 
       // 4. Switch to Home: verify inline Table edit landed on originals, test Cmd/Ctrl+Enter 3-state cycling,
@@ -694,9 +704,21 @@ test(
       await page.keyboard.press(`${modKey}+Enter`);
       strictEqual(await plainCheckbox.getAttribute("aria-checked"), "true");
 
+      // Switch an inline child node inside the Outline to Table via row context menu -> View as -> Table.
+      const plainRow = homeList.getByRole("listitem").filter({ hasText: "普通待办" });
+      await plainRow.click({ button: "right" });
+      await page.getByRole("menuitem", { name: "显示为" }).hover();
+      await page.getByRole("menuitem", { name: "表格" }).click();
+      const inlineTable = homeList.getByRole("table", { name: "普通待办 表格" });
+      await inlineTable.waitFor({ timeout: 5000 });
+      await inlineTable.getByRole("button", { name: "新建行" }).click();
+      await page.keyboard.insertText("子项甲");
+      await inlineTable.getByRole("textbox").filter({ hasText: "子项甲" }).waitFor({ timeout: 5000 });
+
       // Switch Home to Table via View options -> View as -> Table, save as shared default, then test Discard.
       await page.getByRole("button", { name: "视图选项" }).click();
-      await page.getByRole("menuitem", { name: "显示为" }).hover();
+      const viewOptionsMenu = page.getByRole("menu", { name: "视图选项" });
+      await viewOptionsMenu.getByRole("menuitem", { name: "显示为" }).hover();
       await page.getByRole("menuitem", { name: "表格" }).click();
       await page.getByRole("table", { name: "Workspace 表格" }).waitFor({ timeout: 5000 });
       await page.getByRole("button", { name: "保存为共享默认" }).click();
@@ -731,7 +753,7 @@ test(
         .getByRole("button", { name: "打开节点" })
         .click();
       await reopened.getByRole("tab", { name: "Everything tagged #任务" }).waitFor({ timeout: 5000 });
-      await reopened.getByRole("tab", { name: "未完成任务" }).waitFor({ timeout: 5000 });
+      await reopened.getByRole("tab", { name: "未完成任务列表" }).waitFor({ timeout: 5000 });
       await reopened.getByRole("tab", { name: "项目说明" }).waitFor({ timeout: 5000 });
 
       await closeWindow(application, reopened);

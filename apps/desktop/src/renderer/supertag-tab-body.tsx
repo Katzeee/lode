@@ -1,7 +1,8 @@
-// Purpose: Renders the active tab body of a Supertag Homepage (quiet tab header, optional view toolbar, and Table or Outline content).
+// Purpose: Renders the active tab of a Supertag Homepage as a real node (clickable search/node bullet, editable title, inline view actions, and unified Table/Outline view).
 
 import {
   discardPersonalView,
+  editText,
   removeSupertagTab,
   reorderSupertagTab,
   savePersonalViewAsDefault,
@@ -11,10 +12,21 @@ import {
   type SupertagHomepageEntry,
   type Workspace,
 } from "@lode/core";
-import { Badge, Button, DropdownMenu, Flex, Icon, IconButton, Text, Tooltip } from "@cairn/ui";
-import { ArrowLeft, ArrowRight, ArrowUpRight, List as ListIcon, RotateCcw, Save, Table2, Trash2 } from "lucide-react";
+import { Badge, Box, Button, DropdownMenu, Flex, Icon, IconButton, Outline, Text, Tooltip } from "@cairn/ui";
+import {
+  ArrowLeft,
+  ArrowRight,
+  ArrowUpRight,
+  List as ListIcon,
+  Plus,
+  RotateCcw,
+  Save,
+  Table2,
+  Trash2,
+} from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { EmbeddedOutline } from "./embedded-outline.tsx";
+import { LineEditor } from "./line-editor.tsx";
 import type { PinFor } from "./node-menu.tsx";
 import { NodeTableView } from "./node-table-view.tsx";
 import { collectCandidateFields, LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
@@ -34,6 +46,7 @@ type SupertagTabBodyProps = Readonly<{
   showToolbar: boolean;
   onShowToolbarChange: (show: boolean) => void;
   createRowSignal: number;
+  onQuickCreate: () => void;
   closing: boolean;
   pinFor: PinFor;
   onOpenNode: (node: NodeAddress) => void;
@@ -52,6 +65,7 @@ export function SupertagTabBody({
   showToolbar,
   onShowToolbarChange,
   createRowSignal,
+  onQuickCreate,
   closing,
   pinFor,
   onOpenNode,
@@ -62,6 +76,7 @@ export function SupertagTabBody({
   const viewItems = replica.readViewItems(entry.node, LOCAL_VIEW_ACCOUNT);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
   const candidateFields = collectCandidateFields(replica, entry.node, viewItems, supertagId);
+  const isSearchTab = entry.kind === "search" || replica.readLiveSearch(entry.node) !== undefined;
   const isTable = viewItems.view.config.viewType === "table";
   const toolbarVisible = showToolbar || viewItems.view.config.filters.length > 0;
 
@@ -102,65 +117,97 @@ export function SupertagTabBody({
   return (
     <Flex direction="column" gap="3">
       <Flex align="center" gap="2" justify="between" wrap="wrap">
-        <Flex align="center" gap="2" wrap="wrap">
-          <Text size="label" weight="semibold">
-            {tabTitle}
-          </Text>
-          <Text size="caption" tone="subtle">
-            {viewItems.items.length}
-          </Text>
-          {viewItems.view.hasPersonalOverride && (
-            <>
-              <Badge size="sm" tone="info">
-                {t("view.personalBadge")}
-              </Badge>
-              <Button
+        <Flex align="center" gap="2" minWidth="0" wrap="wrap">
+          <Outline.Bullet
+            label={t("homepage.openTabNode")}
+            marker={isSearchTab ? "search" : entry.header.isSupertag ? "tag" : "dot"}
+            onClick={() => onOpenNode(entry.node)}
+            reference={entry.link === "reference"}
+          />
+          <Box minWidth="0">
+            <Text as="div" size="title" weight="semibold">
+              <LineEditor
+                act={(action) => {
+                  if (action === "undo") {
+                    replica.undo();
+                  } else if (action === "redo") {
+                    replica.redo();
+                  } else if (action === "zoom-in") {
+                    onOpenNode(entry.node);
+                  }
+                }}
+                edit={(delta) => replica.execute(editText, entry.node, delta)}
+                focus={undefined}
+                label={t("outline.editTitle")}
+                placeholder={t("nav.untitled")}
+                runs={entry.header.name}
+                writable={!closing && entry.header.canEditName}
+              />
+            </Text>
+          </Box>
+          <Flex align="center" gap="1">
+            <Tooltip content={t("homepage.createNew")}>
+              <IconButton
+                aria-label={t("homepage.createNew")}
                 disabled={closing}
-                onClick={() => void replica.execute(savePersonalViewAsDefault, entry.node, LOCAL_VIEW_ACCOUNT)}
-                size="sm"
-                variant="secondary"
-              >
-                <Icon glyph={Save} size="xs" />
-                {t("view.saveForEveryone")}
-              </Button>
-              <Button
-                disabled={closing}
-                onClick={() => void replica.execute(discardPersonalView, entry.node, LOCAL_VIEW_ACCOUNT)}
+                onClick={onQuickCreate}
                 size="sm"
                 variant="ghost"
               >
-                <Icon glyph={RotateCcw} size="xs" />
-                {t("view.discardPersonal")}
-              </Button>
-            </>
-          )}
+                <Icon glyph={Plus} size="xs" />
+              </IconButton>
+            </Tooltip>
+            <Tooltip content={isTable ? t("view.outline") : t("view.table")}>
+              <IconButton
+                aria-label={isTable ? t("view.outline") : t("view.table")}
+                disabled={closing}
+                onClick={() =>
+                  void replica.execute(setViewType, entry.node, isTable ? "outline" : "table", LOCAL_VIEW_ACCOUNT)
+                }
+                size="sm"
+                variant="ghost"
+              >
+                <Icon glyph={isTable ? ListIcon : Table2} size="xs" />
+              </IconButton>
+            </Tooltip>
+            <NodeViewMenu
+              address={entry.node}
+              candidateFields={candidateFields}
+              closing={closing}
+              extraItems={tabMenuItems}
+              onShowToolbarChange={onShowToolbarChange}
+              replica={replica}
+              showToolbar={showToolbar}
+              view={viewItems.view}
+            />
+          </Flex>
         </Flex>
 
-        <Flex align="center" gap="1">
-          <Tooltip content={isTable ? t("view.outline") : t("view.table")}>
-            <IconButton
-              aria-label={isTable ? t("view.outline") : t("view.table")}
+        {viewItems.view.hasPersonalOverride && (
+          <Flex align="center" gap="1" wrap="wrap">
+            <Badge size="sm" tone="info">
+              {t("view.personalBadge")}
+            </Badge>
+            <Button
               disabled={closing}
-              onClick={() =>
-                void replica.execute(setViewType, entry.node, isTable ? "outline" : "table", LOCAL_VIEW_ACCOUNT)
-              }
+              onClick={() => void replica.execute(savePersonalViewAsDefault, entry.node, LOCAL_VIEW_ACCOUNT)}
+              size="sm"
+              variant="secondary"
+            >
+              <Icon glyph={Save} size="xs" />
+              {t("view.saveForEveryone")}
+            </Button>
+            <Button
+              disabled={closing}
+              onClick={() => void replica.execute(discardPersonalView, entry.node, LOCAL_VIEW_ACCOUNT)}
               size="sm"
               variant="ghost"
             >
-              <Icon glyph={isTable ? ListIcon : Table2} size="xs" />
-            </IconButton>
-          </Tooltip>
-          <NodeViewMenu
-            address={entry.node}
-            candidateFields={candidateFields}
-            closing={closing}
-            extraItems={tabMenuItems}
-            onShowToolbarChange={onShowToolbarChange}
-            replica={replica}
-            showToolbar={showToolbar}
-            view={viewItems.view}
-          />
-        </Flex>
+              <Icon glyph={RotateCcw} size="xs" />
+              {t("view.discardPersonal")}
+            </Button>
+          </Flex>
+        )}
       </Flex>
 
       {toolbarVisible && (
