@@ -14,6 +14,9 @@ import {
   moveFieldToOptional,
   promoteOptionalFieldToTemplate,
   removeOptionalField,
+  setDone,
+  setDoneStateMapping,
+  setShowCheckbox,
   setViewType,
   Workspace,
   type NodeId,
@@ -368,4 +371,95 @@ test("invalid optional field operations refuse cleanly without consuming an Undo
   // Top Undo step is still `addTag([task], tag)` — proving none of the refused calls wrote anything.
   ok(w.undo());
   equal(w.readNodeHeader(task).tags.length, 0);
+});
+
+test("removeOptionalField preserves a field definition and its options in Schema when referenced only by Done mapping", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Task");
+  const status = w.execute(createOptionField, tag, "Status", ["Todo", "Done"], true);
+  const doneOpt = status.options[1]!;
+
+  ok(w.execute(setShowCheckbox, tag, true));
+  ok(
+    w.execute(setDoneStateMapping, tag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  // Confirm mapping works on an instance, then remove the instance's tuple so ONLY the mapping references Status.
+  const first = named(w, "First task");
+  w.execute(addTag, [first], tag);
+  ok(w.execute(setDone, first, true));
+  const firstTuple = w.readOutline(first).rows[0]!.node;
+  ok(w.execute(deleteOccurrence, { parent: first, node: firstTuple }));
+
+  // Removing optional Status keeps Status (and its Done option) alive in Schema.
+  ok(w.execute(removeOptionalField, tag, status.field));
+  equal(w.readSupertagOptionalFields(tag).length, 0);
+  equal(w.execute(readFieldOwner, status.field), w.system.schema);
+
+  // Checking a brand-new instance still creates Status = Done.
+  const second = named(w, "Second task");
+  w.execute(addTag, [second], tag);
+  ok(w.execute(setDone, second, true));
+  equal(w.readDoneState(second).isDone, true);
+  const secondRows = w.readOutline(second).rows;
+  equal(secondRows[0]!.definition, status.field);
+  deepStrictEqual(
+    w.readOutline(secondRows[0]!.node).rows.map((r) => r.node),
+    [doneOpt],
+  );
+});
+
+test("done-state mapping using a field's own option continues working across template <-> optional moves and reconfiguration", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Issue");
+  const status = w.execute(createOptionField, tag, "Status", ["Open", "Closed"], false);
+  const [openOpt, closedOpt] = status.options as [NodeId, NodeId];
+
+  ok(w.execute(setShowCheckbox, tag, true));
+  ok(
+    w.execute(setDoneStateMapping, tag, {
+      checked: [{ field: status.field, action: "setValues", values: [closedOpt] }],
+      unchecked: [{ field: status.field, action: "setValues", values: [openOpt] }],
+    }),
+  );
+
+  // Move Status from template to optional fields.
+  ok(w.execute(moveFieldToOptional, tag, status.field));
+
+  // Existing mapping using Closed still writes Status = Closed on new instances.
+  const item1 = named(w, "Bug A");
+  w.execute(addTag, [item1], tag);
+  deepStrictEqual(
+    w.readAvailableOptionalFields(item1).map((e) => e.field),
+    [status.field],
+  );
+  ok(w.execute(setDone, item1, true));
+  const tuple1 = w.readOutline(item1).rows[0]!.node;
+  equal(w.readOutline(item1).rows[0]!.definition, status.field);
+  deepStrictEqual(
+    w.readOutline(tuple1).rows.map((r) => r.node),
+    [closedOpt],
+  );
+
+  // Reconfiguring mapping with the optional field's own options is also accepted.
+  ok(
+    w.execute(setDoneStateMapping, tag, {
+      checked: [{ field: status.field, action: "setValues", values: [closedOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  // Promoting Status back to template continues working seamlessly.
+  ok(w.execute(promoteOptionalFieldToTemplate, tag, status.field));
+  const item2 = named(w, "Bug B");
+  w.execute(addTag, [item2], tag);
+  ok(w.execute(setDone, item2, true));
+  const tuple2 = w.readOutline(item2).rows[0]!.node;
+  deepStrictEqual(
+    w.readOutline(tuple2).rows.map((r) => r.node),
+    [closedOpt],
+  );
 });

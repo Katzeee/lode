@@ -2,7 +2,17 @@
 
 import { kindRead } from "../graph/document-type.ts";
 import type { SearchQuery } from "../search/query.ts";
-import { kindEdits, personalView, searchEdits, sharedView, tableFieldDefaults, tagEntries } from "../store/facts.ts";
+import {
+  clearDoneStateMapping,
+  doneStateMapping,
+  kindEdits,
+  personalView,
+  searchEdits,
+  sharedView,
+  showCheckbox,
+  tableFieldDefaults,
+  tagEntries,
+} from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { addsTemplate } from "./tag-guards.ts";
 import { addTemplate } from "./tags.ts";
@@ -17,14 +27,15 @@ export function activateSearch(writer: Writer, node: NodeId, query: SearchQuery)
 
 /**
  * Converts a search or URL node back to a plain node: clears its document type, shared and personal
- * views, and all observed tags in one undoable command.
+ * views, own checkbox/done-mapping config, and all observed tags in one undoable command, while
+ * keeping the node's own completion state (`doneState`), matching the reference system (`Z2e`).
  *
  * Intentional difference from the reference system: the reference system (`Z2e`) drops the host's
- * internal metanode into Trash and clears `_metaNodeId` because search expressions, views, and tags
- * all live inside that metanode pointer. In Lode, search queries, views, and tag memberships are
- * independent CRDT-native facts on the host; tombstoning observed tag entries keeps concurrent clears
- * independently undoable, preserves concurrent Supertag role additions, and restores type, query,
- * views, and tags on Undo without introducing a Trash-owned metanode.
+ * internal metanode into Trash and clears `_metaNodeId` because search expressions, views,
+ * checkbox/mapping settings, and tags all live inside that metanode pointer while `_done` stays on
+ * the node. In Lode, these are independent CRDT-native facts on the host; clearing them directly
+ * keeps concurrent clears independently undoable and restores all cleared facts on Undo without
+ * introducing a Trash-owned metanode.
  */
 export function clearDocumentType(writer: Writer, node: NodeId): void {
   const { command, graph } = writer;
@@ -33,6 +44,9 @@ export function clearDocumentType(writer: Writer, node: NodeId): void {
   kindEdits.write(store, node, command, { type: "plain" });
   sharedView.write(store, node, command, null);
   personalView.clearAll(store, node, command);
+  showCheckbox.write(store, node, command, null);
+  doneStateMapping.write(store, node, command, null);
+  clearDoneStateMapping.write(store, node, command, null);
   tableFieldDefaults.clearObserved(store, node, command);
   tagEntries.clearObserved(store, node, command);
 }

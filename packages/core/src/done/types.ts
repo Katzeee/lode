@@ -6,6 +6,8 @@ import type { NodeId } from "../store/node-id.ts";
 export type DoneRecord = {
   readonly done: boolean;
   readonly doneAt?: number;
+  /** True only when a user explicitly unchecked a mapped node whose mapping remained satisfied. */
+  readonly overrideMapped?: boolean;
 };
 
 /** One rule mapping checkbox state to a field write (or field match when in `checked`). */
