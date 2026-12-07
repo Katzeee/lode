@@ -1,12 +1,11 @@
-// Purpose: Renders node-centric table field cells (reusing EmbeddedOutline/OutlineRow for values) and the table's add-column header control.
+// Purpose: Renders node-centric table field cells (delegating values to <NodeView> and using atomic replaceFieldValue for option picking) plus the add-column header control.
 
 import {
   addressKey,
   create,
-  deleteOccurrence,
-  enterReference,
   insertOptionalField,
   isProjected,
+  replaceFieldValue,
   sameAddress,
   type NodeAddress,
   type NodeId,
@@ -15,35 +14,19 @@ import {
 import { Box, Button, DropdownMenu, Flex, Icon, IconButton, Outline, Table, Text } from "@cairn/ui";
 import { ChevronDown, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { EmbeddedOutline } from "./embedded-outline.tsx";
-import type { PinFor } from "./node-menu.tsx";
-import { plainText } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
+import { useNodeTreePane } from "./node-tree-context.tsx";
+import { NodeView } from "./node-view-registry.tsx";
+import { extendPath, plainText, type NodePath } from "./workspace-helpers.ts";
 
 type TableFieldCellProps = Readonly<{
-  sessions: WorkspaceSessions;
-  replica: Workspace;
   itemAddress: NodeAddress;
+  rowPath: NodePath;
   fieldId: NodeId;
-  ancestorPath: ReadonlySet<string>;
-  closing: boolean;
-  pinFor: PinFor;
-  onOpenNode: (node: NodeAddress) => void;
-  onZoomOut: () => void;
 }>;
 
-export function TableFieldCell({
-  sessions,
-  replica,
-  itemAddress,
-  fieldId,
-  ancestorPath,
-  closing,
-  pinFor,
-  onOpenNode,
-  onZoomOut,
-}: TableFieldCellProps) {
+export function TableFieldCell({ itemAddress, rowPath, fieldId }: TableFieldCellProps) {
   const { t } = useI18n();
+  const { replica, closing } = useNodeTreePane();
   const rows = replica.readOutline(itemAddress).rows;
   const tupleRow = rows.find(
     (row) => row.kind === "tuple" && row.definition !== undefined && sameAddress(row.definition, fieldId),
@@ -73,26 +56,6 @@ export function TableFieldCell({
   }
 
   const values = replica.readOutline(tupleRow.node).rows;
-  const primaryValue = values[0];
-
-  const pickOption = (optionId: NodeId) => {
-    let slotNode: NodeAddress | undefined;
-    if (primaryValue !== undefined && plainText(primaryValue.name).trim() === "" && !primaryValue.hasChildren) {
-      slotNode = primaryValue.node;
-    } else {
-      for (const existing of values) {
-        replica.execute(deleteOccurrence, existing);
-      }
-      const afterDelete = replica.readOutline(tupleRow.node).rows[0];
-      slotNode =
-        afterDelete !== undefined && plainText(afterDelete.name).trim() === ""
-          ? afterDelete.node
-          : replica.execute(create, tupleRow.node);
-    }
-    if (slotNode !== undefined) {
-      replica.execute(enterReference, { parent: tupleRow.node, node: slotNode }, optionId, "pick");
-    }
-  };
 
   if (values.length === 0) {
     return (
@@ -106,24 +69,15 @@ export function TableFieldCell({
     );
   }
 
-  const cellAncestorPath = new Set(ancestorPath);
-  cellAncestorPath.add(addressKey(itemAddress));
-  cellAncestorPath.add(addressKey(tupleRow.node));
-
   return (
     <Flex align="start" gap="1">
       <Box flexGrow="1" minWidth="0">
-        <EmbeddedOutline
-          ancestorPath={cellAncestorPath}
-          closing={closing}
+        <NodeView
           defaultCollapseTopLevel
+          forceViewType="outline"
           inset="inline"
-          onOpenNode={onOpenNode}
-          onZoomOut={onZoomOut}
-          pinFor={pinFor}
-          replica={replica}
-          root={tupleRow.node}
-          sessions={sessions}
+          node={tupleRow.node}
+          nodePath={extendPath(rowPath, addressKey(tupleRow.node))}
           showPlaceholder={false}
         />
       </Box>
@@ -141,7 +95,7 @@ export function TableFieldCell({
                   key={addressKey(option.node)}
                   onSelect={() => {
                     if (!isProjected(option.node)) {
-                      pickOption(option.node);
+                      replica.execute(replaceFieldValue, tupleRow.node, option.node);
                     }
                   }}
                 >

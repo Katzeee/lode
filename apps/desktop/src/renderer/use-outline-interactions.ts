@@ -1,4 +1,4 @@
-// Purpose: Coordinates outline supertag picker, block reference clipboard, alias dialog, and Schema creation state.
+// Purpose: Coordinates pane-level supertag picker, block reference clipboard, alias dialog, and Schema creation state with path-scoped focus restoration.
 
 import { useEffect, useRef, useState } from "react";
 import { addressKey, isProjected, sameAddress, type NodeAddress, type NodeReference, type Workspace } from "@lode/core";
@@ -11,28 +11,31 @@ import type { RowInteractionHandlers } from "./outline-row.tsx";
 import { pasteReference, type AliasEditTarget } from "./reference-dialogs.tsx";
 import type { InlineTagSession, SuggestionKeyEvent, TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
-import { plainText, type TreeRow } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
   replica: Workspace;
   root: NodeAddress;
   closing: boolean;
-  visible: readonly TreeRow[];
-  directFocus: (node: NodeAddress, offset: number, end?: number) => void;
+  directFocus: (pathKey: string, offset: number, end?: number) => void;
   clearDraft: () => void;
 }>;
 
-export function useOutlineInteractions({ replica, root, closing, visible, directFocus, clearDraft }: Options) {
+export function useOutlineInteractions({ replica, root, closing, directFocus, clearDraft }: Options) {
   const { t } = useI18n();
   const [inlineTag, setInlineTag] = useState<InlineTagSession>();
   const [addTagHost, setAddTagHost] = useState<NodeAddress>();
   const [aliasTarget, setAliasTarget] = useState<AliasEditTarget>();
   const [createSupertagOpen, setCreateSupertagOpen] = useState(false);
+  const inlineTagContextRef = useRef<{ path: NodePath; parent: NodeAddress; siblingIndex: number } | undefined>(
+    undefined,
+  );
   const dismissedTagKey = useRef<string | undefined>(undefined);
   const tagKeyHandlerRef = useRef<((event: SuggestionKeyEvent) => boolean) | undefined>(undefined);
 
   useEffect(() => {
     setInlineTag(undefined);
+    inlineTagContextRef.current = undefined;
     dismissedTagKey.current = undefined;
   }, [replica, root]);
 
@@ -79,11 +82,12 @@ export function useOutlineInteractions({ replica, root, closing, visible, direct
     }
     const inserted = pasteReference(replica, reference, { kind: "atRow", row: row.line }, t);
     if (inserted !== undefined) {
-      directFocus(inserted.node, plainText(replica.readNodeHeader(inserted.node).name).length);
+      const targetPath = extendPath(row.path.slice(0, -1), addressKey(inserted.node));
+      directFocus(pathKeyOf(targetPath), plainText(replica.readNodeHeader(inserted.node).name).length);
     }
   };
 
-  const pasteInParent = (parent: NodeAddress, explicit?: NodeReference) => {
+  const pasteInParent = (parent: NodeAddress, parentPath: NodePath, explicit?: NodeReference) => {
     const reference = explicit ?? readReferenceClipboard();
     if (reference === undefined) {
       toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
@@ -92,12 +96,14 @@ export function useOutlineInteractions({ replica, root, closing, visible, direct
     const inserted = pasteReference(replica, reference, { kind: "insert", parent }, t);
     if (inserted !== undefined) {
       clearDraft();
-      directFocus(inserted.node, plainText(replica.readNodeHeader(inserted.node).name).length);
+      const targetPath = extendPath(parentPath, addressKey(inserted.node));
+      directFocus(pathKeyOf(targetPath), plainText(replica.readNodeHeader(inserted.node).name).length);
     }
   };
 
-  const handleTagTrigger = (host: NodeAddress, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => {
-    const hostPrefix = `${addressKey(host)}:`;
+  const handleTagTrigger = (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => {
+    const host = row.line.node;
+    const hostPrefix = `${row.key}:`;
     if (trigger === undefined || anchor === undefined) {
       if (dismissedTagKey.current?.startsWith(hostPrefix)) {
         dismissedTagKey.current = undefined;
@@ -109,27 +115,45 @@ export function useOutlineInteractions({ replica, root, closing, visible, direct
     if (dismissedTagKey.current === key) {
       return;
     }
+    const unfilteredIndex = replica
+      .readOutline(row.line.parent)
+      .rows.findIndex((entry) => sameAddress(entry.node, host));
+    inlineTagContextRef.current = {
+      path: row.path,
+      parent: row.line.parent,
+      siblingIndex: unfilteredIndex >= 0 ? unfilteredIndex : row.siblingIndex,
+    };
     setInlineTag({ host, trigger, anchor });
   };
 
   const handleTagAccepted = (host: NodeAddress, caret: number) => {
-    const previousRow = visible.find((row) => sameAddress(row.line.node, host));
+    const previous = inlineTagContextRef.current;
+    inlineTagContextRef.current = undefined;
     dismissedTagKey.current = undefined;
     setInlineTag(undefined);
-    if (isProjected(host) && previousRow !== undefined) {
-      const updated = replica.readOutline(previousRow.line.parent).rows[previousRow.siblingIndex];
-      if (updated !== undefined) {
-        directFocus(updated.node, caret);
-        return;
+    if (previous !== undefined) {
+      if (isProjected(host)) {
+        const updated = replica.readOutline(previous.parent).rows[previous.siblingIndex];
+        if (updated !== undefined) {
+          directFocus(pathKeyOf(extendPath(previous.path.slice(0, -1), addressKey(updated.node))), caret);
+          return;
+        }
       }
+      directFocus(pathKeyOf(previous.path), caret);
+      return;
     }
-    directFocus(host, caret);
+    directFocus(addressKey(host), caret);
   };
 
   const dismissInlineTag = () => {
     if (inlineTag !== undefined) {
-      dismissedTagKey.current = `${addressKey(inlineTag.host)}:${String(inlineTag.trigger.start)}`;
+      const prefix =
+        inlineTagContextRef.current !== undefined
+          ? pathKeyOf(inlineTagContextRef.current.path)
+          : addressKey(inlineTag.host);
+      dismissedTagKey.current = `${prefix}:${String(inlineTag.trigger.start)}`;
     }
+    inlineTagContextRef.current = undefined;
     setInlineTag(undefined);
   };
 

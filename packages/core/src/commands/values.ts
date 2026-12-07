@@ -1,16 +1,21 @@
-// Purpose: Enters a reference into a field's empty value as one command, the reference taking the empty value's place.
+// Purpose: Enters or replaces field value references as single atomic commands with ownership, Trash, and done-state sync rules.
 
 import { syncDoneState } from "../done/sync.ts";
 import { lists, listedNodes } from "../graph/occurrences.ts";
-import { isInTrash, ownerOf } from "../graph/presence.ts";
+import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
+import { isSystemNode } from "../graph/system-nodes.ts";
+import { sameAddress, type NodeAddress } from "../projection/address.ts";
+import { childrenOf, kindAt } from "../projection/readers.ts";
+import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { canChangeOwner } from "../operations/guards.ts";
-import { removeChild, unlistFrom } from "../operations/listing.ts";
-import { moveChildTo, setOwner } from "../operations/owner.ts";
+import { endOf } from "../operations/command-guards.ts";
+import { canChangeOwner, canList } from "../operations/guards.ts";
+import { addChild, removeChild, unlistFrom } from "../operations/listing.ts";
+import { moveChildTo, moveToTrash, setOwner } from "../operations/owner.ts";
 import { canEnterReference, type ReferenceEntry } from "../operations/tag-guards.ts";
 import { replaceValue } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
-import { occurrenceForWrite, type OccurrenceAddress } from "./address.ts";
+import { nodeForWrite, occurrenceForWrite, type OccurrenceAddress } from "./address.ts";
 
 /**
  * Enters a reference to `target` into the empty value `at.node` of the field `at.parent`, pasted or
@@ -46,6 +51,57 @@ export function enterReference(writer: Writer, at: OccurrenceAddress, target: No
   }
   syncDoneState(writer, tuple);
   return lists(graph, tuple, target) && !lists(graph, tuple, value);
+}
+
+/**
+ * Replaces the primary (first) value of a field tuple with a reference to `target` in one atomic
+ * command, preserving any additional sibling values and their subtrees. Materializes a projected
+ * tuple first, moves an owned replaced primary value to Trash, and syncs done state atomically so
+ * a single Undo restores the exact prior field values and completion state.
+ */
+export function replaceFieldValue(writer: Writer, tupleAddress: NodeAddress, target: NodeId): boolean {
+  const { graph } = writer;
+  const field = resolveAddress(graph, tupleAddress);
+  if (
+    kindAt(graph, field) !== "tuple" ||
+    !canList(graph, endOf(field)) ||
+    !graph.store.has(target) ||
+    !isPresent(graph, target) ||
+    isSystemNode(graph.system, target) ||
+    sameAddress(target, field)
+  ) {
+    return false;
+  }
+  const currentPrimary = childrenOf(graph, field)[0];
+  if (currentPrimary !== undefined && sameAddress(currentPrimary.node, target)) {
+    return false;
+  }
+  const tuple = nodeForWrite(writer, field);
+  if (tuple === undefined) {
+    return false;
+  }
+  const listed = listedNodes(graph, tuple);
+  const first = listed[0];
+  if (first === target) {
+    return false;
+  }
+  if (first === undefined) {
+    writer.touch(tuple);
+    addChild(writer, tuple, target, 0);
+    restoreFromTrash(writer, target, tuple);
+  } else if (lists(graph, tuple, target)) {
+    writer.touch(tuple);
+    if (ownerOf(graph, first) === tuple) {
+      moveToTrash(writer, first);
+    }
+    unlistFrom(writer, first, tuple);
+    moveChildTo(writer, target, tuple, tuple, 0);
+  } else {
+    replaceValue(writer, tuple, first, target);
+    restoreFromTrash(writer, target, tuple);
+  }
+  syncDoneState(writer, tuple);
+  return listedNodes(graph, tuple)[0] === target;
 }
 
 function restoreFromTrash(writer: Writer, target: NodeId, tuple: NodeId): void {

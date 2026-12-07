@@ -89,3 +89,4 @@ export const tagFromText = editorCommand(tags.tagFromText);
 export const editLineText = editorCommand(text.editLineText);
 export const editText = editorCommand(text.editText);
 export const enterReference = editorCommand(values.enterReference);
+export const replaceFieldValue = editorCommand(values.replaceFieldValue);

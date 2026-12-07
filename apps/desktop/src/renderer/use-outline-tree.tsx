@@ -1,6 +1,6 @@
-// Purpose: Manages shared outline focus, draft creation, expansion overrides, and row action context for pages, embedded outlines, and node tables.
+// Purpose: Connects a NodeView (outline or table) to the enclosing pane's path-keyed NodeTreeContext for tree building, actions, and inline drafts.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   addressKey,
   create,
@@ -9,176 +9,127 @@ import {
   type NodeAddress,
   type NodeId,
   type NodeViewItems,
-  type Workspace,
 } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { LineDelta } from "./line-document.ts";
-import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
-import { useOutlineInteractions } from "./use-outline-interactions.ts";
-import { buildOutlineTree, plainText } from "./workspace-helpers.ts";
-
-const draftFocusKey = (parent: NodeAddress): string => `__lode_draft__:${addressKey(parent)}`;
+import { LineEditor, type LineAction } from "./line-editor.tsx";
+import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
+import type { ActionContext } from "./outline-actions.ts";
+import { buildOutlineTree, extendPath, pathKeyOf, plainText, type NodePath } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
-  replica: Workspace;
   root: NodeAddress;
-  closing: boolean;
+  rootPath: NodePath;
   viewItems?: NodeViewItems;
   defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
-  ancestorPath?: ReadonlySet<string>;
   createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
-  initialExpanded?: () => ReadonlyMap<string, boolean>;
-  onOpenNode: (node: NodeAddress) => void;
-  onZoomOut: () => void;
 }>;
 
 export function useOutlineTree({
-  replica,
   root,
-  closing,
+  rootPath,
   viewItems,
   defaultCollapseTopLevel,
   excludeFieldDefinitions,
-  ancestorPath,
   createDraftNode,
-  initialExpanded,
-  onOpenNode,
-  onZoomOut,
 }: Options) {
   const { t } = useI18n();
-  const [focus, setFocus] = useState<Focus>();
-  const [draftParent, setDraftParent] = useState<NodeAddress>();
-  const [expandedOverrides, setExpandedOverrides] = useState<ReadonlyMap<string, boolean>>(
-    () => initialExpanded?.() ?? new Map<string, boolean>(),
-  );
-  const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
+  const pane = useNodeTreePane();
+  const { replica, closing } = pane;
 
-  useEffect(() => {
-    setDraftParent(undefined);
-    goalColumn.current = undefined;
-  }, [replica, root]);
-
-  const resetGoal = () => {
-    goalColumn.current = undefined;
-  };
-  const directFocus = (node: NodeAddress, offset: number, end?: number) => {
-    goalColumn.current = undefined;
-    setFocus((previous) => ({ key: addressKey(node), offset, end, sequence: (previous?.sequence ?? 0) + 1 }));
-  };
-  const moveFocusVertical = (node: NodeAddress, direction: "up" | "down", range: LineRange) => {
-    goalColumn.current ??= { x: range.caretX, column: range.start };
-    const goal = goalColumn.current;
-    setFocus((previous) => ({
-      key: addressKey(node),
-      offset: goal.column,
-      targetX: goal.x,
-      fromDirection: direction,
-      sequence: (previous?.sequence ?? 0) + 1,
-    }));
-  };
-  const activateDraft = (parent: NodeAddress) => {
-    goalColumn.current = undefined;
-    setDraftParent(parent);
-    setFocus((previous) => ({ key: draftFocusKey(parent), offset: 0, sequence: (previous?.sequence ?? 0) + 1 }));
-  };
-  const setExpanded = (key: string, open: boolean) => {
-    setExpandedOverrides((current) => (current.get(key) === open ? current : new Map(current).set(key, open)));
-  };
-  const history = (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo());
-
-  const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, expandedOverrides, {
+  const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, pane.expandedByPath, {
+    rootPath,
     viewItems,
     defaultCollapseTopLevel,
     excludeFieldDefinitions,
-    ancestorPath,
   });
   const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
-  const actionContext = {
+  const actionContext: ActionContext = {
     replica,
     visible,
     visibleIndex,
-    directFocus,
-    moveFocusVertical,
-    resetGoal,
-    setExpanded,
-    onOpenNode,
-    onGoBack: onZoomOut,
-    history,
+    directFocus: pane.directFocus,
+    moveFocusVertical: pane.moveFocusVertical,
+    resetGoal: pane.resetGoal,
+    setExpanded: pane.setExpanded,
+    onOpenNode: pane.onOpenNode,
+    onGoBack: pane.onZoomOut,
+    history: pane.history,
   };
-  const interactions = useOutlineInteractions({
-    replica,
-    root,
-    closing,
-    visible,
-    directFocus,
-    clearDraft: () => setDraftParent(undefined),
-  });
 
   const spawnDraft = (parent: NodeAddress): NodeAddress | undefined =>
     createDraftNode !== undefined && sameAddress(parent, root)
       ? createDraftNode(parent)
       : replica.execute(create, parent);
 
-  const materializeDraft = (parent: NodeAddress, delta: LineDelta[], caret: number) => {
+  const materializeDraft = (parent: NodeAddress, parentPath: NodePath, delta: LineDelta[], caret: number) => {
     if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
       return;
     }
     const node = spawnDraft(parent);
     if (node !== undefined) {
       replica.execute(editText, node, delta);
-      setDraftParent(undefined);
-      directFocus(node, caret);
+      pane.clearDraft();
+      pane.directFocus(pathKeyOf(extendPath(parentPath, addressKey(node))), caret);
     }
   };
 
-  const actDraft = (parent: NodeAddress, action: LineAction) => {
+  const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction) => {
     if (action === "enter") {
+      // On a live search container, pressing Enter on an empty draft keeps the draft editable
+      // instead of creating an empty untitled node that may not stay visible or focused.
+      if (replica.readLiveSearch(parent) !== undefined) {
+        return;
+      }
       const created = spawnDraft(parent);
       if (created !== undefined) {
-        setDraftParent(undefined);
-        directFocus(created, 0);
+        pane.clearDraft();
+        pane.directFocus(pathKeyOf(extendPath(parentPath, addressKey(created))), 0);
       }
       return;
     }
     if (action === "undo" || action === "redo") {
-      history(action);
+      pane.history(action);
       return;
     }
     if (action === "escape" || action === "zoom-out") {
-      setDraftParent(undefined);
+      pane.clearDraft();
       if (action === "zoom-out") {
-        onZoomOut();
+        pane.onZoomOut();
       }
       return;
     }
     if (action === "backspace-start" || action === "move-up") {
-      setDraftParent(undefined);
+      pane.clearDraft();
       const target = sameAddress(parent, root)
         ? visible.at(-1)
-        : visible.find((row) => sameAddress(row.line.node, parent));
+        : visible.find((row) => row.key === pathKeyOf(parentPath));
       if (target !== undefined) {
-        directFocus(target.line.node, plainText(target.line.name).length);
+        pane.directFocus(target.key, plainText(target.line.name).length);
       } else if (!sameAddress(parent, root)) {
-        directFocus(parent, 0);
+        pane.directFocus(pathKeyOf(parentPath), 0);
       }
     }
   };
 
-  function renderPlaceholder(parent: NodeAddress, label?: string): ReactNode {
-    if (draftParent !== undefined && sameAddress(draftParent, parent)) {
-      const key = draftFocusKey(parent);
+  function renderPlaceholder(parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode {
+    const parentPathKey = pathKeyOf(parentPath);
+    if (pane.draftPathKey === parentPathKey) {
+      const key = draftFocusKey(parentPathKey);
       return (
         <Outline.Placeholder
           content={
             <LineEditor
-              act={(action) => actDraft(parent, action)}
-              edit={(delta, caret) => materializeDraft(parent, delta, caret)}
-              focus={focus?.key === key ? focus : undefined}
-              onBlur={() => setDraftParent(undefined)}
-              onPasteReference={closing ? undefined : (reference) => interactions.pasteInParent(parent, reference)}
-              onResetGoal={resetGoal}
+              act={(action) => actDraft(parent, parentPath, action)}
+              edit={(delta, caret) => materializeDraft(parent, parentPath, delta, caret)}
+              focus={pane.focus?.key === key ? pane.focus : undefined}
+              onBlur={pane.clearDraft}
+              onPasteReference={
+                closing ? undefined : (reference) => pane.interactions.pasteInParent(parent, parentPath, reference)
+              }
+              onResetGoal={pane.resetGoal}
               placeholder={t("outline.emptyHint")}
               runs={[]}
               writable={!closing}
@@ -191,22 +142,15 @@ export function useOutlineTree({
       <Outline.Placeholder
         disabled={closing}
         label={label ?? t("outline.addNode")}
-        onActivate={() => activateDraft(parent)}
+        onActivate={() => pane.activateDraft(parentPathKey)}
       />
     );
   }
 
   return {
-    focus,
     roots,
     offersChildInput,
     actionContext,
-    interactions,
-    activateDraft,
-    directFocus,
-    resetGoal,
-    setExpanded,
-    history,
     renderPlaceholder,
   };
 }

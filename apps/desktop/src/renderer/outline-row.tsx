@@ -1,8 +1,7 @@
-// Purpose: Renders an editable outline row, its contextual commands, inline tags, and nested children.
+// Purpose: Renders an editable outline row using the pane's shared NodeTreeContext and delegates non-outline child views to <NodeView>.
 
 import type { ReactNode } from "react";
 import {
-  addressKey,
   deleteText,
   editLineText,
   editText,
@@ -13,17 +12,17 @@ import {
   type NodeAddress,
   type NodeId,
   type NodeReference,
-  type Workspace,
 } from "@lode/core";
 import { Box, Button, Checkbox, DropdownMenu, Icon, Outline } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
-import { LineEditor, type CopyReferencePayload, type Focus } from "./line-editor.tsx";
-import type { PinFor } from "./node-menu.tsx";
-import { NodeTableView } from "./node-table-view.tsx";
+import { LineEditor, type CopyReferencePayload } from "./line-editor.tsx";
+import { nodeIconFor } from "./node-line.tsx";
+import { useNodeTreePane } from "./node-tree-context.tsx";
 import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { NodeView } from "./node-view-registry.tsx";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
 import { OutlineRowMenu } from "./outline-row-menu.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
@@ -31,12 +30,11 @@ import { resolveRowBulletHue } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
-import { plainText, type TreeRow } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
+import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RowInteractionHandlers = Readonly<{
   onKeyIntercept: (event: KeyboardEvent) => boolean;
-  onTagTrigger: (host: NodeAddress, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
+  onTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
   onOpenAddTag: (host: NodeAddress) => void;
   onCopyReference: (node: NodeAddress, label: string, writeOs: boolean) => CopyReferencePayload | undefined;
   onPasteReferenceAtRow: (row: TreeRow, reference?: NodeReference) => void;
@@ -44,44 +42,17 @@ export type RowInteractionHandlers = Readonly<{
 }>;
 
 type OutlineRowProps = Readonly<{
-  sessions: WorkspaceSessions;
-  replica: Workspace;
   row: TreeRow;
-  focus: Focus | undefined;
-  closing: boolean;
-  isTrashRoot: boolean;
-  hiddenTagId?: NodeId;
-  ancestorPath?: ReadonlySet<string>;
-  pinFor: PinFor;
   actionContext: ActionContext;
-  interactions: RowInteractionHandlers;
-  onResetGoal: () => void;
-  onOpenNode: (node: NodeAddress) => void;
-  onToggleExpand: (key: string, expanded: boolean) => void;
-  onRestoreFromTrash: (node: NodeAddress) => void;
-  renderPlaceholder: (parent: NodeAddress) => ReactNode;
+  hiddenTagId?: NodeId;
+  renderPlaceholder: (parent: NodeAddress, parentPath: NodePath) => ReactNode;
 }>;
 
-export function OutlineRow({
-  sessions,
-  replica,
-  row,
-  focus,
-  closing,
-  isTrashRoot,
-  hiddenTagId,
-  ancestorPath,
-  pinFor,
-  actionContext,
-  interactions,
-  onResetGoal,
-  onOpenNode,
-  onToggleExpand,
-  onRestoreFromTrash,
-  renderPlaceholder,
-}: OutlineRowProps): ReactNode {
+export function OutlineRow({ row, actionContext, hiddenTagId, renderPlaceholder }: OutlineRowProps): ReactNode {
   const { locale, t } = useI18n();
-  const { line, key, depth, canExpand, expanded, children } = row;
+  const pane = useNodeTreePane();
+  const { replica, closing, isTrashRoot, pinFor, focus, interactions } = pane;
+  const { line, path, key, depth, canExpand, expanded, children } = row;
   const journalDate = line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined;
   const rawName = plainText(line.name);
   const isUnnamed = journalDate === undefined && rawName.trim() === "";
@@ -103,7 +74,7 @@ export function OutlineRow({
         canRemove={line.canRemoveTags}
         closing={closing}
         host={line.node}
-        onOpenNode={onOpenNode}
+        onOpenNode={pane.onOpenNode}
         replica={replica}
         tags={visibleTags}
       />
@@ -126,7 +97,7 @@ export function OutlineRow({
   const handleClickMention = (offset: number) => {
     const mention = inlineMentionItems(rowRuns).find((item) => item.offset === offset);
     if (mention !== undefined) {
-      onOpenNode(mention.ref);
+      pane.onOpenNode(mention.ref);
     }
   };
 
@@ -153,14 +124,18 @@ export function OutlineRow({
       inline={tags !== undefined}
       onAnchorEdit={line.hasAlias ? undefined : handleAnchorEdit}
       onClickMention={line.hasAlias ? undefined : handleClickMention}
-      onCopyReference={canCopy ? () => interactions.onCopyReference(line.node, rawName, false) : undefined}
-      onKeyIntercept={interactions.onKeyIntercept}
-      onPasteReference={
-        closing || isTrashRoot ? undefined : (reference) => interactions.onPasteReferenceAtRow(row, reference)
+      onCopyReference={
+        canCopy ? () => interactions.rowInteractions.onCopyReference(line.node, rawName, false) : undefined
       }
-      onResetGoal={onResetGoal}
+      onKeyIntercept={interactions.rowInteractions.onKeyIntercept}
+      onPasteReference={
+        closing || isTrashRoot
+          ? undefined
+          : (reference) => interactions.rowInteractions.onPasteReferenceAtRow(row, reference)
+      }
+      onResetGoal={pane.resetGoal}
       onTagTrigger={
-        canInlineTag ? (trigger, anchor) => interactions.onTagTrigger(line.node, trigger, anchor) : undefined
+        canInlineTag ? (trigger, anchor) => interactions.rowInteractions.onTagTrigger(row, trigger, anchor) : undefined
       }
       placeholder={tags === undefined ? placeholder : undefined}
       runs={rowRuns}
@@ -173,14 +148,14 @@ export function OutlineRow({
       closing={closing}
       isTopTrashItem={isTopTrashItem}
       isTrashRoot={isTrashRoot}
-      onCopyReference={(node, label) => void interactions.onCopyReference(node, label, true)}
+      onCopyReference={(node, label) => void interactions.rowInteractions.onCopyReference(node, label, true)}
       onDeleteRow={() => runOutlineAction("delete-node", row, { start: 0, end: 0 }, actionContext)}
-      onOpenAddTag={interactions.onOpenAddTag}
-      onOpenAlias={interactions.onOpenAlias}
-      onOpenNode={onOpenNode}
-      onPasteReference={(targetRow) => interactions.onPasteReferenceAtRow(targetRow)}
-      onRestoreFromTrash={onRestoreFromTrash}
-      onToggleExpand={onToggleExpand}
+      onOpenAddTag={interactions.rowInteractions.onOpenAddTag}
+      onOpenAlias={interactions.rowInteractions.onOpenAlias}
+      onOpenNode={pane.onOpenNode}
+      onPasteReference={(targetRow) => interactions.rowInteractions.onPasteReferenceAtRow(targetRow)}
+      onRestoreFromTrash={pane.onRestoreFromTrash}
+      onToggleExpand={pane.setExpanded}
       pinFor={pinFor}
       replica={replica}
       row={row}
@@ -211,59 +186,27 @@ export function OutlineRow({
       </Box>
     ) : undefined;
 
-  const isTableView =
+  const hasCustomChildView =
     !isTrashRoot &&
     line.kind !== "tuple" &&
-    replica.readNodeView(line.node, LOCAL_VIEW_ACCOUNT).config.viewType === "table";
-  const inlineTableItems = expanded && isTableView ? replica.readViewItems(line.node, LOCAL_VIEW_ACCOUNT) : undefined;
-  const childAncestorPath = new Set(ancestorPath);
-  childAncestorPath.add(addressKey(line.parent));
-  childAncestorPath.add(key);
+    replica.readNodeView(line.node, LOCAL_VIEW_ACCOUNT).config.viewType !== "outline";
 
   const childContent =
-    inlineTableItems !== undefined ? (
+    expanded && hasCustomChildView ? (
       <Box py="2">
-        <NodeTableView
-          address={line.node}
-          ancestorPath={childAncestorPath}
-          closing={closing}
-          onOpenNode={onOpenNode}
-          onZoomOut={actionContext.onGoBack}
-          pinFor={pinFor}
-          replica={replica}
-          sessions={sessions}
-          title={rawName.trim() || t("nav.untitled")}
-          viewItems={inlineTableItems}
-        />
+        <NodeView node={line.node} nodePath={path} title={rawName.trim() || t("nav.untitled")} />
         {optionalInsertRow}
       </Box>
     ) : children.length > 0 ? (
       <>
         {children.map((child) => (
-          <OutlineRow
-            actionContext={actionContext}
-            ancestorPath={childAncestorPath}
-            closing={closing}
-            focus={focus}
-            interactions={interactions}
-            isTrashRoot={isTrashRoot}
-            key={`${addressKey(child.line.parent)}/${child.key}`}
-            onOpenNode={onOpenNode}
-            onResetGoal={onResetGoal}
-            onRestoreFromTrash={onRestoreFromTrash}
-            onToggleExpand={onToggleExpand}
-            pinFor={pinFor}
-            renderPlaceholder={renderPlaceholder}
-            replica={replica}
-            row={child}
-            sessions={sessions}
-          />
+          <OutlineRow actionContext={actionContext} key={child.key} renderPlaceholder={renderPlaceholder} row={child} />
         ))}
         {optionalInsertRow}
       </>
     ) : expanded && (line.offersChildInput || optionalInsertRow !== undefined) ? (
       <>
-        {line.offersChildInput && renderPlaceholder(line.node)}
+        {line.offersChildInput && renderPlaceholder(line.node, path)}
         {optionalInsertRow}
       </>
     ) : undefined;
@@ -279,13 +222,14 @@ export function OutlineRow({
       empty={isEmptyRow}
       expandLabel={t("outline.expandNode")}
       expanded={expanded}
-      hasChildren={row.hasVisibleChildren || isTableView}
+      hasChildren={row.hasVisibleChildren || hasCustomChildView}
       hue={bulletHue}
+      icon={nodeIconFor(line)}
       leading={leadingCheckbox}
-      marker={line.isSupertag ? "tag" : line.kind === "search" ? "search" : "dot"}
-      onBulletClick={() => onOpenNode(line.node)}
-      onToggleExpand={canExpand ? () => onToggleExpand(key, !expanded) : undefined}
+      onBulletClick={() => pane.onOpenNode(line.node)}
+      onToggleExpand={canExpand ? () => pane.setExpanded(key, !expanded) : undefined}
       reference={line.link === "reference"}
+      selected={pane.selectedPaths.has(key)}
       tags={tags}
     >
       {childContent}

@@ -390,7 +390,7 @@ test(
 
       // Add template child 检查清单 under 任务 (expanded after creation, using its nested placeholder).
       const taskRow = page.getByRole("list", { name: "Schema 大纲" }).getByRole("listitem").first();
-      strictEqual(await taskRow.getAttribute("data-marker"), "tag");
+      strictEqual(await taskRow.getAttribute("data-has-icon"), "true");
       const taskHue = await taskRow.locator(".cairn-OutlineBulletSlot").first().getAttribute("data-hue");
       strictEqual(typeof taskHue === "string" && taskHue.length > 0, true);
       await taskRow.getByRole("button", { name: "新建节点" }).click();
@@ -644,8 +644,10 @@ test(
       await page.getByRole("button", { name: "返回 #任务" }).click();
       await page.getByRole("table", { name: "Everything tagged #任务 表格" }).waitFor({ timeout: 5000 });
 
-      // 2. Add two #任务 instances via Table "+ 新建行", edit their names inline, and mark the first done.
+      // 2. Add two #任务 instances via Table "+ 新建行": pressing Enter on an empty search-table draft keeps focus
+      //    and does not spawn an untitled task; typing then materializes the row cleanly.
       await page.getByRole("button", { name: "新建行" }).click();
+      await page.keyboard.press("Enter");
       await page.keyboard.insertText("任务甲");
       await page.getByRole("button", { name: "新建行" }).click();
       await page.keyboard.insertText("任务乙");

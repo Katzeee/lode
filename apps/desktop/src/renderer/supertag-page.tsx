@@ -19,10 +19,8 @@ import { OutlinePageBar } from "./outline-header.tsx";
 import { SupertagTabBody } from "./supertag-tab-body.tsx";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
 import { plainText } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type SupertagPageProps = Readonly<{
-  sessions: WorkspaceSessions;
   replica: Workspace;
   root: NodeAddress;
   homepage: SupertagHomepage;
@@ -34,14 +32,12 @@ type SupertagPageProps = Readonly<{
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
   onOpenConfigure: () => void;
-  onZoomOut: () => void;
   onOpenAddTag: (host: NodeAddress) => void;
   onCopyReference: (node: NodeAddress, label: string) => void;
   onPasteReferenceInRoot: () => void;
 }>;
 
 export function SupertagPage({
-  sessions,
   replica,
   root,
   homepage,
@@ -53,7 +49,6 @@ export function SupertagPage({
   onHistory,
   onOpenNode,
   onOpenConfigure,
-  onZoomOut,
   onOpenAddTag,
   onCopyReference,
   onPasteReferenceInRoot,
@@ -197,11 +192,8 @@ export function SupertagPage({
                 onQuickCreate={handleCreateInstance}
                 onShowToolbarChange={setShowToolbar}
                 onTabRemoved={() => setSelectedTab(undefined)}
-                onZoomOut={onZoomOut}
-                pinFor={pinFor}
                 replica={replica}
                 root={root}
-                sessions={sessions}
                 showToolbar={showToolbar}
                 supertagId={homepage.supertag}
               />
