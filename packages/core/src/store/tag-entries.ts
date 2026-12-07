@@ -102,10 +102,14 @@ export function addTagEntry(
 }
 
 /** Writes per-command tombstones for `entries` so concurrent removals stay independently undoable and concurrent adds survive. */
-export function removeTagEntries(facts: LoroMap, entries: readonly TagEntryRecord[], command: CommandId): void {
+export function removeTagEntries(facts: LoroMap, entries: readonly TagEntryRecord[], command: CommandId): boolean {
+  if (entries.length === 0) {
+    return false;
+  }
   for (const entry of entries) {
     facts.set(`${TAG_DEL}${entry.entryId}|${command}`, true);
   }
+  return true;
 }
 
 function parseCommandEntry(entryId: string): { command: CommandId; sub: number } | undefined {
@@ -118,7 +122,11 @@ function parseCommandEntry(entryId: string): { command: CommandId; sub: number }
   return command !== undefined && /^\d+$/.test(sub) ? { command, sub: Number(sub) } : undefined;
 }
 
-function compareTagEntries(a: TagEntryRecord, b: TagEntryRecord): number {
+/** Compares ordered CRDT entries by Lamport order, then numeric peer/counter command id, then sequence. */
+export function compareOrderedEntry(
+  a: { readonly entryId: string; readonly order: number },
+  b: { readonly entryId: string; readonly order: number },
+): number {
   if (a.order !== b.order) {
     return a.order - b.order;
   }
@@ -133,3 +141,5 @@ function compareTagEntries(a: TagEntryRecord, b: TagEntryRecord): number {
   }
   return a.entryId < b.entryId ? -1 : a.entryId > b.entryId ? 1 : 0;
 }
+
+const compareTagEntries = compareOrderedEntry;

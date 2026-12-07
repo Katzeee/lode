@@ -15,13 +15,13 @@ import { kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { personalView, sharedView, tableFieldDefaults } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
-import { initialTableColumnsForNode } from "../views/columns.ts";
+import { initialTableColumnsForNode, isValidTableFieldDefault } from "../views/columns.ts";
 import {
   personalViewRead,
   readNodeView,
   sharedViewRead,
   sortedListedChildren,
-  tableFieldDefaultsRead,
+  tableFieldDefaultEntriesRead,
 } from "../views/reads.ts";
 import {
   normalizeNodeViewConfig,
@@ -90,34 +90,17 @@ function applySharedSortWriteBack(writer: Writer, node: NodeId, config: NodeView
   return moved;
 }
 
-function sameFieldList(a: readonly NodeId[] | undefined, b: readonly NodeId[]): boolean {
-  return a !== undefined && a.length === b.length && a.every((id, index) => id === b[index]);
-}
-
-function writeTableFieldDefaults(writer: Writer, host: NodeId, fields: readonly NodeId[]): void {
-  const existing = tableFieldDefaultsRead(writer.graph, host);
-  if (!sameFieldList(existing, fields)) {
-    writer.touch(host);
-    tableFieldDefaults.write(writer.graph.store, host, writer.command, [...fields]);
-  }
-}
-
-/** Appends newly chosen columns onto `host`'s adopted defaults without removing hidden/cleared ones. */
-function mergeAdoptedTableFields(writer: Writer, host: NodeId, columns: readonly NodeId[]): void {
-  if (columns.length === 0) {
-    return;
-  }
-  const existing = tableFieldDefaultsRead(writer.graph, host) ?? [];
-  const seen = new Set(existing);
-  const merged = [...existing];
+/**
+ * Appends newly chosen columns onto `host`'s Observed-Remove `tableFieldDefaults` without removing
+ * hidden/cleared ones, so concurrent adoptions across replicas merge deterministically and each
+ * replica's Undo withdraws only its own adoption.
+ */
+function adoptTableFields(writer: Writer, host: NodeId, columns: readonly NodeId[]): void {
   for (const field of columns) {
-    if (!seen.has(field) && !isSystemNode(writer.graph.system, field)) {
-      seen.add(field);
-      merged.push(field);
+    if (!isSystemNode(writer.graph.system, field)) {
+      writer.touch(host);
+      tableFieldDefaults.add(writer.graph.store, host, field, writer.command);
     }
-  }
-  if (merged.length > existing.length) {
-    writeTableFieldDefaults(writer, host, merged);
   }
 }
 
@@ -160,7 +143,7 @@ export function setNodeView(writer: Writer, address: NodeAddress, config: NodeVi
       sharedView.write(graph.store, node, writer.command, normalized);
     }
     if (normalized.columns !== undefined) {
-      mergeAdoptedTableFields(writer, node, normalized.columns);
+      adoptTableFields(writer, node, normalized.columns);
     }
     changed = true;
   }
@@ -207,9 +190,18 @@ export function setViewType(writer: Writer, address: NodeAddress, viewType: View
       return false;
     }
     targetAddress = host;
+    const observedDefaults = tableFieldDefaultEntriesRead(graph, host);
     const discovered = initialTableColumnsForNode(graph, host);
     columns = discovered.length > 0 ? discovered : [createBlankTableColumn(writer, host)];
-    writeTableFieldDefaults(writer, host, columns);
+    const kept = new Set(columns);
+    const stale = observedDefaults.filter(
+      (entry) => !kept.has(entry.field) && !isValidTableFieldDefault(graph, entry.field),
+    );
+    if (stale.length > 0) {
+      writer.touch(host);
+      tableFieldDefaults.removeEntries(graph.store, host, stale, writer.command);
+    }
+    adoptTableFields(writer, host, columns);
   }
   return setNodeView(
     writer,

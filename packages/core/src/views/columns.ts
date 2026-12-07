@@ -1,6 +1,6 @@
 // Purpose: Discovers initial Table column field definitions from host tableFieldDefaults, row fields, and Supertag templates.
 
-import { hasName } from "../graph/content.ts";
+import { isStrictlyEmpty } from "../graph/emptiness.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
@@ -46,20 +46,28 @@ function collectOverlayFieldDefinitions(
 }
 
 /**
- * Retains valid, named field definitions from `host`'s first-class `tableFieldDefaults` fact in
- * O(k) time (regardless of child count). Matches the reference system's `setUpInitialTableFieldDefaults`
- * keeping adopted host defaults (both host-owned and external field definitions) across personal
- * view discards and row moves while pruning deleted or unnamed empty defaults.
+ * Whether an adopted table field default remains valid across re-initializations: live, not in
+ * Trash, non-system, and not strictly empty (matching the reference system's `setUpInitialTableFieldDefaults`
+ * checking `!tupleAttrDef.isStrictlyEmpty`, so unnamed fields with children are preserved while
+ * truly blank placeholders are pruned).
+ */
+export function isValidTableFieldDefault(graph: Graph, field: NodeId): boolean {
+  return (
+    isPresent(graph, field) &&
+    !isInTrash(graph, field) &&
+    !isSystemNode(graph.system, field) &&
+    !isStrictlyEmpty(graph, field)
+  );
+}
+
+/**
+ * Retains valid, non-strictly-empty field definitions from `host`'s `tableFieldDefaults` in O(k)
+ * time (regardless of child count), keeping both host-owned and external field definitions across
+ * personal view discards and row moves.
  */
 function collectAdoptedTableFields(graph: Graph, host: NodeId, seen: Set<NodeId>, columns: NodeId[]): void {
-  for (const field of tableFieldDefaultsRead(graph, host) ?? []) {
-    if (
-      seen.has(field) ||
-      !isPresent(graph, field) ||
-      isInTrash(graph, field) ||
-      isSystemNode(graph.system, field) ||
-      !hasName(graph, field)
-    ) {
+  for (const field of tableFieldDefaultsRead(graph, host)) {
+    if (seen.has(field) || !isValidTableFieldDefault(graph, field)) {
       continue;
     }
     seen.add(field);

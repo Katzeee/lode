@@ -22,6 +22,14 @@ import type { NodeReference } from "./reference.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
 import type { Store } from "./store.ts";
 import {
+  activeTableFieldDefaultEntries,
+  activeTableFieldDefaults,
+  addTableFieldDefaultEntry,
+  removeTableFieldDefaultEntries,
+  writeTableFieldDefaultBaseEntries,
+  type TableFieldDefaultRecord,
+} from "./table-field-defaults.ts";
+import {
   activeTagEntries,
   addTagEntry,
   removeTagEntries,
@@ -67,7 +75,6 @@ const SUPPORT = "sup|";
 const KIND = "kind|";
 const SHARED_VIEW = "view|shared|";
 const PERSONAL_VIEW = "view|user|";
-const TABLE_FIELD_DEFAULTS = "tableFieldDefaults|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -144,15 +151,18 @@ export const creation = {
   sourceId: creationFact<NodeId>("sourceId"),
   searchQuery: creationFact<SearchQuery>("searchQuery"),
   sharedView: creationFact<NodeViewConfig>("sharedView"),
-  tableFieldDefaults: creationFact<readonly NodeId[]>("tableFieldDefaults"),
   /** The copied name a derived copy reads until its text is first written, marks included. */
   nameBase: creationFact<Delta<string>[]>(NAME_BASE),
 };
 
 type ValueOf<F> = F extends CreationFact<infer T> ? T : never;
 
-/** The facts a node is created with, including per-entry creation tags gated by `!real`. */
-export type CreationFacts = { id: NodeId; tags?: readonly TagEntryRecord[] } & {
+/** The facts a node is created with, including per-entry creation tags and table field defaults gated by `!real`. */
+export type CreationFacts = {
+  id: NodeId;
+  tags?: readonly TagEntryRecord[];
+  tableFieldDefaults?: readonly TableFieldDefaultRecord[];
+} & {
   [K in keyof typeof creation]?: ValueOf<(typeof creation)[K]>;
 };
 
@@ -170,6 +180,9 @@ export function writeCreationFacts(store: Store, facts: CreationFacts): void {
   }
   if (facts.tags !== undefined && facts.tags.length > 0) {
     writeTagBaseEntries(map, facts.tags);
+  }
+  if (facts.tableFieldDefaults !== undefined && facts.tableFieldDefaults.length > 0) {
+    writeTableFieldDefaultBaseEntries(map, facts.tableFieldDefaults);
   }
 }
 
@@ -294,10 +307,28 @@ export const searchEdits = {
 export const sharedView = causalRegister<NodeViewConfig | null>(SHARED_VIEW);
 
 /**
- * Ordered field definition IDs adopted by a host's Table views, retained across personal view
- * discards and row moves (CRDT-native equivalent of the reference system's host `fieldDefaults`).
+ * CRDT-native Observed-Remove ordered table field defaults on a host: concurrent field adoptions
+ * merge in deterministic Lamport/peer order, each replica's Undo withdraws only its own adoption,
+ * and pruning/clearing tombstones only observed entries.
  */
-export const tableFieldDefaults = causalRegister<readonly NodeId[]>(TABLE_FIELD_DEFAULTS);
+export const tableFieldDefaults = {
+  readEntries: (store: Store, host: NodeId): TableFieldDefaultRecord[] =>
+    activeTableFieldDefaultEntries(factsOf(store, host), !real.read(store, host)),
+  read: (store: Store, host: NodeId): NodeId[] =>
+    activeTableFieldDefaults(factsOf(store, host), !real.read(store, host)),
+  add: (store: Store, host: NodeId, field: NodeId, command: CommandId): string | undefined =>
+    addTableFieldDefaultEntry(writableFacts(store, host), !real.read(store, host), field, command, () =>
+      store.nextCommandSequence(command),
+    ),
+  removeEntries: (
+    store: Store,
+    host: NodeId,
+    entries: readonly TableFieldDefaultRecord[],
+    command: CommandId,
+  ): boolean => entries.length > 0 && removeTableFieldDefaultEntries(writableFacts(store, host), entries, command),
+  clearObserved: (store: Store, host: NodeId, command: CommandId): boolean =>
+    tableFieldDefaults.removeEntries(store, host, tableFieldDefaults.readEntries(store, host), command),
+};
 
 const personalViewPrefix = (accountId: string): string => `${PERSONAL_VIEW}${encodeURIComponent(accountId)}|`;
 
@@ -322,30 +353,19 @@ export const personalView = {
  * local and cross-workspace supertags share one ordered representation.
  */
 export const tagEntries = {
-  read(store: Store, host: NodeId): TagEntryRecord[] {
-    const facts = factsOf(store, host);
-    return facts === undefined ? [] : activeTagEntries(facts, !real.read(store, host));
-  },
-  add(store: Store, host: NodeId, target: NodeReference, command: CommandId): string {
-    return addTagEntry(writableFacts(store, host), target, command, () => store.nextCommandSequence(command));
-  },
-  removeTarget(store: Store, host: NodeId, target: NodeReference, command: CommandId): boolean {
+  read: (store: Store, host: NodeId): TagEntryRecord[] =>
+    activeTagEntries(factsOf(store, host), !real.read(store, host)),
+  add: (store: Store, host: NodeId, target: NodeReference, command: CommandId): string =>
+    addTagEntry(writableFacts(store, host), target, command, () => store.nextCommandSequence(command)),
+  removeTarget: (store: Store, host: NodeId, target: NodeReference, command: CommandId): boolean => {
     const observed = tagEntries
       .read(store, host)
       .filter((entry) => entry.target.workspace === target.workspace && entry.target.node === target.node);
-    if (observed.length === 0) {
-      return false;
-    }
-    removeTagEntries(writableFacts(store, host), observed, command);
-    return true;
+    return observed.length > 0 && removeTagEntries(writableFacts(store, host), observed, command);
   },
-  clearObserved(store: Store, host: NodeId, command: CommandId): boolean {
+  clearObserved: (store: Store, host: NodeId, command: CommandId): boolean => {
     const observed = tagEntries.read(store, host);
-    if (observed.length === 0) {
-      return false;
-    }
-    removeTagEntries(writableFacts(store, host), observed, command);
-    return true;
+    return observed.length > 0 && removeTagEntries(writableFacts(store, host), observed, command);
   },
 };
 
