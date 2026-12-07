@@ -1,11 +1,9 @@
 // Purpose: Records pure document-type transitions (search, plain, and role kind assignment) cleanly in one place.
 
-import { doneAtRead, isDoneRead, ownDoneRecord } from "../done/reads.ts";
 import { kindRead } from "../graph/document-type.ts";
 import type { SearchQuery } from "../search/query.ts";
 import {
   clearDoneStateMapping,
-  doneState,
   doneStateMapping,
   kindEdits,
   personalView,
@@ -42,8 +40,6 @@ export function activateSearch(writer: Writer, node: NodeId, query: SearchQuery)
 export function clearDocumentType(writer: Writer, node: NodeId): void {
   const { command, graph } = writer;
   const { store } = graph;
-  const wasDone = isDoneRead(graph, node);
-  const wasDoneAt = doneAtRead(graph, node);
   writer.touch(node);
   kindEdits.write(store, node, command, { type: "plain" });
   sharedView.write(store, node, command, null);
@@ -53,12 +49,6 @@ export function clearDocumentType(writer: Writer, node: NodeId): void {
   clearDoneStateMapping.write(store, node, command, null);
   tableFieldDefaults.clearObserved(store, node, command);
   tagEntries.clearObserved(store, node, command);
-  const own = ownDoneRecord(graph, node);
-  if (!wasDone && (own.done || own.overrideMapped)) {
-    doneState.write(store, node, command, { done: false });
-  } else if (wasDone && (!own.done || own.overrideMapped)) {
-    doneState.write(store, node, command, { done: true, doneAt: wasDoneAt ?? Date.now() });
-  }
 }
 
 /**

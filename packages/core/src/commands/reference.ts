@@ -6,6 +6,7 @@ import type { Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
 import { lists } from "../graph/occurrences.ts";
 import { liveAssocRecords } from "../graph/relations.ts";
+import { isTupleType } from "../graph/tuples.ts";
 import { activeTags } from "../tags/templates.ts";
 import { canOwn, endOf, shownUnder } from "../operations/command-guards.ts";
 import { canList, canRemoveChild } from "../operations/guards.ts";
@@ -87,7 +88,9 @@ export function insertReference(
   if (replaced !== undefined && lists(graph, storedParent, replaced)) {
     removeChild(writer, storedParent, replaced);
   }
-  syncDoneState(writer, storedParent);
+  if (isTupleType(graph, node) || isTupleType(graph, storedParent)) {
+    syncDoneState(writer, storedParent);
+  }
   return { parent: storedParent, node };
 }
 

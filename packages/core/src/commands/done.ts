@@ -1,11 +1,9 @@
 // Purpose: Toggles node checkbox display, completion state, 3-state cycling, and bidirectional done-state field mappings.
 
 import {
-  activeValueMappingRules,
   effectiveClearDoneStateMapping,
   effectiveDoneStateMapping,
   effectiveShowCheckbox,
-  evaluateMappedDone,
   inheritedShowCheckbox,
   isDoneRead,
   isUsableDoneMappingValue,
@@ -31,7 +29,6 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { clearDoneStateMapping, doneState, doneStateMapping, showCheckbox } from "../store/facts.ts";
-import { isSupertag } from "../tags/roles.ts";
 import { isUsableNewLocalField } from "../views/validate.ts";
 import { nodeForWrite } from "./address.ts";
 
@@ -113,19 +110,11 @@ export function setDone(writer: Writer, address: NodeAddress, done: boolean): bo
       applyDoneMapping(writer, node, mapping.rules);
     }
   } else {
+    doneState.write(graph.store, node, writer.command, { done: false });
     const clearMapping = effectiveClearDoneStateMapping(graph, node);
     if (clearMapping !== undefined) {
       applyDoneMapping(writer, node, clearMapping.rules);
     }
-    const mapping = !isSupertag(graph, node) ? effectiveDoneStateMapping(graph, node) : undefined;
-    const activeRules = mapping === undefined ? [] : activeValueMappingRules(graph, mapping.rules);
-    const stillMapped = activeRules.length > 0 && evaluateMappedDone(graph, node, activeRules);
-    doneState.write(
-      graph.store,
-      node,
-      writer.command,
-      stillMapped ? { done: false, overrideMapped: true } : { done: false },
-    );
   }
   return true;
 }

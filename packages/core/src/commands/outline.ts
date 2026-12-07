@@ -2,6 +2,7 @@
 
 import { syncDoneState } from "../done/sync.ts";
 import { entryIndexForInsert } from "../graph/occurrences.ts";
+import { isTupleType } from "../graph/tuples.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { sameAddress, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
@@ -81,8 +82,11 @@ export function move(writer: Writer, at: OccurrenceAddress, to: NodeAddress, pos
   ) {
     return false;
   }
-  syncDoneState(writer, occurrence.parent);
-  if (owner !== occurrence.parent) {
+  const movedTuple = isTupleType(graph, occurrence.node);
+  if (movedTuple || isTupleType(graph, occurrence.parent)) {
+    syncDoneState(writer, occurrence.parent);
+  }
+  if (owner !== occurrence.parent && (movedTuple || isTupleType(graph, owner))) {
     syncDoneState(writer, owner);
   }
   return true;

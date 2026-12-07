@@ -140,7 +140,7 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     journalDate: journalDateRead(graph, stored),
     searchQuery,
     sharedView,
-    doneState: rawDone.done || rawDone.overrideMapped ? rawDone : undefined,
+    doneState: rawDone.done ? rawDone : undefined,
     showCheckbox: rawShowCheckbox,
     doneStateMapping,
     clearDoneStateMapping,

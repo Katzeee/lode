@@ -3,6 +3,7 @@
 import { syncDoneState } from "../done/sync.ts";
 import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
+import { isTupleType } from "../graph/tuples.ts";
 import { isProjected, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { canDeleteFromOwner, canDeleteOccurrence } from "../operations/command-guards.ts";
@@ -25,8 +26,11 @@ export function deleteOccurrence(writer: Writer, at: OccurrenceAddress): boolean
   if (occurrence === undefined || !lists(writer.graph, occurrence.parent, occurrence.node)) {
     return false;
   }
+  const syncTarget = isTupleType(writer.graph, occurrence.parent) || isTupleType(writer.graph, occurrence.node);
   deleteMe(writer, occurrence.node, occurrence.parent);
-  syncDoneState(writer, occurrence.parent);
+  if (syncTarget) {
+    syncDoneState(writer, occurrence.parent);
+  }
   return !lists(writer.graph, occurrence.parent, occurrence.node);
 }
 
@@ -43,7 +47,10 @@ export function deleteFromOwner(writer: Writer, node: NodeAddress): boolean {
   if (isProjected(subject) || owner === undefined || !canDeleteFromOwner(graph, subject)) {
     return false;
   }
+  const syncTarget = isTupleType(graph, owner) || isTupleType(graph, subject);
   deleteMe(writer, subject, owner);
-  syncDoneState(writer, owner);
+  if (syncTarget) {
+    syncDoneState(writer, owner);
+  }
   return ownerOf(graph, subject) === graph.system.trash;
 }
