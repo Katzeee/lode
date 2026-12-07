@@ -82,8 +82,8 @@ test("createSupertag builds default Everything tagged Table search sorted by cre
   ok(viewItems.items[0]!.createdAt >= viewItems.items[1]!.createdAt);
 
   // Editing a hit writes directly to the original node.
-  const hit = viewItems.items.find((item) => item.target.node === first)!;
-  ok(w.execute(editText, hit.target.node, [{ retain: 9 }, { insert: " updated" }]));
+  const hit = viewItems.items.find((item) => item.node === first)!;
+  ok(w.execute(editText, hit.node, [{ retain: 9 }, { insert: " updated" }]));
   equal(
     w
       .readNodeHeader(first)
@@ -95,7 +95,7 @@ test("createSupertag builds default Everything tagged Table search sorted by cre
   // Removing tag removes hit from results; Undo restores it.
   ok(w.execute(removeTag, [first], tag));
   deepStrictEqual(
-    w.readViewItems(defaultTab.node).items.map((item) => item.target.node),
+    w.readViewItems(defaultTab.node).items.map((item) => item.node),
     [second],
   );
   ok(w.undo());
@@ -356,8 +356,8 @@ test("projected supertag homepage materialization copies full tabs, remaps searc
   const sourceDefaultTab = w.readSupertagHomepage(nestedTag)!.entries[0]!.node;
   ok(
     w.execute(setViewFilters, sourceDefaultTab, [
-      { type: "supertag", tag: { workspace: w.id, node: nestedTag } },
-      { type: "supertag", tag: { workspace: w.id, node: externalTag } },
+      { type: "supertag", tag: nestedTag },
+      { type: "supertag", tag: externalTag },
     ]),
   );
 
@@ -410,8 +410,8 @@ test("projected supertag homepage materialization copies full tabs, remaps searc
 
   // The cloned default search remaps both its query and sharedView filters to copyA while keeping externalTag.
   deepStrictEqual(copyHomepage.entries[0]!.view.config.filters, [
-    { type: "supertag", tag: { workspace: w.id, node: copyA } },
-    { type: "supertag", tag: { workspace: w.id, node: externalTag } },
+    { type: "supertag", tag: copyA },
+    { type: "supertag", tag: externalTag },
   ]);
   const taggedWithCopy = named(w, "Tagged Copy");
   const taggedWithSource = named(w, "Tagged Source");
@@ -420,19 +420,19 @@ test("projected supertag homepage materialization copies full tabs, remaps searc
   ok(w.execute(addTag, [taggedWithSource], nestedTag));
   ok(w.execute(addTag, [taggedWithSource], externalTag));
   deepStrictEqual(
-    w.readLiveSearch(copyDefaultTab)?.matches.map((m) => m.target.node),
+    w.readLiveSearch(copyDefaultTab)?.matches.map((m) => m.node),
     [taggedWithCopy],
   );
   deepStrictEqual(
-    w.readViewItems(copyDefaultTab).items.map((item) => item.target.node),
+    w.readViewItems(copyDefaultTab).items.map((item) => item.node),
     [taggedWithCopy],
   );
   deepStrictEqual(
-    w.readLiveSearch(sourceDefaultTab)?.matches.map((m) => m.target.node),
+    w.readLiveSearch(sourceDefaultTab)?.matches.map((m) => m.node),
     [taggedWithSource],
   );
   deepStrictEqual(
-    w.readViewItems(sourceDefaultTab).items.map((item) => item.target.node),
+    w.readViewItems(sourceDefaultTab).items.map((item) => item.node),
     [taggedWithSource],
   );
 

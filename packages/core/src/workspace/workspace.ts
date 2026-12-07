@@ -2,13 +2,13 @@
 
 import type { ImportStatus, UndoManager } from "loro-crdt";
 import { Notifications, type ChangeListener } from "../events/notifications.ts";
-import { combinePeerGraphs, type Graph, type PeerGraphs } from "../graph/graph.ts";
+import type { Graph } from "../graph/graph.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
-import { readLiveSearch, tagReferencesAt, type LiveSearch, type SearchOptions } from "../search/reads.ts";
+import { readLiveSearch, type LiveSearch, type SearchOptions } from "../search/reads.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
 import { support } from "../store/facts.ts";
 import { Store } from "../store/store.ts";
@@ -21,7 +21,7 @@ import { genesis, readGenesis } from "./genesis.ts";
 import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
 import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
 import { readJournalDefaultTags } from "./journal-defaults.ts";
-import { canNavigateTo, readLinkedWorkspaces, readNavigation, type NavigationList } from "./navigation.ts";
+import { canNavigateTo, readNavigation, type NavigationList } from "./navigation.ts";
 import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
 import {
@@ -46,18 +46,11 @@ import type { NodeId } from "../store/node-id.ts";
 
 type WorkspaceCreation = { name?: string; authority?: PeerLeaseAuthority };
 
-/** Package-internal accessors used by `NodeSpace` for multi-workspace reads and peer wiring. */
-export const WORKSPACE_GRAPH = Symbol("workspaceGraph");
-export const WORKSPACE_PEER_GRAPH = Symbol("workspacePeerGraph");
-export const ATTACH_PEERS = Symbol("attachPeers");
-export const DETACH_PEERS = Symbol("detachPeers");
-
 /** One editable replica. Public writes complete atomically for subscribers, including Undo/Redo. */
 export class Workspace {
   readonly id: DocId;
   readonly system: SystemNodes;
   readonly #graph: Graph;
-  readonly #peerSources = new Set<PeerGraphs>();
   readonly #history: History;
   readonly #undo: UndoManager;
   readonly #notifications: Notifications;
@@ -68,7 +61,7 @@ export class Workspace {
     const { id, system } = readGenesis(store.doc);
     this.id = id;
     this.system = system;
-    this.#graph = { store, system, peers: combinePeerGraphs(id, this.#peerSources) };
+    this.#graph = { store, system };
     this.#replication = new Replication(store.doc, id, peer, authority, snapshot);
     let undo: UndoManager | undefined;
     try {
@@ -156,11 +149,6 @@ export class Workspace {
     return readNavigation(this.#graph, list);
   }
 
-  readLinkedWorkspaces(): DocId[] {
-    this.#requireCommitted();
-    return readLinkedWorkspaces(this.#graph);
-  }
-
   canNavigateTo(node: NodeId): boolean {
     this.#requireCommitted();
     return canNavigateTo(this.#graph, node);
@@ -173,7 +161,7 @@ export class Workspace {
 
   readLiveSearch(address: NodeAddress, options?: SearchOptions): LiveSearch | undefined {
     this.#requireCommitted();
-    return readLiveSearch(this.#graph, this.id, address, options);
+    return readLiveSearch(this.#graph, address, options);
   }
 
   readNodeView(address: NodeAddress, accountId?: string): EffectiveNodeView {
@@ -181,38 +169,14 @@ export class Workspace {
     return readNodeView(this.#graph, address, accountId);
   }
 
-  readTagReferences(address: NodeAddress): NodeReference[] {
-    this.#requireCommitted();
-    return tagReferencesAt(this.#graph, this.id, address);
-  }
-
   readViewItems(address: NodeAddress, accountId?: string, options?: SearchOptions): NodeViewItems {
     this.#requireCommitted();
-    return readViewItems(this.#graph, this.id, address, accountId, options);
+    return readViewItems(this.#graph, address, accountId, options);
   }
 
   readSupertagHomepage(address: NodeAddress, accountId?: string): SupertagHomepage | undefined {
     this.#requireCommitted();
     return readSupertagHomepage(this.#graph, address, accountId);
-  }
-
-  /** Package-internal committed graph read for `NodeSpace`. */
-  [WORKSPACE_GRAPH](): Graph {
-    this.#requireCommitted();
-    return this.#graph;
-  }
-
-  /** Package-internal read-only peer graph accessor that returns undefined once closed. */
-  [WORKSPACE_PEER_GRAPH](): Graph | undefined {
-    return this.#closed ? undefined : this.#graph;
-  }
-
-  [ATTACH_PEERS](peers: PeerGraphs): void {
-    this.#peerSources.add(peers);
-  }
-
-  [DETACH_PEERS](peers: PeerGraphs): void {
-    this.#peerSources.delete(peers);
   }
 
   /** Whether the text classifier can create a tag here, or offer an existing candidate. */
@@ -325,7 +289,6 @@ export class Workspace {
   close(): void {
     if (!this.#closed) {
       this.#notifications.requireIdle();
-      this.#peerSources.clear();
       this.#replication.close();
       this.#notifications.close();
       this.#undo.free();

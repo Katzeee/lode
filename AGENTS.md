@@ -53,6 +53,18 @@ When work in any layer surfaces a mismatch between Lode's domain model and the r
 observable behaviour, stop and report it immediately so the domain model is realigned at the root
 rather than patched around in upper layers.
 
+## Workspace boundaries
+
+Each workspace is a self-contained knowledge graph: its nodes, outline listings, inline mentions,
+supertags, fields, templates, views, live searches, and Undo history live strictly inside that
+workspace's CRDT document.
+
+Multi-workspace capabilities belong to the app shell (`NodeSpace` mounting, sidebar workspace areas,
+cross-workspace pinned bookmarks, split panes, and read-only global search/navigation across
+workspace indexes), keeping every workspace independently portable, offline-capable, and free of
+cross-document graph projection or subscriptions. Treat this as a standing intentional deviation
+from the reference system's linked workspaces when aligning features.
+
 ## Desktop UI
 
 `apps/desktop` builds its interface from `@cairn/ui` and `@cairn/design-tokens` in `deps/cairn`;

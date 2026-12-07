@@ -3,10 +3,9 @@
 import type { Delta } from "loro-crdt";
 import { nameOf } from "../../graph/content.ts";
 import { searchQueryRead } from "../../graph/document-type.ts";
-import { graphOf, type Graph } from "../../graph/graph.ts";
+import type { Graph } from "../../graph/graph.ts";
 import { homepageContainerOf } from "../../graph/homepage.ts";
 import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
-import { readDocId } from "../../store/doc-id.ts";
 import type { CreationFacts } from "../../store/facts.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { activeTags } from "../../tags/templates.ts";
@@ -29,7 +28,6 @@ import {
   projectQuery,
   projectViewConfig,
   type ProjectedSearchQuery,
-  type ProjectedTarget,
   type ProjectedViewConfig,
 } from "./remap.ts";
 
@@ -39,7 +37,7 @@ export type HolderRead = { holder: NodeAddress; subject: NodeAddress | undefined
 /** A projected tag entry preserving its source's stable entry id and Lamport order across copies. */
 export type ProjectedTagEntry = {
   readonly entryId: string;
-  readonly target: ProjectedTarget;
+  readonly tag: NodeAddress;
   readonly order: number;
 };
 
@@ -134,26 +132,17 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   };
 }
 
-/** Projects local tag targets through every nested projection layer while preserving source entry ids and order. */
+/** Projects tag targets through every nested projection layer while preserving source entry ids and order. */
 function projectedTagEntries(graph: Graph, address: NodeAddress): ProjectedTagEntry[] {
   if (!isProjected(address)) {
     return activeTags(graph, address);
   }
-  const localDoc = readDocId(graph.store.doc);
-  const sourceDoc = readDocId(graphOf(graph, storedNode(address.source)).store.doc);
   const context = contextOf(address);
-  return projectedTagEntries(graph, address.source).map((entry) => {
-    if (entry.target.workspace !== sourceDoc) {
-      return entry;
-    }
-    const mappedNode = throughBoundary(graph, context, entry.target.node);
-    const targetWorkspace = isProjected(mappedNode) ? (localDoc ?? entry.target.workspace) : entry.target.workspace;
-    return {
-      entryId: entry.entryId,
-      target: { workspace: targetWorkspace, node: mappedNode },
-      order: entry.order,
-    };
-  });
+  return projectedTagEntries(graph, address.source).map((entry) => ({
+    entryId: entry.entryId,
+    tag: throughBoundary(graph, context, entry.tag),
+    order: entry.order,
+  }));
 }
 
 /**
@@ -172,7 +161,7 @@ export function creationFacts(
   );
   const tags = reads.tags.map((entry) => ({
     entryId: entry.entryId,
-    target: { workspace: entry.target.workspace, node: idOf(entry.target.node) },
+    tag: idOf(entry.tag),
     order: entry.order,
   }));
   const tableFieldDefaults = reads.tableFieldDefaults.map((entry) => ({

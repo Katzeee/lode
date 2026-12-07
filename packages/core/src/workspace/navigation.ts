@@ -1,12 +1,11 @@
 // Purpose: Reads and writes the real, ordered reference listings behind Pinned and Workspaces.
 
-import { isForeignNode, type Graph } from "../graph/graph.ts";
+import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { systemNodes } from "../graph/system-nodes.ts";
 import type { Writer } from "../operations/writer.ts";
 import { readDocId, type DocId } from "../store/doc-id.ts";
-import { linkedWorkspaces } from "../store/facts.ts";
 import { deleteLaterListings, deleteListings, insertListing, listingEntries, moveListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { readReference, referenceTarget, type NodeReference } from "../store/reference.ts";
@@ -63,37 +62,11 @@ export function reorderNavigation(writer: Writer, list: NavigationList, target: 
 export function canNavigateTo(graph: Graph, node: NodeId): boolean {
   const { root, pins, pinned, sidebarAreas, trash } = graph.system;
   return (
-    !isForeignNode(graph, node) &&
     ![root, pins, pinned, sidebarAreas, trash].includes(node) &&
     isPresent(graph, node) &&
     !isInTrash(graph, node) &&
     !isHomepageContainer(graph, node)
   );
-}
-
-export function readLinkedWorkspaces(graph: Graph): DocId[] {
-  return linkedWorkspaces.read(graph.store, graph.system.root);
-}
-
-export function linkWorkspace(writer: Writer, workspace: DocId): boolean {
-  const { graph } = writer;
-  const self = readDocId(graph.store.doc);
-  if (workspace === self || readLinkedWorkspaces(graph).includes(workspace)) {
-    return false;
-  }
-  writer.touch(graph.system.root);
-  linkedWorkspaces.add(graph.store, graph.system.root, workspace, writer.command);
-  return true;
-}
-
-export function unlinkWorkspace(writer: Writer, workspace: DocId): boolean {
-  const { graph } = writer;
-  if (!readLinkedWorkspaces(graph).includes(workspace)) {
-    return false;
-  }
-  writer.touch(graph.system.root);
-  linkedWorkspaces.remove(graph.store, graph.system.root, workspace);
-  return true;
 }
 
 function add(writer: Writer, list: NavigationList, target: NodeReference, index?: number): void {

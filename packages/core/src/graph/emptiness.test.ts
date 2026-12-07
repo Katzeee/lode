@@ -2,7 +2,6 @@
 
 import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { readDocId } from "../store/doc-id.ts";
 import { real, tagEntries } from "../store/facts.ts";
 import { holderIsEmpty, isEmpty } from "./emptiness.ts";
 import { child, command, id, replicas } from "./graph.test-support.ts";
@@ -30,9 +29,8 @@ test("a holder that reads real is empty whatever description it stores", () => {
 
 test("a holder with an active tag is not empty until its tag is removed", () => {
   const [r] = replicas([{ name: "K" }, { name: "T" }]);
-  const localDoc = readDocId(r!.store.doc)!;
-  command(r!, [], (cmd) => tagEntries.add(r!.store, id("K"), { workspace: localDoc, node: id("T") }, cmd));
+  command(r!, [], (cmd) => tagEntries.add(r!.store, id("K"), id("T"), cmd));
   strictEqual(holderIsEmpty(r!, id("K")), false);
-  command(r!, [], (cmd) => tagEntries.removeTarget(r!.store, id("K"), { workspace: localDoc, node: id("T") }, cmd));
+  command(r!, [], (cmd) => tagEntries.removeTarget(r!.store, id("K"), id("T"), cmd));
   strictEqual(holderIsEmpty(r!, id("K")), true);
 });

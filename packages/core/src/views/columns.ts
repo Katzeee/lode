@@ -1,7 +1,7 @@
 // Purpose: Discovers initial Table column field definitions from host tableFieldDefaults, row fields, and Supertag templates.
 
 import { isStrictlyEmpty } from "../graph/emptiness.ts";
-import { graphOf, type Graph } from "../graph/graph.ts";
+import type { Graph } from "../graph/graph.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
@@ -9,8 +9,7 @@ import { outlineLines } from "../projection/outline.ts";
 import { definitionAt, isTupleAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
-import { readLiveSearchInScope, type SearchScope } from "../search/reads.ts";
-import { readDocId } from "../store/doc-id.ts";
+import { readLiveSearch } from "../search/reads.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { tableFieldDefaultsRead } from "./reads.ts";
 
@@ -33,7 +32,7 @@ function collectOverlayFieldDefinitions(
       continue;
     }
     const defId = storedNode(def);
-    if (isSystemNode(graphOf(graph, defId).system, defId) || seen.has(defId)) {
+    if (isSystemNode(graph.system, defId) || seen.has(defId)) {
       continue;
     }
     seen.add(defId);
@@ -55,7 +54,7 @@ export function isValidTableFieldDefault(graph: Graph, field: NodeId): boolean {
   return (
     isPresent(graph, field) &&
     !isInTrash(graph, field) &&
-    !isSystemNode(graphOf(graph, field).system, field) &&
+    !isSystemNode(graph.system, field) &&
     !isStrictlyEmpty(graph, field)
   );
 }
@@ -107,20 +106,13 @@ export function initialTableColumnsForNode(graph: Graph, address: NodeAddress): 
   }
 
   if (kindAt(graph, resolved) === "search") {
-    const workspace = readDocId(graph.store.doc);
-    if (workspace !== undefined) {
-      const scope: SearchScope = {
-        graphs: new Map([[workspace, graph]]),
-        allowedWorkspaces: new Set([workspace]),
-      };
-      for (const match of readLiveSearchInScope(scope, workspace, resolved)?.matches ?? []) {
-        if (match.target.workspace !== workspace || visitedRows.has(match.target.node)) {
-          continue;
-        }
-        visitedRows.add(match.target.node);
-        if (inspectRow(match.target.node)) {
-          return columns;
-        }
+    for (const match of readLiveSearch(graph, resolved)?.matches ?? []) {
+      if (visitedRows.has(match.node)) {
+        continue;
+      }
+      visitedRows.add(match.node);
+      if (inspectRow(match.node)) {
+        return columns;
       }
     }
   }

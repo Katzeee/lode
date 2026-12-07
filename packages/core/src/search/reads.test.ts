@@ -1,4 +1,4 @@
-// Purpose: Guards reference-aligned search conversion, unnamed/contextual/cross-workspace queries, causal edits, and concurrent Supertag role convergence.
+// Purpose: Guards reference-aligned search conversion, unnamed/contextual queries, causal edits, and concurrent Supertag role/tag convergence.
 
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
@@ -12,12 +12,9 @@ import {
   editText,
   insertReference,
   isProjected,
-  linkWorkspace,
-  NodeSpace,
   removeTag,
   setSearchQuery,
   setViewType,
-  unlinkWorkspace,
   Workspace,
   type NodeId,
   type SearchQuery,
@@ -40,8 +37,8 @@ function named(workspace: Workspace, name: string, owner = workspace.system.home
   });
 }
 
-function withTag(workspace: Workspace, tag: NodeId): SearchQuery {
-  return { type: "supertag", tag: { workspace: workspace.id, node: tag } };
+function withTag(_workspace: Workspace, tag: NodeId): SearchQuery {
+  return { type: "supertag", tag };
 }
 
 function exchange(a: Workspace, b: Workspace): void {
@@ -146,7 +143,7 @@ test("local search matches named direct and extended instances and excludes unna
   const search = named(w, "All work");
   equal(w.execute(convertToSearch, { parent: w.system.home, node: search }, withTag(w, parent), "Search"), search);
 
-  const hits = w.readLiveSearch(search)?.matches.map((m) => m.target.node) ?? [];
+  const hits = w.readLiveSearch(search)?.matches.map((m) => m.node) ?? [];
   ok(hits.includes(namedHit), "named direct instance matches");
   ok(hits.includes(extendedHit), "named extended instance matches");
   ok(!hits.includes(unnamedNode), "unnamed node excluded by JS nameOrComputedName gate");
@@ -154,11 +151,11 @@ test("local search matches named direct and extended instances and excludes unna
 
   // Naming the node makes it appear immediately.
   ok(w.execute(editText, unnamedNode, [{ insert: "Named later" }]));
-  ok((w.readLiveSearch(search)?.matches.map((m) => m.target.node) ?? []).includes(unnamedNode));
+  ok((w.readLiveSearch(search)?.matches.map((m) => m.node) ?? []).includes(unnamedNode));
 
   // Renaming the supertag preserves query identity.
   ok(w.execute(editText, parent, [{ retain: 4 }, { insert: " Stream" }]));
-  const hitsAfterRename = w.readLiveSearch(search)?.matches.map((m) => m.target.node) ?? [];
+  const hitsAfterRename = w.readLiveSearch(search)?.matches.map((m) => m.node) ?? [];
   equal(hitsAfterRename.length, 3);
 });
 
@@ -189,11 +186,11 @@ test("a projected template search evaluates relative to each instance context wi
   ok(isProjected(betaProjected));
 
   deepStrictEqual(
-    w.readLiveSearch(alphaProjected)?.matches.map((m) => m.target.node),
+    w.readLiveSearch(alphaProjected)?.matches.map((m) => m.node),
     [alphaTask],
   );
   deepStrictEqual(
-    w.readLiveSearch(betaProjected)?.matches.map((m) => m.target.node),
+    w.readLiveSearch(betaProjected)?.matches.map((m) => m.node),
     [betaTask],
   );
 
@@ -203,7 +200,7 @@ test("a projected template search evaluates relative to each instance context wi
   equal(isProjected(alphaCopy), false);
   equal(w.readLiveSearch(alphaCopy)?.matches.length, 3);
   deepStrictEqual(
-    w.readLiveSearch(betaProjected)?.matches.map((m) => m.target.node),
+    w.readLiveSearch(betaProjected)?.matches.map((m) => m.node),
     [betaTask],
   );
 });
@@ -295,59 +292,6 @@ test("concurrent Supertag conversion beats search/plain conversions and stays ta
   }
 });
 
-test("NodeSpace evaluates searches across linked workspaces and excludes mounted unlinked workspaces", (t) => {
-  const a = open(t, 1n);
-  const b = open(t, 2n);
-  const c = open(t, 3n);
-  const space = new NodeSpace(a);
-  space.mount(b);
-  space.mount(c);
-
-  const topic = a.execute(createSupertag, "Topic");
-  const topicRef = { workspace: a.id, node: topic };
-  const aLocal = named(a, "Local in A");
-  const bItem = named(b, "Original in B");
-  const cItem = named(c, "Original in C");
-
-  ok(space.addTag(a.id, [aLocal], topicRef));
-  ok(space.addTag(b.id, [bItem], topicRef));
-  ok(space.addTag(c.id, [cItem], topicRef));
-
-  // Link B from A, leaving C mounted but unlinked.
-  ok(a.execute(linkWorkspace, b.id));
-  deepStrictEqual(a.readLinkedWorkspaces(), [b.id]);
-
-  const homepage = a.readSupertagHomepage(topic);
-  ok(homepage);
-  const defaultSearch = homepage.entries[0]!.node;
-
-  const hits = space.readLiveSearch(a.id, defaultSearch)?.matches.map((m) => m.target) ?? [];
-  equal(hits.length, 2);
-  ok(hits.some((ref) => ref.workspace === a.id && ref.node === aLocal));
-  ok(hits.some((ref) => ref.workspace === b.id && ref.node === bItem));
-  ok(!hits.some((ref) => ref.workspace === c.id && ref.node === cItem), "unlinked workspace C must be excluded");
-
-  // Editing the cross-workspace match writes back to B's original node.
-  const bHit = hits.find((ref) => ref.workspace === b.id)!;
-  ok(space.workspace(bHit.workspace)!.execute(editText, bHit.node, [{ retain: 13 }, { insert: " (edited)" }]));
-  equal(
-    b
-      .readNodeHeader(bItem)
-      .name.map((r) => r.text)
-      .join(""),
-    "Original in B (edited)",
-  );
-
-  // Unlinking B removes B's matches from A's default search scope; Undo restores them.
-  ok(a.execute(unlinkWorkspace, b.id));
-  deepStrictEqual(
-    space.readLiveSearch(a.id, defaultSearch)?.matches.map((m) => m.target),
-    [{ workspace: a.id, node: aLocal }],
-  );
-  ok(a.undo());
-  equal(space.readLiveSearch(a.id, defaultSearch)?.matches.length, 2);
-});
-
 test("concurrent convertToPlainNode keeps old tags cleared when only one replica undoes, and re-adding a cleared tag works", (t) => {
   const a = open(t, 1n);
   const node = named(a, "Subject");
@@ -404,85 +348,6 @@ test("concurrent convertToPlainNode keeps old tags cleared when only one replica
   }
 });
 
-test("cross-workspace tags appear in NodeSpace headers, clear on convertToPlainNode, and leave A's homepage search", (t) => {
-  const a = open(t, 1n);
-  const b = open(t, 2n);
-  const space = new NodeSpace(a);
-  space.mount(b);
-
-  const topic = a.execute(createSupertag, "Topic");
-  const topicRef = { workspace: a.id, node: topic };
-  ok(a.execute(linkWorkspace, b.id));
-
-  const bSearch = named(b, "Cross-tagged search");
-  equal(b.execute(convertToSearch, { parent: b.system.home, node: bSearch }, { type: "empty" }, "Search"), bSearch);
-  ok(space.addTag(b.id, [bSearch], topicRef));
-
-  const defaultSearch = a.readSupertagHomepage(topic)!.entries[0]!.node;
-  deepStrictEqual(b.readTagReferences(bSearch), [topicRef]);
-  deepStrictEqual(
-    space.readNodeHeader(b.id, bSearch)?.tags.map((tag) => tag.target),
-    [topicRef],
-  );
-  deepStrictEqual(
-    space.readLiveSearch(a.id, defaultSearch)?.matches.map((m) => m.target),
-    [{ workspace: b.id, node: bSearch }],
-  );
-
-  // Converting B's search node to plain clears the foreign tag from header, refs, and A's search.
-  ok(b.execute(convertToPlainNode, bSearch));
-  deepStrictEqual(b.readTagReferences(bSearch), []);
-  deepStrictEqual(space.readNodeHeader(b.id, bSearch)?.tags, []);
-  deepStrictEqual(space.readLiveSearch(a.id, defaultSearch)?.matches, []);
-
-  // Undo restores the foreign tag across header, refs, and A's search.
-  ok(b.undo());
-  deepStrictEqual(b.readTagReferences(bSearch), [topicRef]);
-  deepStrictEqual(
-    space.readNodeHeader(b.id, bSearch)?.tags.map((tag) => tag.target),
-    [topicRef],
-  );
-  deepStrictEqual(
-    space.readLiveSearch(a.id, defaultSearch)?.matches.map((m) => m.target),
-    [{ workspace: b.id, node: bSearch }],
-  );
-});
-
-test("explicit search context workspace determines default workspace scope per reference Rh", (t) => {
-  const a = open(t, 1n);
-  const b = open(t, 2n);
-  const space = new NodeSpace(a);
-  space.mount(b);
-
-  // Search lives in A; A has NOT linked B.
-  const searchInA = named(a, "Contextual children");
-  equal(
-    a.execute(
-      convertToSearch,
-      { parent: a.system.home, node: searchInA },
-      { type: "ownedBy", owner: "context" },
-      "Search",
-    ),
-    searchInA,
-  );
-  const bParent = named(b, "B Folder");
-  const bChild = named(b, "B Child", bParent);
-
-  // Passing B's parent as explicit context evaluates in B's workspace scope without A linking B.
-  deepStrictEqual(
-    space
-      .readLiveSearch(a.id, searchInA, { context: { workspace: b.id, node: bParent } })
-      ?.matches.map((m) => m.target),
-    [{ workspace: b.id, node: bChild }],
-  );
-  deepStrictEqual(
-    space
-      .readViewItems(a.id, searchInA, undefined, { context: { workspace: b.id, node: bParent } })
-      ?.items.map((i) => i.target),
-    [{ workspace: b.id, node: bChild }],
-  );
-});
-
 test("convertToPlainNode then concurrent re-addTag preserves independent Undo and fresh-append ordering", (t) => {
   const a = open(t, 1n);
   const oldTag = a.execute(createSupertag, "Old");
@@ -527,208 +392,6 @@ test("convertToPlainNode then concurrent re-addTag preserves independent Undo an
   ok(a.execute(addTag, [node], freshTag));
   ok(a.execute(addTag, [node], oldTag));
   deepStrictEqual(tagsOf(a), [freshTag, oldTag]);
-  deepStrictEqual(a.readTagReferences(node), [
-    { workspace: a.id, node: freshTag },
-    { workspace: a.id, node: oldTag },
-  ]);
-});
-
-test("projected template row preserves cross-workspace foreign tag before and after materialization", (t) => {
-  const a = open(t, 1n);
-  const b = open(t, 2n);
-  const space = new NodeSpace(a);
-  space.mount(b);
-  ok(a.execute(linkWorkspace, b.id));
-
-  const topic = a.execute(createSupertag, "Topic");
-  const topicRef = { workspace: a.id, node: topic };
-  const defaultSearch = a.readSupertagHomepage(topic)!.entries[0]!.node;
-
-  const localTag = b.execute(createSupertag, "LocalTag");
-  const localRef = { workspace: b.id, node: localTag };
-  const container = b.execute(createSupertag, "Container");
-  const templateRow = named(b, "Template item", container);
-  ok(b.execute(addTag, [templateRow], localTag));
-  ok(space.addTag(b.id, [templateRow], topicRef));
-  const foreignFirstRow = named(b, "Foreign first", container);
-  ok(space.addTag(b.id, [foreignFirstRow], topicRef));
-  ok(b.execute(addTag, [foreignFirstRow], localTag));
-
-  const instA = named(b, "Instance A");
-  const instB = named(b, "Instance B");
-  ok(b.execute(addTag, [instA, instB], container));
-
-  const projA = b.readOutline(instA).rows[0]!.node;
-  const projForeignFirst = b.readOutline(instA).rows[1]!.node;
-  const projB = b.readOutline(instB).rows[0]!.node;
-  ok(isProjected(projA));
-  ok(isProjected(projForeignFirst));
-  ok(isProjected(projB));
-
-  // Projected template rows expose local + foreign tags in exact order across readTagReferences and NodeSpace.readNodeHeader.
-  deepStrictEqual(b.readTagReferences(projA), [localRef, topicRef]);
-  deepStrictEqual(
-    space.readNodeHeader(b.id, projA)?.tags.map((tag) => tag.target),
-    [localRef, topicRef],
-  );
-  deepStrictEqual(b.readTagReferences(projForeignFirst), [topicRef, localRef]);
-  deepStrictEqual(
-    space.readNodeHeader(b.id, projForeignFirst)?.tags.map((tag) => tag.target),
-    [topicRef, localRef],
-  );
-
-  // Refused foreign tag add (already held) or remove (not held) on a projected row makes no copy.
-  const otherTopic = a.execute(createSupertag, "OtherTopic");
-  equal(space.addTag(b.id, [projA], topicRef), false);
-  equal(space.removeTag(b.id, [projA], { workspace: a.id, node: otherTopic }), false);
-  ok(isProjected(b.readOutline(instA).rows[0]!.node));
-
-  // Materializing via ordinary text edits preserves both tag orders and indexes copies in A's search.
-  ok(b.execute(editText, projA, [{ insert: " edited" }]));
-  ok(b.execute(editText, projForeignFirst, [{ insert: " edited" }]));
-  const copyA = b.readOutline(instA).rows[0]!.node;
-  const copyForeignFirst = b.readOutline(instA).rows[1]!.node;
-  equal(isProjected(copyA), false);
-  equal(isProjected(copyForeignFirst), false);
-  deepStrictEqual(b.readTagReferences(copyA), [localRef, topicRef]);
-  deepStrictEqual(
-    space.readNodeHeader(b.id, copyA)?.tags.map((tag) => tag.target),
-    [localRef, topicRef],
-  );
-  deepStrictEqual(b.readTagReferences(copyForeignFirst), [topicRef, localRef]);
-  deepStrictEqual(
-    space.readNodeHeader(b.id, copyForeignFirst)?.tags.map((tag) => tag.target),
-    [topicRef, localRef],
-  );
-  ok(
-    space
-      .readLiveSearch(a.id, defaultSearch)
-      ?.matches.some((m) => m.target.workspace === b.id && m.target.node === copyA),
-  );
-  ok(
-    space
-      .readLiveSearch(a.id, defaultSearch)
-      ?.matches.some((m) => m.target.workspace === b.id && m.target.node === copyForeignFirst),
-  );
-
-  // Removing container invalidates stale projB for readTagReferences and NodeSpace.readNodeHeader tags.
-  ok(b.execute(removeTag, [instB], container));
-  deepStrictEqual(b.readTagReferences(projB), []);
-  deepStrictEqual(space.readNodeHeader(b.id, projB)?.tags, []);
-});
-
-test("removing a local tag keeps co-located cross-workspace tags in both orders, and removing the foreign tag detaches cleanly", (t) => {
-  const a = open(t, 1n);
-  const b = open(t, 2n);
-  const space = new NodeSpace(a);
-  space.mount(b);
-  ok(a.execute(linkWorkspace, b.id));
-
-  const topic = a.execute(createSupertag, "Topic");
-  const topicRef = { workspace: a.id, node: topic };
-  const defaultSearch = a.readSupertagHomepage(topic)!.entries[0]!.node;
-  const localTag = b.execute(createSupertag, "Local");
-  const localRef = { workspace: b.id, node: localTag };
-
-  const localFirst = named(b, "Local then foreign");
-  ok(b.execute(addTag, [localFirst], localTag));
-  ok(space.addTag(b.id, [localFirst], topicRef));
-
-  const foreignFirst = named(b, "Foreign then local");
-  ok(space.addTag(b.id, [foreignFirst], topicRef));
-  ok(b.execute(addTag, [foreignFirst], localTag));
-
-  deepStrictEqual(
-    space.readNodeHeader(b.id, localFirst)?.tags.map((tag) => tag.target),
-    [localRef, topicRef],
-  );
-  deepStrictEqual(
-    space.readNodeHeader(b.id, foreignFirst)?.tags.map((tag) => tag.target),
-    [topicRef, localRef],
-  );
-
-  for (const row of [localFirst, foreignFirst]) {
-    ok(b.execute(removeTag, [row], localTag));
-    deepStrictEqual(b.readTagReferences(row), [topicRef]);
-    deepStrictEqual(
-      space.readNodeHeader(b.id, row)?.tags.map((tag) => tag.target),
-      [topicRef],
-    );
-    ok(
-      space
-        .readLiveSearch(a.id, defaultSearch)
-        ?.matches.some((m) => m.target.workspace === b.id && m.target.node === row),
-    );
-  }
-
-  // Undo restores the removed local tag; removing the last remaining foreign tag clears it cleanly with Undo.
-  ok(b.undo());
-  deepStrictEqual(b.readTagReferences(foreignFirst), [topicRef, localRef]);
-  ok(b.redo());
-  deepStrictEqual(b.readTagReferences(foreignFirst), [topicRef]);
-
-  ok(space.removeTag(b.id, [foreignFirst], topicRef));
-  deepStrictEqual(b.readTagReferences(foreignFirst), []);
-  deepStrictEqual(space.readNodeHeader(b.id, foreignFirst)?.tags, []);
-  equal(
-    space
-      .readLiveSearch(a.id, defaultSearch)
-      ?.matches.some((m) => m.target.workspace === b.id && m.target.node === foreignFirst),
-    false,
-  );
-  ok(b.undo());
-  deepStrictEqual(b.readTagReferences(foreignFirst), [topicRef]);
-});
-
-test("concurrent removal of the last foreign or local tag preserves a peer's concurrent tag addition across sync and Undo", (t) => {
-  const a = open(t, 1n);
-  const b1 = open(t, 2n);
-  const topic = a.execute(createSupertag, "Topic");
-  const topicRef = { workspace: a.id, node: topic };
-  const localTag = b1.execute(createSupertag, "Local");
-  const localRef = { workspace: b1.id, node: localTag };
-  const row = named(b1, "Concurrent row");
-
-  const space1 = new NodeSpace(a);
-  space1.mount(b1);
-  ok(a.execute(linkWorkspace, b1.id));
-  ok(space1.addTag(b1.id, [row], topicRef));
-
-  // Fork b2 while row only carries Foreign; b1 removes Foreign offline while b2 adds Local offline.
-  const b2 = Workspace.open(b1.snapshot(), 3n);
-  t.after(() => b2.close());
-  const space2 = new NodeSpace(a);
-  space2.mount(b2);
-
-  ok(space1.removeTag(b1.id, [row], topicRef));
-  ok(b2.execute(addTag, [row], localTag));
-  exchange(b1, b2);
-
-  // Local survives on both replicas, and Undo of Foreign removal restores [Foreign, Local] in order.
-  deepStrictEqual(b1.readTagReferences(row), [localRef]);
-  deepStrictEqual(b2.readTagReferences(row), [localRef]);
-  deepStrictEqual(
-    space1.readNodeHeader(b1.id, row)?.tags.map((tag) => tag.target),
-    [localRef],
-  );
-  ok(b1.undo());
-  exchange(b1, b2);
-  deepStrictEqual(b1.readTagReferences(row), [topicRef, localRef]);
-  deepStrictEqual(b2.readTagReferences(row), [topicRef, localRef]);
-  ok(b1.redo());
-  exchange(b1, b2);
-  deepStrictEqual(b1.readTagReferences(row), [localRef]);
-
-  // Symmetric check: row now only carries Local; b1 removes Local offline while b2 re-adds Foreign offline.
-  ok(b1.execute(removeTag, [row], localTag));
-  ok(space2.addTag(b2.id, [row], topicRef));
-  exchange(b1, b2);
-  deepStrictEqual(b1.readTagReferences(row), [topicRef]);
-  deepStrictEqual(b2.readTagReferences(row), [topicRef]);
-  deepStrictEqual(
-    space1.readNodeHeader(b1.id, row)?.tags.map((tag) => tag.target),
-    [topicRef],
-  );
 });
 
 test("concurrent materialization with reordered or expanded template tags preserves stable entry identity across sync, reopen, and Undo/Redo", (t) => {

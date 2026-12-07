@@ -29,8 +29,6 @@ export const unpin = editorCommand(navigation.unpin);
 export const addWorkspaceArea = editorCommand(navigation.addWorkspaceArea);
 export const removeWorkspaceArea = editorCommand(navigation.removeWorkspaceArea);
 export const reorderNavigation = editorCommand(navigation.reorderNavigation);
-export const linkWorkspace = editorCommand(navigation.linkWorkspace);
-export const unlinkWorkspace = editorCommand(navigation.unlinkWorkspace);
 
 export const convertToSearch = editorCommand(search.convertToSearch);
 export const convertToPlainNode = editorCommand(search.convertToPlainNode);

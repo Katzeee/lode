@@ -1,6 +1,5 @@
 // Purpose: Builds tagged nodes for tag-read tests: named supertags and hosts with CRDT-native tag entries.
 
-import { readDocId } from "../store/doc-id.ts";
 import { support, tagEntries } from "../store/facts.ts";
 import { command, id, type Replica } from "../graph/graph.test-support.ts";
 import { writableName } from "../graph/content.ts";
@@ -17,11 +16,10 @@ export function name(r: Replica, ...names: string[]): void {
 
 /** Gives `host` active tag entries for `values` in order, in one command. */
 export function tag(r: Replica, host: string, values: string[]): void {
-  const localDoc = readDocId(r.store.doc)!;
   command(r, [], (cmd) => {
     support.write(r.store, id(host), cmd);
     for (const value of values) {
-      tagEntries.add(r.store, id(host), { workspace: localDoc, node: id(value) }, cmd);
+      tagEntries.add(r.store, id(host), id(value), cmd);
     }
   });
 }

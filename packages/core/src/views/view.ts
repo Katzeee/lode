@@ -1,7 +1,6 @@
 // Purpose: Defines generic node view types, sort/filter specs, and effective view equality helpers.
 
 import type { NodeId } from "../store/node-id.ts";
-import type { NodeReference } from "../store/reference.ts";
 
 export const VIEW_TYPES = ["outline", "table", "cards", "calendar", "tabs"] as const;
 export type ViewType = (typeof VIEW_TYPES)[number];
@@ -15,7 +14,7 @@ export type ViewSort = {
 };
 
 export type ViewFilter =
-  | { readonly type: "supertag"; readonly tag: NodeReference }
+  | { readonly type: "supertag"; readonly tag: NodeId }
   | { readonly type: "text"; readonly query: string }
   | { readonly type: "field"; readonly field: NodeId; readonly value: string };
 
@@ -80,10 +79,8 @@ function sameFilter(a: ViewFilter, b: ViewFilter): boolean {
     return false;
   }
   switch (a.type) {
-    case "supertag": {
-      const other = b as typeof a;
-      return a.tag.workspace === other.tag.workspace && a.tag.node === other.tag.node;
-    }
+    case "supertag":
+      return a.tag === (b as typeof a).tag;
     case "text":
       return a.query === (b as typeof a).query;
     case "field": {

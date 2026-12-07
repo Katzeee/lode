@@ -3,7 +3,7 @@
 import { tagEntries } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { hasName, nameString } from "./content.ts";
-import { graphOf, hasNode, type Graph } from "./graph.ts";
+import type { Graph } from "./graph.ts";
 import { listedNodes } from "./occurrences.ts";
 import { descriptionRead, isPresent, tupleDefinitionRead } from "./presence.ts";
 import { liveAssocRecords } from "./relations.ts";
@@ -41,14 +41,13 @@ export function isStrictlyEmpty(graph: Graph, slot: NodeId | ValueSlot): boolean
  * or active tags.
  */
 export function holderIsEmpty(graph: Graph, holder: NodeId): boolean {
-  const target = graphOf(graph, holder);
   return (
-    exists(target, holder) &&
-    listedNodes(target, holder).length === 0 &&
-    nameString(target, holder).trim() === "" &&
-    (descriptionRead(target, holder)?.trim() ?? "") === "" &&
-    liveAssocRecords(target, holder).length === 0 &&
-    (!isPresent(target, holder) || tagEntries.read(target.store, holder).length === 0)
+    exists(graph, holder) &&
+    listedNodes(graph, holder).length === 0 &&
+    nameString(graph, holder).trim() === "" &&
+    (descriptionRead(graph, holder)?.trim() ?? "") === "" &&
+    liveAssocRecords(graph, holder).length === 0 &&
+    (!isPresent(graph, holder) || tagEntries.read(graph.store, holder).length === 0)
   );
 }
 
@@ -97,5 +96,5 @@ function tupleValueMap(graph: Graph, children: readonly NodeId[]): Map<NodeId, N
 }
 
 function exists(graph: Graph, id: NodeId): boolean {
-  return hasNode(graph, id);
+  return graph.store.has(id);
 }

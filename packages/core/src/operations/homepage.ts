@@ -5,7 +5,6 @@ import { homepageEntries } from "../graph/homepage.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
 import type { SearchQuery } from "../search/query.ts";
 import { defaultSearchId, homepageId, nextDerivedId } from "../store/derived-id.ts";
-import { readDocId } from "../store/doc-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { DEFAULT_SUPERTAG_SEARCH_VIEW } from "../views/view.ts";
 import { setOwner } from "./owner.ts";
@@ -32,10 +31,6 @@ export function ensureHomepageContainer(writer: Writer, tag: NodeId): NodeId {
  */
 export function ensureDefaultSupertagSearch(writer: Writer, tag: NodeId): NodeId | undefined {
   const { graph } = writer;
-  const workspace = readDocId(graph.store.doc);
-  if (workspace === undefined) {
-    return undefined;
-  }
   const container = ensureHomepageContainer(writer, tag);
   if (homepageEntries(graph, tag).length > 0) {
     return homepageEntries(graph, tag)[0]!.node;
@@ -43,7 +38,7 @@ export function ensureDefaultSupertagSearch(writer: Writer, tag: NodeId): NodeId
   const search = nextDerivedId(graph.store, defaultSearchId(tag));
   const tagName = nameString(graph, tag);
   const title = tagName !== "" ? `Everything tagged #${tagName}` : "Everything tagged";
-  const query: SearchQuery = { type: "supertag", tag: { workspace, node: tag } };
+  const query: SearchQuery = { type: "supertag", tag };
   writer.create([
     {
       id: search,

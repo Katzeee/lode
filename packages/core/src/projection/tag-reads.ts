@@ -4,7 +4,7 @@ import type { NodeId } from "../store/node-id.ts";
 import { nameOf } from "../graph/content.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { nameLength } from "../store/text.ts";
-import { graphOf, type Graph } from "../graph/graph.ts";
+import type { Graph } from "../graph/graph.ts";
 import { hasSupertagRole, isNamedSupertag } from "../tags/roles.ts";
 import { templateSources, type SourceOrder } from "../tags/sources.ts";
 import { template, templates } from "../tags/templates.ts";
@@ -46,7 +46,7 @@ export function tagBadgesAt(graph: Graph, address: NodeAddress): NodeAddress[] {
   address = resolveAddress(graph, address);
   return (templatesAt(graph, address) ?? []).filter(
     (tag) =>
-      !(!isProjected(tag) && isSystemNode(graphOf(graph, tag).system, tag)) &&
+      !(!isProjected(tag) && isSystemNode(graph.system, tag)) &&
       isSupertagAt(graph, tag) &&
       nameLength(nameOf(graph, storedNode(tag))) > 0,
   );
@@ -59,8 +59,7 @@ export function isSupertagAt(graph: Graph, address: NodeAddress): boolean {
 
 /** The field-definition role at an address: the first raw value is the field-definition system node. */
 export function isFieldDefinitionAt(graph: Graph, address: NodeAddress): boolean {
-  const first = templateAt(graph, address);
-  return first !== undefined && first === graphOf(graph, first).system.fieldDefinition;
+  return templateAt(graph, address) === graph.system.fieldDefinition;
 }
 
 export function hasValidTemplateAt(graph: Graph, address: NodeAddress): boolean {
@@ -75,6 +74,6 @@ export function templateSourcesAt(graph: Graph, address: NodeAddress, order: Sou
   return templateSources(address, order, {
     templatesOf: (node) => templatesAt(graph, node),
     key: addressKey,
-    isSupertagMarker: (node) => !isProjected(node) && node === graphOf(graph, node).system.supertag,
+    isSupertagMarker: (node) => node === graph.system.supertag,
   });
 }

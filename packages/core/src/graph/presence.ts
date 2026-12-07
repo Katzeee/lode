@@ -3,7 +3,7 @@
 import { creation, real, support } from "../store/facts.ts";
 import type { JournalDate } from "../journal/date.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { graphOf, type Graph } from "./graph.ts";
+import type { Graph } from "./graph.ts";
 
 /**
  * A node is present while some command supports it, directly or through a node it physically owns:
@@ -15,8 +15,7 @@ import { graphOf, type Graph } from "./graph.ts";
  * reads present exactly when something supported hangs in it.
  */
 export function isPresent(graph: Graph, id: NodeId): boolean {
-  const target = graphOf(graph, id);
-  return target.store.has(id) && reachesSupport(target, id, new Set());
+  return graph.store.has(id) && reachesSupport(graph, id, new Set());
 }
 
 function reachesSupport(graph: Graph, id: NodeId, visited: Set<NodeId>): boolean {
@@ -35,11 +34,10 @@ function reachesSupport(graph: Graph, id: NodeId, visited: Set<NodeId>): boolean
  * whatever its physical owner. A node not in this document has no known owner.
  */
 export function ownerOf(graph: Graph, id: NodeId): NodeId | undefined {
-  const target = graphOf(graph, id);
-  if (!target.store.has(id)) {
+  if (!graph.store.has(id)) {
     return undefined;
   }
-  return isPresent(target, id) ? target.store.ownership.physicalOwner(id) : target.system.trash;
+  return isPresent(graph, id) ? graph.store.ownership.physicalOwner(id) : graph.system.trash;
 }
 
 /**
@@ -47,23 +45,22 @@ export function ownerOf(graph: Graph, id: NodeId): NodeId | undefined {
  * present reads as owned by Trash, so it is in Trash. The walk keeps a visited set.
  */
 export function isInTrash(graph: Graph, id: NodeId): boolean {
-  const target = graphOf(graph, id);
-  if (!target.store.has(id)) {
+  if (!graph.store.has(id)) {
     return false;
   }
-  if (!isPresent(target, id)) {
+  if (!isPresent(graph, id)) {
     return true;
   }
   // A present child supports each physical ancestor. Only the ownership path can change
   // whether that present node is in Trash.
-  const { ownership } = target.store;
+  const { ownership } = graph.store;
   const visited = new Set<NodeId>();
   for (
     let owner = ownership.physicalOwner(id);
     owner !== undefined && !visited.has(owner);
     owner = ownership.physicalOwner(owner)
   ) {
-    if (owner === target.system.trash) {
+    if (owner === graph.system.trash) {
       return true;
     }
     visited.add(owner);
@@ -80,22 +77,18 @@ function creationFactsRead(graph: Graph, id: NodeId): boolean {
 }
 
 export function tupleDefinitionRead(graph: Graph, id: NodeId): NodeId | undefined {
-  const target = graphOf(graph, id);
-  return creationFactsRead(target, id) ? creation.tupleDefinitionId.read(target.store, id) : undefined;
+  return creationFactsRead(graph, id) ? creation.tupleDefinitionId.read(graph.store, id) : undefined;
 }
 
 export function descriptionRead(graph: Graph, id: NodeId): string | undefined {
-  const target = graphOf(graph, id);
-  return creationFactsRead(target, id) ? creation.description.read(target.store, id) : undefined;
+  return creationFactsRead(graph, id) ? creation.description.read(graph.store, id) : undefined;
 }
 
 export function journalDateRead(graph: Graph, id: NodeId): JournalDate | undefined {
-  const target = graphOf(graph, id);
-  return creationFactsRead(target, id) ? creation.journalDate.read(target.store, id) : undefined;
+  return creationFactsRead(graph, id) ? creation.journalDate.read(graph.store, id) : undefined;
 }
 
 /** The source stays readable after an undone creation: the reference system keeps it then too. */
 export function sourceRead(graph: Graph, id: NodeId): NodeId | undefined {
-  const target = graphOf(graph, id);
-  return creation.sourceId.read(target.store, id);
+  return creation.sourceId.read(graph.store, id);
 }

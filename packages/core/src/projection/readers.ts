@@ -4,7 +4,7 @@ import type { NodeId } from "../store/node-id.ts";
 import type { Kind } from "../store/kinds.ts";
 import { runs, type Run } from "../store/text.ts";
 import { nameOf } from "../graph/content.ts";
-import { graphOf, type Graph } from "../graph/graph.ts";
+import type { Graph } from "../graph/graph.ts";
 import { inlineNodes } from "../graph/inline.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { kindRead } from "../graph/document-type.ts";
@@ -38,10 +38,9 @@ export function childrenOf(graph: Graph, address: NodeAddress): Line[] {
     return [{ parent: address, node: empty, link: "original" }];
   }
   const context = contextOf(address);
-  const sourceEmptyValue = graphOf(graph, storedNode(address.source)).system.emptyValue;
   return childrenOf(graph, address.source).map(({ node: child }) => {
     const node =
-      child === graph.system.emptyValue || child === sourceEmptyValue || inBoundary(graph, address.root, child)
+      child === graph.system.emptyValue || inBoundary(graph, address.root, child)
         ? project(graph, context, child)
         : child;
     return { parent: address, node, link: sameAddress(ownerAt(graph, node), address) ? "original" : "reference" };

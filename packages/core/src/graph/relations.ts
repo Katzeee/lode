@@ -3,7 +3,7 @@
 import { relationRecords } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { RelationRecord } from "../store/relations.ts";
-import { graphOf, type Graph } from "./graph.ts";
+import type { Graph } from "./graph.ts";
 import { isPresent } from "./presence.ts";
 
 export type AssocRecord = RelationRecord;
@@ -19,8 +19,7 @@ export function isLive(graph: Graph, host: NodeId, record: RelationRecord): bool
 }
 
 export function liveRecords(graph: Graph, host: NodeId): RelationRecord[] {
-  const target = graphOf(graph, host);
-  return relationRecords.read(target.store, host).filter((record) => isLive(target, host, record));
+  return relationRecords.read(graph.store, host).filter((record) => isLive(graph, host, record));
 }
 
 export function liveAssocRecords(graph: Graph, host: NodeId): AssocRecord[] {

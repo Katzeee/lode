@@ -17,8 +17,7 @@ import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
 import { sameSearchQuery, type SearchQuery } from "../search/query.ts";
 import { searchQueryAt } from "../search/reads.ts";
-import { readDocId } from "../store/doc-id.ts";
-import { linkedWorkspaces, searchEdits } from "../store/facts.ts";
+import { searchEdits } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
@@ -121,30 +120,15 @@ function canEditSearchAt(graph: Graph, address: NodeAddress): boolean {
 }
 
 function acceptsQuery(graph: Graph, query: SearchQuery): boolean {
-  const localDoc = readDocId(graph.store.doc);
-  const linked = (workspace: string) =>
-    workspace === localDoc || linkedWorkspaces.read(graph.store, graph.system.root).includes(workspace as never);
   switch (query.type) {
     case "empty":
       return true;
     case "supertag":
-      return query.tag.workspace === localDoc
-        ? isSupertag(graph, query.tag.node) && !isInTrash(graph, query.tag.node)
-        : linked(query.tag.workspace);
+      return isSupertag(graph, query.tag) && !isInTrash(graph, query.tag);
     case "childOf":
-      return (
-        query.parent === "context" ||
-        (query.parent.workspace === localDoc
-          ? graph.store.has(query.parent.node) && !isInTrash(graph, query.parent.node)
-          : linked(query.parent.workspace))
-      );
+      return query.parent === "context" || (graph.store.has(query.parent) && !isInTrash(graph, query.parent));
     case "ownedBy":
-      return (
-        query.owner === "context" ||
-        (query.owner.workspace === localDoc
-          ? graph.store.has(query.owner.node) && !isInTrash(graph, query.owner.node)
-          : linked(query.owner.workspace))
-      );
+      return query.owner === "context" || (graph.store.has(query.owner) && !isInTrash(graph, query.owner));
     case "and":
       return query.clauses.length > 0 && query.clauses.every((clause) => acceptsQuery(graph, clause));
   }
