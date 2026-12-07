@@ -10,7 +10,7 @@ import { readDocId } from "../../store/doc-id.ts";
 import type { CreationFacts } from "../../store/facts.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { activeTags } from "../../tags/templates.ts";
-import { sharedViewRead } from "../../views/reads.ts";
+import { sharedViewRead, tableFieldDefaultsRead } from "../../views/reads.ts";
 import { isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { associatedSubjectAt, holdersAt } from "../../projection/holders.ts";
 import { contextOf, project } from "../../projection/proxy.ts";
@@ -57,6 +57,7 @@ export type ProjectionReads = {
   readonly journalDate: CreationFacts["journalDate"];
   readonly searchQuery: ProjectedSearchQuery | undefined;
   readonly sharedView: ProjectedViewConfig | undefined;
+  readonly tableFieldDefaults: readonly NodeAddress[] | undefined;
   readonly remappedTargets: readonly NodeAddress[];
   readonly sourceId: NodeId;
   /** The copied name's runs, each mention with the address its target reads as when the name is mapped. */
@@ -83,9 +84,20 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const definition = definitionAt(graph, address);
   const rawQuery = searchQueryRead(graph, stored);
   const rawView = sharedViewRead(graph, stored);
+  const rawFieldDefaults = tableFieldDefaultsRead(graph, stored);
   const remappedTargets: NodeAddress[] = [];
   const searchQuery = rawQuery === undefined ? undefined : projectQuery(graph, address, rawQuery, remappedTargets);
   const sharedView = rawView === undefined ? undefined : projectViewConfig(graph, address, rawView, remappedTargets);
+  const tableFieldDefaults =
+    rawFieldDefaults === undefined
+      ? undefined
+      : rawFieldDefaults.map((field) => {
+          const mapped = throughBoundary(graph, contextOf(address), field);
+          if (isProjected(mapped)) {
+            remappedTargets.push(mapped);
+          }
+          return mapped;
+        });
   const children = childrenOf(graph, address).map((line) => line.node);
   const tags = projectedTagEntries(graph, address);
   const homepageContainer = homepageContainerOf(graph, stored);
@@ -100,6 +112,7 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     journalDate: journalDateRead(graph, stored),
     searchQuery,
     sharedView,
+    tableFieldDefaults,
     remappedTargets,
     sourceId: isProjected(source) ? storedNode(source) : source,
     name: nameOf(graph, stored).map((run) => {
@@ -162,6 +175,7 @@ export function creationFacts(
     journalDate: reads.journalDate,
     searchQuery: reads.searchQuery === undefined ? undefined : materializeQuery(reads.searchQuery, softIdOf),
     sharedView: reads.sharedView === undefined ? undefined : materializeViewConfig(reads.sharedView, softIdOf),
+    tableFieldDefaults: reads.tableFieldDefaults?.map((field) => softIdOf(field)),
     tags: tags.length > 0 ? tags : undefined,
     sourceId: reads.sourceId,
     nameBase: name.length > 0 ? name : undefined,

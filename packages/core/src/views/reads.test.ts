@@ -12,6 +12,7 @@ import {
   editText,
   insertReference,
   isProjected,
+  move,
   savePersonalViewAsDefault,
   setNodeView,
   setViewColumns,
@@ -595,10 +596,10 @@ test("plain node without fields creates one blank editable column on first switc
   equal(w.readNodeView(undoHost).config.columns, undefined);
 });
 
-test("discarding a personal Table view or opening another account's first Table view reuses the host's named table column while preserving explicit empty columns", (t) => {
+test("host tableFieldDefaults preserves adopted [Notes, Priority] columns across row moves, personal discards, other accounts, reopen, and Undo/Redo while keeping explicit empty views empty", (t) => {
   const w = open(t);
   const host = named(w, "SharedPlainTable");
-  named(w, "One", host);
+  const row1 = named(w, "One", host);
   named(w, "Two", host);
 
   // 1. Alice switches personal view to Table and names the auto-created column "Notes".
@@ -607,14 +608,23 @@ test("discarding a personal Table view or opening another account's first Table 
   ok(notesCol);
   ok(w.execute(editText, notesCol, [{ insert: "Notes" }]));
 
-  // 2. Alice discards her personal view, reopens from snapshot, and re-enters personal Table → same ID "Notes".
+  // 2. Add an externally owned field (Priority, owned by Schema) to row1 and re-init Alice's Table → [Notes, Priority].
+  const priority = createFieldDefinition(w, "Priority");
+  addFieldTuple(w, row1, priority, "High");
   ok(w.execute(discardPersonalView, host, "alice"));
+  ok(w.execute(setViewType, host, "table", "alice"));
+  deepStrictEqual(w.readNodeView(host, "alice").config.columns, [notesCol, priority]);
+
+  // 3. Alice discards her personal view, moves the ONLY row carrying Priority away, and reopens from snapshot.
+  ok(w.execute(discardPersonalView, host, "alice"));
+  ok(w.execute(move, { parent: host, node: row1 }, w.system.home));
   const reopened = Workspace.open(w.snapshot(), 2n);
   t.after(() => reopened.close());
   equal(reopened.readNodeView(host, "alice").config.columns, undefined);
 
+  // 4. Both Alice (re-entering) and Bob (first personal Table) retain the exact [Notes, Priority] IDs and order.
   ok(reopened.execute(setViewType, host, "table", "alice"));
-  deepStrictEqual(reopened.readNodeView(host, "alice").config.columns, [notesCol]);
+  deepStrictEqual(reopened.readNodeView(host, "alice").config.columns, [notesCol, priority]);
   equal(
     reopened
       .readNodeHeader(notesCol)
@@ -622,22 +632,16 @@ test("discarding a personal Table view or opening another account's first Table 
       .join(""),
     "Notes",
   );
-
-  // 3. Bob's first personal Table view on the same host also reuses the exact same "Notes" column.
   ok(reopened.execute(setViewType, host, "table", "bob"));
-  deepStrictEqual(reopened.readNodeView(host, "bob").config.columns, [notesCol]);
+  deepStrictEqual(reopened.readNodeView(host, "bob").config.columns, [notesCol, priority]);
 
-  // 4. Adding a field on a child row appends after the host's retained named column for a fresh view.
-  const priority = createFieldDefinition(reopened, "Priority");
-  const firstChild = reopened.readOutline(host).rows[0]!.node;
-  if (isProjected(firstChild)) {
-    throw new Error("expected real child");
-  }
-  addFieldTuple(reopened, firstChild, priority, "High");
-  ok(reopened.execute(setViewType, host, "table", "carol"));
-  deepStrictEqual(reopened.readNodeView(host, "carol").config.columns, [notesCol, priority]);
+  // 5. Undo/Redo of Bob's first Table switch cleanly reverts and restores his view without losing host defaults.
+  ok(reopened.undo());
+  equal(reopened.readNodeView(host, "bob").config.columns, undefined);
+  ok(reopened.redo());
+  deepStrictEqual(reopened.readNodeView(host, "bob").config.columns, [notesCol, priority]);
 
-  // 5. Explicit empty columns on Alice's view still stay empty across Outline ↔ Table switches and reopen.
+  // 6. Explicit empty columns on Alice's view stay empty across Outline ↔ Table switches and snapshot reopen.
   ok(reopened.execute(setViewColumns, host, [], "alice"));
   ok(reopened.execute(setViewType, host, "outline", "alice"));
   const reopenedEmpty = Workspace.open(reopened.snapshot(), 3n);
@@ -645,4 +649,49 @@ test("discarding a personal Table view or opening another account's first Table 
   deepStrictEqual(reopenedEmpty.readNodeView(host, "alice").config.columns, []);
   ok(reopenedEmpty.execute(setViewType, host, "table", "alice"));
   deepStrictEqual(reopenedEmpty.readNodeView(host, "alice").config.columns, []);
+});
+
+test("first switch to Table on a projected template node inherits the template's adopted tableFieldDefaults without leaking edits back", (t) => {
+  const w = open(t);
+  const container = w.execute(createSupertag, "Container");
+  const templateHost = named(w, "TemplateTable", container);
+  const templateRow = named(w, "SampleRow", templateHost);
+
+  // Template host adopts [Notes, Priority] in its tableFieldDefaults, then discards personal view and moves the row away.
+  ok(w.execute(setViewType, templateHost, "table", "alice"));
+  const notesCol = w.readNodeView(templateHost, "alice").config.columns?.[0];
+  ok(notesCol);
+  ok(w.execute(editText, notesCol, [{ insert: "Notes" }]));
+  const priority = createFieldDefinition(w, "Priority");
+  addFieldTuple(w, templateRow, priority, "High");
+  ok(w.execute(discardPersonalView, templateHost, "alice"));
+  ok(w.execute(setViewType, templateHost, "table", "alice"));
+  deepStrictEqual(w.readNodeView(templateHost, "alice").config.columns, [notesCol, priority]);
+  ok(w.execute(discardPersonalView, templateHost, "alice"));
+  ok(w.execute(move, { parent: templateHost, node: templateRow }, w.system.home));
+  equal(w.readNodeView(templateHost).config.columns, undefined);
+
+  const inst1 = named(w, "Inst1");
+  const inst2 = named(w, "Inst2");
+  ok(w.execute(addTag, [inst1, inst2], container));
+  const proj1 = w.readOutline(inst1).rows[0]!.node;
+  const proj2 = w.readOutline(inst2).rows[0]!.node;
+  ok(isProjected(proj1));
+  ok(isProjected(proj2));
+
+  // Switching proj1 to Table materializes copy1 with the inherited [Notes, Priority] shared field IDs.
+  ok(w.execute(setViewType, proj1, "table"));
+  const copy1 = w.readOutline(inst1).rows[0]!.node;
+  equal(isProjected(copy1), false);
+  deepStrictEqual(w.readNodeView(copy1).config.columns, [notesCol, priority]);
+
+  // Adding a column on copy1 stays local to copy1; templateHost and inst2 remain at [Notes, Priority].
+  const status = createFieldDefinition(w, "Status");
+  ok(w.execute(setViewColumns, copy1, [notesCol, priority, status]));
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  deepStrictEqual(reopened.readNodeView(copy1).config.columns, [notesCol, priority, status]);
+  ok(reopened.execute(setViewType, proj2, "table"));
+  const copy2 = reopened.readOutline(inst2).rows[0]!.node;
+  deepStrictEqual(reopened.readNodeView(copy2).config.columns, [notesCol, priority]);
 });

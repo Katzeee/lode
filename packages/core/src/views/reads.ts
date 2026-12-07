@@ -10,7 +10,7 @@ import { childrenOf, definitionAt, isTupleAt, kindAt } from "../projection/reade
 import { resolveAddress } from "../projection/resolve.ts";
 import { matchesSupertag, readLiveSearchInScope, type SearchOptions, type SearchScope } from "../search/reads.ts";
 import { readDocId, type DocId } from "../store/doc-id.ts";
-import { creation, personalView, real, sharedView } from "../store/facts.ts";
+import { creation, personalView, real, sharedView, tableFieldDefaults } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
 import {
@@ -56,6 +56,18 @@ export function personalViewRead(graph: Graph, node: NodeId, accountId: string):
   }
   const stored = personalView.read(graph.store, node, accountId);
   return stored === undefined || stored === null ? undefined : normalizeNodeViewConfig(stored);
+}
+
+/** The host's adopted ordered Table field definition IDs, if any. */
+export function tableFieldDefaultsRead(graph: Graph, node: NodeId): readonly NodeId[] | undefined {
+  if (!isPresent(graph, node)) {
+    return undefined;
+  }
+  const edited = tableFieldDefaults.read(graph.store, node);
+  if (edited !== undefined) {
+    return edited;
+  }
+  return real.read(graph.store, node) ? undefined : creation.tableFieldDefaults.read(graph.store, node);
 }
 
 /**

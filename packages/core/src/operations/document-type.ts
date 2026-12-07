@@ -2,8 +2,9 @@
 
 import { kindRead } from "../graph/document-type.ts";
 import type { SearchQuery } from "../search/query.ts";
-import { kindEdits, personalView, searchEdits, sharedView, tagEntries } from "../store/facts.ts";
+import { kindEdits, personalView, searchEdits, sharedView, tableFieldDefaults, tagEntries } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
+import { tableFieldDefaultsRead } from "../views/reads.ts";
 import { addsTemplate } from "./tag-guards.ts";
 import { addTemplate } from "./tags.ts";
 import type { Writer } from "./writer.ts";
@@ -33,6 +34,9 @@ export function clearDocumentType(writer: Writer, node: NodeId): void {
   kindEdits.write(store, node, command, { type: "plain" });
   sharedView.write(store, node, command, null);
   personalView.clearAll(store, node, command);
+  if (tableFieldDefaultsRead(graph, node) !== undefined) {
+    tableFieldDefaults.write(store, node, command, []);
+  }
   tagEntries.clearObserved(store, node, command);
 }
 
