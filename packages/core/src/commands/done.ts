@@ -4,9 +4,12 @@ import {
   effectiveClearDoneStateMapping,
   effectiveDoneStateMapping,
   effectiveShowCheckbox,
+  evaluateMappedDone,
+  hasValueMappingRules,
   inheritedShowCheckbox,
+  isDoneRead,
+  isUsableDoneMappingValue,
   ownClearDoneStateMapping,
-  ownDoneRecord,
   ownDoneStateMapping,
   ownShowCheckbox,
 } from "../done/reads.ts";
@@ -28,7 +31,7 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { clearDoneStateMapping, doneState, doneStateMapping, showCheckbox } from "../store/facts.ts";
-import type { NodeId } from "../store/node-id.ts";
+import { isSupertag } from "../tags/roles.ts";
 import { isUsableNewLocalField } from "../views/validate.ts";
 import { nodeForWrite } from "./address.ts";
 
@@ -51,18 +54,6 @@ function canEditDoneStateAt(graph: Graph, address: NodeAddress): boolean {
   return canEditDoneConfigAt(graph, resolved) && !isTupleType(graph, storedNode(resolved));
 }
 
-function isUsableRuleValue(graph: Graph, value: NodeId): boolean {
-  return (
-    graph.store.has(value) &&
-    isPresent(graph, value) &&
-    !isInTrash(graph, value) &&
-    !isSystemNode(graph.system, value) &&
-    !isNavigationContainer(graph.system, value) &&
-    !isHomepageContainer(graph, value) &&
-    !isInsideOptionalFieldsContainer(graph, value)
-  );
-}
-
 function acceptsDoneMappingRules(graph: Graph, rules: readonly DoneMappingRule[]): boolean {
   return rules.every((rule) => {
     if (!isUsableNewLocalField(graph, rule.field)) {
@@ -70,7 +61,7 @@ function acceptsDoneMappingRules(graph: Graph, rules: readonly DoneMappingRule[]
     }
     return rule.action === "clear"
       ? true
-      : rule.values.length > 0 && rule.values.every((value) => isUsableRuleValue(graph, value));
+      : rule.values.length > 0 && rule.values.every((value) => isUsableDoneMappingValue(graph, value));
   });
 }
 
@@ -82,7 +73,7 @@ export function setShowCheckbox(writer: Writer, address: NodeAddress, show: bool
     return false;
   }
   const expected = show === null ? undefined : show;
-  if (!isProjected(resolved) && ownShowCheckbox(graph, resolved) === expected) {
+  if (ownShowCheckbox(graph, storedNode(resolved)) === expected) {
     return false;
   }
   const node = nodeForWrite(writer, resolved);
@@ -104,11 +95,11 @@ export function setDone(writer: Writer, address: NodeAddress, done: boolean): bo
   if (!canEditDoneStateAt(graph, resolved)) {
     return false;
   }
-  if (!isProjected(resolved) && ownDoneRecord(graph, resolved).done === done) {
+  if (isDoneRead(graph, storedNode(resolved)) === done) {
     return false;
   }
   const node = nodeForWrite(writer, resolved);
-  if (node === undefined || ownDoneRecord(graph, node).done === done) {
+  if (node === undefined || isDoneRead(graph, node) === done) {
     return false;
   }
   writer.touch(node);
@@ -122,11 +113,19 @@ export function setDone(writer: Writer, address: NodeAddress, done: boolean): bo
       applyDoneMapping(writer, node, mapping.rules);
     }
   } else {
-    doneState.write(graph.store, node, writer.command, { done: false });
     const clearMapping = effectiveClearDoneStateMapping(graph, node);
     if (clearMapping !== undefined) {
       applyDoneMapping(writer, node, clearMapping.rules);
     }
+    const mapping = !isSupertag(graph, node) ? effectiveDoneStateMapping(graph, node) : undefined;
+    const stillMapped =
+      mapping !== undefined && hasValueMappingRules(mapping.rules) && evaluateMappedDone(graph, node, mapping.rules);
+    doneState.write(
+      graph.store,
+      node,
+      writer.command,
+      stillMapped ? { done: false, overrideMapped: true } : { done: false },
+    );
   }
   return true;
 }
@@ -138,7 +137,7 @@ export function toggleDone(writer: Writer, address: NodeAddress): boolean {
   if (!canEditDoneStateAt(graph, resolved)) {
     return false;
   }
-  const current = ownDoneRecord(graph, storedNode(resolved)).done;
+  const current = isDoneRead(graph, storedNode(resolved));
   return setDone(writer, resolved, !current);
 }
 
@@ -161,7 +160,7 @@ export function cycleDoneState(writer: Writer, address: NodeAddress): boolean {
   if (own !== true) {
     return setShowCheckbox(writer, resolved, true);
   }
-  if (!ownDoneRecord(graph, target).done) {
+  if (!isDoneRead(graph, target)) {
     return setDone(writer, resolved, true);
   }
   const node = nodeForWrite(writer, resolved);
@@ -188,11 +187,7 @@ export function setDoneStateMapping(writer: Writer, address: NodeAddress, config
   }
   const currentChecked = ownDoneStateMapping(graph, storedNode(resolved)) ?? [];
   const currentUnchecked = ownClearDoneStateMapping(graph, storedNode(resolved)) ?? [];
-  if (
-    !isProjected(resolved) &&
-    sameDoneMappingRules(currentChecked, checked) &&
-    sameDoneMappingRules(currentUnchecked, unchecked)
-  ) {
+  if (sameDoneMappingRules(currentChecked, checked) && sameDoneMappingRules(currentUnchecked, unchecked)) {
     return false;
   }
   const node = nodeForWrite(writer, resolved);

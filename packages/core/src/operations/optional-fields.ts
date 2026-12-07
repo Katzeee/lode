@@ -1,10 +1,15 @@
-// Purpose: Creates and maintains a supertag's optional-fields container and computes field-zone insertion positions.
+// Purpose: Creates and maintains a supertag's optional-fields container, computes field-zone positions, and checks live field references.
 
+import { ownClearDoneStateMapping, ownDoneStateMapping } from "../done/reads.ts";
+import type { DoneMappingRule } from "../done/types.ts";
+import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
-import { isPresent, ownerOf } from "../graph/presence.ts";
+import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { referrers } from "../graph/referrers.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { optionalFieldsId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
+import { sharedViewRead, tableFieldDefaultsRead } from "../views/reads.ts";
 import { setOwner } from "./owner.ts";
 import type { Writer } from "./writer.ts";
 
@@ -29,4 +34,50 @@ export function fieldZoneIndex(writer: Writer, host: NodeId): number {
   const children = listedNodes(writer.graph, host);
   const firstNonTuple = children.findIndex((child) => !isTupleType(writer.graph, child));
   return firstNonTuple === -1 ? children.length : firstNonTuple;
+}
+
+function mappingReferencesField(graph: Graph, rules: readonly DoneMappingRule[] | undefined, field: NodeId): boolean {
+  return rules === undefined
+    ? false
+    : rules.some(
+        (rule) =>
+          rule.field === field ||
+          (rule.action === "setValues" && rule.values.some((value) => graph.store.ownership.ownsOrIs(field, value))),
+      );
+}
+
+function viewReferencesField(graph: Graph, node: NodeId, field: NodeId): boolean {
+  if (tableFieldDefaultsRead(graph, node).includes(field)) {
+    return true;
+  }
+  const view = sharedViewRead(graph, node);
+  return view === undefined
+    ? false
+    : (view.columns?.includes(field) ?? false) ||
+        view.filters.some((filter) => filter.type === "field" && filter.field === field) ||
+        view.sort.some((item) => item.field.type === "field" && item.field.field === field);
+}
+
+/**
+ * Whether `field` (or any option owned under it) is referenced outside `excludingTuples`: by
+ * listings/inline mentions, live tuples, done-state mappings, shared views, or table field defaults.
+ */
+export function isFieldUsedElsewhere(graph: Graph, field: NodeId, excludingTuples: ReadonlySet<NodeId>): boolean {
+  if (referrers(graph, field).length > 0) {
+    return true;
+  }
+  for (const id of graph.store.ownership.ids()) {
+    if (excludingTuples.has(id) || !isPresent(graph, id) || isInTrash(graph, id)) {
+      continue;
+    }
+    if (
+      tupleDefinitionRead(graph, id) === field ||
+      mappingReferencesField(graph, ownDoneStateMapping(graph, id), field) ||
+      mappingReferencesField(graph, ownClearDoneStateMapping(graph, id), field) ||
+      viewReferencesField(graph, id, field)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }

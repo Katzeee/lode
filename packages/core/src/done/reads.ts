@@ -1,12 +1,15 @@
 // Purpose: Reads effective checkbox visibility, completion state, and inherited done-state field mappings.
 
 import type { Graph } from "../graph/graph.ts";
+import { isHomepageContainer } from "../graph/homepage.ts";
 import { listedNodes } from "../graph/occurrences.ts";
+import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent, tupleDefinitionRead } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
+import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
+import { materializeAsSelf } from "../projection/sharing.ts";
 import { clearDoneStateMapping, creation, doneState, doneStateMapping, real, showCheckbox } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
@@ -32,11 +35,57 @@ export function ownDoneRecord(graph: Graph, node: NodeId): DoneRecord {
   return base ?? { done: false };
 }
 
+/**
+ * Whether `value` is a live local node allowed as a done-state mapping target value.
+ * Shared domain nodes (`materializeAsSelf`: field definitions and their option values) remain valid
+ * even when their defining tuple lives inside an optional-fields container, whereas the container
+ * itself and private optional-tuple defaults are excluded.
+ */
+export function isUsableDoneMappingValue(graph: Graph, value: NodeId): boolean {
+  return (
+    graph.store.has(value) &&
+    isPresent(graph, value) &&
+    !isInTrash(graph, value) &&
+    !isSystemNode(graph.system, value) &&
+    !isNavigationContainer(graph.system, value) &&
+    !isHomepageContainer(graph, value) &&
+    (!isInsideOptionalFieldsContainer(graph, value) || materializeAsSelf(graph, value))
+  );
+}
+
+/** Whether `rules` contains at least one value-matching rule that determines mapped done state. */
+export function hasValueMappingRules(rules: readonly DoneMappingRule[]): boolean {
+  return rules.some((rule) => rule.action === "setValues");
+}
+
+/**
+ * Effective completion state of `node`.
+ *
+ * Concurrent CRDT policy: when a non-supertag node has an active value-based `doneStateMapping`,
+ * completion derives from the current merged field values (`evaluateMappedDone`, matching the
+ * reference system's `doneStateApi.isDone()`), so concurrent field deletions/edits and checkbox
+ * toggles never converge to a stale "done without mapped field" state. The stored `doneState`
+ * register retains `doneAt`, preserves completion if the supertag is later removed, and honors an
+ * explicit serial uncheck (`overrideMapped`) when no `clearDoneStateMapping` clears the field.
+ */
 export function isDoneRead(graph: Graph, node: NodeId): boolean {
-  return ownDoneRecord(graph, node).done;
+  if (!isPresent(graph, node)) {
+    return false;
+  }
+  const own = ownDoneRecord(graph, node);
+  if (!isSupertag(graph, node)) {
+    const mapping = effectiveDoneStateMapping(graph, node);
+    if (mapping !== undefined && hasValueMappingRules(mapping.rules)) {
+      return evaluateMappedDone(graph, node, mapping.rules) ? !(own.overrideMapped === true && !own.done) : false;
+    }
+  }
+  return own.done;
 }
 
 export function doneAtRead(graph: Graph, node: NodeId): number | undefined {
+  if (!isDoneRead(graph, node)) {
+    return undefined;
+  }
   const record = ownDoneRecord(graph, node);
   return record.done ? record.doneAt : undefined;
 }
@@ -203,13 +252,14 @@ export function evaluateMappedDone(graph: Graph, node: NodeId, rules: readonly D
 /** Reads the effective resolved checkbox and completion state of `address`. */
 export function readDoneState(graph: Graph, address: NodeAddress): EffectiveDoneState {
   const node = storedNode(resolveAddress(graph, address));
-  const record = ownDoneRecord(graph, node);
+  const done = isDoneRead(graph, node);
+  const doneAt = done ? doneAtRead(graph, node) : undefined;
   const ownCheckbox = ownShowCheckbox(graph, node);
   const inheritedCheckbox = inheritedShowCheckbox(graph, node);
   const mapping = effectiveDoneStateMapping(graph, node);
   return {
-    isDone: record.done,
-    doneAt: record.done ? record.doneAt : undefined,
+    isDone: done,
+    doneAt,
     showCheckbox: ownCheckbox !== undefined ? ownCheckbox : inheritedCheckbox,
     ownShowCheckbox: ownCheckbox,
     inheritedShowCheckbox: inheritedCheckbox,

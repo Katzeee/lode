@@ -10,6 +10,7 @@ import { deleteMe } from "../operations/delete.ts";
 import { addChild, unlistFrom } from "../operations/listing.ts";
 import { fieldZoneIndex } from "../operations/optional-fields.ts";
 import { moveChildTo, moveToTrash } from "../operations/owner.ts";
+import { replaceValue } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import { doneState, showCheckbox } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
@@ -18,6 +19,8 @@ import {
   effectiveDoneStateMapping,
   effectiveShowCheckbox,
   evaluateMappedDone,
+  hasValueMappingRules,
+  isUsableDoneMappingValue,
   ownDoneRecord,
   ownShowCheckbox,
 } from "./reads.ts";
@@ -35,51 +38,38 @@ function findOwnTupleByField(writer: Writer, host: NodeId, field: NodeId): NodeI
   return undefined;
 }
 
-function isUsableMappingValue(writer: Writer, value: NodeId): boolean {
-  const { graph } = writer;
-  return (
-    graph.store.has(value) &&
-    isPresent(graph, value) &&
-    !isInTrash(graph, value) &&
-    !isSystemNode(graph.system, value) &&
-    !isNavigationContainer(graph.system, value) &&
-    !isHomepageContainer(graph, value) &&
-    !isInsideOptionalFieldsContainer(graph, value)
-  );
-}
-
 /**
- * Replaces `tuple`'s listed values with `values`, trashing owned stale values and keeping shared
- * reference values owned by their original containers.
+ * Updates `tuple`'s first value to `values[0]` while preserving any additional user-authored values
+ * at positions `1..` (their ids, order, ownership, and subtrees), matching the reference system's
+ * `doMappedDoneState → tupleValue setter` semantics. Any extra values in `values.slice(1)` are
+ * appended only if not already listed.
  */
-function setTupleValues(writer: Writer, tuple: NodeId, values: readonly NodeId[]): void {
+function applyTupleValues(writer: Writer, tuple: NodeId, values: readonly NodeId[]): void {
   const { graph } = writer;
   const current = listedNodes(graph, tuple);
-  if (current.length === values.length && current.every((id, index) => id === values[index])) {
+  if (current.length === 0) {
+    for (const value of values) {
+      addChild(writer, tuple, value);
+    }
     return;
   }
-  // Touch tuple first so trashing its last owned value never triggers make-real on the tuple.
-  writer.touch(tuple);
-  const desired = new Set(values);
-  for (const existing of current) {
-    if (desired.has(existing)) {
-      continue;
-    }
-    if (ownerOf(graph, existing) === tuple) {
-      moveToTrash(writer, existing);
-    }
-    unlistFrom(writer, existing, tuple);
-  }
-  for (let index = 0; index < values.length; index++) {
-    const value = values[index]!;
-    const nowListed = listedNodes(graph, tuple);
-    if (nowListed[index] === value) {
-      continue;
-    }
-    if (nowListed.includes(value)) {
-      moveChildTo(writer, value, tuple, tuple, index);
+  const firstTarget = values[0]!;
+  const firstCurrent = current[0]!;
+  if (firstCurrent !== firstTarget) {
+    if (current.includes(firstTarget)) {
+      writer.touch(tuple);
+      moveChildTo(writer, firstTarget, tuple, tuple, 0);
+      if (ownerOf(graph, firstCurrent) === tuple) {
+        moveToTrash(writer, firstCurrent);
+      }
+      unlistFrom(writer, firstCurrent, tuple);
     } else {
-      addChild(writer, tuple, value, index);
+      replaceValue(writer, tuple, firstCurrent, firstTarget);
+    }
+  }
+  for (const extra of values.slice(1)) {
+    if (!listedNodes(graph, tuple).includes(extra)) {
+      addChild(writer, tuple, extra);
     }
   }
 }
@@ -116,12 +106,12 @@ export function applyDoneMapping(writer: Writer, node: NodeId, rules: readonly D
     ) {
       continue;
     }
-    const validValues = rule.values.filter((value) => isUsableMappingValue(writer, value));
+    const validValues = rule.values.filter((value) => isUsableDoneMappingValue(graph, value));
     if (validValues.length === 0) {
       continue;
     }
     if (existingTuple !== undefined) {
-      setTupleValues(writer, existingTuple, validValues);
+      applyTupleValues(writer, existingTuple, validValues);
     } else {
       const tuple = newNodeId();
       const index = entryIndexForInsert(graph, node, fieldZoneIndex(writer, node));
@@ -160,18 +150,18 @@ export function syncDoneState(writer: Writer, target: NodeId | undefined): void 
     return;
   }
   const mapping = effectiveDoneStateMapping(graph, target);
-  if (mapping === undefined) {
+  if (mapping === undefined || !hasValueMappingRules(mapping.rules)) {
     return;
   }
   const mapped = evaluateMappedDone(graph, target, mapping.rules);
-  const current = ownDoneRecord(graph, target).done;
-  if (!current && mapped) {
+  const own = ownDoneRecord(graph, target);
+  if (mapped && (!own.done || own.overrideMapped)) {
     writer.touch(target);
     doneState.write(graph.store, target, writer.command, { done: true, doneAt: Date.now() });
     if (ownShowCheckbox(graph, target) === undefined && effectiveShowCheckbox(graph, target)) {
       showCheckbox.write(graph.store, target, writer.command, true);
     }
-  } else if (current && !mapped) {
+  } else if (!mapped && (own.done || own.overrideMapped)) {
     writer.touch(target);
     doneState.write(graph.store, target, writer.command, { done: false });
   }

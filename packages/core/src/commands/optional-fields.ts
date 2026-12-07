@@ -12,7 +12,6 @@ import {
   readAvailableOptionalFields,
 } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
-import { referrers } from "../graph/referrers.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { endOf } from "../operations/command-guards.ts";
@@ -20,7 +19,7 @@ import { deleteMe } from "../operations/delete.ts";
 import { canList } from "../operations/guards.ts";
 import { listUnder } from "../operations/listing.ts";
 import { Copier } from "../operations/materialize/copier.ts";
-import { ensureOptionalFieldsContainer, fieldZoneIndex } from "../operations/optional-fields.ts";
+import { ensureOptionalFieldsContainer, fieldZoneIndex, isFieldUsedElsewhere } from "../operations/optional-fields.ts";
 import { moveChildTo, setOwner } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
@@ -85,23 +84,6 @@ function findOwnOptionalTuple(graph: Graph, tag: NodeId, fieldOrTuple: NodeId): 
     }
   }
   return undefined;
-}
-
-function isFieldUsedElsewhere(graph: Graph, field: NodeId, excludingTuples: ReadonlySet<NodeId>): boolean {
-  if (referrers(graph, field).length > 0) {
-    return true;
-  }
-  for (const id of graph.store.ownership.ids()) {
-    if (
-      !excludingTuples.has(id) &&
-      isPresent(graph, id) &&
-      !isInTrash(graph, id) &&
-      tupleDefinitionRead(graph, id) === field
-    ) {
-      return true;
-    }
-  }
-  return false;
 }
 
 /** Adds an existing field definition as an optional field on `supertag`, returning the created tuple id. */
