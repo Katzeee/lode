@@ -7,12 +7,17 @@ import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import type { NodeViewConfig } from "./view.ts";
 
-function isUsableLocalField(graph: Graph, field: NodeId, existing: ReadonlySet<NodeId>): boolean {
+/** Whether `field` is a live, non-trashed, non-system node in this workspace eligible as a new view field/column. */
+export function isUsableNewLocalField(graph: Graph, field: NodeId): boolean {
   return (
-    graph.store.has(field) &&
-    !isSystemNode(graph.system, field) &&
-    (existing.has(field) || (isPresent(graph, field) && !isInTrash(graph, field)))
+    graph.store.has(field) && !isSystemNode(graph.system, field) && isPresent(graph, field) && !isInTrash(graph, field)
   );
+}
+
+function isUsableLocalField(graph: Graph, field: NodeId, existing: ReadonlySet<NodeId>): boolean {
+  return existing.has(field)
+    ? graph.store.has(field) && !isSystemNode(graph.system, field)
+    : isUsableNewLocalField(graph, field);
 }
 
 function isUsableLocalTag(graph: Graph, tag: NodeId, existing: ReadonlySet<NodeId>): boolean {

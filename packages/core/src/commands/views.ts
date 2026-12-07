@@ -186,33 +186,35 @@ export function setViewType(writer: Writer, address: NodeAddress, viewType: View
   if (current.config.viewType === viewType) {
     return false;
   }
-  let targetAddress = address;
-  let columns = current.config.columns;
-  if (viewType === "table" && columns === undefined) {
-    const host = nodeForWrite(writer, address);
-    if (host === undefined) {
-      return false;
-    }
-    targetAddress = host;
-    const observedDefaults = tableFieldDefaultEntriesRead(graph, host);
-    const discovered = initialTableColumnsForNode(graph, host);
-    columns = discovered.length > 0 ? discovered : [createBlankTableColumn(writer, host)];
-    const kept = new Set(columns);
-    const stale = observedDefaults.filter(
-      (entry) => !kept.has(entry.field) && !isValidTableFieldDefault(graph, entry.field),
-    );
-    if (stale.length > 0) {
-      writer.touch(host);
-      tableFieldDefaults.removeEntries(graph.store, host, stale, writer.command);
-    }
-    adoptTableFields(writer, host, columns);
+  if (viewType !== "table" || current.config.columns !== undefined) {
+    return setNodeView(writer, address, normalizeNodeViewConfig({ ...current.config, viewType }), accountId);
   }
-  return setNodeView(
-    writer,
-    targetAddress,
-    normalizeNodeViewConfig({ ...current.config, viewType, ...(columns !== undefined ? { columns } : {}) }),
-    accountId,
+  const discovered = initialTableColumnsForNode(graph, address);
+  // Validate the preview config before materializing or mutating host defaults so a refused switch leaves no writes or undo step.
+  if (
+    !acceptsViewConfig(
+      graph,
+      current.config,
+      normalizeNodeViewConfig({ ...current.config, viewType, columns: discovered }),
+    )
+  ) {
+    return false;
+  }
+  const host = nodeForWrite(writer, address);
+  if (host === undefined) {
+    return false;
+  }
+  const observedDefaults = tableFieldDefaultEntriesRead(graph, host);
+  const columns = discovered.length > 0 ? discovered : [createBlankTableColumn(writer, host)];
+  const kept = new Set(columns);
+  const stale = observedDefaults.filter(
+    (entry) => !kept.has(entry.field) && !isValidTableFieldDefault(graph, entry.field),
   );
+  if (stale.length > 0) {
+    writer.touch(host);
+    tableFieldDefaults.removeEntries(graph.store, host, stale, writer.command);
+  }
+  return setNodeView(writer, host, normalizeNodeViewConfig({ ...current.config, viewType, columns }), accountId);
 }
 
 export function setViewSort(
