@@ -20,6 +20,7 @@ import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForSupertag } from "../views/columns.ts";
 import type { NodeViewConfig, ViewSort, ViewType } from "../views/view.ts";
 import { nodeForWrite } from "./address.ts";
+import { acceptsSearchQuery } from "./search.ts";
 
 export type AddSupertagSearchTabOptions = {
   readonly name?: string;
@@ -56,6 +57,9 @@ export function addSupertagSearchTab(
   options: AddSupertagSearchTabOptions = {},
 ): NodeId | undefined {
   const { graph } = writer;
+  if (options.query !== undefined && !acceptsSearchQuery(graph, options.query)) {
+    return undefined;
+  }
   const tag = supertagForHomepageWrite(writer, supertag);
   if (tag === undefined) {
     return undefined;

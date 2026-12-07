@@ -34,8 +34,8 @@ export function insertReference(
   const { node } = target;
   const candidate = destination.kind === "insert" ? destination.parent : destination.row.parent;
   const parent = resolveAddress(graph, candidate);
-  // Intentional difference: the reference system can paste across workspaces. A 0.1 outline
-  // occurrence belongs to one replica and history, so a foreign clipboard id is refused.
+  // Intentional deviation: the reference system can paste across workspaces. Lode keeps each
+  // workspace graph self-contained, so a foreign clipboard id is refused.
   if (
     target.workspace !== readDocId(graph.store.doc) ||
     node === graph.system.root ||

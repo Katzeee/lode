@@ -16,6 +16,7 @@ import { resolveAddress } from "../projection/resolve.ts";
 import { personalView, sharedView, tableFieldDefaults } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForNode, isValidTableFieldDefault } from "../views/columns.ts";
+import { acceptsViewConfig } from "../views/validate.ts";
 import {
   personalViewRead,
   readNodeView,
@@ -97,7 +98,7 @@ function applySharedSortWriteBack(writer: Writer, node: NodeId, config: NodeView
  */
 function adoptTableFields(writer: Writer, host: NodeId, columns: readonly NodeId[]): void {
   for (const field of columns) {
-    if (!isSystemNode(writer.graph.system, field)) {
+    if (writer.graph.store.has(field) && !isSystemNode(writer.graph.system, field)) {
       writer.touch(host);
       tableFieldDefaults.add(writer.graph.store, host, field, writer.command);
     }
@@ -113,6 +114,9 @@ export function setNodeView(writer: Writer, address: NodeAddress, config: NodeVi
   const normalized = normalizeNodeViewConfig(config);
   const resolved = resolveAddress(graph, address);
   const current = readNodeView(graph, resolved, accountId);
+  if (!acceptsViewConfig(graph, current.config, normalized)) {
+    return false;
+  }
   const configChanged =
     !(accountId === undefined ? current.hasSharedDefault : current.hasPersonalOverride) ||
     !sameNodeViewConfig(current.config, normalized);

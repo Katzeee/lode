@@ -15,6 +15,7 @@ import {
   removeSupertagTab,
   removeTag,
   reorderSupertagTab,
+  setSearchQuery,
   setViewColumns,
   setViewFilters,
   setViewSort,
@@ -462,4 +463,48 @@ test("template edits across unoverridden old, overridden old, and new instances 
     readPlainChildSummary(reopened, oldEdited).map((c) => c.text),
     ["Team Guide", "Retrospective", "Custom Checklist"],
   );
+});
+
+test("search tabs and view configs reject foreign or unresolvable node IDs without polluting snapshots", (t) => {
+  const a = open(t, 1n);
+  const b = open(t, 2n);
+
+  const aTag = a.execute(createSupertag, "LocalTask");
+  const aField = createField(a, "LocalField");
+  const aTrashedField = createField(a, "TrashedField");
+  ok(a.execute(deleteOccurrence, { parent: a.system.schema, node: aTrashedField }));
+  const aContainer = named(a, "Container");
+
+  const bTag = b.execute(createSupertag, "ForeignTask");
+  const bField = createField(b, "ForeignField");
+
+  const aDefaultTab = a.readSupertagHomepage(aTag)!.entries[0]!.node;
+
+  // Reject foreign tag queries in both addSupertagSearchTab and setSearchQuery.
+  equal(a.execute(addSupertagSearchTab, aTag, { name: "Bad Tab", query: { type: "supertag", tag: bTag } }), undefined);
+  equal(a.readSupertagHomepage(aTag)!.entries.length, 1);
+  equal(a.execute(setSearchQuery, aDefaultTab, { type: "supertag", tag: bTag }), false);
+
+  // Reject foreign/trashed fields and foreign supertags in view columns, filters, and sorts.
+  equal(a.execute(setViewColumns, aContainer, [bField]), false);
+  equal(a.execute(setViewColumns, aContainer, [aField, bField]), false);
+  equal(a.execute(setViewColumns, aContainer, [aTrashedField]), false);
+  equal(a.execute(setViewFilters, aContainer, [{ type: "field", field: bField, value: "x" }]), false);
+  equal(a.execute(setViewFilters, aContainer, [{ type: "supertag", tag: bTag }]), false);
+  equal(a.execute(setViewSort, aContainer, [{ field: { type: "field", field: bField }, direction: "asc" }]), false);
+  equal(a.readNodeView(aContainer).source, "implicit");
+  equal(a.readNodeView(aContainer).config.columns, undefined);
+
+  // A local column trashed later does not block unrelated view edits (e.g. switching view type).
+  ok(a.execute(setViewType, aContainer, "table"));
+  ok(a.execute(setViewColumns, aContainer, [aField]));
+  ok(a.execute(deleteOccurrence, { parent: a.system.schema, node: aField }));
+  ok(a.execute(setViewType, aContainer, "outline"));
+  equal(a.readNodeView(aContainer).config.viewType, "outline");
+
+  // Reopen confirms no foreign IDs were persisted in tabs or view state.
+  const reopened = Workspace.open(a.snapshot(), 3n);
+  t.after(() => reopened.close());
+  equal(reopened.readSupertagHomepage(aTag)!.entries.length, 1);
+  deepStrictEqual(reopened.readNodeView(aContainer).config.columns, [aField]);
 });

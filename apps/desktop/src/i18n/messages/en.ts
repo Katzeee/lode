@@ -116,7 +116,7 @@ export const enMessages: MessageCatalog = {
     "reference.copiedToast": "Reference copied",
     "reference.paste": "Paste reference",
     "reference.cannotPasteHere": "Cannot paste this reference here.",
-    "reference.crossWorkspaceUnsupported": "Cross-workspace block references are not supported yet.",
+    "reference.crossWorkspaceUnsupported": "Block references can only point to nodes in the current workspace.",
     "reference.promote": "Promote to original",
     "reference.setAlias": "Set alias…",
     "reference.editAlias": "Edit alias…",
