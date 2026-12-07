@@ -40,8 +40,7 @@ export function readCausalValue<V>(
   return causalFrontier(readCausalEntries<V>(facts, prefix)).sort(compare)[0]?.value;
 }
 
-/** Writes `value` into every observed `<base><scope>|` causal register under `facts`. */
-export function writeAllCausalScopes<V>(facts: LoroMap, base: string, command: CommandId, value: V): void {
+function causalScopes(facts: LoroMap | undefined, base: string): Set<string> {
   const scopes = new Set<string>();
   for (const key of keysWithPrefix(facts, base)) {
     const rest = key.slice(base.length);
@@ -50,7 +49,24 @@ export function writeAllCausalScopes<V>(facts: LoroMap, base: string, command: C
       scopes.add(rest.slice(0, sep));
     }
   }
-  for (const scope of scopes) {
+  return scopes;
+}
+
+/** Reads every resolved `<base><scope>|` causal register under `facts`. */
+export function readAllCausalScopes<V>(facts: LoroMap | undefined, base: string): V[] {
+  const values: V[] = [];
+  for (const scope of causalScopes(facts, base)) {
+    const value = readCausalValue<V>(facts, `${base}${scope}|`);
+    if (value !== undefined) {
+      values.push(value);
+    }
+  }
+  return values;
+}
+
+/** Writes `value` into every observed `<base><scope>|` causal register under `facts`. */
+export function writeAllCausalScopes<V>(facts: LoroMap, base: string, command: CommandId, value: V): void {
+  for (const scope of causalScopes(facts, base)) {
     writeCausalEntry(facts, `${base}${scope}|`, command, value);
   }
 }

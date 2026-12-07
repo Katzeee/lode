@@ -730,3 +730,153 @@ test("concurrent check vs mapped-field deletion converges to not-done across Don
   equal(c.readDoneState(cTask).isDone, false);
   equal(d.readDoneState(cTask).isDone, false);
 });
+
+test("multi-value checked mapping matches OR but writes only the primary option so unchecking does not leak extra matched options", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const status = w.execute(createStatusField, taskTag, "Status", ["Waiting", "Open", "Done", "Closed"]);
+  const [waitingOpt, openOpt, doneOpt, closedOpt] = status.options as [NodeId, NodeId, NodeId, NodeId];
+
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt, closedOpt] }],
+      unchecked: [{ field: status.field, action: "setValues", values: [openOpt] }],
+    }),
+  );
+
+  const task = named(w, "Release checklist");
+  const unrelatedChild = named(w, "Scratch note", task);
+  w.execute(addTag, [task], taskTag);
+  const local = w.execute(createEmptyTupleOnNode, task, status.field);
+  ok(w.execute(enterReference, { parent: local.tuple, node: local.value }, waitingOpt, "pick"));
+  const userNote = named(w, "User note", local.tuple);
+  const detail = named(w, "Detail", userNote);
+
+  // Check writes only Done (primary option), keeping User note and its Detail subtree intact.
+  ok(w.execute(setDone, task, true));
+  equal(w.readDoneState(task).isDone, true);
+  deepStrictEqual(
+    w.readOutline(local.tuple).rows.map((r) => r.node),
+    [doneOpt, userNote],
+  );
+  equal(w.execute(readOwner, userNote), local.tuple);
+  deepStrictEqual(
+    w.readOutline(userNote).rows.map((r) => r.node),
+    [detail],
+  );
+
+  // Uncheck writes only Open, keeping User note intact; deleting an unrelated child does not re-check the task.
+  ok(w.execute(setDone, task, false));
+  equal(w.readDoneState(task).isDone, false);
+  deepStrictEqual(
+    w.readOutline(local.tuple).rows.map((r) => r.node),
+    [openOpt, userNote],
+  );
+  ok(w.execute(deleteOccurrence, { parent: task, node: unrelatedChild }));
+  equal(w.readDoneState(task).isDone, false);
+
+  // Secondary option (Closed) still participates in OR matching when picked directly on the field.
+  const task2 = named(w, "Manual closed task");
+  w.execute(addTag, [task2], taskTag);
+  const projectedTuple = w.readOutline(task2).rows[0]!.node;
+  const projectedEmpty = w.readOutline(projectedTuple).rows[0]!.node;
+  ok(w.execute(enterReference, { parent: projectedTuple, node: projectedEmpty }, closedOpt, "pick"));
+  equal(w.readDoneState(task2).isDone, true);
+});
+
+test("trashing a mapping's target value deactivates the dead rule symmetrically so checking a task produces a visible done state and Undo", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const status = w.execute(createStatusField, taskTag, "Status", ["Todo", "Done"]);
+  const doneOpt = status.options[1]!;
+
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  // Move the Done option into Trash.
+  const optionsTuple = w.execute(readOwner, doneOpt);
+  ok(optionsTuple);
+  ok(w.execute(deleteOccurrence, { parent: optionsTuple, node: doneOpt }));
+
+  // Checking a new task visibly marks it done (no invisible write) and Undo reverts it cleanly.
+  const task = named(w, "After trash task");
+  w.execute(addTag, [task], taskTag);
+  ok(w.execute(setDone, task, true));
+  equal(w.readDoneState(task).isDone, true);
+  ok(typeof w.readDoneState(task).doneAt === "number");
+
+  const doneSearchHost = named(w, "All done");
+  const doneSearch = w.execute(
+    convertToSearch,
+    { parent: w.system.home, node: doneSearchHost },
+    { type: "done", done: true },
+    "All done",
+  );
+  ok(doneSearch);
+  ok((w.readLiveSearch(doneSearch)?.matches ?? []).some((m) => m.node === task));
+
+  ok(w.undo()); // undoes convertToSearch
+  ok(w.undo()); // undoes doneSearchHost edit/create... check setDone Undo on fresh task:
+  const task2 = named(w, "Undoable task");
+  w.execute(addTag, [task2], taskTag);
+  ok(w.execute(setDone, task2, true));
+  equal(w.readDoneState(task2).isDone, true);
+  ok(w.undo());
+  equal(w.readDoneState(task2).isDone, false);
+});
+
+test("removing the last mapping supertag after concurrent check vs field-delete preserves the visible not-done state and supports Undo", (t) => {
+  const a = open(t, 1n);
+  const taskTag = a.execute(createSupertag, "Task");
+  const status = a.execute(createStatusField, taskTag, "Status", ["Todo", "Done"]);
+  const doneOpt = status.options[1]!;
+  ok(a.execute(setShowCheckbox, taskTag, true));
+  ok(
+    a.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: status.field, action: "setValues", values: [doneOpt] }],
+      unchecked: [],
+    }),
+  );
+
+  const task = named(a, "Concurrent untag task");
+  a.execute(addTag, [task], taskTag);
+  const local = a.execute(createEmptyTupleOnNode, task, status.field);
+  const pureDoneHost = named(a, "Pure done search");
+  const pureDoneSearch = a.execute(
+    convertToSearch,
+    { parent: a.system.home, node: pureDoneHost },
+    { type: "done", done: true },
+    "Pure done search",
+  );
+  ok(pureDoneSearch);
+
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  ok(a.execute(setDone, task, true));
+  ok(b.execute(deleteOccurrence, { parent: task, node: local.tuple }));
+  exchange(a, b);
+  equal(a.readDoneState(task).isDone, false);
+  deepStrictEqual(a.readLiveSearch(pureDoneSearch)?.matches ?? [], []);
+
+  // Removing the last supertag preserves the visible not-done state instead of resurfacing A's stale done flag.
+  ok(a.execute(removeTag, [task], taskTag));
+  equal(a.readDoneState(task).isDone, false);
+  deepStrictEqual(a.readLiveSearch(pureDoneSearch)?.matches ?? [], []);
+
+  // Undoing removeTag restores the supertag (still not done); if B then undoes deleting Status, task becomes done again.
+  ok(a.undo());
+  equal(a.readDoneState(task).isDone, false);
+  exchange(a, b);
+  ok(b.undo());
+  exchange(a, b);
+  equal(a.readDoneState(task).isDone, true);
+  equal(b.readDoneState(task).isDone, true);
+  ok((a.readLiveSearch(pureDoneSearch)?.matches ?? []).some((m) => m.node === task));
+});

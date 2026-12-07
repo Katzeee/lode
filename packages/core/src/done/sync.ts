@@ -16,10 +16,10 @@ import { doneState, showCheckbox } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import {
+  activeValueMappingRules,
   effectiveDoneStateMapping,
   effectiveShowCheckbox,
   evaluateMappedDone,
-  hasValueMappingRules,
   isUsableDoneMappingValue,
   ownDoneRecord,
   ownShowCheckbox,
@@ -39,38 +39,30 @@ function findOwnTupleByField(writer: Writer, host: NodeId, field: NodeId): NodeI
 }
 
 /**
- * Updates `tuple`'s first value to `values[0]` while preserving any additional user-authored values
- * at positions `1..` (their ids, order, ownership, and subtrees), matching the reference system's
- * `doMappedDoneState → tupleValue setter` semantics. Any extra values in `values.slice(1)` are
- * appended only if not already listed.
+ * Updates `tuple`'s first value to `target` while preserving any additional user-authored values at
+ * positions `1..` (their ids, order, ownership, and subtrees), matching the reference system's
+ * `doMappedDoneState → tupleValue setter` semantics.
  */
-function applyTupleValues(writer: Writer, tuple: NodeId, values: readonly NodeId[]): void {
+function applyFirstTupleValue(writer: Writer, tuple: NodeId, target: NodeId): void {
   const { graph } = writer;
   const current = listedNodes(graph, tuple);
   if (current.length === 0) {
-    for (const value of values) {
-      addChild(writer, tuple, value);
-    }
+    addChild(writer, tuple, target);
     return;
   }
-  const firstTarget = values[0]!;
   const firstCurrent = current[0]!;
-  if (firstCurrent !== firstTarget) {
-    if (current.includes(firstTarget)) {
-      writer.touch(tuple);
-      moveChildTo(writer, firstTarget, tuple, tuple, 0);
-      if (ownerOf(graph, firstCurrent) === tuple) {
-        moveToTrash(writer, firstCurrent);
-      }
-      unlistFrom(writer, firstCurrent, tuple);
-    } else {
-      replaceValue(writer, tuple, firstCurrent, firstTarget);
-    }
+  if (firstCurrent === target) {
+    return;
   }
-  for (const extra of values.slice(1)) {
-    if (!listedNodes(graph, tuple).includes(extra)) {
-      addChild(writer, tuple, extra);
+  if (current.includes(target)) {
+    writer.touch(tuple);
+    moveChildTo(writer, target, tuple, tuple, 0);
+    if (ownerOf(graph, firstCurrent) === tuple) {
+      moveToTrash(writer, firstCurrent);
     }
+    unlistFrom(writer, firstCurrent, tuple);
+  } else {
+    replaceValue(writer, tuple, firstCurrent, target);
   }
 }
 
@@ -106,19 +98,19 @@ export function applyDoneMapping(writer: Writer, node: NodeId, rules: readonly D
     ) {
       continue;
     }
-    const validValues = rule.values.filter((value) => isUsableDoneMappingValue(graph, value));
-    if (validValues.length === 0) {
+    // All values in a `setValues` rule participate in OR matching (`evaluateMappedDone`), while
+    // checkbox writes apply only the primary value (`validValues[0]`), matching `doMappedDoneState`.
+    const primaryValue = rule.values.find((value) => isUsableDoneMappingValue(graph, value));
+    if (primaryValue === undefined) {
       continue;
     }
     if (existingTuple !== undefined) {
-      applyTupleValues(writer, existingTuple, validValues);
+      applyFirstTupleValue(writer, existingTuple, primaryValue);
     } else {
       const tuple = newNodeId();
       const index = entryIndexForInsert(graph, node, fieldZoneIndex(writer, node));
       writer.create([{ id: tuple, parent: node, listed: true, index, kind: "tuple", tupleDefinitionId: rule.field }]);
-      for (const value of validValues) {
-        addChild(writer, tuple, value);
-      }
+      addChild(writer, tuple, primaryValue);
     }
   }
 }
@@ -150,10 +142,11 @@ export function syncDoneState(writer: Writer, target: NodeId | undefined): void 
     return;
   }
   const mapping = effectiveDoneStateMapping(graph, target);
-  if (mapping === undefined || !hasValueMappingRules(mapping.rules)) {
+  const activeRules = mapping === undefined ? [] : activeValueMappingRules(graph, mapping.rules);
+  if (activeRules.length === 0) {
     return;
   }
-  const mapped = evaluateMappedDone(graph, target, mapping.rules);
+  const mapped = evaluateMappedDone(graph, target, activeRules);
   const own = ownDoneRecord(graph, target);
   if (mapped && (!own.done || own.overrideMapped)) {
     writer.touch(target);
@@ -164,5 +157,45 @@ export function syncDoneState(writer: Writer, target: NodeId | undefined): void 
   } else if (!mapped && (own.done || own.overrideMapped)) {
     writer.touch(target);
     doneState.write(graph.store, target, writer.command, { done: false });
+  }
+}
+
+/**
+ * Keeps `node`'s completion state consistent after a tag removal: if another supertag still
+ * supplies live value-mapping rules, syncs against it; otherwise persists the exact visible
+ * completion state the user saw before untagging so a stale concurrent `doneState` register never
+ * resurfaces when the last mapping tag is removed.
+ */
+export function syncDoneAfterTagRemoval(
+  writer: Writer,
+  node: NodeId,
+  previousDone: boolean,
+  previousDoneAt: number | undefined,
+): void {
+  const { graph } = writer;
+  if (
+    !isPresent(graph, node) ||
+    isInTrash(graph, node) ||
+    isSystemNode(graph.system, node) ||
+    isNavigationContainer(graph.system, node) ||
+    isSupertag(graph, node) ||
+    isHomepageContainer(graph, node) ||
+    isInsideOptionalFieldsContainer(graph, node)
+  ) {
+    return;
+  }
+  const mapping = effectiveDoneStateMapping(graph, node);
+  const activeRules = mapping === undefined ? [] : activeValueMappingRules(graph, mapping.rules);
+  if (activeRules.length > 0) {
+    syncDoneState(writer, node);
+    return;
+  }
+  const own = ownDoneRecord(graph, node);
+  if (!previousDone && (own.done || own.overrideMapped)) {
+    writer.touch(node);
+    doneState.write(graph.store, node, writer.command, { done: false });
+  } else if (previousDone && (!own.done || own.overrideMapped)) {
+    writer.touch(node);
+    doneState.write(graph.store, node, writer.command, { done: true, doneAt: previousDoneAt ?? Date.now() });
   }
 }

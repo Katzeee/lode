@@ -9,6 +9,7 @@ import { peerOf, type CommandId } from "./command-id.ts";
 import {
   compareCommands,
   keysWithPrefix,
+  readAllCausalScopes,
   readCausalValue,
   writeAllCausalScopes,
   writeCausalEntry,
@@ -70,13 +71,7 @@ const NAME_BASE = "nameBase";
 const NAME_SEEDED = "nameSeeded";
 const REAL = "real|";
 const SUPPORT = "sup|";
-const KIND = "kind|";
-const SHARED_VIEW = "view|shared|";
 const PERSONAL_VIEW = "view|user|";
-const DONE_STATE = "done|";
-const SHOW_CHECKBOX = "checkbox|";
-const DONE_MAPPING = "doneMap|";
-const CLEAR_DONE_MAPPING = "doneClearMap|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -293,7 +288,7 @@ function causalRegister<V>(
  * over a competing search or plain clear, and Undo reveals the other concurrent conversion.
  */
 export const kindEdits = causalRegister<KindChange>(
-  KIND,
+  "kind|",
   (a, b) => Number(b.value.type === "kind") - Number(a.value.type === "kind") || compareCommands(a.command, b.command),
 );
 
@@ -310,19 +305,19 @@ export const searchEdits = {
 };
 
 /** Shared default view configuration attached to any node (`null` explicitly clears to implicit Outline). */
-export const sharedView = causalRegister<NodeViewConfig | null>(SHARED_VIEW);
+export const sharedView = causalRegister<NodeViewConfig | null>("view|shared|");
 
 /** Node completion state (`done` + `doneAt`). Causal frontier resolves concurrent toggles deterministically and isolates Undo per peer. */
-export const doneState = causalRegister<DoneRecord>(DONE_STATE);
+export const doneState = causalRegister<DoneRecord>("done|");
 
 /** Node checkbox display setting (`true` show, `false` hide, `null` clear to inherit from supertags). */
-export const showCheckbox = causalRegister<boolean | null>(SHOW_CHECKBOX);
+export const showCheckbox = causalRegister<boolean | null>("checkbox|");
 
 /** Rules mapping checked state to/from field values (`null` clears). */
-export const doneStateMapping = causalRegister<readonly DoneMappingRule[] | null>(DONE_MAPPING);
+export const doneStateMapping = causalRegister<readonly DoneMappingRule[] | null>("doneMap|");
 
 /** Rules mapping unchecked state to field values (`null` clears). */
-export const clearDoneStateMapping = causalRegister<readonly DoneMappingRule[] | null>(CLEAR_DONE_MAPPING);
+export const clearDoneStateMapping = causalRegister<readonly DoneMappingRule[] | null>("doneClearMap|");
 
 /**
  * CRDT-native Observed-Remove ordered table field defaults on a host: concurrent field adoptions
@@ -354,6 +349,10 @@ const personalViewPrefix = (accountId: string): string => `${PERSONAL_VIEW}${enc
 export const personalView = {
   read: (store: Store, id: NodeId, accountId: string): NodeViewConfig | null | undefined =>
     readCausalValue<NodeViewConfig | null>(factsOf(store, id), personalViewPrefix(accountId)),
+  readAll: (store: Store, id: NodeId): NodeViewConfig[] =>
+    readAllCausalScopes<NodeViewConfig | null>(factsOf(store, id), PERSONAL_VIEW).filter(
+      (value): value is NodeViewConfig => value !== null,
+    ),
   write: (store: Store, id: NodeId, accountId: string, command: CommandId, value: NodeViewConfig | null): void =>
     writeCausalEntry(writableFacts(store, id), personalViewPrefix(accountId), command, value),
   clearAll(store: Store, id: NodeId, command: CommandId): void {
