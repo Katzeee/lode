@@ -72,35 +72,23 @@ function resolveSearchContext(graph: Graph, resolved: NodeAddress): NodeId | und
 }
 
 /**
- * Matches the reference system's live-search disqualification rules (`isDisqualifiedFromSearch` +
- * `fG`): excludes system/navigation/container/Trash/unnamed/schema/definition/holder nodes.
+ * Matches the reference system's local candidate + result gate (`KS` / `Ime` + `JS`): excludes Trash,
+ * system/nav nodes, metanodes, homepage containers, associated-data holders, supertag definitions, and
+ * nodes without a display name (`JS` checks `nameOrComputedName`, which reduces to `hasName` until
+ * title expressions are implemented).
  */
 function isSearchCandidate(graph: Graph, node: NodeId): boolean {
-  const { home, schema } = graph.system;
-  if (
-    node === home ||
-    node === schema ||
-    isSystemNode(graph.system, node) ||
-    !canNavigateTo(graph, node) ||
-    !hasName(graph, node) ||
-    isSupertag(graph, node) ||
-    isFieldDefinition(graph, node) ||
-    effectivePair(graph, node) !== undefined
-  ) {
-    return false;
-  }
-  const visited = new Set<NodeId>();
-  for (
-    let current = ownerOf(graph, node);
-    current !== undefined && !visited.has(current);
-    current = ownerOf(graph, current)
-  ) {
-    if (current === schema || isSupertag(graph, current) || isHomepageContainer(graph, current)) {
-      return false;
-    }
-    visited.add(current);
-  }
-  return true;
+  const owner = ownerOf(graph, node);
+  return (
+    canNavigateTo(graph, node) &&
+    owner !== undefined &&
+    !isSystemNode(graph.system, node) &&
+    !isHomepageContainer(graph, node) &&
+    effectivePair(graph, node) === undefined &&
+    !isSupertag(graph, node) &&
+    !(isFieldDefinition(graph, node) && !lists(graph, owner, node)) &&
+    hasName(graph, node)
+  );
 }
 
 function matchesQuery(graph: Graph, node: NodeId, query: SearchQuery, context: NodeId | undefined): boolean {

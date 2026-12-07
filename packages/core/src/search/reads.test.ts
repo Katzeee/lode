@@ -552,3 +552,38 @@ test("concurrent same-order tag additions break ties numerically by peer id rath
     );
   }
 });
+
+test("converting an ancestor folder to a Supertag keeps its tagged child in that tag's homepage across Undo, Redo, and reopen", (t) => {
+  const w = open(t, 1n);
+  const task = w.execute(createSupertag, "Task");
+  const folder = named(w, "Folder");
+  const child = named(w, "Named child", folder);
+  ok(w.execute(addTag, [child], task));
+
+  const taskDefaultTab = w.readSupertagHomepage(task)!.entries[0]!.node;
+  deepStrictEqual(
+    w.readLiveSearch(taskDefaultTab)?.matches.map((m) => m.node),
+    [child],
+  );
+
+  // Converting Folder to a Supertag in place must not disqualify its tagged ordinary child.
+  ok(w.execute(convertToSupertag, [folder], w.system.home));
+  deepStrictEqual(
+    w.readLiveSearch(taskDefaultTab)?.matches.map((m) => m.node),
+    [child],
+  );
+
+  ok(w.undo());
+  deepStrictEqual(
+    w.readLiveSearch(taskDefaultTab)?.matches.map((m) => m.node),
+    [child],
+  );
+
+  ok(w.redo());
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  deepStrictEqual(
+    reopened.readLiveSearch(taskDefaultTab)?.matches.map((m) => m.node),
+    [child],
+  );
+});

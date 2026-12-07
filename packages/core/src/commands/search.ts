@@ -33,7 +33,7 @@ export function convertToSearch(
   const address = resolveAddress(graph, occurrence.node);
   const parent = resolveAddress(graph, occurrence.parent);
   if (
-    !acceptsQuery(graph, query) ||
+    !acceptsSearchQuery(graph, query) ||
     !canEditName(graph, endOf(address)) ||
     !canEditSearchAt(graph, address) ||
     !canChangeToSearch(graph, address) ||
@@ -78,7 +78,7 @@ export function setSearchQuery(writer: Writer, address: NodeAddress, query: Sear
   if (
     current === undefined ||
     !canEditSearchAt(graph, address) ||
-    !acceptsQuery(graph, query) ||
+    !acceptsSearchQuery(graph, query) ||
     sameSearchQuery(current, query)
   ) {
     return false;
@@ -119,7 +119,8 @@ function canEditSearchAt(graph: Graph, address: NodeAddress): boolean {
   );
 }
 
-function acceptsQuery(graph: Graph, query: SearchQuery): boolean {
+/** Validates that every node target referenced by `query` exists live in this workspace. */
+export function acceptsSearchQuery(graph: Graph, query: SearchQuery): boolean {
   switch (query.type) {
     case "empty":
       return true;
@@ -130,6 +131,6 @@ function acceptsQuery(graph: Graph, query: SearchQuery): boolean {
     case "ownedBy":
       return query.owner === "context" || (graph.store.has(query.owner) && !isInTrash(graph, query.owner));
     case "and":
-      return query.clauses.length > 0 && query.clauses.every((clause) => acceptsQuery(graph, clause));
+      return query.clauses.length > 0 && query.clauses.every((clause) => acceptsSearchQuery(graph, clause));
   }
 }

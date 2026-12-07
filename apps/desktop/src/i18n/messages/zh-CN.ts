@@ -114,7 +114,7 @@ export const zhCNMessages: MessageCatalog = {
     "reference.copiedToast": "已复制节点引用",
     "reference.paste": "粘贴引用",
     "reference.cannotPasteHere": "无法在此位置粘贴该引用。",
-    "reference.crossWorkspaceUnsupported": "暂不支持跨工作区粘贴块级引用。",
+    "reference.crossWorkspaceUnsupported": "块引用只能指向当前工作区的节点。",
     "reference.promote": "转为原件",
     "reference.setAlias": "设置别名…",
     "reference.editAlias": "编辑别名…",
