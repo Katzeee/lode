@@ -1,4 +1,4 @@
-// Purpose: Executes outline keyboard actions against a workspace replica and directs editor focus.
+// Purpose: Executes outline keyboard actions against a workspace replica with path-scoped focus and unfiltered sibling reordering.
 
 import {
   addressKey,
@@ -10,20 +10,21 @@ import {
   mergeForward,
   move,
   outdent,
+  sameAddress,
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
 import type { LineAction, LineRange } from "./line-editor.tsx";
-import { plainText, type TreeRow } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, type TreeRow } from "./workspace-helpers.ts";
 
 export type ActionContext = Readonly<{
   replica: Workspace;
   visible: readonly TreeRow[];
   visibleIndex: ReadonlyMap<string, number>;
-  directFocus: (node: NodeAddress, offset: number, end?: number) => void;
-  moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange) => void;
+  directFocus: (pathKey: string, offset: number, end?: number) => void;
+  moveFocusVertical: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
   resetGoal: () => void;
-  setExpanded: (key: string, open: boolean) => void;
+  setExpanded: (pathKey: string, open: boolean) => void;
   onOpenNode: (node: NodeAddress) => void;
   onGoBack: () => void;
   history: (action: "undo" | "redo") => void;
@@ -42,7 +43,8 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     onGoBack,
     history,
   } = context;
-  const { line, key, depth, siblingIndex, siblingCount, grandparent, previousSibling, expanded } = row;
+  const { line, path, key, depth, grandparent, previousSibling, nextSibling, expanded } = row;
+  const parentPath = path.slice(0, -1);
   const index = visibleIndex.get(key) ?? -1;
   if (action !== "move-up" && action !== "move-down") {
     resetGoal();
@@ -51,13 +53,17 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     case "enter": {
       const node = replica.execute(enter, line, range, expanded);
       if (node !== undefined) {
-        directFocus(node, 0);
+        const isDirectChild = replica.readOutline(line.node).rows.some((entry) => sameAddress(entry.node, node));
+        const targetPath = isDirectChild
+          ? extendPath(path, addressKey(node))
+          : extendPath(parentPath, addressKey(node));
+        directFocus(pathKeyOf(targetPath), 0);
       }
       break;
     }
     case "cycle-done":
       if (replica.execute(cycleDoneState, line.node)) {
-        directFocus(line.node, range.start, range.end);
+        directFocus(key, range.start, range.end);
       }
       break;
     case "escape":
@@ -65,33 +71,47 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     case "indent":
       if (replica.execute(indent, line)) {
         if (previousSibling !== undefined) {
-          setExpanded(addressKey(previousSibling.node), true);
+          const prevPath = extendPath(parentPath, addressKey(previousSibling.node));
+          setExpanded(pathKeyOf(prevPath), true);
+          directFocus(pathKeyOf(extendPath(prevPath, addressKey(line.node))), range.start, range.end);
+        } else {
+          directFocus(key, range.start, range.end);
         }
-        directFocus(line.node, range.start, range.end);
       }
       break;
     case "outdent":
       if (grandparent !== undefined && replica.execute(outdent, line, grandparent)) {
-        directFocus(line.node, range.start, range.end);
+        const grandparentPath = path.slice(0, -2);
+        directFocus(pathKeyOf(extendPath(grandparentPath, addressKey(line.node))), range.start, range.end);
       }
       break;
-    case "move-row-up":
-      if (siblingIndex > 0 && replica.execute(move, line, line.parent, siblingIndex - 1)) {
-        directFocus(line.node, range.start, range.end);
+    case "move-row-up": {
+      const targetIndex =
+        previousSibling === undefined
+          ? -1
+          : replica.readOutline(line.parent).rows.findIndex((entry) => sameAddress(entry.node, previousSibling.node));
+      if (targetIndex >= 0 && replica.execute(move, line, line.parent, targetIndex)) {
+        directFocus(key, range.start, range.end);
       }
       break;
-    case "move-row-down":
-      if (siblingIndex < siblingCount - 1 && replica.execute(move, line, line.parent, siblingIndex + 1)) {
-        directFocus(line.node, range.start, range.end);
+    }
+    case "move-row-down": {
+      const targetIndex =
+        nextSibling === undefined
+          ? -1
+          : replica.readOutline(line.parent).rows.findIndex((entry) => sameAddress(entry.node, nextSibling.node));
+      if (targetIndex >= 0 && replica.execute(move, line, line.parent, targetIndex)) {
+        directFocus(key, range.start, range.end);
       }
       break;
+    }
     case "delete-node": {
       const previous = index > 0 ? visible[index - 1] : undefined;
       const next = nextNonDescendant(visible, index, depth);
       const target = previous ?? next;
       const caret = previous === undefined ? 0 : plainText(previous.line.name).length;
       if (replica.execute(deleteOccurrence, line) && target !== undefined) {
-        directFocus(target.line.node, caret);
+        directFocus(target.key, caret);
       }
       break;
     }
@@ -101,14 +121,14 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
         const target = previous ?? visible[index + 1];
         const caret = previous === undefined ? 0 : plainText(previous.line.name).length;
         if (replica.execute(deleteOccurrence, line) && target !== undefined) {
-          directFocus(target.line.node, caret);
+          directFocus(target.key, caret);
         }
         break;
       }
       if (previous !== undefined) {
         const caret = plainText(previous.line.name).length;
         if (replica.execute(mergeBackward, line, previous.line.node)) {
-          directFocus(previous.line.node, caret);
+          directFocus(previous.key, caret);
         }
       }
       break;
@@ -116,21 +136,21 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     case "delete-end": {
       const next = index >= 0 ? visible[index + 1] : undefined;
       if (next !== undefined && replica.execute(mergeForward, line, next.line.node, expanded)) {
-        directFocus(line.node, range.start);
+        directFocus(key, range.start);
       }
       break;
     }
     case "move-up": {
       const previous = index > 0 ? visible[index - 1] : undefined;
       if (previous !== undefined) {
-        moveFocusVertical(previous.line.node, "up", range);
+        moveFocusVertical(previous.key, "up", range);
       }
       break;
     }
     case "move-down": {
       const next = index >= 0 ? visible[index + 1] : undefined;
       if (next !== undefined) {
-        moveFocusVertical(next.line.node, "down", range);
+        moveFocusVertical(next.key, "down", range);
       }
       break;
     }

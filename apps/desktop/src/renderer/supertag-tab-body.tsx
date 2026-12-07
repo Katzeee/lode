@@ -1,6 +1,7 @@
-// Purpose: Renders the active tab of a Supertag Homepage as a real node (clickable search/node bullet, editable title, inline view actions, and unified Table/Outline view).
+// Purpose: Renders the active tab of a Supertag Homepage as a real node header (NodeBullet, editable LineEditor, inline view actions) above the unified <NodeView>.
 
 import {
+  addressKey,
   discardPersonalView,
   editText,
   removeSupertagTab,
@@ -12,7 +13,7 @@ import {
   type SupertagHomepageEntry,
   type Workspace,
 } from "@lode/core";
-import { Badge, Box, Button, DropdownMenu, Flex, Icon, IconButton, Outline, Text, Tooltip } from "@cairn/ui";
+import { Badge, Box, Button, DropdownMenu, Flex, Icon, IconButton, Text, Tooltip } from "@cairn/ui";
 import {
   ArrowLeft,
   ArrowRight,
@@ -25,18 +26,15 @@ import {
   Trash2,
 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { EmbeddedOutline } from "./embedded-outline.tsx";
 import { LineEditor } from "./line-editor.tsx";
-import type { PinFor } from "./node-menu.tsx";
-import { NodeTableView } from "./node-table-view.tsx";
+import { NodeBullet } from "./node-line.tsx";
 import { collectCandidateFields, LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
+import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { plainText } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type SupertagTabBodyProps = Readonly<{
-  sessions: WorkspaceSessions;
   replica: Workspace;
   root: NodeAddress;
   supertagId: NodeId;
@@ -48,14 +46,11 @@ type SupertagTabBodyProps = Readonly<{
   createRowSignal: number;
   onQuickCreate: () => void;
   closing: boolean;
-  pinFor: PinFor;
   onOpenNode: (node: NodeAddress) => void;
-  onZoomOut: () => void;
   onTabRemoved: () => void;
 }>;
 
 export function SupertagTabBody({
-  sessions,
   replica,
   root,
   supertagId,
@@ -67,9 +62,7 @@ export function SupertagTabBody({
   createRowSignal,
   onQuickCreate,
   closing,
-  pinFor,
   onOpenNode,
-  onZoomOut,
   onTabRemoved,
 }: SupertagTabBodyProps) {
   const { t } = useI18n();
@@ -79,6 +72,7 @@ export function SupertagTabBody({
   const isSearchTab = entry.kind === "search" || replica.readLiveSearch(entry.node) !== undefined;
   const isTable = viewItems.view.config.viewType === "table";
   const toolbarVisible = showToolbar || viewItems.view.config.filters.length > 0;
+  const tabPath = [addressKey(root), addressKey(entry.node)];
 
   const tabMenuItems = (
     <>
@@ -118,9 +112,10 @@ export function SupertagTabBody({
     <Flex direction="column" gap="3">
       <Flex align="center" gap="2" justify="between" wrap="wrap">
         <Flex align="center" gap="2" minWidth="0" wrap="wrap">
-          <Outline.Bullet
+          <NodeBullet
+            header={{ ...entry.header, kind: isSearchTab ? "search" : undefined }}
             label={t("homepage.openTabNode")}
-            marker={isSearchTab ? "search" : entry.header.isSupertag ? "tag" : "dot"}
+            node={entry.node}
             onClick={() => onOpenNode(entry.node)}
             reference={entry.link === "reference"}
           />
@@ -220,32 +215,13 @@ export function SupertagTabBody({
         />
       )}
 
-      {isTable ? (
-        <NodeTableView
-          address={entry.node}
-          closing={closing}
-          createRowSignal={createRowSignal}
-          onOpenNode={onOpenNode}
-          onZoomOut={onZoomOut}
-          pinFor={pinFor}
-          replica={replica}
-          sessions={sessions}
-          title={tabTitle}
-          viewItems={viewItems}
-        />
-      ) : (
-        <EmbeddedOutline
-          closing={closing}
-          onOpenNode={onOpenNode}
-          onZoomOut={onZoomOut}
-          pinFor={pinFor}
-          replica={replica}
-          root={entry.node}
-          sessions={sessions}
-          title={tabTitle}
-          viewItems={viewItems}
-        />
-      )}
+      <NodeView
+        createRowSignal={createRowSignal}
+        node={entry.node}
+        nodePath={tabPath}
+        title={tabTitle}
+        viewItems={viewItems}
+      />
     </Flex>
   );
 }

@@ -28,18 +28,16 @@ import {
 } from "@cairn/ui";
 import { Hash, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { EmbeddedOutline } from "./embedded-outline.tsx";
 import type { PinFor } from "./node-menu.tsx";
+import { NodeView } from "./node-view-registry.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { DoneMappingEditor } from "./supertag-done-mapping.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { SupertagOptionalFieldsSection } from "./supertag-optional-fields.tsx";
 import { SupertagShortcutsSection } from "./supertag-shortcuts.tsx";
 import { plainText } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type SupertagConfigurePageProps = Readonly<{
-  sessions: WorkspaceSessions;
   replica: Workspace;
   supertag: NodeAddress;
   title: string;
@@ -56,7 +54,6 @@ type SupertagConfigurePageProps = Readonly<{
 }>;
 
 export function SupertagConfigurePage({
-  sessions,
   replica,
   supertag,
   title,
@@ -207,14 +204,11 @@ export function SupertagConfigurePage({
                   {t("configure.defaultContent")}
                 </Heading>
                 <Card size="sm" variant="muted">
-                  <EmbeddedOutline
-                    closing={closing}
-                    onOpenNode={onOpenNode}
-                    onZoomOut={onBack}
-                    pinFor={pinFor}
-                    replica={replica}
-                    root={supertag}
-                    sessions={sessions}
+                  <NodeView
+                    forceViewType="outline"
+                    inset="inline"
+                    node={supertag}
+                    nodePath={[addressKey(supertag)]}
                     title={supertagName}
                   />
                 </Card>

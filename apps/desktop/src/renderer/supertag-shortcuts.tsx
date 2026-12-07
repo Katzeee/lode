@@ -2,9 +2,10 @@
 
 import { useState } from "react";
 import { removeSupertagTab, type NodeAddress, type Workspace } from "@lode/core";
-import { Button, Card, Flex, Heading, Icon, IconButton, Outline, Separator, Text, Tooltip } from "@cairn/ui";
+import { Button, Card, Flex, Heading, Icon, IconButton, Separator, Text, Tooltip } from "@cairn/ui";
 import { FileText, Link2, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { NodeBullet } from "./node-line.tsx";
 import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
 import { plainText } from "./workspace-helpers.ts";
@@ -59,9 +60,10 @@ export function SupertagShortcutsSection({
                   return (
                     <Flex align="center" gap="2" justify="between" key={entry.node}>
                       <Flex align="center" gap="2" minWidth="0">
-                        <Outline.Bullet
+                        <NodeBullet
+                          header={{ ...entry.header, kind: isSearch ? "search" : undefined }}
                           label={t("homepage.openTabNode")}
-                          marker={isSearch ? "search" : entry.header.isSupertag ? "tag" : "dot"}
+                          node={entry.node}
                           onClick={() => onOpenNode(entry.node)}
                           reference={entry.link === "reference"}
                         />
