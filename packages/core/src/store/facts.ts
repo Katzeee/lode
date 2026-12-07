@@ -16,6 +16,7 @@ import {
 import { recordChange, type ChangeSet } from "./dependencies.ts";
 import type { DocId } from "./doc-id.ts";
 import type { Kind, KindChange, SearchGeneration } from "./kinds.ts";
+import { addLinkedWorkspace, readLinkedWorkspaces, removeLinkedWorkspace } from "./linked-spaces.ts";
 import type { NodeId } from "./node-id.ts";
 import type { NodeReference } from "./reference.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
@@ -66,7 +67,7 @@ const SUPPORT = "sup|";
 const KIND = "kind|";
 const SHARED_VIEW = "view|shared|";
 const PERSONAL_VIEW = "view|user|";
-const LINKED_SPACE = "linkedSpace|";
+const TABLE_FIELD_DEFAULTS = "tableFieldDefaults|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -143,6 +144,7 @@ export const creation = {
   sourceId: creationFact<NodeId>("sourceId"),
   searchQuery: creationFact<SearchQuery>("searchQuery"),
   sharedView: creationFact<NodeViewConfig>("sharedView"),
+  tableFieldDefaults: creationFact<readonly NodeId[]>("tableFieldDefaults"),
   /** The copied name a derived copy reads until its text is first written, marks included. */
   nameBase: creationFact<Delta<string>[]>(NAME_BASE),
 };
@@ -291,6 +293,12 @@ export const searchEdits = {
 /** Shared default view configuration attached to any node (`null` explicitly clears to implicit Outline). */
 export const sharedView = causalRegister<NodeViewConfig | null>(SHARED_VIEW);
 
+/**
+ * Ordered field definition IDs adopted by a host's Table views, retained across personal view
+ * discards and row moves (CRDT-native equivalent of the reference system's host `fieldDefaults`).
+ */
+export const tableFieldDefaults = causalRegister<readonly NodeId[]>(TABLE_FIELD_DEFAULTS);
+
 const personalViewPrefix = (accountId: string): string => `${PERSONAL_VIEW}${encodeURIComponent(accountId)}|`;
 
 /** Per-account personal view override attached to any node; independent of other accounts and shared default. */
@@ -343,36 +351,11 @@ export const tagEntries = {
 
 /** Linked workspace ids stored on the workspace root for cross-workspace search scope. */
 export const linkedWorkspaces = {
-  read(store: Store, root: NodeId): DocId[] {
-    const facts = factsOf(store, root);
-    const ids = new Set<DocId>();
-    for (const key of keysWithPrefix(facts, LINKED_SPACE)) {
-      const rest = key.slice(LINKED_SPACE.length);
-      const sep = rest.lastIndexOf("|");
-      if (sep > 0) {
-        ids.add(rest.slice(0, sep) as DocId);
-      }
-    }
-    return [...ids].sort();
-  },
-  add(store: Store, root: NodeId, workspace: DocId, command: CommandId): void {
-    const peer = peerOf(command);
-    const facts = writableFacts(store, root);
-    const prefix = `${LINKED_SPACE}${workspace}|`;
-    for (const key of keysWithPrefix(facts, prefix)) {
-      if (peerOf(key.slice(prefix.length) as CommandId) === peer) {
-        facts.delete(key);
-      }
-    }
-    put(facts, `${prefix}${command}`, true);
-  },
-  remove(store: Store, root: NodeId, workspace: DocId): void {
-    const facts = factsOf(store, root);
-    const prefix = `${LINKED_SPACE}${workspace}|`;
-    for (const key of keysWithPrefix(facts, prefix)) {
-      facts!.delete(key);
-    }
-  },
+  read: (store: Store, root: NodeId): DocId[] => readLinkedWorkspaces(factsOf(store, root)),
+  add: (store: Store, root: NodeId, workspace: DocId, command: CommandId): void =>
+    addLinkedWorkspace(writableFacts(store, root), workspace, command),
+  remove: (store: Store, root: NodeId, workspace: DocId): void =>
+    removeLinkedWorkspace(factsOf(store, root), workspace),
 };
 
 /** Whether the node carries the entity flag. Add tag sets it, and no command clears it. */

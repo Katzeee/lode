@@ -13,10 +13,16 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import { showsProjectedRow } from "../projection/outline.ts";
 import { kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { personalView, sharedView } from "../store/facts.ts";
+import { personalView, sharedView, tableFieldDefaults } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForNode } from "../views/columns.ts";
-import { personalViewRead, readNodeView, sharedViewRead, sortedListedChildren } from "../views/reads.ts";
+import {
+  personalViewRead,
+  readNodeView,
+  sharedViewRead,
+  sortedListedChildren,
+  tableFieldDefaultsRead,
+} from "../views/reads.ts";
 import {
   normalizeNodeViewConfig,
   sameNodeViewConfig,
@@ -84,6 +90,37 @@ function applySharedSortWriteBack(writer: Writer, node: NodeId, config: NodeView
   return moved;
 }
 
+function sameFieldList(a: readonly NodeId[] | undefined, b: readonly NodeId[]): boolean {
+  return a !== undefined && a.length === b.length && a.every((id, index) => id === b[index]);
+}
+
+function writeTableFieldDefaults(writer: Writer, host: NodeId, fields: readonly NodeId[]): void {
+  const existing = tableFieldDefaultsRead(writer.graph, host);
+  if (!sameFieldList(existing, fields)) {
+    writer.touch(host);
+    tableFieldDefaults.write(writer.graph.store, host, writer.command, [...fields]);
+  }
+}
+
+/** Appends newly chosen columns onto `host`'s adopted defaults without removing hidden/cleared ones. */
+function mergeAdoptedTableFields(writer: Writer, host: NodeId, columns: readonly NodeId[]): void {
+  if (columns.length === 0) {
+    return;
+  }
+  const existing = tableFieldDefaultsRead(writer.graph, host) ?? [];
+  const seen = new Set(existing);
+  const merged = [...existing];
+  for (const field of columns) {
+    if (!seen.has(field) && !isSystemNode(writer.graph.system, field)) {
+      seen.add(field);
+      merged.push(field);
+    }
+  }
+  if (merged.length > existing.length) {
+    writeTableFieldDefaults(writer, host, merged);
+  }
+}
+
 /** Replaces the full view config for a node (personal override when `accountId` is provided, else shared default). */
 export function setNodeView(writer: Writer, address: NodeAddress, config: NodeViewConfig, accountId?: string): boolean {
   const { graph } = writer;
@@ -122,6 +159,9 @@ export function setNodeView(writer: Writer, address: NodeAddress, config: NodeVi
     } else {
       sharedView.write(graph.store, node, writer.command, normalized);
     }
+    if (normalized.columns !== undefined) {
+      mergeAdoptedTableFields(writer, node, normalized.columns);
+    }
     changed = true;
   }
   if (accountId === undefined && applySharedSortWriteBack(writer, node, normalized)) {
@@ -145,9 +185,10 @@ function createBlankTableColumn(writer: Writer, host: NodeId): NodeId {
 /**
  * Changes view type (`outline`, `table`, `cards`, `calendar`, `tabs`) while preserving existing
  * columns, filters, and sort. On the first switch to `table` while `columns` is still uninitialized
- * (`undefined`), initializes up to 5 columns from children's fields or creates one blank editable
- * field column when none exist (matching `FA` / `SR → initTableView`); an already-initialized column
- * list (including explicit `[]`) is preserved unchanged.
+ * (`undefined`), initializes columns from the host's adopted `tableFieldDefaults` plus up to 5 total
+ * fields from children (or creates one blank editable field column when none exist), and records the
+ * adopted defaults on the host (matching `FA` / `SR → initTableView → setUpInitialTableFieldDefaults`).
+ * An already-initialized column list (including explicit `[]`) is preserved unchanged.
  */
 export function setViewType(writer: Writer, address: NodeAddress, viewType: ViewType, accountId?: string): boolean {
   const { graph } = writer;
@@ -161,17 +202,14 @@ export function setViewType(writer: Writer, address: NodeAddress, viewType: View
   let targetAddress = address;
   let columns = current.config.columns;
   if (viewType === "table" && columns === undefined) {
-    const discovered = initialTableColumnsForNode(graph, address);
-    if (discovered.length > 0) {
-      columns = discovered;
-    } else {
-      const host = nodeForWrite(writer, address);
-      if (host === undefined) {
-        return false;
-      }
-      targetAddress = host;
-      columns = [createBlankTableColumn(writer, host)];
+    const host = nodeForWrite(writer, address);
+    if (host === undefined) {
+      return false;
     }
+    targetAddress = host;
+    const discovered = initialTableColumnsForNode(graph, host);
+    columns = discovered.length > 0 ? discovered : [createBlankTableColumn(writer, host)];
+    writeTableFieldDefaults(writer, host, columns);
   }
   return setNodeView(
     writer,
