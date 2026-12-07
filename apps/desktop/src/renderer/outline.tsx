@@ -1,13 +1,14 @@
-// Purpose: Presents any workspace node (including Schema and Trash) as an editable or read-only outline with supertag, reference, and recovery flows.
+// Purpose: Presents any workspace node (including Supertag Homepages, Table/Outline views, Schema, and Trash) with editable interactions and recovery banners.
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { addressKey, create, editText, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
+import type { ReactNode } from "react";
+import { addressKey, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
 import { Box, Flex, Outline, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
-import type { LineDelta } from "./line-document.ts";
-import { LineEditor, type Focus, type LineAction, type LineRange } from "./line-editor.tsx";
 import type { PinFor } from "./node-menu.tsx";
+import { NodeTableView } from "./node-table-view.tsx";
+import { collectCandidateFields, LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { OutlineOverlays } from "./outline-overlays.tsx";
 import { OutlineRow } from "./outline-row.tsx";
@@ -16,11 +17,9 @@ import { EmptyTrashView, SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner 
 import { JournalDefaultsSection } from "./schema-panel.tsx";
 import { seedExpandedOverrides } from "./seed-outline.ts";
 import type { SaveStatus } from "./session.ts";
-import { useOutlineInteractions } from "./use-outline-interactions.ts";
-import { buildOutlineTree, plainText } from "./workspace-helpers.ts";
+import { SupertagPage } from "./supertag-page.tsx";
+import { useOutlineTree } from "./use-outline-tree.tsx";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
-
-const draftFocusKey = (parent: NodeAddress): string => `__lode_draft__:${addressKey(parent)}`;
 
 type OutlinePageProps = Readonly<{
   sessions: WorkspaceSessions;
@@ -50,44 +49,6 @@ export function OutlinePage({
   onExportSnapshot,
 }: OutlinePageProps) {
   const { locale, t } = useI18n();
-  const [focus, setFocus] = useState<Focus>();
-  const [draftParent, setDraftParent] = useState<NodeAddress>();
-  const [expandedOverrides, setExpandedOverrides] = useState(() => seedExpandedOverrides(replica.id));
-  const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
-
-  useEffect(() => {
-    setDraftParent(undefined);
-    goalColumn.current = undefined;
-  }, [replica, root]);
-
-  const resetGoal = () => {
-    goalColumn.current = undefined;
-  };
-  const directFocus = (node: NodeAddress, offset: number, end?: number) => {
-    goalColumn.current = undefined;
-    setFocus((previous) => ({ key: addressKey(node), offset, end, sequence: (previous?.sequence ?? 0) + 1 }));
-  };
-  const moveFocusVertical = (node: NodeAddress, direction: "up" | "down", range: LineRange) => {
-    goalColumn.current ??= { x: range.caretX, column: range.start };
-    const goal = goalColumn.current;
-    setFocus((previous) => ({
-      key: addressKey(node),
-      offset: goal.column,
-      targetX: goal.x,
-      fromDirection: direction,
-      sequence: (previous?.sequence ?? 0) + 1,
-    }));
-  };
-  const activateDraft = (parent: NodeAddress) => {
-    goalColumn.current = undefined;
-    setDraftParent(parent);
-    setFocus((previous) => ({ key: draftFocusKey(parent), offset: 0, sequence: (previous?.sequence ?? 0) + 1 }));
-  };
-  const setExpanded = (key: string, open: boolean) => {
-    setExpandedOverrides((current) => (current.get(key) === open ? current : new Map(current).set(key, open)));
-  };
-  const history = (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo());
-
   const title = nodeDisplayLabel(replica, root, locale, t);
   const journalDate = replica.readJournalDate(root);
   const ancestors = [...replica.readAncestors(root)].reverse();
@@ -123,100 +84,21 @@ export function OutlinePage({
         ? [homeCrumb, { label: title, current: true }]
         : [{ label: title, current: true }];
 
-  const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, expandedOverrides);
-  const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
-  const actionContext = {
-    replica,
-    visible,
-    visibleIndex,
-    directFocus,
-    moveFocusVertical,
-    resetGoal,
-    setExpanded,
-    onOpenNode,
-    onGoBack: onZoomOut,
-    history,
-  };
+  const isSupertagHomepage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
+  const homepage = isSupertagHomepage ? replica.readSupertagHomepage(root, LOCAL_VIEW_ACCOUNT) : undefined;
+  const supportsNodeView = !isSchemaRoot && !isTrashRoot && !isInsideTrash && homepage === undefined;
+  const viewItems = supportsNodeView ? replica.readViewItems(root, LOCAL_VIEW_ACCOUNT) : undefined;
+  const candidateFields = viewItems === undefined ? [] : collectCandidateFields(replica, root, viewItems);
 
-  const interactions = useOutlineInteractions({
+  const tree = useOutlineTree({
     replica,
     root,
     closing,
-    visible,
-    directFocus,
-    clearDraft: () => setDraftParent(undefined),
+    viewItems,
+    initialExpanded: () => seedExpandedOverrides(replica.id),
+    onOpenNode,
+    onZoomOut,
   });
-
-  const materializeDraft = (parent: NodeAddress, delta: LineDelta[], caret: number) => {
-    if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
-      return;
-    }
-    const node = replica.execute(create, parent);
-    if (node !== undefined) {
-      replica.execute(editText, node, delta);
-      setDraftParent(undefined);
-      directFocus(node, caret);
-    }
-  };
-
-  const actDraft = (parent: NodeAddress, action: LineAction) => {
-    if (action === "enter") {
-      const created = replica.execute(create, parent);
-      if (created !== undefined) {
-        setDraftParent(undefined);
-        directFocus(created, 0);
-      }
-      return;
-    }
-    if (action === "undo" || action === "redo") {
-      history(action);
-      return;
-    }
-    if (action === "escape" || action === "zoom-out") {
-      setDraftParent(undefined);
-      if (action === "zoom-out") {
-        onZoomOut();
-      }
-      return;
-    }
-    if (action === "backspace-start" || action === "move-up") {
-      setDraftParent(undefined);
-      const target = sameAddress(parent, root)
-        ? visible.at(-1)
-        : visible.find((row) => sameAddress(row.line.node, parent));
-      if (target !== undefined) {
-        directFocus(target.line.node, plainText(target.line.name).length);
-      } else if (!sameAddress(parent, root)) {
-        directFocus(parent, 0);
-      }
-    }
-  };
-
-  function renderPlaceholder(parent: NodeAddress): ReactNode {
-    if (draftParent !== undefined && sameAddress(draftParent, parent)) {
-      const key = draftFocusKey(parent);
-      return (
-        <Outline.Placeholder
-          content={
-            <LineEditor
-              act={(action) => actDraft(parent, action)}
-              edit={(delta, caret) => materializeDraft(parent, delta, caret)}
-              focus={focus?.key === key ? focus : undefined}
-              onBlur={() => setDraftParent(undefined)}
-              onPasteReference={closing ? undefined : (reference) => interactions.pasteInParent(parent, reference)}
-              onResetGoal={resetGoal}
-              placeholder={t("outline.emptyHint")}
-              runs={[]}
-              writable={!closing}
-            />
-          }
-        />
-      );
-    }
-    return (
-      <Outline.Placeholder disabled={closing} label={t("outline.addNode")} onActivate={() => activateDraft(parent)} />
-    );
-  }
 
   const pageBanners: ReactNode[] = [
     ...(status.failed || !status.connected
@@ -229,7 +111,7 @@ export function OutlinePage({
           />,
         ]
       : []),
-    ...(isTrashRoot && roots.length > 0 ? [<TrashRootBanner key="trash-root" />] : []),
+    ...(isTrashRoot && tree.roots.length > 0 ? [<TrashRootBanner key="trash-root" />] : []),
     ...(isInsideTrash && topTrashedNode !== undefined
       ? [<TrashedItemBanner closing={closing} key="trash-item" onRestore={() => restoreFromTrash(topTrashedNode)} />]
       : []),
@@ -243,20 +125,53 @@ export function OutlinePage({
       </Flex>
     );
 
+  if (homepage !== undefined) {
+    return (
+      <>
+        <SupertagPage
+          banner={pageBanner}
+          breadcrumbs={breadcrumbItems}
+          closing={closing}
+          homepage={homepage}
+          onCopyReference={(node, label) => void tree.interactions.copyReference(node, label, true)}
+          onHistory={tree.history}
+          onOpenAddTag={tree.interactions.setAddTagHost}
+          onOpenNode={onOpenNode}
+          onPasteReferenceInRoot={() => tree.interactions.pasteInParent(root)}
+          onZoomOut={onZoomOut}
+          pinFor={pinFor}
+          replica={replica}
+          root={root}
+          sessions={sessions}
+          title={title}
+        />
+        <OutlineOverlays
+          interactions={tree.interactions}
+          isSchemaRoot={false}
+          onCreatedSupertag={() => undefined}
+          replica={replica}
+          sessions={sessions}
+        />
+      </>
+    );
+  }
+
+  const isTableMode = viewItems !== undefined && viewItems.view.config.viewType === "table";
+
   return (
     <div>
-      <Page.Root width="standard">
+      <Page.Root width={isTableMode ? "wide" : "standard"}>
         <OutlinePageBar
           banner={pageBanner}
           breadcrumbs={breadcrumbItems}
           closing={closing}
-          offersChildInput={offersChildInput}
-          onCopyReference={(node, label) => void interactions.copyReference(node, label, true)}
-          onHistory={history}
-          onOpenAddTag={interactions.setAddTagHost}
-          onOpenCreateSupertag={isSchemaRoot ? () => interactions.setCreateSupertagOpen(true) : undefined}
+          offersChildInput={tree.offersChildInput}
+          onCopyReference={(node, label) => void tree.interactions.copyReference(node, label, true)}
+          onHistory={tree.history}
+          onOpenAddTag={tree.interactions.setAddTagHost}
+          onOpenCreateSupertag={isSchemaRoot ? () => tree.interactions.setCreateSupertagOpen(true) : undefined}
           onOpenNode={onOpenNode}
-          onPasteReferenceInRoot={() => interactions.pasteInParent(root)}
+          onPasteReferenceInRoot={() => tree.interactions.pasteInParent(root)}
           pinFor={pinFor}
           replica={replica}
           root={root}
@@ -270,29 +185,49 @@ export function OutlinePage({
             replica={replica}
             root={root}
           />
-          {isTrashRoot && roots.length === 0 ? (
+          {viewItems !== undefined && (
+            <Box pb="2">
+              <NodeViewToolbar
+                address={root}
+                candidateFields={candidateFields}
+                closing={closing}
+                replica={replica}
+                view={viewItems.view}
+              />
+            </Box>
+          )}
+          {isTrashRoot && tree.roots.length === 0 ? (
             <EmptyTrashView />
+          ) : isTableMode ? (
+            <NodeTableView
+              address={root}
+              closing={closing}
+              onOpenNode={onOpenNode}
+              replica={replica}
+              title={title}
+              viewItems={viewItems}
+            />
           ) : (
             <Outline.Root busy={closing} label={t("outline.region", title)}>
-              {roots.map((row) => (
+              {tree.roots.map((row) => (
                 <OutlineRow
-                  actionContext={actionContext}
+                  actionContext={tree.actionContext}
                   closing={closing}
-                  focus={focus}
-                  interactions={interactions.rowInteractions}
+                  focus={tree.focus}
+                  interactions={tree.interactions.rowInteractions}
                   isTrashRoot={isTrashRoot}
                   key={`${addressKey(row.line.parent)}/${row.key}`}
                   onOpenNode={onOpenNode}
-                  onResetGoal={resetGoal}
+                  onResetGoal={tree.resetGoal}
                   onRestoreFromTrash={restoreFromTrash}
-                  onToggleExpand={setExpanded}
+                  onToggleExpand={tree.setExpanded}
                   pinFor={pinFor}
-                  renderPlaceholder={renderPlaceholder}
+                  renderPlaceholder={tree.renderPlaceholder}
                   replica={replica}
                   row={row}
                 />
               ))}
-              {offersChildInput && renderPlaceholder(root)}
+              {tree.offersChildInput && tree.renderPlaceholder(root)}
             </Outline.Root>
           )}
           {isSchemaRoot && (
@@ -303,11 +238,11 @@ export function OutlinePage({
         </Page.Content>
       </Page.Root>
       <OutlineOverlays
-        interactions={interactions}
+        interactions={tree.interactions}
         isSchemaRoot={isSchemaRoot}
         onCreatedSupertag={(node, caret) => {
-          setExpanded(addressKey(node), true);
-          directFocus(node, caret);
+          tree.setExpanded(addressKey(node), true);
+          tree.directFocus(node, caret);
         }}
         replica={replica}
         sessions={sessions}

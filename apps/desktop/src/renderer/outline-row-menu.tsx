@@ -3,18 +3,24 @@
 import type { ReactNode } from "react";
 import {
   convertToSupertag,
+  insertOptionalField,
   isProjected,
+  moveFieldToOptional,
   promote,
   publish,
   removeAlias,
   sameAddress,
+  setShowCheckbox,
+  toggleDone,
   unlink,
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
 import { ContextMenu, Icon } from "@cairn/ui";
 import {
+  ArrowDownToLine,
   ArrowUpRight,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   ClipboardPaste,
@@ -22,12 +28,15 @@ import {
   Hash,
   LocateFixed,
   PencilLine,
+  Plus,
   RotateCcw,
+  Square,
   Tag,
   Unlink,
   Upload,
 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { formatShortcut } from "./keybindings.ts";
 import { inlineMentionItems } from "./line-document.ts";
 import { DeleteOccurrenceItem, PinMenuItem, type PinFor } from "./node-menu.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
@@ -75,6 +84,11 @@ export function OutlineRowMenu({
   const canUnlinkMentions = !closing && line.canEditName && line.kind !== "tuple" && !line.hasAlias;
   const hasSupertagActions = line.canTag || line.canConvertToSupertag || line.canPublish;
   const hasRefActions = canCopy || canPaste || line.canPromote || line.canSetAlias || line.hasAlias;
+  const doneState = !isTrashRoot && line.kind !== "tuple" ? replica.readDoneState(line.node) : undefined;
+  const canMoveFieldToOptional =
+    !isTrashRoot && line.kind === "tuple" && !isProjected(line.node) && replica.readNodeHeader(line.parent).isSupertag;
+  const availableOptional = !isTrashRoot && line.kind !== "tuple" ? replica.readAvailableOptionalFields(line.node) : [];
+  const hasFieldOrDoneActions = doneState !== undefined || canMoveFieldToOptional || availableOptional.length > 0;
 
   return (
     <>
@@ -89,6 +103,61 @@ export function OutlineRowMenu({
         </ContextMenu.Item>
       )}
       {pinAction !== undefined && <PinMenuItem action={pinAction} disabled={closing} />}
+
+      {hasFieldOrDoneActions && <ContextMenu.Separator />}
+      {doneState !== undefined && (
+        <ContextMenu.Item
+          disabled={closing}
+          onSelect={() => {
+            const nextShow = doneState.showCheckbox ? (doneState.inheritedShowCheckbox ? false : null) : true;
+            replica.execute(setShowCheckbox, line.node, nextShow);
+          }}
+        >
+          <Icon glyph={doneState.showCheckbox ? Square : CheckSquare} size="sm" />
+          {doneState.showCheckbox ? t("done.hideCheckbox") : t("done.showCheckbox")}
+        </ContextMenu.Item>
+      )}
+      {doneState !== undefined && doneState.showCheckbox && (
+        <ContextMenu.Item
+          disabled={closing}
+          onSelect={() => void replica.execute(toggleDone, line.node)}
+          shortcut={formatShortcut("outline.cycleDone")}
+        >
+          <Icon glyph={doneState.isDone ? Square : CheckSquare} size="sm" />
+          {doneState.isDone ? t("done.markNotDone") : t("done.markDone")}
+        </ContextMenu.Item>
+      )}
+      {canMoveFieldToOptional && !isProjected(line.node) && (
+        <ContextMenu.Item
+          disabled={closing}
+          onSelect={() => {
+            if (!isProjected(line.node)) {
+              replica.execute(moveFieldToOptional, line.parent, line.node);
+            }
+          }}
+        >
+          <Icon glyph={ArrowDownToLine} size="sm" />
+          {t("optionalField.moveToOptional")}
+        </ContextMenu.Item>
+      )}
+      {availableOptional.length > 0 && (
+        <ContextMenu.Sub>
+          <ContextMenu.SubTrigger disabled={closing}>
+            <Icon glyph={Plus} size="sm" />
+            {t("optionalField.insert")}
+          </ContextMenu.SubTrigger>
+          <ContextMenu.SubContent>
+            {availableOptional.map((entry) => (
+              <ContextMenu.Item
+                key={entry.field}
+                onSelect={() => void replica.execute(insertOptionalField, line.node, entry.field)}
+              >
+                {plainText(replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled")}
+              </ContextMenu.Item>
+            ))}
+          </ContextMenu.SubContent>
+        </ContextMenu.Sub>
+      )}
 
       {hasSupertagActions && <ContextMenu.Separator />}
       {line.canTag && (

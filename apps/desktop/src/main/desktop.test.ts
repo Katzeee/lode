@@ -404,13 +404,15 @@ test(
         "Schema",
       );
 
-      // Set up default journal tags (#day / #week / #month / #year), open #day via badge, and add template child 每日计划.
+      // Set up default journal tags (#day / #week / #month / #year), open #day Homepage, open Configure Inspector, and add template child 每日计划.
       await page.getByRole("button", { name: "预置 #day / #week / #month / #year" }).click();
       await page.getByRole("button", { name: "day", exact: true }).click();
+      await page.getByRole("button", { name: "配置", exact: true }).click();
       await page.getByRole("list", { name: "day 大纲" }).waitFor({ timeout: 5000 });
-      await page.getByRole("button", { name: "新建节点" }).click();
+      await page.getByRole("list", { name: "day 大纲" }).getByRole("button", { name: "新建节点" }).click();
       await page.keyboard.insertText("每日计划");
       await expectOutline(page, [["每日计划", 0]], "day");
+      await page.locator('[aria-label="配置 Supertag"]').getByRole("button", { name: "关闭配置" }).click();
 
       // Open Today and verify #day badge + projected template child 每日计划 appear automatically, with no Add tag button.
       await clickNavigationButton(page, "今日笔记");
@@ -594,6 +596,139 @@ test(
       await rebuiltSearch.getByRole("textbox").press("Enter");
       await rebuiltSearch.waitFor({ state: "hidden" });
       await reopened.getByRole("heading", { name: "目标原件改名", exact: true }).waitFor({ timeout: 5000 });
+
+      await closeWindow(application, reopened);
+    } finally {
+      await cleanupElectron(application, applicationProcess, knownDaemons, profile);
+    }
+  },
+);
+
+test(
+  "Phase 3 end-to-end: generic Node View (Outline/Table), Supertag Homepage tabs, Configure Inspector, Optional fields, Done checkboxes, and restart persistence",
+  { timeout: 180_000 },
+  async () => {
+    const profile = mkdtempSync(join(tmpdir(), "lode-phase3-e2e-"));
+    const knownDaemons: number[] = [];
+    let application: ElectronApplication | undefined;
+    let applicationProcess: ChildProcess | undefined;
+    try {
+      application = await launch(profile);
+      applicationProcess = application.process();
+      await watchSpawn(application, profile);
+      const page = await createDefaultWorkspace(application);
+      knownDaemons.push(await daemonPid(application));
+
+      // 1. Create #任务 in Schema, open its Supertag Homepage, and configure Show checkbox + Optional field 备注.
+      await clickNavigationButton(page, "Supertags");
+      await page.getByRole("list", { name: "Schema 大纲" }).waitFor();
+      await page.getByRole("button", { name: "新建 Supertag", exact: true }).click();
+      const newTagDialog = page.getByRole("dialog", { name: "新建 Supertag" });
+      await newTagDialog.getByRole("textbox").fill("任务");
+      await newTagDialog.getByRole("button", { name: "创建", exact: true }).click();
+      await newTagDialog.waitFor({ state: "hidden" });
+
+      const schemaRow = page.getByRole("list", { name: "Schema 大纲" }).getByRole("listitem").first();
+      await schemaRow.getByRole("button", { name: "打开节点" }).click();
+      await page.getByRole("tab", { name: "Everything tagged #任务" }).waitFor({ timeout: 5000 });
+      await page.getByRole("table", { name: "Everything tagged #任务 表格" }).waitFor({ timeout: 5000 });
+
+      await page.getByRole("button", { name: "配置", exact: true }).click();
+      const inspector = page.locator('[aria-label="配置 Supertag"]');
+      await inspector.waitFor({ timeout: 5000 });
+      await inspector.getByRole("switch", { name: "显示复选框" }).click();
+      await inspector.getByRole("textbox", { name: "添加可选字段" }).fill("备注");
+      await inspector.getByRole("button", { name: "添加可选字段" }).click();
+      await inspector.getByText("备注", { exact: true }).waitFor({ timeout: 5000 });
+      await inspector.getByRole("button", { name: "关闭配置" }).click();
+
+      // 2. Add two #任务 instances via Table "+ 新建行", edit their names inline, and mark the first done.
+      await page.getByRole("button", { name: "新建行" }).click();
+      await page.keyboard.insertText("任务甲");
+      await page.getByRole("button", { name: "新建行" }).click();
+      await page.keyboard.insertText("任务乙");
+      const taskTable = page.getByRole("table", { name: "Everything tagged #任务 表格" });
+      await taskTable.getByRole("checkbox", { name: "切换「任务甲」的完成状态" }).click();
+      strictEqual(
+        await taskTable.getByRole("checkbox", { name: "切换「任务甲」的完成状态" }).getAttribute("aria-checked"),
+        "true",
+      );
+
+      // 3. Add a custom Search tab (未完成任务, filtered to 未完成) and a Note tab (项目说明).
+      await page.getByRole("button", { name: "添加标签页" }).click();
+      await page.getByRole("menuitem", { name: "新建查询标签页…" }).click();
+      const searchTabDialog = page.getByRole("dialog", { name: "新建查询标签页" });
+      await searchTabDialog.getByRole("textbox", { name: "新建查询标签页" }).fill("未完成任务");
+      await searchTabDialog.getByRole("button", { name: "未完成", exact: true }).click();
+      await searchTabDialog.getByRole("button", { name: "创建", exact: true }).click();
+      await searchTabDialog.waitFor({ state: "hidden" });
+
+      await page.getByRole("tab", { name: "未完成任务" }).waitFor({ timeout: 5000 });
+      const openTable = page.getByRole("table", { name: "未完成任务 表格" });
+      await openTable.getByRole("textbox").filter({ hasText: "任务乙" }).waitFor({ timeout: 5000 });
+      strictEqual(await openTable.getByRole("textbox").filter({ hasText: "任务甲" }).count(), 0);
+
+      await page.getByRole("button", { name: "添加标签页" }).click();
+      await page.getByRole("menuitem", { name: "新建说明标签页…" }).click();
+      const noteTabDialog = page.getByRole("dialog", { name: "新建说明标签页" });
+      await noteTabDialog.getByRole("textbox", { name: "新建说明标签页" }).fill("项目说明");
+      await noteTabDialog.getByRole("button", { name: "创建", exact: true }).click();
+      await noteTabDialog.waitFor({ state: "hidden" });
+      await page.getByRole("tab", { name: "项目说明" }).waitFor({ timeout: 5000 });
+
+      // 4. Switch to Home: verify inline Table edit landed on originals, test Cmd/Ctrl+Enter 3-state cycling,
+      //    and test Outline <-> Table view switch + Save for everyone / Discard.
+      await clickNavigationButton(page, "Workspace");
+      const homeList = page.getByRole("list", { name: "Workspace 大纲" });
+      await homeList.getByRole("textbox").filter({ hasText: "任务甲" }).waitFor({ timeout: 5000 });
+      await homeList.getByRole("checkbox", { name: "切换「任务甲」的完成状态" }).waitFor({ timeout: 5000 });
+
+      await page.getByRole("button", { name: "新建节点" }).click();
+      await page.keyboard.insertText("普通待办");
+      await page.keyboard.press(`${modKey}+Enter`);
+      const plainCheckbox = homeList.getByRole("checkbox", { name: "切换「普通待办」的完成状态" });
+      await plainCheckbox.waitFor({ timeout: 5000 });
+      strictEqual(await plainCheckbox.getAttribute("aria-checked"), "false");
+      await page.keyboard.press(`${modKey}+Enter`);
+      strictEqual(await plainCheckbox.getAttribute("aria-checked"), "true");
+
+      // Switch Home to Table, save as shared default, then test Discard on a personal switch back to Outline.
+      await page.getByRole("button", { name: "表格", exact: true }).click();
+      await page.getByRole("table", { name: "Workspace 表格" }).waitFor({ timeout: 5000 });
+      await page.getByRole("button", { name: "保存为共享默认" }).click();
+      await page.getByRole("button", { name: "保存为共享默认" }).waitFor({ state: "hidden", timeout: 5000 });
+
+      await page.getByRole("button", { name: "大纲", exact: true }).click();
+      await page.getByRole("list", { name: "Workspace 大纲" }).waitFor({ timeout: 5000 });
+      await page.getByRole("button", { name: "放弃修改" }).click();
+      await page.getByRole("table", { name: "Workspace 表格" }).waitFor({ timeout: 5000 });
+
+      // 5. Close cleanly and reopen Electron: verify Table default, Done states, and Supertag Homepage tabs persist.
+      await closeWindow(application, page);
+      application = await launch(profile);
+      applicationProcess = application.process();
+      await watchSpawn(application, profile);
+      const reopened = await application.firstWindow();
+
+      const reopenedTable = reopened.getByRole("table", { name: "Workspace 表格" });
+      await reopenedTable.waitFor({ timeout: 10_000 });
+      await reopenedTable.getByRole("textbox").filter({ hasText: "普通待办" }).waitFor({ timeout: 5000 });
+      strictEqual(
+        await reopenedTable.getByRole("checkbox", { name: "切换「普通待办」的完成状态" }).getAttribute("aria-checked"),
+        "true",
+      );
+
+      await clickNavigationButton(reopened, "Supertags");
+      await reopened.getByRole("list", { name: "Schema 大纲" }).waitFor({ timeout: 5000 });
+      await reopened
+        .getByRole("list", { name: "Schema 大纲" })
+        .getByRole("listitem")
+        .first()
+        .getByRole("button", { name: "打开节点" })
+        .click();
+      await reopened.getByRole("tab", { name: "Everything tagged #任务" }).waitFor({ timeout: 5000 });
+      await reopened.getByRole("tab", { name: "未完成任务" }).waitFor({ timeout: 5000 });
+      await reopened.getByRole("tab", { name: "项目说明" }).waitFor({ timeout: 5000 });
 
       await closeWindow(application, reopened);
     } finally {

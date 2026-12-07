@@ -6,6 +6,7 @@ import type { FormatMark } from "./line-document.ts";
 
 export type LineAction =
   | "enter"
+  | "cycle-done"
   | "escape"
   | "indent"
   | "outdent"
@@ -32,6 +33,7 @@ const FORMAT_COMMANDS: Readonly<Partial<Record<CommandId, FormatMark>>> = {
 
 const OUTLINE_COMMANDS: Readonly<Partial<Record<CommandId, LineAction>>> = {
   "outline.enter": "enter",
+  "outline.cycleDone": "cycle-done",
   "outline.escape": "escape",
   "outline.indent": "indent",
   "outline.outdent": "outdent",
