@@ -78,7 +78,7 @@ test("a target node shares one effective view across original, reference, and re
   deepStrictEqual(viewAtOriginal.config.filters, [{ type: "text", query: "task" }]);
   deepStrictEqual(viewAtOriginal.config.sort, [{ field: { type: "name" }, direction: "desc" }]);
 
-  const items = reopened.readViewItems(container).items.map((item) => item.target.node);
+  const items = reopened.readViewItems(container).items.map((item) => item.node);
   deepStrictEqual(items, [beta, alpha]);
   ok(!items.includes(note));
 });
@@ -187,12 +187,7 @@ test("readViewItems merges real children under a search node with derived hits, 
   const topic = w.execute(createSupertag, "Topic");
   const search = named(w, "Topic search");
   equal(
-    w.execute(
-      convertToSearch,
-      { parent: w.system.home, node: search },
-      { type: "supertag", tag: { workspace: w.id, node: topic } },
-      "Search",
-    ),
+    w.execute(convertToSearch, { parent: w.system.home, node: search }, { type: "supertag", tag: topic }, "Search"),
     search,
   );
 
@@ -203,7 +198,7 @@ test("readViewItems merges real children under a search node with derived hits, 
 
   const items = w.readViewItems(search).items;
   deepStrictEqual(
-    items.map((item) => [item.target.node, item.link, item.source]),
+    items.map((item) => [item.node, item.link, item.source]),
     [
       [manualChild, "original", "child"],
       [ownedAndTagged, "original", "child"],
@@ -376,7 +371,7 @@ test("shared unfiltered sort writes back real children order while personal, fil
   const pA = named(w, "A", personalHost);
   ok(w.execute(setViewSort, personalHost, [{ field: { type: "name" }, direction: "asc" }], "alice"));
   deepStrictEqual(
-    w.readViewItems(personalHost, "alice").items.map((item) => item.target.node),
+    w.readViewItems(personalHost, "alice").items.map((item) => item.node),
     [pA, pB],
   );
   deepStrictEqual(
@@ -384,7 +379,7 @@ test("shared unfiltered sort writes back real children order while personal, fil
     [pB, pA],
   );
   deepStrictEqual(
-    w.readViewItems(personalHost, "bob").items.map((item) => item.target.node),
+    w.readViewItems(personalHost, "bob").items.map((item) => item.node),
     [pB, pA],
   );
 
@@ -407,7 +402,7 @@ test("shared unfiltered sort writes back real children order while personal, fil
   ok(w.execute(setViewFilters, filteredHost, [{ type: "text", query: "Item" }]));
   ok(w.execute(setViewSort, filteredHost, [{ field: { type: "name" }, direction: "asc" }]));
   deepStrictEqual(
-    w.readViewItems(filteredHost).items.map((item) => item.target.node),
+    w.readViewItems(filteredHost).items.map((item) => item.node),
     [fA, fB],
   );
   deepStrictEqual(
@@ -424,12 +419,7 @@ test("shared unfiltered sort writes back real children order while personal, fil
   const tag = w.execute(createSupertag, "ItemTag");
   const search = named(w, "Search");
   equal(
-    w.execute(
-      convertToSearch,
-      { parent: w.system.home, node: search },
-      { type: "supertag", tag: { workspace: w.id, node: tag } },
-      "Search",
-    ),
+    w.execute(convertToSearch, { parent: w.system.home, node: search }, { type: "supertag", tag: tag }, "Search"),
     search,
   );
   const manualB = named(w, "Z manual", search);
@@ -441,7 +431,7 @@ test("shared unfiltered sort writes back real children order while personal, fil
 
   const searchItems = w.readViewItems(search).items;
   deepStrictEqual(
-    searchItems.map((item) => [item.target.node, item.link, item.source]),
+    searchItems.map((item) => [item.node, item.link, item.source]),
     [
       [manualA, "original", "child"],
       [hitA, "reference", "search"],
@@ -470,7 +460,7 @@ test("clearing an unfiltered shared sort after renaming a child persists the dis
   // Renaming A -> Z while sorted shows [B, Z] in the view; clearing sort must persist [B, Z].
   ok(w.execute(editText, nodeA, [{ delete: 1 }, { insert: "Z" }]));
   deepStrictEqual(
-    w.readViewItems(host).items.map((item) => item.target.node),
+    w.readViewItems(host).items.map((item) => item.node),
     [nodeB, nodeA],
   );
   ok(w.execute(setViewSort, host, []));
@@ -488,7 +478,7 @@ test("clearing an unfiltered shared sort after renaming a child persists the dis
   ok(w.undo());
   deepStrictEqual(w.readNodeView(host).config.sort, [{ field: { type: "name" }, direction: "asc" }]);
   deepStrictEqual(
-    w.readViewItems(host).items.map((item) => item.target.node),
+    w.readViewItems(host).items.map((item) => item.node),
     [nodeB, nodeA],
   );
 
@@ -513,7 +503,7 @@ test("equal sort keys preserve existing occurrence order in both readViewItems a
 
   ok(w.execute(setViewSort, host, [{ field: { type: "name" }, direction: "asc" }]));
   deepStrictEqual(
-    w.readViewItems(host).items.map((item) => item.target.node),
+    w.readViewItems(host).items.map((item) => item.node),
     children,
   );
   deepStrictEqual(

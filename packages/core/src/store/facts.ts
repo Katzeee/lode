@@ -14,11 +14,8 @@ import {
   type CausalEntry,
 } from "./causal-register.ts";
 import { recordChange, type ChangeSet } from "./dependencies.ts";
-import type { DocId } from "./doc-id.ts";
 import type { Kind, KindChange, SearchGeneration } from "./kinds.ts";
-import { addLinkedWorkspace, readLinkedWorkspaces, removeLinkedWorkspace } from "./linked-spaces.ts";
 import type { NodeId } from "./node-id.ts";
-import type { NodeReference } from "./reference.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
 import type { Store } from "./store.ts";
 import {
@@ -349,33 +346,21 @@ export const personalView = {
 /**
  * CRDT-native Observed-Remove ordered tag membership on a node. Each add writes a fresh unique entry
  * with a strictly increasing Lamport order; each removal/clear tombstones only observed entries per
- * command, so concurrent adds survive removals, concurrent removals stay independently undoable, and
- * local and cross-workspace supertags share one ordered representation.
+ * command, so concurrent adds survive removals and concurrent removals stay independently undoable.
  */
 export const tagEntries = {
   read: (store: Store, host: NodeId): TagEntryRecord[] =>
     activeTagEntries(factsOf(store, host), !real.read(store, host)),
-  add: (store: Store, host: NodeId, target: NodeReference, command: CommandId): string =>
-    addTagEntry(writableFacts(store, host), target, command, () => store.nextCommandSequence(command)),
-  removeTarget: (store: Store, host: NodeId, target: NodeReference, command: CommandId): boolean => {
-    const observed = tagEntries
-      .read(store, host)
-      .filter((entry) => entry.target.workspace === target.workspace && entry.target.node === target.node);
+  add: (store: Store, host: NodeId, tag: NodeId, command: CommandId): string =>
+    addTagEntry(writableFacts(store, host), tag, command, () => store.nextCommandSequence(command)),
+  removeTarget: (store: Store, host: NodeId, tag: NodeId, command: CommandId): boolean => {
+    const observed = tagEntries.read(store, host).filter((entry) => entry.tag === tag);
     return observed.length > 0 && removeTagEntries(writableFacts(store, host), observed, command);
   },
   clearObserved: (store: Store, host: NodeId, command: CommandId): boolean => {
     const observed = tagEntries.read(store, host);
     return observed.length > 0 && removeTagEntries(writableFacts(store, host), observed, command);
   },
-};
-
-/** Linked workspace ids stored on the workspace root for cross-workspace search scope. */
-export const linkedWorkspaces = {
-  read: (store: Store, root: NodeId): DocId[] => readLinkedWorkspaces(factsOf(store, root)),
-  add: (store: Store, root: NodeId, workspace: DocId, command: CommandId): void =>
-    addLinkedWorkspace(writableFacts(store, root), workspace, command),
-  remove: (store: Store, root: NodeId, workspace: DocId): void =>
-    removeLinkedWorkspace(factsOf(store, root), workspace),
 };
 
 /** Whether the node carries the entity flag. Add tag sets it, and no command clears it. */

@@ -68,9 +68,7 @@ export function genesis(docId: DocId, name = "Workspace"): Store {
         parent: parent && ids[parent],
         listed,
         kind,
-        tags: tag
-          ? [{ entryId: `genesis:${role}`, target: { workspace: docId, node: ids[tag] }, order: 0 }]
-          : undefined,
+        tags: tag ? [{ entryId: `genesis:${role}`, tag: ids[tag], order: 0 }] : undefined,
         createdAt: 0,
       },
     ]);

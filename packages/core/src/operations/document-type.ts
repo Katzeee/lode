@@ -17,7 +17,7 @@ export function activateSearch(writer: Writer, node: NodeId, query: SearchQuery)
 
 /**
  * Converts a search or URL node back to a plain node: clears its document type, shared and personal
- * views, and all observed tags (local and cross-workspace) in one undoable command.
+ * views, and all observed tags in one undoable command.
  *
  * Intentional difference from the reference system: the reference system (`Z2e`) drops the host's
  * internal metanode into Trash and clears `_metaNodeId` because search expressions, views, and tags

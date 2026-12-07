@@ -3,24 +3,21 @@
 import type { LoroMap } from "loro-crdt";
 import { compareCommands } from "./causal-register.ts";
 import { parseCommandId, type CommandId } from "./command-id.ts";
-import type { DocId } from "./doc-id.ts";
 import type { NodeId } from "./node-id.ts";
-import type { NodeReference } from "./reference.ts";
 
 const TAG_BASE = "tagBase|";
 const TAG_ADD = "tagAdd|";
 const TAG_DEL = "tagDel|";
 
 type StoredTagEntry = {
-  readonly workspace: DocId;
-  readonly node: NodeId;
+  readonly tag: NodeId;
   readonly order: number;
 };
 
-/** One live tag membership entry on a host, carrying its stable entry id, target, and Lamport order. */
+/** One live tag membership entry on a host, carrying its stable entry id, tag node, and Lamport order. */
 export type TagEntryRecord = {
   readonly entryId: string;
-  readonly target: NodeReference;
+  readonly tag: NodeId;
   readonly order: number;
 };
 
@@ -31,7 +28,7 @@ export type TagEntryRecord = {
  */
 export function writeTagBaseEntries(facts: LoroMap, entries: readonly TagEntryRecord[]): void {
   for (const entry of entries) {
-    const stored: StoredTagEntry = { workspace: entry.target.workspace, node: entry.target.node, order: entry.order };
+    const stored: StoredTagEntry = { tag: entry.tag, order: entry.order };
     facts.set(`${TAG_BASE}${entry.entryId}`, stored);
   }
 }
@@ -66,19 +63,14 @@ export function activeTagEntries(facts: LoroMap | undefined, includeBase: boolea
     }
     const raw = facts.get(key) as StoredTagEntry | undefined;
     if (raw !== undefined) {
-      active.set(entryId, { entryId, target: { workspace: raw.workspace, node: raw.node }, order: raw.order });
+      active.set(entryId, { entryId, tag: raw.tag, order: raw.order });
     }
   }
   return [...active.values()].sort(compareTagEntries);
 }
 
 /** Appends a fresh observed tag entry with strictly increasing Lamport order so re-adds always append after prior tags. */
-export function addTagEntry(
-  facts: LoroMap,
-  target: NodeReference,
-  command: CommandId,
-  nextSequence: () => number,
-): string {
+export function addTagEntry(facts: LoroMap, tag: NodeId, command: CommandId, nextSequence: () => number): string {
   let maxOrder = -1;
   for (const key of facts.keys() as string[]) {
     if (key.startsWith(TAG_BASE) || key.startsWith(TAG_ADD)) {
@@ -96,7 +88,7 @@ export function addTagEntry(
     sub = nextSequence();
   }
   const entryId = `${command}:${sub}`;
-  const stored: StoredTagEntry = { workspace: target.workspace, node: target.node, order: maxOrder + 1 };
+  const stored: StoredTagEntry = { tag, order: maxOrder + 1 };
   facts.set(`${TAG_ADD}${entryId}`, stored);
   return entryId;
 }

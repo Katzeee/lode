@@ -16,7 +16,6 @@ import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isSupertagAt } from "../projection/tag-reads.ts";
 import type { SearchQuery } from "../search/query.ts";
-import { readDocId } from "../store/doc-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForSupertag } from "../views/columns.ts";
 import type { NodeViewConfig, ViewSort, ViewType } from "../views/view.ts";
@@ -57,17 +56,13 @@ export function addSupertagSearchTab(
   options: AddSupertagSearchTabOptions = {},
 ): NodeId | undefined {
   const { graph } = writer;
-  const workspace = readDocId(graph.store.doc);
-  if (workspace === undefined) {
-    return undefined;
-  }
   const tag = supertagForHomepageWrite(writer, supertag);
   if (tag === undefined) {
     return undefined;
   }
   const container = ensureHomepageContainer(writer, tag);
   const viewType = options.viewType ?? "table";
-  const query: SearchQuery = options.query ?? { type: "supertag", tag: { workspace, node: tag } };
+  const query: SearchQuery = options.query ?? { type: "supertag", tag };
   const sort: readonly ViewSort[] =
     viewType === "table" || viewType === "outline" ? [{ field: { type: "createdAt" }, direction: "desc" }] : [];
   const view: NodeViewConfig = {

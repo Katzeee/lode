@@ -4,17 +4,16 @@ import type { SearchQuery } from "../search/query.ts";
 import { creation, kindEdits, real, searchEdits } from "../store/facts.ts";
 import type { Kind, SearchGeneration } from "../store/kinds.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { graphOf, type Graph } from "./graph.ts";
+import type { Graph } from "./graph.ts";
 import { isPresent } from "./presence.ts";
 
 type DocumentType = { kind?: Kind; generation?: SearchGeneration };
 
 export function documentType(graph: Graph, id: NodeId): DocumentType {
-  const target = graphOf(graph, id);
-  if (!isPresent(target, id)) {
+  if (!isPresent(graph, id)) {
     return {};
   }
-  const { store } = target;
+  const { store } = graph;
   const change = kindEdits.read(store, id);
   switch (change?.type) {
     case "plain":
@@ -39,13 +38,12 @@ export function searchGenerationRead(graph: Graph, id: NodeId): SearchGeneration
 }
 
 export function searchQueryRead(graph: Graph, id: NodeId): SearchQuery | undefined {
-  const target = graphOf(graph, id);
-  const generation = searchGenerationRead(target, id);
+  const generation = searchGenerationRead(graph, id);
   if (generation === undefined) {
     return undefined;
   }
   return (
-    searchEdits.read(target.store, id, generation) ??
-    (generation === "creation" ? creation.searchQuery.read(target.store, id) : undefined) ?? { type: "empty" }
+    searchEdits.read(graph.store, id, generation) ??
+    (generation === "creation" ? creation.searchQuery.read(graph.store, id) : undefined) ?? { type: "empty" }
   );
 }
