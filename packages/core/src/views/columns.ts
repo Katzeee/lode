@@ -1,7 +1,7 @@
 // Purpose: Discovers initial Table column field definitions from host tableFieldDefaults, row fields, and Supertag templates.
 
 import { isStrictlyEmpty } from "../graph/emptiness.ts";
-import type { Graph } from "../graph/graph.ts";
+import { graphOf, type Graph } from "../graph/graph.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
@@ -33,7 +33,7 @@ function collectOverlayFieldDefinitions(
       continue;
     }
     const defId = storedNode(def);
-    if (isSystemNode(graph.system, defId) || seen.has(defId)) {
+    if (isSystemNode(graphOf(graph, defId).system, defId) || seen.has(defId)) {
       continue;
     }
     seen.add(defId);
@@ -55,7 +55,7 @@ export function isValidTableFieldDefault(graph: Graph, field: NodeId): boolean {
   return (
     isPresent(graph, field) &&
     !isInTrash(graph, field) &&
-    !isSystemNode(graph.system, field) &&
+    !isSystemNode(graphOf(graph, field).system, field) &&
     !isStrictlyEmpty(graph, field)
   );
 }

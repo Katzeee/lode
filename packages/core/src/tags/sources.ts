@@ -1,7 +1,7 @@
 // Purpose: Collects a node's template sources, its tags and their ancestors, in each entry point's order.
 
 import type { NodeId } from "../store/node-id.ts";
-import type { Graph } from "../graph/graph.ts";
+import { graphOf, type Graph } from "../graph/graph.ts";
 import { templates } from "./templates.ts";
 
 /*
@@ -38,7 +38,7 @@ function realWalk(graph: Graph): SourceWalk<NodeId> {
   return {
     templatesOf: (node) => templates(graph, node),
     key: (node) => node,
-    isSupertagMarker: (node) => node === graph.system.supertag,
+    isSupertagMarker: (node) => node === graphOf(graph, node).system.supertag,
   };
 }
 

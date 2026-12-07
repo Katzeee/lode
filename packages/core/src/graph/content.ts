@@ -5,7 +5,7 @@ import { creation, nameSeeded, real } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { COMMAND, NAME_SEED } from "../store/origins.ts";
 import { nameLength, nameText } from "../store/text.ts";
-import type { Graph } from "./graph.ts";
+import { graphOf, type Graph } from "./graph.ts";
 import { isPresent } from "./presence.ts";
 
 /**
@@ -17,7 +17,8 @@ import { isPresent } from "./presence.ts";
  * make-real stores its empty name there. Reading never writes.
  */
 export function nameOf(graph: Graph, id: NodeId): Delta<string>[] {
-  return isPresent(graph, id) ? (readsBase(graph, id) ?? nameText(graph.store, id).toDelta()) : [];
+  const target = graphOf(graph, id);
+  return isPresent(target, id) ? (readsBase(target, id) ?? nameText(target.store, id).toDelta()) : [];
 }
 
 /** The base a copy reads while it is neither seeded nor real. */

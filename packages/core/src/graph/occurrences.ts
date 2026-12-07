@@ -3,7 +3,7 @@
 import type { NodeId } from "../store/node-id.ts";
 import { listingEntries } from "../store/listings.ts";
 import { isForeignTarget } from "../store/reference.ts";
-import type { Graph } from "./graph.ts";
+import { graphOf, type Graph } from "./graph.ts";
 import { isPresent, ownerOf } from "./presence.ts";
 
 /**
@@ -20,13 +20,14 @@ export type Occurrence = { parent: NodeId; node: NodeId; link: "original" | "ref
  * exception and lists a node it physically owns while that node is not present.
  */
 export function occurrences(graph: Graph, parent: NodeId): Occurrence[] {
-  if (!isPresent(graph, parent)) {
+  const target = graphOf(graph, parent);
+  if (!isPresent(target, parent)) {
     return [];
   }
-  return visibleEntries(graph, parent, listingEntries(graph.store, parent)).map(({ target }) => ({
+  return visibleEntries(target, parent, listingEntries(target.store, parent)).map(({ target: child }) => ({
     parent,
-    node: target,
-    link: ownerOf(graph, target) === parent ? "original" : "reference",
+    node: child,
+    link: ownerOf(target, child) === parent ? "original" : "reference",
   }));
 }
 

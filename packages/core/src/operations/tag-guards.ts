@@ -1,6 +1,6 @@
 // Purpose: Decides, from reads at addresses, which tag, role and value requests are refused or change nothing, before a command materializes and inside the tag primitives.
 
-import type { Graph } from "../graph/graph.ts";
+import { isForeignNode, type Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
@@ -21,7 +21,7 @@ import { canList, isSpecialRootNode, stored, type End } from "./guards.ts";
  * primitives refuse a system host themselves. A copy is an ordinary node.
  */
 export function canTag(graph: Graph, host: End): boolean {
-  return !stored(host, (id) => isSystemNode(graph.system, id));
+  return !stored(host, (id) => isForeignNode(graph, id) || isSystemNode(graph.system, id));
 }
 
 /** Whether adding `tag` writes it: a taggable host whose raw values do not already hold it. */
@@ -97,6 +97,7 @@ export function textTaggingHost(graph: Graph, host: NodeAddress): NodeAddress | 
  */
 function isTagCandidate(graph: Graph, node: NodeAddress, tag: NodeId): boolean {
   return (
+    !isForeignNode(graph, tag) &&
     isSupertag(graph, tag) &&
     hasName(graph, tag) &&
     !isSystemNode(graph.system, tag) &&

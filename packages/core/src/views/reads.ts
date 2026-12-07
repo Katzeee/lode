@@ -1,7 +1,7 @@
 // Purpose: Resolves effective generic node views (personal > shared > implicit) and applies view filters and sorting to any node's items.
 
 import { nameString } from "../graph/content.ts";
-import type { Graph } from "../graph/graph.ts";
+import { graphOf, type Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
@@ -39,34 +39,38 @@ export type NodeViewItems = {
 
 /** The shared default view stored on `node`, if any. */
 export function sharedViewRead(graph: Graph, node: NodeId): NodeViewConfig | undefined {
-  if (!isPresent(graph, node)) {
+  const target = graphOf(graph, node);
+  if (!isPresent(target, node)) {
     return undefined;
   }
-  const edited = sharedView.read(graph.store, node);
+  const edited = sharedView.read(target.store, node);
   if (edited !== undefined) {
     return edited === null ? undefined : normalizeNodeViewConfig(edited);
   }
-  const base = real.read(graph.store, node) ? undefined : creation.sharedView.read(graph.store, node);
+  const base = real.read(target.store, node) ? undefined : creation.sharedView.read(target.store, node);
   return base === undefined ? undefined : normalizeNodeViewConfig(base);
 }
 
 /** The personal view override for `accountId` on `node`, if any. */
 export function personalViewRead(graph: Graph, node: NodeId, accountId: string): NodeViewConfig | undefined {
-  if (!isPresent(graph, node)) {
+  const target = graphOf(graph, node);
+  if (!isPresent(target, node)) {
     return undefined;
   }
-  const stored = personalView.read(graph.store, node, accountId);
+  const stored = personalView.read(target.store, node, accountId);
   return stored === undefined || stored === null ? undefined : normalizeNodeViewConfig(stored);
 }
 
 /** The host's live adopted Table field default entries (with stable entry ids and Lamport order). */
 export function tableFieldDefaultEntriesRead(graph: Graph, node: NodeId): TableFieldDefaultRecord[] {
-  return isPresent(graph, node) ? tableFieldDefaults.readEntries(graph.store, node) : [];
+  const target = graphOf(graph, node);
+  return isPresent(target, node) ? tableFieldDefaults.readEntries(target.store, node) : [];
 }
 
 /** The host's deduplicated adopted ordered Table field definition IDs. */
 export function tableFieldDefaultsRead(graph: Graph, node: NodeId): NodeId[] {
-  return isPresent(graph, node) ? tableFieldDefaults.read(graph.store, node) : [];
+  const target = graphOf(graph, node);
+  return isPresent(target, node) ? tableFieldDefaults.read(target.store, node) : [];
 }
 
 /**

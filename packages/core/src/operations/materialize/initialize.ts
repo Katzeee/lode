@@ -1,6 +1,6 @@
 // Purpose: Initializes an instance after a tag is added: materializes each projected field whose first template value is not empty, one at a time, then sets the entity flag when due.
 
-import type { Graph } from "../../graph/graph.ts";
+import { graphOf, type Graph } from "../../graph/graph.ts";
 import { isSystemNode } from "../../graph/system-nodes.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { entity } from "../../store/facts.ts";
@@ -50,7 +50,7 @@ export function entityFlagDue(graph: Graph, node: NodeId): boolean {
   return (
     !entity.read(graph.store, node) &&
     !isSupertag(graph, node) &&
-    (templates(graph, node) ?? []).some((tag) => !isSystemNode(graph.system, tag))
+    (templates(graph, node) ?? []).some((tag) => !isSystemNode(graphOf(graph, tag).system, tag))
   );
 }
 

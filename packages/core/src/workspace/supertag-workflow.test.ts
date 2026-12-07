@@ -478,3 +478,211 @@ test("template edits across unoverridden old, overridden old, and new instances 
     ["Team Guide", "Retrospective", "Custom Checklist"],
   );
 });
+
+test("cross-workspace supertag inheritance materializes static defaults, projects template children, filters/edits from homepage hits, isolates writes, and persists across reopen", (t) => {
+  const a = open(t, 1n);
+  const b = open(t, 2n);
+  const space = new NodeSpace(a);
+  space.mount(b);
+  ok(a.execute(linkWorkspace, b.id));
+  ok(b.execute(linkWorkspace, a.id));
+
+  // Build 3-level inheritance chain Task -> Sprint -> Week in workspace A.
+  const statusField = createField(a, "Status");
+  const notesField = createField(a, "Notes");
+  const sprintField = createField(a, "Sprint");
+
+  const taskTag = a.execute(createSupertag, "Task");
+  const taskStatus = addTemplateField(a, taskTag, statusField, "Open");
+  addTemplateField(a, taskTag, notesField);
+  const guide = named(a, "Guide", taskTag);
+
+  const sprintTag = a.execute(createSupertag, "Sprint");
+  ok(a.execute(addTag, [sprintTag], taskTag));
+  addTemplateField(a, sprintTag, sprintField, "S1");
+
+  const weekTag = a.execute(createSupertag, "Week");
+  ok(a.execute(addTag, [weekTag], sprintTag));
+
+  const weekRef = { workspace: a.id, node: weekTag };
+  const taskRef = { workspace: a.id, node: taskTag };
+
+  // Tag one instance in A and two instances in B with Week.
+  const aInst = named(a, "A Weekly");
+  const bOldFresh = named(b, "B Weekly Fresh");
+  const bOldEdited = named(b, "B Weekly Edited");
+  ok(space.addTag(a.id, [aInst], weekRef));
+  ok(space.addTag(b.id, [bOldFresh, bOldEdited], weekRef));
+
+  // B instances receive materialized static defaults (Status = Open, Sprint = S1) and projected empty/plain children.
+  const expectedInitialFields = [
+    { label: "Status", value: "Open", projected: false },
+    { label: "Notes", value: "", projected: true },
+    { label: "Sprint", value: "S1", projected: false },
+  ];
+  deepStrictEqual(readFieldSummary(a, aInst), expectedInitialFields);
+  deepStrictEqual(readFieldSummary(b, bOldFresh), expectedInitialFields);
+  deepStrictEqual(readPlainChildSummary(b, bOldFresh), [{ text: "Guide", projected: true }]);
+  deepStrictEqual(
+    space.readNodeHeader(b.id, bOldFresh)?.tags.map((tag) => tag.target),
+    [weekRef],
+  );
+
+  // Task homepage default Table matches A and B instances both unfiltered and filtered by Status = Open.
+  const taskDefaultTab = a.readSupertagHomepage(taskTag)!.entries[0]!.node;
+  const unfilteredHits = space.readViewItems(a.id, taskDefaultTab)?.items ?? [];
+  deepStrictEqual(
+    new Set(unfilteredHits.map((item) => `${item.target.workspace}:${item.target.node}`)),
+    new Set([`${a.id}:${aInst}`, `${b.id}:${bOldFresh}`, `${b.id}:${bOldEdited}`]),
+  );
+
+  ok(a.execute(setViewFilters, taskDefaultTab, [{ type: "field", field: statusField, value: "Open" }]));
+  const openHits = space.readViewItems(a.id, taskDefaultTab)?.items ?? [];
+  deepStrictEqual(
+    new Set(openHits.map((item) => `${item.target.workspace}:${item.target.node}`)),
+    new Set([`${a.id}:${aInst}`, `${b.id}:${bOldFresh}`, `${b.id}:${bOldEdited}`]),
+  );
+
+  // Edit bOldEdited's Status value directly via its homepage search hit, plus projected Notes and Guide on B.
+  const bHit = openHits.find((item) => item.target.workspace === b.id && item.target.node === bOldEdited)!;
+  const bHitWs = space.workspace(bHit.target.workspace)!;
+  const bStatusTuple = bHitWs
+    .readOutline(bHit.target.node)
+    .rows.find((row) => row.kind === "tuple" && runsText(row.name) === "Status");
+  ok(bStatusTuple);
+  const bStatusVal = bHitWs.readOutline(bStatusTuple.node).rows[0]!.node;
+  ok(bHitWs.execute(editText, bStatusVal, [{ delete: 4 }, { insert: "In Progress" }]));
+
+  const bNotesTuple = b
+    .readOutline(bOldEdited)
+    .rows.find((row) => row.kind === "tuple" && runsText(row.name) === "Notes");
+  ok(bNotesTuple);
+  const bNotesVal = b.readOutline(bNotesTuple.node).rows[0]!.node;
+  ok(b.execute(editText, bNotesVal, [{ insert: "B Note" }]));
+
+  const bGuideProj = b
+    .readOutline(bOldEdited)
+    .rows.find((row) => row.kind !== "tuple" && runsText(row.name) === "Guide");
+  ok(bGuideProj);
+  ok(b.execute(editText, bGuideProj.node, [{ delete: 5 }, { insert: "B Guide" }]));
+
+  // Writeback lands on B's original at Home, updates Task's filtered homepage, and leaves A's template untouched.
+  equal(readFieldSummary(b, bOldEdited).find((f) => f.label === "Status")?.value, "In Progress");
+  equal(textOf(a, guide), "Guide");
+  deepStrictEqual(
+    new Set(
+      space.readViewItems(a.id, taskDefaultTab)!.items.map((item) => `${item.target.workspace}:${item.target.node}`),
+    ),
+    new Set([`${a.id}:${aInst}`, `${b.id}:${bOldFresh}`]),
+  );
+
+  // Write isolation: B cannot mutate A's shared field definition, while renaming Status -> Stage on A propagates to B.
+  equal(b.execute(editText, statusField, [{ insert: "Blocked" }]), undefined);
+  ok(a.execute(editText, statusField, [{ delete: 6 }, { insert: "Stage" }]));
+  equal(textOf(a, statusField), "Stage");
+
+  // Mutate A's Task template defaults (Stage: Open -> Backlog, Guide -> Team Guide) and tag a new B instance.
+  ok(a.execute(editText, taskStatus.value, [{ delete: 4 }, { insert: "Backlog" }]));
+  ok(a.execute(editText, guide, [{ delete: 5 }, { insert: "Team Guide" }]));
+
+  const bNew = named(b, "B Weekly New");
+  ok(space.addTag(b.id, [bNew], weekRef));
+
+  // Verify 3-instance semantics across workspace B: unoverridden old / overridden old / new.
+  deepStrictEqual(readFieldSummary(b, bOldFresh), [
+    { label: "Stage", value: "Open", projected: false },
+    { label: "Notes", value: "", projected: true },
+    { label: "Sprint", value: "S1", projected: false },
+  ]);
+  deepStrictEqual(readPlainChildSummary(b, bOldFresh), [{ text: "Team Guide", projected: true }]);
+
+  deepStrictEqual(readFieldSummary(b, bOldEdited), [
+    { label: "Stage", value: "In Progress", projected: false },
+    { label: "Notes", value: "B Note", projected: false },
+    { label: "Sprint", value: "S1", projected: false },
+  ]);
+  deepStrictEqual(readPlainChildSummary(b, bOldEdited), [{ text: "B Guide", projected: false }]);
+
+  deepStrictEqual(readFieldSummary(b, bNew), [
+    { label: "Stage", value: "Backlog", projected: false },
+    { label: "Notes", value: "", projected: true },
+    { label: "Sprint", value: "S1", projected: false },
+  ]);
+  deepStrictEqual(readPlainChildSummary(b, bNew), [{ text: "Team Guide", projected: true }]);
+
+  // Single Undo of cross-workspace addTag removes both the foreign tag and its materialized tuples; Redo restores both.
+  ok(b.undo());
+  deepStrictEqual(b.readOutline(bNew).rows, []);
+  deepStrictEqual(space.readNodeHeader(b.id, bNew)?.tags, []);
+  ok(b.redo());
+  deepStrictEqual(readFieldSummary(b, bNew), [
+    { label: "Stage", value: "Backlog", projected: false },
+    { label: "Notes", value: "", projected: true },
+    { label: "Sprint", value: "S1", projected: false },
+  ]);
+
+  // Cross-workspace supertag extension: a supertag in B extending Task in A keeps Task's defaults projected live.
+  const bSubTag = b.execute(createSupertag, "LocalTask");
+  ok(space.addTag(b.id, [bSubTag], taskRef));
+  deepStrictEqual(readFieldSummary(b, bSubTag).slice(0, 1), [{ label: "Stage", value: "Backlog", projected: true }]);
+  const bSubInst = named(b, "B Sub Instance");
+  ok(b.execute(addTag, [bSubInst], bSubTag));
+  deepStrictEqual(readFieldSummary(b, bSubInst), [
+    { label: "Stage", value: "Backlog", projected: false },
+    { label: "Notes", value: "", projected: true },
+  ]);
+  deepStrictEqual(readPlainChildSummary(b, bSubInst), [{ text: "Team Guide", projected: true }]);
+
+  // Filter Task homepage by Stage = Backlog -> matches bNew and bSubInst across workspace B.
+  ok(a.execute(setViewFilters, taskDefaultTab, [{ type: "field", field: statusField, value: "Backlog" }]));
+  deepStrictEqual(
+    new Set(
+      space.readViewItems(a.id, taskDefaultTab)!.items.map((item) => `${item.target.workspace}:${item.target.node}`),
+    ),
+    new Set([`${b.id}:${bNew}`, `${b.id}:${bSubInst}`]),
+  );
+
+  // Snapshot reopen + remount of both A and B preserves materialized fields, labels, projected children, and filtered queries.
+  const aReopened = Workspace.open(a.snapshot(), 3n);
+  const bReopened = Workspace.open(b.snapshot(), 4n);
+  t.after(() => aReopened.close());
+  t.after(() => bReopened.close());
+
+  const reopenedSpace = new NodeSpace(bReopened);
+  reopenedSpace.mount(aReopened);
+
+  deepStrictEqual(readFieldSummary(bReopened, bOldFresh), [
+    { label: "Stage", value: "Open", projected: false },
+    { label: "Notes", value: "", projected: true },
+    { label: "Sprint", value: "S1", projected: false },
+  ]);
+  deepStrictEqual(readPlainChildSummary(bReopened, bOldFresh), [{ text: "Team Guide", projected: true }]);
+  deepStrictEqual(readFieldSummary(bReopened, bOldEdited), [
+    { label: "Stage", value: "In Progress", projected: false },
+    { label: "Notes", value: "B Note", projected: false },
+    { label: "Sprint", value: "S1", projected: false },
+  ]);
+  deepStrictEqual(
+    new Set(
+      reopenedSpace
+        .readViewItems(aReopened.id, taskDefaultTab)!
+        .items.map((item) => `${item.target.workspace}:${item.target.node}`),
+    ),
+    new Set([`${bReopened.id}:${bNew}`, `${bReopened.id}:${bSubInst}`]),
+  );
+
+  // Unmounting A hides projected foreign content while preserving B's materialized local tuples; remounting restores everything.
+  reopenedSpace.unmount(aReopened.id);
+  deepStrictEqual(readPlainChildSummary(bReopened, bOldFresh), []);
+  deepStrictEqual(
+    readFieldSummary(bReopened, bOldFresh).map((f) => f.value),
+    ["Open", "S1"],
+  );
+  reopenedSpace.mount(aReopened);
+  deepStrictEqual(readPlainChildSummary(bReopened, bOldFresh), [{ text: "Team Guide", projected: true }]);
+  deepStrictEqual(readFieldSummary(bReopened, bOldFresh), [
+    { label: "Stage", value: "Open", projected: false },
+    { label: "Notes", value: "", projected: true },
+    { label: "Sprint", value: "S1", projected: false },
+  ]);
+});
