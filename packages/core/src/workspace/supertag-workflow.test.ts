@@ -508,3 +508,62 @@ test("search tabs and view configs reject foreign or unresolvable node IDs witho
   equal(reopened.readSupertagHomepage(aTag)!.entries.length, 1);
   deepStrictEqual(reopened.readNodeView(aContainer).config.columns, [aField]);
 });
+
+test("auto-discovered Table columns skip trashed field definitions consistently across list Table switches and Supertag Table tabs, and refused writes leave version and Undo untouched", (t) => {
+  const w = open(t, 1n);
+  const statusField = createField(w, "Status");
+  const priorityField = createField(w, "Priority");
+
+  const tag = w.execute(createSupertag, "Ticket");
+  addTemplateField(w, tag, statusField, "Open");
+  addTemplateField(w, tag, priorityField, "P1");
+
+  const list = named(w, "Ticket List");
+  const row = named(w, "Ticket 1", list);
+  ok(w.execute(addTag, [row], tag));
+
+  // Move Status field definition to Trash while keeping Priority live.
+  ok(w.execute(deleteOccurrence, { parent: w.system.schema, node: statusField }));
+
+  // Refused explicit write of trashed Status leaves version and Undo history untouched.
+  const versionBeforeRefusal = w.version();
+  equal(w.execute(setViewColumns, list, [statusField]), false);
+  deepStrictEqual(w.version(), versionBeforeRefusal);
+
+  // First switch to Table succeeds and discovers only live Priority (excluding trashed Status).
+  ok(w.execute(setViewType, list, "table"));
+  equal(w.readNodeView(list).config.viewType, "table");
+  deepStrictEqual(w.readNodeView(list).config.columns, [priorityField]);
+
+  // New Supertag Table tab uses the same usable-field filter and gets only Priority.
+  const tableTab = w.execute(addSupertagSearchTab, tag, { name: "Active Tickets", viewType: "table" });
+  ok(tableTab);
+  deepStrictEqual(w.readNodeView(tableTab).config.columns, [priorityField]);
+
+  // Snapshot reopen preserves the live-only columns on both the list and the Supertag Table tab.
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  deepStrictEqual(reopened.readNodeView(list).config.columns, [priorityField]);
+  deepStrictEqual(reopened.readNodeView(tableTab).config.columns, [priorityField]);
+
+  // Undoing the tab add, then the Table switch, then the Status deletion restores Status cleanly (no phantom undo step).
+  ok(w.undo());
+  ok(w.undo());
+  equal(w.readNodeView(list).config.viewType, "outline");
+  ok(w.undo());
+  ok(w.readOutline(w.system.schema).rows.some((r) => r.node === statusField));
+
+  // When all template fields are in Trash, a fresh list falls back to a blank column and a new Supertag Table tab gets [].
+  ok(w.execute(deleteOccurrence, { parent: w.system.schema, node: statusField }));
+  ok(w.execute(deleteOccurrence, { parent: w.system.schema, node: priorityField }));
+  const emptyList = named(w, "All Trashed List");
+  const row2 = named(w, "Ticket 2", emptyList);
+  ok(w.execute(addTag, [row2], tag));
+  ok(w.execute(setViewType, emptyList, "table"));
+  equal(w.readNodeView(emptyList).config.columns?.length, 1);
+  ok(w.readNodeView(emptyList).config.columns![0] !== statusField);
+  ok(w.readNodeView(emptyList).config.columns![0] !== priorityField);
+  const emptyTab = w.execute(addSupertagSearchTab, tag, { name: "No Live Fields", viewType: "table" });
+  ok(emptyTab);
+  deepStrictEqual(w.readNodeView(emptyTab).config.columns, []);
+});

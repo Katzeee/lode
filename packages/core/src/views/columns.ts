@@ -2,8 +2,6 @@
 
 import { isStrictlyEmpty } from "../graph/emptiness.ts";
 import type { Graph } from "../graph/graph.ts";
-import { isInTrash, isPresent } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { definitionAt, isTupleAt, kindAt } from "../projection/readers.ts";
@@ -12,6 +10,7 @@ import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
 import { readLiveSearch } from "../search/reads.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { tableFieldDefaultsRead } from "./reads.ts";
+import { isUsableNewLocalField } from "./validate.ts";
 
 /** Maximum number of field columns auto-populated on first Table initialization (matches the reference system's limit of 5). */
 export const MAX_INITIAL_TABLE_COLUMNS = 5;
@@ -32,7 +31,7 @@ function collectOverlayFieldDefinitions(
       continue;
     }
     const defId = storedNode(def);
-    if (isSystemNode(graph.system, defId) || seen.has(defId)) {
+    if (seen.has(defId) || !isUsableNewLocalField(graph, defId)) {
       continue;
     }
     seen.add(defId);
@@ -51,12 +50,7 @@ function collectOverlayFieldDefinitions(
  * truly blank placeholders are pruned).
  */
 export function isValidTableFieldDefault(graph: Graph, field: NodeId): boolean {
-  return (
-    isPresent(graph, field) &&
-    !isInTrash(graph, field) &&
-    !isSystemNode(graph.system, field) &&
-    !isStrictlyEmpty(graph, field)
-  );
+  return isUsableNewLocalField(graph, field) && !isStrictlyEmpty(graph, field);
 }
 
 /**
