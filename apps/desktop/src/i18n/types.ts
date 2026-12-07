@@ -166,12 +166,14 @@ export type MessageCatalog = Readonly<{
     "view.tableTagsColumn": string;
     "view.tableEmpty": string;
     "view.tableAddRow": string;
+    "view.tableAddColumn": string;
     "view.tablePickOption": string;
     "view.tableAddField": string;
     "homepage.configure": string;
     "homepage.closeConfigure": string;
     "homepage.createNew": string;
     "homepage.addView": string;
+    "homepage.addViewHeading": (name: string) => string;
     "homepage.backToHomepage": (name: string) => string;
     "homepage.addTab": string;
     "homepage.addSearchTab": string;
@@ -221,6 +223,9 @@ export type MessageCatalog = Readonly<{
     "configure.selectValue": string;
     "configure.actionSetValue": string;
     "configure.actionClearField": string;
+    "configure.advancedTitle": string;
+    "configure.shortcutsTitle": string;
+    "configure.shortcutsDescription": (name: string) => string;
     "done.toggleCheckbox": string;
     "done.showCheckbox": string;
     "done.hideCheckbox": string;

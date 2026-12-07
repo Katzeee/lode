@@ -34,6 +34,7 @@ import { OutlinePageBar } from "./outline-header.tsx";
 import { DoneMappingEditor } from "./supertag-done-mapping.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { SupertagOptionalFieldsSection } from "./supertag-optional-fields.tsx";
+import { SupertagShortcutsSection } from "./supertag-shortcuts.tsx";
 import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -280,6 +281,14 @@ export function SupertagConfigurePage({
               )}
             </Flex>
           </Card>
+
+          <SupertagShortcutsSection
+            closing={closing}
+            onOpenNode={onOpenNode}
+            replica={replica}
+            supertag={supertag}
+            supertagName={supertagName}
+          />
         </Flex>
       </Page.Content>
     </Page.Root>

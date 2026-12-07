@@ -3,7 +3,6 @@
 import assert from "node:assert/strict";
 import {
   addJournalDefaultTag,
-  addSupertagNoteTab,
   addSupertagSearchTab,
   addTag,
   convertToSupertag,
@@ -62,9 +61,6 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
     }) !== undefined,
     "Could not add open-tasks homepage tab",
   );
-  const guideTab = workspace.execute(addSupertagNoteTab, task, "使用说明");
-  assert(guideTab !== undefined, "Could not add task guide tab");
-  createNamedNode(workspace, guideTab, "新任务可直接点击标题下方的「新建」按钮创建，按 Ctrl+Enter 快速切换完成状态。");
 
   const draft = createNamedNode(workspace, home, "草稿");
   const live = createNamedNode(workspace, home, "发布说明");
