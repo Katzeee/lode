@@ -1,5 +1,6 @@
 // Purpose: Inserts a stored node occurrence or replaces an empty outline row in one history step.
 
+import { syncDoneState } from "../done/sync.ts";
 import { descriptionRead, isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
 import type { Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
@@ -86,6 +87,7 @@ export function insertReference(
   if (replaced !== undefined && lists(graph, storedParent, replaced)) {
     removeChild(writer, storedParent, replaced);
   }
+  syncDoneState(writer, storedParent);
   return { parent: storedParent, node };
 }
 

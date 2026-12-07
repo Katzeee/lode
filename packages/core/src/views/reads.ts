@@ -1,5 +1,6 @@
 // Purpose: Resolves effective generic node views (personal > shared > implicit) and applies view filters and sorting to any node's items.
 
+import { doneAtRead, isDoneRead } from "../done/reads.ts";
 import { nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
@@ -188,6 +189,8 @@ function matchesFilter(graph: Graph, item: ViewItem, filter: ViewFilter): boolea
       const needle = filter.query.trim().toLowerCase();
       return needle === "" || item.name.toLowerCase().includes(needle);
     }
+    case "done":
+      return isDoneRead(graph, item.node) === filter.done;
     case "field": {
       const value = fieldValueText(graph, item.address, filter.field);
       return value !== undefined && value.toLowerCase().includes(filter.value.trim().toLowerCase());
@@ -205,6 +208,12 @@ function compareItems(graph: Graph, a: ViewItem, b: ViewItem, sorts: readonly Vi
         break;
       case "name":
         cmp = a.name.localeCompare(b.name);
+        break;
+      case "done":
+        cmp = Number(isDoneRead(graph, a.node)) - Number(isDoneRead(graph, b.node));
+        break;
+      case "doneAt":
+        cmp = (doneAtRead(graph, a.node) ?? 0) - (doneAtRead(graph, b.node) ?? 0);
         break;
       case "field": {
         const va = fieldValueText(graph, a.address, sort.field.field) ?? "";

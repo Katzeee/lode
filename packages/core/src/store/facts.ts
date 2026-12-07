@@ -1,6 +1,7 @@
 // Purpose: Declares every fact a node's facts map holds by its concurrency shape, and is the only module that reads or writes that map.
 
 import type { Delta, LoroMap, PeerID, Value } from "loro-crdt";
+import type { DoneMappingRule, DoneRecord } from "../done/types.ts";
 import type { JournalDate } from "../journal/date.ts";
 import type { SearchQuery } from "../search/query.ts";
 import type { NodeViewConfig } from "../views/view.ts";
@@ -72,6 +73,10 @@ const SUPPORT = "sup|";
 const KIND = "kind|";
 const SHARED_VIEW = "view|shared|";
 const PERSONAL_VIEW = "view|user|";
+const DONE_STATE = "done|";
+const SHOW_CHECKBOX = "checkbox|";
+const DONE_MAPPING = "doneMap|";
+const CLEAR_DONE_MAPPING = "doneClearMap|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -148,6 +153,10 @@ export const creation = {
   sourceId: creationFact<NodeId>("sourceId"),
   searchQuery: creationFact<SearchQuery>("searchQuery"),
   sharedView: creationFact<NodeViewConfig>("sharedView"),
+  doneState: creationFact<DoneRecord>("doneState"),
+  showCheckbox: creationFact<boolean>("showCheckbox"),
+  doneStateMapping: creationFact<readonly DoneMappingRule[]>("doneStateMapping"),
+  clearDoneStateMapping: creationFact<readonly DoneMappingRule[]>("clearDoneStateMapping"),
   /** The copied name a derived copy reads until its text is first written, marks included. */
   nameBase: creationFact<Delta<string>[]>(NAME_BASE),
 };
@@ -302,6 +311,18 @@ export const searchEdits = {
 
 /** Shared default view configuration attached to any node (`null` explicitly clears to implicit Outline). */
 export const sharedView = causalRegister<NodeViewConfig | null>(SHARED_VIEW);
+
+/** Node completion state (`done` + `doneAt`). Causal frontier resolves concurrent toggles deterministically and isolates Undo per peer. */
+export const doneState = causalRegister<DoneRecord>(DONE_STATE);
+
+/** Node checkbox display setting (`true` show, `false` hide, `null` clear to inherit from supertags). */
+export const showCheckbox = causalRegister<boolean | null>(SHOW_CHECKBOX);
+
+/** Rules mapping checked state to/from field values (`null` clears). */
+export const doneStateMapping = causalRegister<readonly DoneMappingRule[] | null>(DONE_MAPPING);
+
+/** Rules mapping unchecked state to field values (`null` clears). */
+export const clearDoneStateMapping = causalRegister<readonly DoneMappingRule[] | null>(CLEAR_DONE_MAPPING);
 
 /**
  * CRDT-native Observed-Remove ordered table field defaults on a host: concurrent field adoptions

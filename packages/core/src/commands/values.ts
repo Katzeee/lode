@@ -1,5 +1,6 @@
 // Purpose: Enters a reference into a field's empty value as one command, the reference taking the empty value's place.
 
+import { syncDoneState } from "../done/sync.ts";
 import { lists, listedNodes } from "../graph/occurrences.ts";
 import { isInTrash, ownerOf } from "../graph/presence.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -43,6 +44,7 @@ export function enterReference(writer: Writer, at: OccurrenceAddress, target: No
     replaceValue(writer, tuple, value, target);
     restoreFromTrash(writer, target, tuple);
   }
+  syncDoneState(writer, tuple);
   return lists(graph, tuple, target) && !lists(graph, tuple, value);
 }
 

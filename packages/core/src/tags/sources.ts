@@ -34,6 +34,28 @@ export function allTemplatesForInitialization(graph: Graph, node: NodeId): NodeI
   return templateSources(node, "initialization", realWalk(graph));
 }
 
+/**
+ * Child-before-parent template order: each direct tag precedes its own ancestors while preserving
+ * direct tag order, so a more specific supertag (e.g. `#Bug` extending `#Task`) takes precedence
+ * over its parent when resolving overrides such as done-state mappings or inherited optional fields.
+ */
+export function allTemplatesChildFirst(graph: Graph, node: NodeId): NodeId[] {
+  const visited = new Set<NodeId>();
+  const ordered: NodeId[] = [];
+  const visit = (current: NodeId): void => {
+    for (const tag of templates(graph, current) ?? []) {
+      if (tag === graph.system.supertag || visited.has(tag)) {
+        continue;
+      }
+      visited.add(tag);
+      ordered.push(tag);
+      visit(tag);
+    }
+  };
+  visit(node);
+  return ordered;
+}
+
 function realWalk(graph: Graph): SourceWalk<NodeId> {
   return {
     templatesOf: (node) => templates(graph, node),

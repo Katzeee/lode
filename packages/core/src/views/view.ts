@@ -6,7 +6,11 @@ export const VIEW_TYPES = ["outline", "table", "cards", "calendar", "tabs"] as c
 export type ViewType = (typeof VIEW_TYPES)[number];
 
 export type ViewSortField =
-  { readonly type: "createdAt" } | { readonly type: "name" } | { readonly type: "field"; readonly field: NodeId };
+  | { readonly type: "createdAt" }
+  | { readonly type: "name" }
+  | { readonly type: "done" }
+  | { readonly type: "doneAt" }
+  | { readonly type: "field"; readonly field: NodeId };
 
 export type ViewSort = {
   readonly field: ViewSortField;
@@ -16,6 +20,7 @@ export type ViewSort = {
 export type ViewFilter =
   | { readonly type: "supertag"; readonly tag: NodeId }
   | { readonly type: "text"; readonly query: string }
+  | { readonly type: "done"; readonly done: boolean }
   | { readonly type: "field"; readonly field: NodeId; readonly value: string };
 
 export type NodeViewConfig = {
@@ -83,6 +88,8 @@ function sameFilter(a: ViewFilter, b: ViewFilter): boolean {
       return a.tag === (b as typeof a).tag;
     case "text":
       return a.query === (b as typeof a).query;
+    case "done":
+      return a.done === (b as typeof a).done;
     case "field": {
       const other = b as typeof a;
       return a.field === other.field && a.value === other.value;

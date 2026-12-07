@@ -2,6 +2,7 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { systemNodes } from "../graph/system-nodes.ts";
 import type { Writer } from "../operations/writer.ts";
@@ -65,7 +66,8 @@ export function canNavigateTo(graph: Graph, node: NodeId): boolean {
     ![root, pins, pinned, sidebarAreas, trash].includes(node) &&
     isPresent(graph, node) &&
     !isInTrash(graph, node) &&
-    !isHomepageContainer(graph, node)
+    !isHomepageContainer(graph, node) &&
+    !isOptionalFieldsContainer(graph, node)
   );
 }
 

@@ -20,6 +20,11 @@ export function defaultSearchId(tag: NodeId): NodeId {
   return `${tag}:homepage:default` as NodeId;
 }
 
+/** A supertag definition's ordered optional-fields container, distinct from its template children. */
+export function optionalFieldsId(tag: NodeId): NodeId {
+  return `${tag}:optionalFields` as NodeId;
+}
+
 /**
  * Generation `n` of a derived id: `base`, then `base#1`, `base#2`. A retired node keeps its identity,
  * so a new one in its role takes a new generation, as the reference system makes a new node there.

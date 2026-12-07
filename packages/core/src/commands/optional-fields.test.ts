@@ -1,0 +1,371 @@
+// Purpose: Guards Supertag optional fields, inheritance, template-field conversion, instance insertion, search exclusion, Undo, and CRDT convergence.
+
+import { deepStrictEqual, equal, notEqual, ok } from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import {
+  addOptionalField,
+  addTag,
+  create,
+  createOptionalField,
+  createSupertag,
+  deleteOccurrence,
+  editText,
+  insertOptionalField,
+  moveFieldToOptional,
+  promoteOptionalFieldToTemplate,
+  removeOptionalField,
+  setViewType,
+  Workspace,
+  type NodeId,
+} from "../index.ts";
+import { writableName } from "../graph/content.ts";
+import { listedNodes } from "../graph/occurrences.ts";
+import { ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { addChild, unlistFrom } from "../operations/listing.ts";
+import { createOptionalField as createOptionalFieldCmd } from "./optional-fields.ts";
+import { editorCommand } from "../workspace/command-scope.ts";
+import { newNodeId } from "../store/node-id.ts";
+
+function open(t: TestContext, peer = 1n): Workspace {
+  const workspace = Workspace.create(peer);
+  t.after(() => workspace.close());
+  return workspace;
+}
+
+function named(workspace: Workspace, name: string, owner = workspace.system.home): NodeId {
+  return workspace.execute((scope) => {
+    const node = create(scope, owner);
+    ok(node);
+    editText(scope, node, [{ insert: name }]);
+    return node;
+  });
+}
+
+function buildFieldTuple(
+  writer: Parameters<Parameters<typeof editorCommand>[0]>[0],
+  host: NodeId,
+  fieldName: string,
+  defaultText?: string,
+): { tuple: NodeId; field: NodeId; value: NodeId } {
+  const tuple = newNodeId();
+  const field = newNodeId();
+  const value = newNodeId();
+  writer.create([
+    { id: tuple, parent: host, listed: true, kind: "tuple", tupleDefinitionId: field },
+    {
+      id: field,
+      parent: tuple,
+      listed: false,
+      tags: [{ entryId: `${writer.command}:0`, tag: writer.graph.system.fieldDefinition, order: 0 }],
+    },
+    { id: value, parent: tuple, listed: true },
+  ]);
+  writableName(writer.graph, field).insert(0, fieldName);
+  if (defaultText !== undefined) {
+    writableName(writer.graph, value).insert(0, defaultText);
+  }
+  return { tuple, field, value };
+}
+
+const createFieldTuple = editorCommand(buildFieldTuple);
+
+const createOptionField = editorCommand(
+  (
+    writer,
+    tag: NodeId,
+    fieldName: string,
+    optionNames: readonly string[],
+    optional: boolean,
+  ): { tuple: NodeId; field: NodeId; options: NodeId[] } => {
+    const created = optional ? createOptionalFieldCmd(writer, tag, fieldName) : buildFieldTuple(writer, tag, fieldName);
+    ok(created);
+    const optionsTuple = newNodeId();
+    const optionIds = optionNames.map(() => newNodeId());
+    writer.create([
+      {
+        id: optionsTuple,
+        parent: created.field,
+        listed: true,
+        kind: "tuple",
+        tupleDefinitionId: writer.graph.system.options,
+      },
+      ...optionIds.map((id) => ({ id, parent: optionsTuple, listed: true })),
+    ]);
+    for (let i = 0; i < optionNames.length; i++) {
+      writableName(writer.graph, optionIds[i]!).insert(0, optionNames[i]!);
+    }
+    return { tuple: created.tuple, field: created.field, options: optionIds };
+  },
+);
+
+const setTupleDefaultOption = editorCommand((writer, tuple: NodeId, option: NodeId) => {
+  for (const child of listedNodes(writer.graph, tuple)) {
+    unlistFrom(writer, child, tuple);
+  }
+  addChild(writer, tuple, option);
+});
+
+const readFieldOwner = editorCommand((writer, node: NodeId) => ownerOf(writer.graph, node));
+const readTupleDef = editorCommand((writer, node: NodeId) => tupleDefinitionRead(writer.graph, node));
+
+function exchange(a: Workspace, b: Workspace): void {
+  const fromA = a.version();
+  const fromB = b.version();
+  a.importUpdates(b.exportUpdates(fromA));
+  b.importUpdates(a.exportUpdates(fromB));
+}
+
+test("optional fields stay separate from Content Template, outline projection, live searches, and initial Table columns, while appearing in candidate fields", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const required = w.execute(createFieldTuple, taskTag, "Priority");
+  const opt = w.execute(createOptionalField, taskTag, "Estimate");
+  ok(opt);
+
+  // Content Template shows only regular template fields, never optional fields.
+  deepStrictEqual(
+    w.readOutline(taskTag).rows.map((row) => row.node),
+    [required.tuple],
+  );
+  deepStrictEqual(
+    w.readSupertagOptionalFields(taskTag).map((entry) => entry.field),
+    [opt.field],
+  );
+  deepStrictEqual(w.readCandidateFields(taskTag), [required.field, opt.field]);
+
+  // Tagging an instance projects only required fields, not optional fields.
+  const task = named(w, "Ship Phase 2");
+  w.execute(addTag, [task], taskTag);
+  deepStrictEqual(
+    w.readOutline(task).rows.map((row) => row.definition),
+    [required.field],
+  );
+  deepStrictEqual(
+    w.readAvailableOptionalFields(task).map((entry) => entry.field),
+    [opt.field],
+  );
+
+  // Optional field tuples and their defaults never leak into live search results.
+  const homepage = w.readSupertagHomepage(taskTag);
+  ok(homepage);
+  const defaultSearch = homepage.entries[0]!.node;
+  deepStrictEqual(
+    w.readLiveSearch(defaultSearch)?.matches.map((m) => m.node),
+    [task],
+  );
+
+  // Initial Table column discovery ignores unmaterialized optional fields.
+  const folder = named(w, "Backlog");
+  const childTask = named(w, "Fix bug", folder);
+  w.execute(addTag, [childTask], taskTag);
+  w.execute(setViewType, folder, "table");
+  deepStrictEqual(w.readNodeView(folder).config.columns, [required.field]);
+});
+
+test("insertOptionalField materializes in the instance field zone, preserves owned defaults and shared options, and supports delete + re-insert + Undo", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const required = w.execute(createFieldTuple, taskTag, "Priority", "P1");
+  const opt = w.execute(createOptionField, taskTag, "Severity", ["Low", "High"], true);
+  w.execute(setTupleDefaultOption, opt.tuple, opt.options[1]!);
+
+  const task = named(w, "Investigate crash");
+  const note = named(w, "Repro steps", task);
+  w.execute(addTag, [task], taskTag);
+
+  // Before insertion: Priority (materialized default) + note child.
+  const inserted = w.execute(insertOptionalField, task, opt.field);
+  ok(inserted);
+
+  // Inserted tuple lands in the field zone (after Priority, before regular child note).
+  const rows = w.readOutline(task).rows;
+  equal(rows.length, 3);
+  equal(rows[0]!.definition, required.field);
+  equal(rows[1]!.node, inserted);
+  equal(rows[1]!.definition, opt.field);
+  equal(rows[2]!.node, note);
+
+  // Default option is shared (referenced as itself, not duplicated).
+  deepStrictEqual(
+    w.readOutline(inserted).rows.map((r) => r.node),
+    [opt.options[1]!],
+  );
+  equal(w.readAvailableOptionalFields(task).length, 0);
+
+  // Undo reverts insertion atomically.
+  ok(w.undo());
+  deepStrictEqual(
+    w.readOutline(task).rows.map((r) => r.node),
+    [rows[0]!.node, note],
+  );
+  deepStrictEqual(
+    w.readAvailableOptionalFields(task).map((e) => e.field),
+    [opt.field],
+  );
+
+  // Redo, delete from instance, then insert again allocates a fresh generation.
+  ok(w.redo());
+  ok(w.execute(deleteOccurrence, { parent: task, node: inserted }));
+  deepStrictEqual(
+    w.readAvailableOptionalFields(task).map((e) => e.field),
+    [opt.field],
+  );
+  const reinserted = w.execute(insertOptionalField, task, opt.field);
+  ok(reinserted);
+  notEqual(reinserted, inserted);
+  equal(w.execute(readTupleDef, reinserted), opt.field);
+});
+
+test("moveFieldToOptional and promoteOptionalFieldToTemplate preserve tuple identity, default values, field-zone order, and single-step Undo", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Project");
+  const ownerField = w.execute(createFieldTuple, tag, "Owner", "Kei");
+  const templateNote = named(w, "Kickoff notes", tag);
+
+  // Move template field to optional fields.
+  ok(w.execute(moveFieldToOptional, tag, ownerField.field));
+  deepStrictEqual(
+    w.readOutline(tag).rows.map((r) => r.node),
+    [templateNote],
+  );
+  deepStrictEqual(
+    w.readSupertagOptionalFields(tag).map((e) => ({ tuple: e.tuple, field: e.field })),
+    [{ tuple: ownerField.tuple, field: ownerField.field }],
+  );
+  // Default value stayed intact on the moved tuple.
+  deepStrictEqual(
+    w.readOutline(ownerField.tuple).rows.map((r) => r.node),
+    [ownerField.value],
+  );
+
+  // Promote back to template: lands before templateNote in the field zone with same tuple id.
+  ok(w.execute(promoteOptionalFieldToTemplate, tag, ownerField.field));
+  deepStrictEqual(
+    w.readOutline(tag).rows.map((r) => r.node),
+    [ownerField.tuple, templateNote],
+  );
+  equal(w.readSupertagOptionalFields(tag).length, 0);
+
+  // Single Undo moves it back to optional fields.
+  ok(w.undo());
+  deepStrictEqual(
+    w.readOutline(tag).rows.map((r) => r.node),
+    [templateNote],
+  );
+  equal(w.readSupertagOptionalFields(tag).length, 1);
+});
+
+test("optional fields inherit child-before-parent across extended supertags and filter already-present fields on instances", (t) => {
+  const w = open(t);
+  const baseTag = w.execute(createSupertag, "Task");
+  const childTag = w.execute(createSupertag, "Bug");
+  w.execute(addTag, [childTag], baseTag);
+
+  const sharedField = named(w, "Component", w.system.schema);
+  const baseOnly = w.execute(createOptionalField, baseTag, "Estimate");
+  ok(baseOnly);
+  const baseShared = w.execute(addOptionalField, baseTag, sharedField);
+  ok(baseShared);
+  const childShared = w.execute(addOptionalField, childTag, sharedField);
+  ok(childShared);
+  const childOnly = w.execute(createOptionalField, childTag, "Severity");
+  ok(childOnly);
+
+  const bugOptional = w.readSupertagOptionalFields(childTag);
+  deepStrictEqual(
+    bugOptional.map((e) => ({ field: e.field, sourceTag: e.sourceTag, inherited: e.inherited })),
+    [
+      { field: sharedField, sourceTag: childTag, inherited: false },
+      { field: childOnly.field, sourceTag: childTag, inherited: false },
+      { field: baseOnly.field, sourceTag: baseTag, inherited: true },
+    ],
+  );
+
+  // Instance of #Bug sees child override for sharedField + childOnly + baseOnly.
+  const bug = named(w, "Crash on save");
+  w.execute(addTag, [bug], childTag);
+  const available = w.readAvailableOptionalFields(bug);
+  deepStrictEqual(
+    available.map((e) => ({ field: e.field, sourceTag: e.sourceTag })),
+    [
+      { field: sharedField, sourceTag: childTag },
+      { field: childOnly.field, sourceTag: childTag },
+      { field: baseOnly.field, sourceTag: baseTag },
+    ],
+  );
+});
+
+test("removeOptionalField preserves a tuple-owned field definition in Schema when still used by an instance", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Task");
+  const opt = w.execute(createOptionalField, tag, "Effort");
+  ok(opt);
+  const task = named(w, "Write docs");
+  w.execute(addTag, [task], tag);
+  const inserted = w.execute(insertOptionalField, task, opt.field);
+  ok(inserted);
+
+  ok(w.execute(removeOptionalField, tag, opt.field));
+  equal(w.readSupertagOptionalFields(tag).length, 0);
+  // Field definition stays alive in Schema instead of moving to Trash with the optional tuple.
+  equal(w.execute(readFieldOwner, opt.field), w.system.schema);
+  equal(w.execute(readTupleDef, inserted), opt.field);
+});
+
+test("concurrent optional field additions converge on one deduplicated entry and removeOptionalField clears shadowed duplicates", (t) => {
+  const a = open(t, 1n);
+  const tag = a.execute(createSupertag, "Task");
+  const field = named(a, "Reviewer", a.system.schema);
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  const tupleA = a.execute(addOptionalField, tag, field);
+  const tupleB = b.execute(addOptionalField, tag, field);
+  ok(tupleA && tupleB);
+  exchange(a, b);
+
+  // Both replicas converge to one deduplicated entry for `field`.
+  const entriesA = a.readSupertagOptionalFields(tag);
+  const entriesB = b.readSupertagOptionalFields(tag);
+  equal(entriesA.length, 1);
+  deepStrictEqual(entriesA, entriesB);
+
+  // Removing clears every observed duplicate tuple so the field does not reappear.
+  ok(a.execute(removeOptionalField, tag, field));
+  exchange(a, b);
+  equal(a.readSupertagOptionalFields(tag).length, 0);
+  equal(b.readSupertagOptionalFields(tag).length, 0);
+
+  // Undoing the removal restores cleanly on both replicas.
+  ok(a.undo());
+  exchange(a, b);
+  equal(a.readSupertagOptionalFields(tag).length, 1);
+  deepStrictEqual(a.readSupertagOptionalFields(tag), b.readSupertagOptionalFields(tag));
+});
+
+test("invalid optional field operations refuse cleanly without consuming an Undo step", (t) => {
+  const w = open(t);
+  const plain = named(w, "Not a supertag");
+  const tag = w.execute(createSupertag, "Task");
+  const required = w.execute(createFieldTuple, tag, "Priority");
+  const opt = w.execute(createOptionalField, tag, "Estimate");
+  ok(opt);
+  const trashedField = named(w, "Old field");
+  ok(w.execute(deleteOccurrence, { parent: w.system.home, node: trashedField }));
+  const task = named(w, "Work item");
+  w.execute(addTag, [task], tag);
+
+  // Refused operations must return falsy and leave the top Undo step untouched.
+  equal(w.execute(addOptionalField, plain, required.field), undefined);
+  equal(w.execute(addOptionalField, tag, opt.field), undefined);
+  equal(w.execute(addOptionalField, tag, trashedField), undefined);
+  equal(w.execute(insertOptionalField, task, required.field), undefined);
+  equal(w.execute(insertOptionalField, task, trashedField), undefined);
+  equal(w.execute(moveFieldToOptional, tag, opt.field), false);
+  equal(w.execute(promoteOptionalFieldToTemplate, tag, required.field), false);
+  equal(w.execute(removeOptionalField, plain, opt.field), false);
+
+  // Top Undo step is still `addTag([task], tag)` — proving none of the refused calls wrote anything.
+  ok(w.undo());
+  equal(w.readNodeHeader(task).tags.length, 0);
+});
