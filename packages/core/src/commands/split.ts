@@ -1,8 +1,10 @@
 // Purpose: Runs Enter in a line's name as one command: it splits the name into a new right half, or creates an empty line at an edge.
 
 import type { Delta } from "loro-crdt";
+import { syncDoneState } from "../done/sync.ts";
 import { nameOf, writableName } from "../graph/content.ts";
 import { listedNodes } from "../graph/occurrences.ts";
+import { isTupleType } from "../graph/tuples.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { inlineMentions, nameLength, sliceName } from "../store/text.ts";
 import { isProjected } from "../projection/address.ts";
@@ -75,8 +77,12 @@ function split(writer: Writer, at: OccurrenceAddress, range: NameRange, placemen
       .map((mention) => mention.target)
       .filter((target) => !kept.has(target)),
   );
-  unwrapMention(writer, spot.owner, node);
-  return unwrapMention(writer, spot.owner, half) ?? half;
+  const unwrappedLeft = unwrapMention(writer, spot.owner, node);
+  const unwrappedRight = unwrapMention(writer, spot.owner, half);
+  if ((unwrappedLeft !== undefined || unwrappedRight !== undefined) && isTupleType(graph, spot.owner)) {
+    syncDoneState(writer, spot.owner);
+  }
+  return unwrappedRight ?? half;
 }
 
 /**
