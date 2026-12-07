@@ -594,3 +594,55 @@ test("plain node without fields creates one blank editable column on first switc
   equal(w.readNodeView(undoHost).config.viewType, "outline");
   equal(w.readNodeView(undoHost).config.columns, undefined);
 });
+
+test("discarding a personal Table view or opening another account's first Table view reuses the host's named table column while preserving explicit empty columns", (t) => {
+  const w = open(t);
+  const host = named(w, "SharedPlainTable");
+  named(w, "One", host);
+  named(w, "Two", host);
+
+  // 1. Alice switches personal view to Table and names the auto-created column "Notes".
+  ok(w.execute(setViewType, host, "table", "alice"));
+  const notesCol = w.readNodeView(host, "alice").config.columns?.[0];
+  ok(notesCol);
+  ok(w.execute(editText, notesCol, [{ insert: "Notes" }]));
+
+  // 2. Alice discards her personal view, reopens from snapshot, and re-enters personal Table → same ID "Notes".
+  ok(w.execute(discardPersonalView, host, "alice"));
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  equal(reopened.readNodeView(host, "alice").config.columns, undefined);
+
+  ok(reopened.execute(setViewType, host, "table", "alice"));
+  deepStrictEqual(reopened.readNodeView(host, "alice").config.columns, [notesCol]);
+  equal(
+    reopened
+      .readNodeHeader(notesCol)
+      .name.map((r) => r.text)
+      .join(""),
+    "Notes",
+  );
+
+  // 3. Bob's first personal Table view on the same host also reuses the exact same "Notes" column.
+  ok(reopened.execute(setViewType, host, "table", "bob"));
+  deepStrictEqual(reopened.readNodeView(host, "bob").config.columns, [notesCol]);
+
+  // 4. Adding a field on a child row appends after the host's retained named column for a fresh view.
+  const priority = createFieldDefinition(reopened, "Priority");
+  const firstChild = reopened.readOutline(host).rows[0]!.node;
+  if (isProjected(firstChild)) {
+    throw new Error("expected real child");
+  }
+  addFieldTuple(reopened, firstChild, priority, "High");
+  ok(reopened.execute(setViewType, host, "table", "carol"));
+  deepStrictEqual(reopened.readNodeView(host, "carol").config.columns, [notesCol, priority]);
+
+  // 5. Explicit empty columns on Alice's view still stay empty across Outline ↔ Table switches and reopen.
+  ok(reopened.execute(setViewColumns, host, [], "alice"));
+  ok(reopened.execute(setViewType, host, "outline", "alice"));
+  const reopenedEmpty = Workspace.open(reopened.snapshot(), 3n);
+  t.after(() => reopenedEmpty.close());
+  deepStrictEqual(reopenedEmpty.readNodeView(host, "alice").config.columns, []);
+  ok(reopenedEmpty.execute(setViewType, host, "table", "alice"));
+  deepStrictEqual(reopenedEmpty.readNodeView(host, "alice").config.columns, []);
+});
