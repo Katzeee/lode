@@ -150,3 +150,18 @@ test("the default comes from the tag order the addition actually leaves", () => 
   const [value] = tupleValues(a!, copy![0]);
   strictEqual(nameString(a!, value!.node), "c-default");
 });
+
+test("intentional difference from the reference system: extending a supertag does not materialize parent defaults onto the child supertag", () => {
+  const r = fixture();
+  template(r, "Child");
+  addTag(r, "Child", "A");
+  // Child supertag keeps A's default field projected rather than freezing a local copy onto Child.
+  strictEqual(r.store.has(fieldCopy("Child", "TF")), false);
+  const entry = mergedList(r, id("Child"), { kind: "outline" }).find((each) => each.template === id("TF"));
+  deepStrictEqual([entry?.filledBy, (entry?.node as Projected).mode], ["projection", "template"]);
+  // Updating A's default propagates live through Child to new instances tagged with Child.
+  nameAs(r, "default", "updated-");
+  addTag(r, "I", "Child");
+  const [value] = tupleValues(r, fieldCopy("I", "TF"));
+  strictEqual(nameString(r, value!.node), "updated-default");
+});
