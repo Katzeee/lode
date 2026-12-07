@@ -10,7 +10,7 @@ import { readDocId } from "../../store/doc-id.ts";
 import type { CreationFacts } from "../../store/facts.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { activeTags } from "../../tags/templates.ts";
-import { sharedViewRead, tableFieldDefaultsRead } from "../../views/reads.ts";
+import { sharedViewRead, tableFieldDefaultEntriesRead } from "../../views/reads.ts";
 import { isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { associatedSubjectAt, holdersAt } from "../../projection/holders.ts";
 import { contextOf, project } from "../../projection/proxy.ts";
@@ -43,6 +43,13 @@ export type ProjectedTagEntry = {
   readonly order: number;
 };
 
+/** A projected table field default preserving its source's stable entry id and Lamport order across copies. */
+export type ProjectedTableFieldDefault = {
+  readonly entryId: string;
+  readonly field: NodeAddress;
+  readonly order: number;
+};
+
 /**
  * Everything one projection contributes to its copying, read on the state before the copying writes,
  * so a copy made meanwhile never changes what a projection of the same context reads: once the root's
@@ -57,7 +64,7 @@ export type ProjectionReads = {
   readonly journalDate: CreationFacts["journalDate"];
   readonly searchQuery: ProjectedSearchQuery | undefined;
   readonly sharedView: ProjectedViewConfig | undefined;
-  readonly tableFieldDefaults: readonly NodeAddress[] | undefined;
+  readonly tableFieldDefaults: readonly ProjectedTableFieldDefault[];
   readonly remappedTargets: readonly NodeAddress[];
   readonly sourceId: NodeId;
   /** The copied name's runs, each mention with the address its target reads as when the name is mapped. */
@@ -84,20 +91,17 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const definition = definitionAt(graph, address);
   const rawQuery = searchQueryRead(graph, stored);
   const rawView = sharedViewRead(graph, stored);
-  const rawFieldDefaults = tableFieldDefaultsRead(graph, stored);
+  const rawFieldDefaults = tableFieldDefaultEntriesRead(graph, stored);
   const remappedTargets: NodeAddress[] = [];
   const searchQuery = rawQuery === undefined ? undefined : projectQuery(graph, address, rawQuery, remappedTargets);
   const sharedView = rawView === undefined ? undefined : projectViewConfig(graph, address, rawView, remappedTargets);
-  const tableFieldDefaults =
-    rawFieldDefaults === undefined
-      ? undefined
-      : rawFieldDefaults.map((field) => {
-          const mapped = throughBoundary(graph, contextOf(address), field);
-          if (isProjected(mapped)) {
-            remappedTargets.push(mapped);
-          }
-          return mapped;
-        });
+  const tableFieldDefaults = rawFieldDefaults.map((entry): ProjectedTableFieldDefault => {
+    const mapped = throughBoundary(graph, contextOf(address), entry.field);
+    if (isProjected(mapped)) {
+      remappedTargets.push(mapped);
+    }
+    return { entryId: entry.entryId, field: mapped, order: entry.order };
+  });
   const children = childrenOf(graph, address).map((line) => line.node);
   const tags = projectedTagEntries(graph, address);
   const homepageContainer = homepageContainerOf(graph, stored);
@@ -167,6 +171,11 @@ export function creationFacts(
     target: { workspace: entry.target.workspace, node: idOf(entry.target.node) },
     order: entry.order,
   }));
+  const tableFieldDefaults = reads.tableFieldDefaults.map((entry) => ({
+    entryId: entry.entryId,
+    field: softIdOf(entry.field),
+    order: entry.order,
+  }));
   return {
     id,
     kind: reads.kind,
@@ -175,7 +184,7 @@ export function creationFacts(
     journalDate: reads.journalDate,
     searchQuery: reads.searchQuery === undefined ? undefined : materializeQuery(reads.searchQuery, softIdOf),
     sharedView: reads.sharedView === undefined ? undefined : materializeViewConfig(reads.sharedView, softIdOf),
-    tableFieldDefaults: reads.tableFieldDefaults?.map((field) => softIdOf(field)),
+    tableFieldDefaults: tableFieldDefaults.length > 0 ? tableFieldDefaults : undefined,
     tags: tags.length > 0 ? tags : undefined,
     sourceId: reads.sourceId,
     nameBase: name.length > 0 ? name : undefined,

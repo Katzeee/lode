@@ -695,3 +695,93 @@ test("first switch to Table on a projected template node inherits the template's
   const copy2 = reopened.readOutline(inst2).rows[0]!.node;
   deepStrictEqual(reopened.readNodeView(copy2).config.columns, [notesCol, priority]);
 });
+
+test("unnamed table column with child content is retained across discard and reopen while truly blank placeholders are pruned", (t) => {
+  const w = open(t);
+  const host = named(w, "UnnamedWithChild");
+  named(w, "Row 1", host);
+
+  // Alice creates a blank personal Table column, keeps its title empty, and adds a child node under it.
+  ok(w.execute(setViewType, host, "table", "alice"));
+  const col = w.readNodeView(host, "alice").config.columns?.[0];
+  ok(col);
+  const optionChild = named(w, "Option A", col);
+  ok(w.execute(discardPersonalView, host, "alice"));
+
+  const reopened = Workspace.open(w.snapshot(), 2n);
+  t.after(() => reopened.close());
+  ok(reopened.execute(setViewType, host, "table", "bob"));
+  deepStrictEqual(reopened.readNodeView(host, "bob").config.columns, [col]);
+  deepStrictEqual(
+    reopened.readOutline(col).rows.map((row) => row.node),
+    [optionChild],
+  );
+
+  // Contrasting case: a truly blank placeholder (empty name, no children) is pruned and replaced.
+  const blankHost = named(w, "TrulyBlank");
+  named(w, "Row 1", blankHost);
+  ok(w.execute(setViewType, blankHost, "table", "alice"));
+  const placeholder = w.readNodeView(blankHost, "alice").config.columns?.[0];
+  ok(placeholder);
+  ok(w.execute(discardPersonalView, blankHost, "alice"));
+  const reopenedBlank = Workspace.open(w.snapshot(), 3n);
+  t.after(() => reopenedBlank.close());
+  ok(reopenedBlank.execute(setViewType, blankHost, "table", "bob"));
+  const replacement = reopenedBlank.readNodeView(blankHost, "bob").config.columns?.[0];
+  ok(replacement && replacement !== placeholder);
+});
+
+test("concurrent table column adoptions merge in deterministic numeric peer order and Undo/Redo isolates each replica", (t) => {
+  const origin = open(t, 1n);
+  const baseField = createFieldDefinition(origin, "Base");
+  const priority = createFieldDefinition(origin, "Priority");
+  const milestone = createFieldDefinition(origin, "Milestone");
+  const host = named(origin, "ConcurrentTable");
+  const row = named(origin, "Row 1", host);
+  addFieldTuple(origin, row, baseField, "v1");
+  ok(origin.execute(setViewType, host, "table", "setup"));
+  ok(origin.execute(discardPersonalView, host, "setup"));
+
+  // Fork peer 2 (Alice) and peer 10 (Bob) to verify numeric peer tie-breaking (2 < 10) as well as merge.
+  const a = Workspace.open(origin.snapshot(), 2n);
+  const b = Workspace.open(origin.snapshot(), 10n);
+  t.after(() => {
+    a.close();
+    b.close();
+  });
+
+  ok(a.execute(setViewColumns, host, [baseField, priority], "alice"));
+  ok(b.execute(setViewColumns, host, [baseField, milestone], "bob"));
+  exchange(a, b);
+
+  // Personal views keep their own selections; a third account opening Table from either snapshot sees both adoptions.
+  let nextPeer = 20n;
+  for (const snapshot of [a.snapshot(), b.snapshot()]) {
+    const reopened = Workspace.open(snapshot, nextPeer++);
+    t.after(() => reopened.close());
+    deepStrictEqual(reopened.readNodeView(host, "alice").config.columns, [baseField, priority]);
+    deepStrictEqual(reopened.readNodeView(host, "bob").config.columns, [baseField, milestone]);
+    ok(reopened.execute(setViewType, host, "table", "carol"));
+    deepStrictEqual(reopened.readNodeView(host, "carol").config.columns, [baseField, priority, milestone]);
+  }
+
+  // Undoing Alice's adoption withdraws only Priority; Milestone stays adopted on both replicas.
+  ok(a.undo());
+  exchange(a, b);
+  for (const replica of [a, b]) {
+    const reopened = Workspace.open(replica.snapshot(), nextPeer++);
+    t.after(() => reopened.close());
+    ok(reopened.execute(setViewType, host, "table", "dave"));
+    deepStrictEqual(reopened.readNodeView(host, "dave").config.columns, [baseField, milestone]);
+  }
+
+  // Redoing Alice's adoption restores Priority alongside Milestone without displacing Milestone.
+  ok(a.redo());
+  exchange(a, b);
+  for (const replica of [a, b]) {
+    const reopened = Workspace.open(replica.snapshot(), nextPeer++);
+    t.after(() => reopened.close());
+    ok(reopened.execute(setViewType, host, "table", "eve"));
+    deepStrictEqual(reopened.readNodeView(host, "eve").config.columns, [baseField, priority, milestone]);
+  }
+});
