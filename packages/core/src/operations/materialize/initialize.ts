@@ -21,8 +21,20 @@ import { materialize } from "./materialize.ts";
  * projected, so it is never refilled, even when empty. Then the instance gets the entity flag when it
  * is due. Formulas, checkbox defaults, initialization expressions, optional fields and done-state sync
  * are outside 0.1.
+ *
+ * Intentional difference from the reference system (defect correction): when `instance` is itself a
+ * supertag, initialization is skipped uniformly. In the reference system, extending a supertag via
+ * Configure Supertag ("Extend from" / `addExtendedTemplate`) calls `addTemplate` without
+ * `runInitialisations`, whereas outline `Add tag` runs `setDefaultValues` even on a supertag, which
+ * freezes parent defaults as local tuples on the child supertag and breaks both live default
+ * propagation and clean removal of the parent supertag. Skipping initialization for supertags keeps
+ * inherited fields projected on the child supertag (where `showsAsEmptyField` already returns false)
+ * until the user explicitly edits a field on the child supertag to override it.
  */
 export function initialize(writer: Writer, instance: NodeId): void {
+  if (isSupertag(writer.graph, instance)) {
+    return;
+  }
   initializeFields(writer, instance);
   if (entityFlagDue(writer.graph, instance)) {
     writer.touch(instance);
