@@ -14,6 +14,7 @@ import { clearDoneStateMapping, creation, doneState, doneStateMapping, real, sho
 import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { allTemplates, allTemplatesChildFirst } from "../tags/sources.ts";
+import { isUsableNewLocalField } from "../views/validate.ts";
 import {
   normalizeDoneMappingRules,
   type DoneMappingRule,
@@ -53,19 +54,34 @@ export function isUsableDoneMappingValue(graph: Graph, value: NodeId): boolean {
   );
 }
 
-/** Whether `rules` contains at least one value-matching rule that determines mapped done state. */
-export function hasValueMappingRules(rules: readonly DoneMappingRule[]): boolean {
-  return rules.some((rule) => rule.action === "setValues");
+/**
+ * Filters `rules` to live, enforceable value-matching rules (usable field + at least one usable
+ * target value). Used symmetrically by both read evaluation and checkbox writes so a trashed field
+ * or trashed target value never leaves `setDone` producing an invisible write.
+ */
+export function activeValueMappingRules(graph: Graph, rules: readonly DoneMappingRule[]): DoneMappingRule[] {
+  const active: DoneMappingRule[] = [];
+  for (const rule of rules) {
+    if (rule.action !== "setValues" || !isUsableNewLocalField(graph, rule.field)) {
+      continue;
+    }
+    const validValues = rule.values.filter((value) => isUsableDoneMappingValue(graph, value));
+    if (validValues.length > 0) {
+      active.push({ field: rule.field, action: "setValues", values: validValues });
+    }
+  }
+  return active;
 }
 
 /**
  * Effective completion state of `node`.
  *
- * Concurrent CRDT policy: when a non-supertag node has an active value-based `doneStateMapping`,
- * completion derives from the current merged field values (`evaluateMappedDone`, matching the
- * reference system's `doneStateApi.isDone()`), so concurrent field deletions/edits and checkbox
- * toggles never converge to a stale "done without mapped field" state. The stored `doneState`
- * register retains `doneAt`, preserves completion if the supertag is later removed, and honors an
+ * Concurrent CRDT policy: when a non-supertag node has at least one live value-based rule in its
+ * effective `doneStateMapping`, completion derives from the current merged field values
+ * (`evaluateMappedDone`, matching the reference system's `doneStateApi.isDone()`), so concurrent
+ * field deletions/edits and checkbox toggles never converge to a stale "done without mapped field"
+ * state. The stored `doneState` register retains `doneAt`, preserves completion when the supertag
+ * is removed, handles dead/trashed mapping targets without blocking checkbox toggles, and honors an
  * explicit serial uncheck (`overrideMapped`) when no `clearDoneStateMapping` clears the field.
  */
 export function isDoneRead(graph: Graph, node: NodeId): boolean {
@@ -75,8 +91,9 @@ export function isDoneRead(graph: Graph, node: NodeId): boolean {
   const own = ownDoneRecord(graph, node);
   if (!isSupertag(graph, node)) {
     const mapping = effectiveDoneStateMapping(graph, node);
-    if (mapping !== undefined && hasValueMappingRules(mapping.rules)) {
-      return evaluateMappedDone(graph, node, mapping.rules) ? !(own.overrideMapped === true && !own.done) : false;
+    const activeRules = mapping === undefined ? [] : activeValueMappingRules(graph, mapping.rules);
+    if (activeRules.length > 0) {
+      return evaluateMappedDone(graph, node, activeRules) ? !(own.overrideMapped === true && !own.done) : false;
     }
   }
   return own.done;

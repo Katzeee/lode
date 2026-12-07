@@ -1,7 +1,8 @@
 // Purpose: Adds and removes a tag on every selected node as one command: Add tag with its repeat, create-and-apply and typed `#query` forms, and Remove tag.
 
 import type { Delta } from "loro-crdt";
-import { syncDoneState } from "../done/sync.ts";
+import { doneAtRead, isDoneRead } from "../done/reads.ts";
+import { syncDoneAfterTagRemoval } from "../done/sync.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { writableName } from "../graph/content.ts";
 import { templates } from "../tags/templates.ts";
@@ -141,8 +142,10 @@ export function removeTag(writer: Writer, nodes: readonly NodeAddress[], tag: No
     const value = nodeForWrite(writer, tag);
     const node = nodeForWrite(writer, address);
     if (node !== undefined && value !== undefined) {
+      const wasDone = isDoneRead(graph, node);
+      const wasDoneAt = doneAtRead(graph, node);
       removeTemplate(writer, node, value);
-      syncDoneState(writer, node);
+      syncDoneAfterTagRemoval(writer, node, wasDone, wasDoneAt);
       removed ||= !(templates(graph, node) ?? []).includes(value);
     }
   }

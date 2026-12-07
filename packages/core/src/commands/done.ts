@@ -1,11 +1,11 @@
 // Purpose: Toggles node checkbox display, completion state, 3-state cycling, and bidirectional done-state field mappings.
 
 import {
+  activeValueMappingRules,
   effectiveClearDoneStateMapping,
   effectiveDoneStateMapping,
   effectiveShowCheckbox,
   evaluateMappedDone,
-  hasValueMappingRules,
   inheritedShowCheckbox,
   isDoneRead,
   isUsableDoneMappingValue,
@@ -118,8 +118,8 @@ export function setDone(writer: Writer, address: NodeAddress, done: boolean): bo
       applyDoneMapping(writer, node, clearMapping.rules);
     }
     const mapping = !isSupertag(graph, node) ? effectiveDoneStateMapping(graph, node) : undefined;
-    const stillMapped =
-      mapping !== undefined && hasValueMappingRules(mapping.rules) && evaluateMappedDone(graph, node, mapping.rules);
+    const activeRules = mapping === undefined ? [] : activeValueMappingRules(graph, mapping.rules);
+    const stillMapped = activeRules.length > 0 && evaluateMappedDone(graph, node, activeRules);
     doneState.write(
       graph.store,
       node,

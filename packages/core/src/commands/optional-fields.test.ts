@@ -17,6 +17,8 @@ import {
   setDone,
   setDoneStateMapping,
   setShowCheckbox,
+  setViewFilters,
+  setViewSort,
   setViewType,
   Workspace,
   type NodeId,
@@ -462,4 +464,38 @@ test("done-state mapping using a field's own option continues working across tem
     w.readOutline(tuple2).rows.map((r) => r.node),
     [closedOpt],
   );
+});
+
+test("removeOptionalField preserves a field definition referenced only by a personal view filter or sort", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Task");
+  const estimate = w.execute(createOptionalField, tag, "Estimate");
+  const rank = w.execute(createOptionalField, tag, "Rank");
+  ok(estimate && rank);
+
+  const boardA = named(w, "Board A");
+  const boardB = named(w, "Board B");
+  ok(w.execute(setViewFilters, boardA, [{ type: "field", field: estimate.field, value: "3" }], "alice"));
+  ok(w.execute(setViewSort, boardB, [{ field: { type: "field", field: rank.field }, direction: "asc" }], "bob"));
+
+  ok(w.execute(removeOptionalField, tag, estimate.field));
+  ok(w.execute(removeOptionalField, tag, rank.field));
+  equal(w.readSupertagOptionalFields(tag).length, 0);
+
+  // Both definitions stay alive in Schema and survive snapshot reload.
+  equal(w.execute(readFieldOwner, estimate.field), w.system.schema);
+  equal(w.execute(readFieldOwner, rank.field), w.system.schema);
+  ok(w.canNavigateTo(estimate.field));
+  ok(w.canNavigateTo(rank.field));
+
+  const reopened = Workspace.open(w.snapshot(), 9n);
+  t.after(() => reopened.close());
+  ok(reopened.canNavigateTo(estimate.field));
+  ok(reopened.canNavigateTo(rank.field));
+  deepStrictEqual(reopened.readNodeView(boardA, "alice").config.filters, [
+    { type: "field", field: estimate.field, value: "3" },
+  ]);
+  deepStrictEqual(reopened.readNodeView(boardB, "bob").config.sort, [
+    { field: { type: "field", field: rank.field }, direction: "asc" },
+  ]);
 });

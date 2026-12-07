@@ -58,6 +58,13 @@ export function personalViewRead(graph: Graph, node: NodeId, accountId: string):
   return stored === undefined || stored === null ? undefined : normalizeNodeViewConfig(stored);
 }
 
+/** Every active personal view override stored across accounts on `node`. */
+export function allPersonalViewsRead(graph: Graph, node: NodeId): NodeViewConfig[] {
+  return isPresent(graph, node)
+    ? personalView.readAll(graph.store, node).map((view) => normalizeNodeViewConfig(view))
+    : [];
+}
+
 /** The host's live adopted Table field default entries (with stable entry ids and Lamport order). */
 export function tableFieldDefaultEntriesRead(graph: Graph, node: NodeId): TableFieldDefaultRecord[] {
   return isPresent(graph, node) ? tableFieldDefaults.readEntries(graph.store, node) : [];
