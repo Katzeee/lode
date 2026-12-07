@@ -6,13 +6,16 @@ import {
   deleteText,
   editLineText,
   editText,
+  insertOptionalField,
   isProjected,
   sameAddress,
+  toggleDone,
   type NodeAddress,
   type NodeReference,
   type Workspace,
 } from "@lode/core";
-import { Outline } from "@cairn/ui";
+import { Box, Button, Checkbox, DropdownMenu, Icon, Outline } from "@cairn/ui";
+import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
@@ -116,6 +119,18 @@ export function OutlineRow({
   };
 
   const canCopy = !isProjected(line.node) && !sameAddress(line.node, replica.system.trash);
+  const doneState = !isTrashRoot && line.kind !== "tuple" ? replica.readDoneState(line.node) : undefined;
+  const availableOptional =
+    expanded && !isTrashRoot && line.kind !== "tuple" ? replica.readAvailableOptionalFields(line.node) : [];
+  const leadingCheckbox = doneState?.showCheckbox ? (
+    <Checkbox
+      aria-label={t("done.checkboxLabel", rawName.trim() || t("nav.untitled"))}
+      checked={doneState.isDone}
+      disabled={closing}
+      onCheckedChange={() => void replica.execute(toggleDone, line.node)}
+      size="sm"
+    />
+  ) : undefined;
 
   const editor = (
     <LineEditor
@@ -160,9 +175,34 @@ export function OutlineRow({
     />
   );
 
+  const optionalInsertRow =
+    availableOptional.length > 0 ? (
+      <Box pl="5" py="1">
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <Button disabled={closing} size="sm" variant="ghost">
+              <Icon glyph={Plus} size="xs" />
+              {t("optionalField.insert")}
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="start">
+            {availableOptional.map((entry) => (
+              <DropdownMenu.Item
+                key={entry.field}
+                onSelect={() => void replica.execute(insertOptionalField, line.node, entry.field)}
+              >
+                {plainText(replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled")}
+              </DropdownMenu.Item>
+            ))}
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+      </Box>
+    ) : undefined;
+
   const childContent =
-    children.length > 0
-      ? children.map((child) => (
+    children.length > 0 ? (
+      <>
+        {children.map((child) => (
           <OutlineRow
             actionContext={actionContext}
             closing={closing}
@@ -179,10 +219,15 @@ export function OutlineRow({
             replica={replica}
             row={child}
           />
-        ))
-      : expanded && line.offersChildInput
-        ? renderPlaceholder(line.node)
-        : undefined;
+        ))}
+        {optionalInsertRow}
+      </>
+    ) : expanded && (line.offersChildInput || optionalInsertRow !== undefined) ? (
+      <>
+        {line.offersChildInput && renderPlaceholder(line.node)}
+        {optionalInsertRow}
+      </>
+    ) : undefined;
 
   return (
     <Outline.Item
@@ -191,11 +236,13 @@ export function OutlineRow({
       content={editor}
       contextMenu={contextMenu}
       depth={depth}
+      done={doneState?.isDone ?? false}
       empty={isEmptyRow}
       expandLabel={t("outline.expandNode")}
       expanded={expanded}
       hasChildren={line.hasChildren}
       hue={bulletHue}
+      leading={leadingCheckbox}
       marker={line.isSupertag ? "tag" : "dot"}
       onBulletClick={() => onOpenNode(line.node)}
       onToggleExpand={canExpand ? () => onToggleExpand(key, !expanded) : undefined}

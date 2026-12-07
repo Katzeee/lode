@@ -136,6 +136,8 @@ type OutlinePageBarProps = Readonly<{
   offersChildInput: boolean;
   pinFor: PinFor;
   banner?: ReactNode;
+  extraActions?: ReactNode;
+  tabs?: ReactNode;
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
   onOpenAddTag: (host: NodeAddress) => void;
@@ -153,6 +155,8 @@ export function OutlinePageBar({
   offersChildInput,
   pinFor,
   banner,
+  extraActions,
+  tabs,
   onHistory,
   onOpenNode,
   onOpenAddTag,
@@ -284,6 +288,8 @@ export function OutlinePageBar({
           priority="primary"
         />
       )}
+      {extraActions}
+      {tabs}
     </PageBar.Root>
   );
 }

@@ -20,6 +20,7 @@ export type CommandId =
   | "nav.zoomIn"
   | "nav.zoomOut"
   | "outline.enter"
+  | "outline.cycleDone"
   | "outline.escape"
   | "outline.indent"
   | "outline.outdent"
@@ -99,6 +100,7 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
       { key: ",", mod: true },
     ],
   },
+  { command: "outline.cycleDone", scope: "outline", all: [{ key: "Enter", mod: true }] },
   { command: "outline.enter", scope: "outline", all: [{ key: "Enter" }, { key: "Enter", shift: true }] },
   { command: "outline.escape", scope: "outline", all: [{ key: "Escape" }] },
   { command: "outline.indent", scope: "outline", all: [{ key: "Tab" }] },

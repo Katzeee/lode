@@ -2,6 +2,7 @@
 
 import {
   addressKey,
+  cycleDoneState,
   deleteOccurrence,
   enter,
   indent,
@@ -54,6 +55,11 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       }
       break;
     }
+    case "cycle-done":
+      if (replica.execute(cycleDoneState, line.node)) {
+        directFocus(line.node, range.start, range.end);
+      }
+      break;
     case "escape":
       break;
     case "indent":
