@@ -3,7 +3,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import {
   addressKey,
-  convertToSupertag,
   deleteText,
   editText,
   isProjected,
@@ -13,14 +12,14 @@ import {
   type OutlineNameRun,
   type Workspace,
 } from "@lode/core";
-import { Box, Breadcrumbs, ContextMenu, Flex, Icon, PageBar, Text, type BreadcrumbItem } from "@cairn/ui";
-import { ClipboardPaste, Copy, Hash, Plus, Redo2, Tag, Undo2, Upload } from "lucide-react";
+import { Box, Breadcrumbs, Flex, Icon, PageBar, Text, type BreadcrumbItem } from "@cairn/ui";
+import { Hash, Plus, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { isCustomJournalName, isUntitledNode } from "./journal-format.ts";
-import { formatShortcut } from "./keybindings.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
-import { PinMenuItem, type PinFor } from "./node-menu.tsx";
+import { NodeHeaderMenu } from "./node-header-menu.tsx";
+import type { PinFor } from "./node-menu.tsx";
 import { TagChips } from "./tag-chips.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -173,66 +172,25 @@ export function OutlinePageBar({
   const journalDate = replica.readJournalDate(root);
   const hasFormattedDate = journalDate !== undefined && !isCustomJournalName(journalDate, plainText(header.name));
   const untitled = isUntitledNode(replica, root);
-  const pinAction = pinFor(replica, root);
-  const canCopy =
-    !isProjected(root) && !sameAddress(root, replica.system.trash) && !sameAddress(root, replica.system.schema);
+  const canSwitchView =
+    !isProjected(root) &&
+    !sameAddress(root, replica.system.schema) &&
+    !sameAddress(root, replica.system.trash) &&
+    !header.isSupertag;
   const contextMenu = (
-    <>
-      {pinAction !== undefined && (
-        <>
-          <PinMenuItem action={pinAction} disabled={closing} />
-          <ContextMenu.Separator />
-        </>
-      )}
-      {header.canTag && (
-        <ContextMenu.Item disabled={closing} onSelect={() => onOpenAddTag(root)}>
-          <Icon glyph={Tag} size="sm" />
-          {t("tag.add")}
-        </ContextMenu.Item>
-      )}
-      {header.canConvertToSupertag && (
-        <ContextMenu.Item disabled={closing} onSelect={() => void replica.execute(convertToSupertag, [root])}>
-          <Icon glyph={Hash} size="sm" />
-          {t("tag.convertToSupertag")}
-        </ContextMenu.Item>
-      )}
-      {header.canPublish && (
-        <ContextMenu.Item disabled={closing} onSelect={() => void replica.execute(publish, root)}>
-          <Icon glyph={Upload} size="sm" />
-          {t("tag.publishToSchema")}
-        </ContextMenu.Item>
-      )}
-      {(header.canTag || header.canConvertToSupertag || header.canPublish) && <ContextMenu.Separator />}
-      {canCopy && (
-        <ContextMenu.Item onSelect={() => onCopyReference(root, title)}>
-          <Icon glyph={Copy} size="sm" />
-          {t("reference.copy")}
-        </ContextMenu.Item>
-      )}
-      {offersChildInput && !closing && (
-        <ContextMenu.Item onSelect={onPasteReferenceInRoot}>
-          <Icon glyph={ClipboardPaste} size="sm" />
-          {t("reference.paste")}
-        </ContextMenu.Item>
-      )}
-      {(canCopy || (offersChildInput && !closing)) && <ContextMenu.Separator />}
-      <ContextMenu.Item
-        disabled={closing || !replica.canUndo()}
-        onSelect={() => onHistory("undo")}
-        shortcut={formatShortcut("outline.undo")}
-      >
-        <Icon glyph={Undo2} size="sm" />
-        {t("outline.undo")}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        disabled={closing || !replica.canRedo()}
-        onSelect={() => onHistory("redo")}
-        shortcut={formatShortcut("outline.redo")}
-      >
-        <Icon glyph={Redo2} size="sm" />
-        {t("outline.redo")}
-      </ContextMenu.Item>
-    </>
+    <NodeHeaderMenu
+      canSwitchView={canSwitchView}
+      closing={closing}
+      node={root}
+      offersChildInput={offersChildInput}
+      onCopyReference={onCopyReference}
+      onHistory={onHistory}
+      onOpenAddTag={onOpenAddTag}
+      onPasteReference={onPasteReferenceInRoot}
+      pinFor={pinFor}
+      replica={replica}
+      title={title}
+    />
   );
 
   return (
