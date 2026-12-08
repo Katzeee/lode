@@ -10,10 +10,11 @@
 
 ## Reference alignment
 
-Before designing or implementing any feature—domain model, command, persistence, or UI—inspect the
-reference system's implementation or capture evidence first. Match its observable serial behaviour;
-give concurrent-only states explicit Lode policies; replace its mechanisms with CRDT-native ones
-whenever observable results match. Classify each requirement with evidence before reproducing it:
+Before designing or implementing any feature—domain model, command, persistence, or UI—trace the
+complete flow across all relevant reference modules (including lazy-loaded or secondary ones) so
+nothing in your design rests on guesswork. Match its observable serial behaviour; give
+concurrent-only states explicit Lode policies; replace its mechanisms with CRDT-native ones whenever
+observable results match. Classify each requirement with evidence before reproducing it:
 
 - **Observable (A)**: what one user's sequential operations show in the UI or an export, backed by
   a serial path (export, UI path, or source call path); otherwise unclassified until checked. Fix a
@@ -78,6 +79,8 @@ Use `type: description` (for example `feat: add entity persistence`).
 
 ## Documentation
 
+- Ask the user before creating or editing documentation; docs capture durable architecture and
+  invariants, not per-feature details.
 - `docs/agents/` holds instructions for agent tools and workflows; read
   `docs/agents/wayfinder/wayfinder.md` before running Wayfinder.
 - `_local/` (git-ignored) is the first home for anything kept out of version control. Give each
