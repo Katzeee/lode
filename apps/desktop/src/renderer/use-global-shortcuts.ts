@@ -13,6 +13,7 @@ type Options = Readonly<{
   activeWorkspace: Workspace | undefined;
   closing: boolean;
   activeSurfaceRef: RefObject<ActiveCommandSurface | undefined>;
+  resolveActiveCommandTarget: () => Readonly<{ target: CommandTarget; view?: CommandViewContext }>;
   buildContext: (
     target: CommandTarget,
     replicaOverride?: Workspace,
@@ -27,6 +28,7 @@ export function useGlobalShortcuts({
   activeWorkspace,
   closing,
   activeSurfaceRef,
+  resolveActiveCommandTarget,
   buildContext,
   onToggleCommandLine,
   onCloseCommandLine,
@@ -53,9 +55,8 @@ export function useGlobalShortcuts({
         if (globalCmd === "nav.search") {
           onCloseCommandLine();
         }
-        const surfaceTarget = activeSurfaceRef.current?.getTarget();
-        const surfaceView = surfaceTarget !== undefined ? activeSurfaceRef.current?.getView?.() : undefined;
-        const ctx = buildContext(surfaceTarget ?? { kind: "global" }, undefined, surfaceView);
+        const resolved = resolveActiveCommandTarget();
+        const ctx = buildContext(resolved.target, undefined, resolved.view);
         if (isRegistryCommandId(globalCmd) && executeRegistryCommand(globalCmd, ctx)) {
           event.preventDefault();
         }
@@ -101,5 +102,14 @@ export function useGlobalShortcuts({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [activeSurfaceRef, activeWorkspace, buildContext, closing, onCloseCommandLine, onToggleCommandLine, sessions]);
+  }, [
+    activeSurfaceRef,
+    activeWorkspace,
+    buildContext,
+    closing,
+    onCloseCommandLine,
+    onToggleCommandLine,
+    resolveActiveCommandTarget,
+    sessions,
+  ]);
 }

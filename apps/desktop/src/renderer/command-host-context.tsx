@@ -125,16 +125,12 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
               copyReference: (node, label) => void copyReference(replicaOverride, node, label, true),
               history: (action) => (action === "undo" ? replicaOverride.undo() : replicaOverride.redo()),
             };
-      const defaultView =
-        replica === env.activeWorkspace && (target.kind === "page-header" || target.kind === "global")
-          ? pageViewRef.current
-          : undefined;
       return {
         sessions: env.sessions,
         replica,
         closing: env.closing,
         target,
-        view: viewOverride ?? defaultView,
+        view: viewOverride,
         pinFor: env.pinFor,
         toolbar: env.toolbar,
         ui: scopedUi,
@@ -206,25 +202,38 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     setCommandLineOpen(open);
   }, []);
 
+  const resolveActiveCommandTarget = useCallback((): Readonly<{
+    target: CommandTarget;
+    view?: CommandViewContext;
+  }> => {
+    const surfaceTarget = activeSurfaceRef.current?.getTarget();
+    if (surfaceTarget !== undefined) {
+      return { target: surfaceTarget, view: activeSurfaceRef.current?.getView?.() };
+    }
+    return {
+      target: pageHeaderRef.current ?? { kind: "global" },
+      view: pageViewRef.current,
+    };
+  }, []);
+
   useGlobalShortcuts({
     sessions,
     activeWorkspace,
     closing,
     activeSurfaceRef,
+    resolveActiveCommandTarget,
     buildContext,
     onToggleCommandLine: toggleCommandLine,
     onCloseCommandLine: closeCommandLine,
   });
 
-  const surfaceTarget = commandLineOverride === undefined ? activeSurfaceRef.current?.getTarget() : undefined;
-  const surfaceView = surfaceTarget !== undefined ? activeSurfaceRef.current?.getView?.() : undefined;
-  const commandLineContext =
+  const resolvedCommandLine =
     commandLineOpen && activeWorkspace !== undefined
-      ? buildContext(
-          commandLineOverride?.target ?? surfaceTarget ?? pageHeaderRef.current ?? { kind: "global" },
-          activeWorkspace,
-          commandLineOverride?.view ?? surfaceView,
-        )
+      ? (commandLineOverride ?? resolveActiveCommandTarget())
+      : undefined;
+  const commandLineContext =
+    resolvedCommandLine !== undefined && activeWorkspace !== undefined
+      ? buildContext(resolvedCommandLine.target, activeWorkspace, resolvedCommandLine.view)
       : undefined;
 
   const api: CommandHostApi = useMemo(

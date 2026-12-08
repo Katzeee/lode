@@ -62,6 +62,7 @@ export function useOutlineTree({
     visible,
     clearSelection: sel.clearSelection,
     clearFocus: sel.clearFocus,
+    onActivateSurface,
     createDraftNode,
   });
 

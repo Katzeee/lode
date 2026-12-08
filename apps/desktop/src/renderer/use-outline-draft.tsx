@@ -21,10 +21,18 @@ type Options = Readonly<{
   visible: readonly TreeRow[];
   clearSelection: () => void;
   clearFocus: () => void;
+  onActivateSurface: () => void;
   createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
 }>;
 
-export function useOutlineDraft({ root, visible, clearSelection, clearFocus, createDraftNode }: Options) {
+export function useOutlineDraft({
+  root,
+  visible,
+  clearSelection,
+  clearFocus,
+  onActivateSurface,
+  createDraftNode,
+}: Options) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
@@ -87,6 +95,12 @@ export function useOutlineDraft({ root, visible, clearSelection, clearFocus, cre
     return false;
   };
 
+  const activateDraftSurface = () => {
+    clearSelection();
+    clearFocus();
+    onActivateSurface();
+  };
+
   function renderPlaceholder(parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode {
     const parentPathKey = pathKeyOf(parentPath);
     if (pane.draftPathKey === parentPathKey) {
@@ -99,10 +113,7 @@ export function useOutlineDraft({ root, visible, clearSelection, clearFocus, cre
               edit={(delta, caret) => materializeDraft(parent, parentPath, delta, caret)}
               focus={pane.focus?.key === key ? pane.focus : undefined}
               onBlur={pane.clearDraft}
-              onFocus={() => {
-                clearSelection();
-                clearFocus();
-              }}
+              onFocus={activateDraftSurface}
               onPasteReference={closing ? undefined : (reference) => pane.pasteInParent(parent, parentPath, reference)}
               onResetGoal={pane.resetGoal}
               placeholder={t("outline.emptyHint")}
@@ -118,8 +129,7 @@ export function useOutlineDraft({ root, visible, clearSelection, clearFocus, cre
         disabled={closing}
         label={label ?? t("outline.addNode")}
         onActivate={() => {
-          clearSelection();
-          clearFocus();
+          activateDraftSurface();
           pane.activateDraft(parentPathKey);
         }}
       />

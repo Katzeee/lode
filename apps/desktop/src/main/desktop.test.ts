@@ -812,6 +812,29 @@ test(
       await page.keyboard.press(undo);
       await inlineTable.getByRole("textbox").filter({ hasText: "子项甲" }).waitFor({ timeout: 5000 });
 
+      // Regression (P1): Focusing an inline Table's new-row draft switches the active surface to the inline table
+      // (whose empty target falls back to the page), so Cmd/Ctrl+K cannot delete a previously focused outer row.
+      await homeList.getByRole("textbox").filter({ hasText: "批量一" }).first().click();
+      await inlineTable.getByRole("button", { name: "新建行" }).click();
+      await page.keyboard.press(`${modKey}+k`);
+      await commandLine.getByText("当前页面：Workspace", { exact: true }).waitFor({ timeout: 5000 });
+      strictEqual(await commandLine.getByText("当前节点：批量一", { exact: true }).count(), 0);
+      await commandLine.getByRole("textbox").fill("删除节点");
+      strictEqual(await commandLine.getByText("删除节点", { exact: true }).count(), 0);
+      await page.keyboard.press("Escape");
+      await commandLine.waitFor({ state: "hidden" });
+      strictEqual(await homeList.getByRole("textbox").filter({ hasText: "批量一" }).count(), 1);
+
+      // Regression (P2): Focusing a blank column header inside an inline Table does not inherit the outer page's view commands.
+      await inlineTable.locator("thead").getByRole("textbox").first().click();
+      await page.keyboard.press(`${modKey}+k`);
+      await commandLine.getByText("当前页面：未命名节点", { exact: true }).waitFor({ timeout: 5000 });
+      await commandLine.getByRole("textbox").fill("显示为");
+      strictEqual(await commandLine.getByText("显示为: 表格", { exact: true }).count(), 0);
+      await page.keyboard.press("Escape");
+      await commandLine.waitFor({ state: "hidden" });
+      strictEqual(await page.getByRole("table", { name: "Workspace 表格" }).count(), 0);
+
       // Focusing the page heading updates Command Line target to the page header instead of the previously focused row.
       await homeList.getByRole("textbox").filter({ hasText: "批量一" }).first().click();
       await page.getByRole("heading", { level: 1, name: "Workspace" }).click();

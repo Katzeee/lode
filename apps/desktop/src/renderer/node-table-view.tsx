@@ -1,11 +1,11 @@
 // Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow (with selection and Command Registry menus) and field cells delegate to <NodeView>.
 
-import { useEffect, useId, useRef } from "react";
-import { addTag, create, editText, setViewColumns, type NodeId } from "@lode/core";
+import { useEffect, useRef } from "react";
+import { addTag, create, editText, setViewColumns, type NodeId, type OutlineNameRun, type Workspace } from "@lode/core";
 import { Flex, Icon, Outline, Table, Text } from "@cairn/ui";
 import { Hash } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { useCommandHost } from "./command-host-context.tsx";
+import type { PageHeaderTarget } from "./commands/types.ts";
 import { LineEditor } from "./line-editor.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
@@ -19,7 +19,50 @@ import {
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import { OutlineRow } from "./outline-row.tsx";
 import { useOutlineTree } from "./use-outline-tree.tsx";
+import { useHeaderCommandSurface } from "./use-page-command-context.ts";
 import { pathKeyOf, plainText } from "./workspace-helpers.ts";
+
+type BlankColumnHeaderEditorProps = Readonly<{
+  replica: Workspace;
+  fieldId: NodeId;
+  runs: readonly OutlineNameRun[];
+  writable: boolean;
+}>;
+
+function BlankColumnHeaderEditor({ replica, fieldId, runs, writable }: BlankColumnHeaderEditorProps) {
+  const { t } = useI18n();
+  const fieldTarget: PageHeaderTarget = {
+    kind: "page-header",
+    node: fieldId,
+    title: plainText(runs).trim() || t("nav.untitled"),
+    offersChildInput: false,
+    isSchemaRoot: false,
+  };
+  const activateFieldSurface = useHeaderCommandSurface(fieldTarget);
+
+  return (
+    <LineEditor
+      act={(action) => {
+        if (action === "outline.undo") {
+          replica.undo();
+          return true;
+        }
+        if (action === "outline.redo") {
+          replica.redo();
+          return true;
+        }
+        return false;
+      }}
+      edit={(delta) => replica.execute(editText, fieldId, delta)}
+      focus={undefined}
+      immediatePlaceholder
+      onFocus={activateFieldSurface}
+      placeholder={t("outline.emptyHint")}
+      runs={runs}
+      writable={writable}
+    />
+  );
+}
 
 export function NodeTableView({
   node,
@@ -29,10 +72,6 @@ export function NodeTableView({
   createRowSignal = 0,
 }: NodeViewProps) {
   const { t } = useI18n();
-  const commandHost = useCommandHost();
-  const columnHeaderSurfaceId = useId();
-  const { clearActiveSurface } = commandHost;
-  useEffect(() => () => clearActiveSurface(columnHeaderSurfaceId), [clearActiveSurface, columnHeaderSurfaceId]);
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
   const viewAccount = viewAccountFor(replica);
@@ -120,34 +159,9 @@ export function NodeTableView({
                   sort={fieldName === "" ? undefined : sortDirectionFor(view.config.sort, sortField)}
                 >
                   {fieldName === "" ? (
-                    <LineEditor
-                      act={(action) => {
-                        if (action === "outline.undo") {
-                          replica.undo();
-                          return true;
-                        }
-                        if (action === "outline.redo") {
-                          replica.redo();
-                          return true;
-                        }
-                        return false;
-                      }}
-                      edit={(delta) => replica.execute(editText, fieldId, delta)}
-                      focus={undefined}
-                      immediatePlaceholder
-                      onFocus={() =>
-                        commandHost.setActiveSurface({
-                          id: columnHeaderSurfaceId,
-                          getTarget: () => ({
-                            kind: "page-header",
-                            node: fieldId,
-                            title: plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled"),
-                            offersChildInput: false,
-                            isSchemaRoot: false,
-                          }),
-                        })
-                      }
-                      placeholder={t("outline.emptyHint")}
+                    <BlankColumnHeaderEditor
+                      fieldId={fieldId}
+                      replica={replica}
                       runs={fieldHeader.name}
                       writable={!closing && fieldHeader.canEditName}
                     />

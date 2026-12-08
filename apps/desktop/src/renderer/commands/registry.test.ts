@@ -388,6 +388,22 @@ test("done commands include explicitly selected child rows, openLine forwards tr
     strictEqual(executeRegistryCommand("view.sortBy", childRowCtx), true);
     deepStrictEqual(expanded, [{ pathKey: rowParent.pathKey, open: true }]);
     deepStrictEqual(tb.openedPanels, [{ key: `${replica.id}:${rowParent.pathKey}`, panel: "sort" }]);
+
+    // #11: A non-page header target (e.g. a blank table column header) with no explicit view exposes no view commands.
+    const fieldHeaderCtx = makeContext(replica, {
+      target: {
+        kind: "page-header",
+        node: child,
+        title: "Untitled",
+        offersChildInput: false,
+        isSchemaRoot: false,
+      },
+      view: undefined,
+    });
+    const fieldCommandIds = resolveCommandLineItems(fieldHeaderCtx, "").map((item) => item.id);
+    strictEqual(fieldCommandIds.includes("view.asTable"), false);
+    strictEqual(fieldCommandIds.includes("view.asOutline"), false);
+    strictEqual(fieldCommandIds.includes("view.toggleToolbar"), false);
   } finally {
     replica.close();
   }
