@@ -13,7 +13,7 @@ import {
   type SupertagHomepageEntry,
   type Workspace,
 } from "@lode/core";
-import { Badge, Button, DropdownMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
+import { Badge, Button, ContextMenu, DropdownMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
 import {
   ArrowLeft,
   ArrowRight,
@@ -27,7 +27,9 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { LineEditor } from "./line-editor.tsx";
+import { NodeHeaderMenu } from "./node-header-menu.tsx";
 import { NodeBullet } from "./node-line.tsx";
+import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
@@ -66,6 +68,7 @@ export function SupertagTabBody({
   onTabRemoved,
 }: SupertagTabBodyProps) {
   const { t } = useI18n();
+  const pane = useNodeTreePane();
   const viewAccount = viewAccountFor(replica);
   const viewItems = replica.readViewItems(entry.node, viewAccount);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
@@ -74,6 +77,58 @@ export function SupertagTabBody({
   const isTable = viewItems.view.config.viewType === "table";
   const toolbarVisible = showToolbar || viewItems.view.config.filters.length > 0;
   const tabPath = [addressKey(root), addressKey(entry.node)];
+  const entryOutline = replica.readOutline(entry.node);
+
+  const tabContextExtraItems = (
+    <>
+      <ContextMenu.Item
+        disabled={closing || entryIndex <= 0}
+        onSelect={() => void replica.execute(reorderSupertagTab, root, entry.node, entryIndex - 1)}
+      >
+        <Icon glyph={ArrowLeft} size="sm" />
+        {t("homepage.moveTabLeft")}
+      </ContextMenu.Item>
+      <ContextMenu.Item
+        disabled={closing || entryIndex < 0 || entryIndex >= entryCount - 1}
+        onSelect={() => void replica.execute(reorderSupertagTab, root, entry.node, entryIndex + 1)}
+      >
+        <Icon glyph={ArrowRight} size="sm" />
+        {t("homepage.moveTabRight")}
+      </ContextMenu.Item>
+      <ContextMenu.Item
+        disabled={closing}
+        onSelect={() => {
+          if (replica.execute(removeSupertagTab, root, entry.node)) {
+            onTabRemoved();
+          }
+        }}
+        variant="destructive"
+      >
+        <Icon glyph={Trash2} size="sm" />
+        {t("homepage.removeTab")}
+      </ContextMenu.Item>
+    </>
+  );
+
+  // Matches the reference system (`Upt → onContextMenu → RR(node)`): right-clicking a tab's
+  // search-node header opens the same unified node context menu as any zoomed node header.
+  const headerContextMenu = (
+    <NodeHeaderMenu
+      canSwitchView
+      closing={closing}
+      extraItems={tabContextExtraItems}
+      node={entry.node}
+      offersChildInput={!isSearchTab && entryOutline.offersChildInput}
+      onCopyReference={(node, label) => void pane.interactions.copyReference(node, label, true)}
+      onHistory={pane.history}
+      onOpenAddTag={pane.interactions.setAddTagHost}
+      onOpenSelf={() => onOpenNode(entry.node)}
+      onPasteReference={() => pane.interactions.pasteInParent(entry.node, tabPath)}
+      pinFor={pane.pinFor}
+      replica={replica}
+      title={tabTitle}
+    />
+  );
 
   const tabMenuItems = (
     <>
@@ -178,6 +233,7 @@ export function SupertagTabBody({
             writable={!closing && entry.header.canEditName}
           />
         }
+        contextMenu={headerContextMenu}
         trailing={
           viewItems.view.hasPersonalOverride && viewAccount !== undefined ? (
             <>
