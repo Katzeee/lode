@@ -43,6 +43,8 @@ export const setViewFilters = editorCommand(views.setViewFilters);
 export const setViewColumns = editorCommand(views.setViewColumns);
 export const savePersonalViewAsDefault = editorCommand(views.savePersonalViewAsDefault);
 export const discardPersonalView = editorCommand(views.discardPersonalView);
+export const addWorkspaceEditor = editorCommand(views.addWorkspaceEditor);
+export const removeWorkspaceEditor = editorCommand(views.removeWorkspaceEditor);
 
 export const addSupertagSearchTab = editorCommand(homepage.addSupertagSearchTab);
 export const addSupertagNoteTab = editorCommand(homepage.addSupertagNoteTab);
@@ -89,3 +91,4 @@ export const tagFromText = editorCommand(tags.tagFromText);
 export const editLineText = editorCommand(text.editLineText);
 export const editText = editorCommand(text.editText);
 export const enterReference = editorCommand(values.enterReference);
+export const replaceFieldValue = editorCommand(values.replaceFieldValue);

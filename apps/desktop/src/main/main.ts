@@ -11,7 +11,13 @@ import { createTranslator, resolveLocale, type Translator } from "../i18n/index.
 import { catalogRequest, ensureDaemon } from "./daemon-process.ts";
 
 type Selection = { directory: string; create?: Mount["create"] };
-type OpenWindow = { window: BrowserWindow; workspace: Selection | null; flushing: boolean; corrupted: boolean };
+type OpenWindow = {
+  window: BrowserWindow;
+  workspace: Selection | null;
+  extraWorkspaces: Selection[];
+  flushing: boolean;
+  corrupted: boolean;
+};
 const windows = new Map<number, OpenWindow>();
 let quitting = false;
 
@@ -21,7 +27,7 @@ function translator(): Translator {
   return createTranslator(resolveLocale([app.getLocale(), ...app.getPreferredSystemLanguages()]));
 }
 
-function openWindow(workspace: Selection | null): void {
+function openWindow(workspace: Selection | null, extraWorkspaces: Selection[] = []): void {
   const existing = [...windows.values()].find((entry) => entry.workspace?.directory === workspace?.directory);
   if (existing !== undefined) {
     existing.window.restore();
@@ -41,7 +47,7 @@ function openWindow(workspace: Selection | null): void {
   window.setMenu(null);
   bindElectronWindowChrome(window, { theme: "patina", nativeTheme });
   const id = window.webContents.id;
-  const record: OpenWindow = { window, workspace, flushing: false, corrupted: false };
+  const record: OpenWindow = { window, workspace, extraWorkspaces, flushing: false, corrupted: false };
   windows.set(id, record);
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", (event) => event.preventDefault());
@@ -112,11 +118,19 @@ function recentFile(): string {
   return join(app.getPath("userData"), "last-workspace");
 }
 
-function launch(directory?: string): void {
+function launch(directory?: string, extraDirectories: readonly string[] = []): void {
   try {
     directory ??= existsSync(recentFile()) ? readFileSync(recentFile(), "utf8") : undefined;
     if (directory !== undefined) {
-      openWindow(selectDirectory(directory, false));
+      const extraSelections: Selection[] = [];
+      for (const extra of extraDirectories) {
+        try {
+          extraSelections.push(selectDirectory(extra, false));
+        } catch (error) {
+          process.stderr.write(`${String(error)}\n`);
+        }
+      }
+      openWindow(selectDirectory(directory, false), extraSelections);
       return;
     }
   } catch (error) {
@@ -133,6 +147,13 @@ function registerHandlers(): void {
     }
     try {
       const workspace = await mount(origin.workspace);
+      await Promise.all(
+        origin.extraWorkspaces.map((extra) =>
+          mount(extra).catch((reason: unknown) => {
+            process.stderr.write(`${String(reason)}\n`);
+          }),
+        ),
+      );
       origin.corrupted = false;
       return { kind: "workspace", workspace };
     } catch (error) {
@@ -247,13 +268,19 @@ function pathArgument(argv: string[]): string | undefined {
   return argv.find((argument) => argument.startsWith("--workspace="))?.slice("--workspace=".length);
 }
 
+function extraPathArguments(argv: string[]): string[] {
+  return argv
+    .filter((argument) => argument.startsWith("--mount-workspace="))
+    .map((argument) => argument.slice("--mount-workspace=".length));
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("second-instance", (_, argv) => {
     const directory = pathArgument(argv);
     if (directory !== undefined) {
-      launch(directory);
+      launch(directory, extraPathArguments(argv));
       return;
     }
     const existing = [...windows.values()].at(-1);
@@ -283,6 +310,6 @@ if (!app.requestSingleInstanceLock()) {
   });
   void app.whenReady().then(() => {
     registerHandlers();
-    launch(pathArgument(process.argv));
+    launch(pathArgument(process.argv), extraPathArguments(process.argv));
   });
 }

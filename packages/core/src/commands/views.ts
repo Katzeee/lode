@@ -14,7 +14,7 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import { showsProjectedRow } from "../projection/outline.ts";
 import { kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { personalView, sharedView, tableFieldDefaults } from "../store/facts.ts";
+import { personalView, sharedView, tableFieldDefaults, workspaceEditors } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForNode, isValidTableFieldDefault } from "../views/columns.ts";
 import { acceptsViewConfig } from "../views/validate.ts";
@@ -303,5 +303,29 @@ export function discardPersonalView(writer: Writer, address: NodeAddress, accoun
   }
   writer.touch(node);
   personalView.write(graph.store, node, accountId, writer.command, null);
+  return true;
+}
+
+/** Registers an editor account on the workspace root (2+ editors enable personal view drafts, matching the reference system). */
+export function addWorkspaceEditor(writer: Writer, accountId: string): boolean {
+  const normalized = accountId.trim();
+  const { root } = writer.graph.system;
+  if (normalized === "" || workspaceEditors.read(writer.graph.store, root, normalized)) {
+    return false;
+  }
+  writer.touch(root);
+  workspaceEditors.write(writer.graph.store, root, normalized, writer.command, true);
+  return true;
+}
+
+/** Removes an editor account from the workspace root. */
+export function removeWorkspaceEditor(writer: Writer, accountId: string): boolean {
+  const normalized = accountId.trim();
+  const { root } = writer.graph.system;
+  if (normalized === "" || !workspaceEditors.read(writer.graph.store, root, normalized)) {
+    return false;
+  }
+  writer.touch(root);
+  workspaceEditors.write(writer.graph.store, root, normalized, writer.command, false);
   return true;
 }

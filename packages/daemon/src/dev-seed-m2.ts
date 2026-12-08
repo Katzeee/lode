@@ -1,20 +1,32 @@
-// Purpose: Builds a compact M2 acceptance workspace with the same commands clients use.
+// Purpose: Builds a rich acceptance workspace covering M2/M3 scenarios (supertag templates, optional fields, done-state mappings, multi-view homepages, expandable tables, nested inline tables, references, aliases, live search, trash, and calendar).
 
 import assert from "node:assert/strict";
 import {
   addJournalDefaultTag,
+  addSupertagSearchTab,
   addTag,
+  addWorkspaceArea,
+  convertToSearch,
   convertToSupertag,
   create,
+  createOptionalField,
   createSupertag,
   deleteOccurrence,
   editLineText,
   editText,
+  enterReference,
   findOrCreateJournalPart,
+  insertOptionalField,
   insertReference,
   isProjected,
   publish,
   setAlias,
+  setDone,
+  setDoneStateMapping,
+  setShowCheckbox,
+  setViewColumns,
+  setViewType,
+  type DocId,
   type JournalGranularity,
   type NodeId,
   type Workspace,
@@ -27,9 +39,15 @@ const journalTemplates = [
   ["year", "年计划"],
 ] as const satisfies readonly (readonly [JournalGranularity, string])[];
 
-export function populateM2Seed(workspace: Workspace): readonly NodeId[] {
+export function populateM2Seed(
+  workspace: Workspace,
+  options?: Readonly<{ extraWorkspaceIds?: readonly DocId[] }>,
+): readonly NodeId[] {
   const collapsed = populateOutline(workspace);
   populateCalendar(workspace);
+  for (const extraId of options?.extraWorkspaceIds ?? []) {
+    workspace.execute(addWorkspaceArea, extraId);
+  }
   return collapsed;
 }
 
@@ -40,6 +58,41 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
   createNamedNode(workspace, checklist, "面包屑");
   createNamedNode(workspace, checklist, "圆点");
   createNamedNode(workspace, task, "备注");
+  assert(workspace.execute(setShowCheckbox, task, true), "Could not enable task checkbox");
+
+  const ownerField = workspace.execute(createOptionalField, task, "负责人");
+  assert(ownerField !== undefined, "Could not create owner optional field");
+  const dueField = workspace.execute(createOptionalField, task, "截止日期");
+  assert(dueField !== undefined, "Could not create due optional field");
+  const statusField = workspace.execute(createOptionalField, task, "状态");
+  assert(statusField !== undefined, "Could not create status optional field");
+
+  const openTasksTab = workspace.execute(addSupertagSearchTab, task, {
+    name: "未完成任务",
+    query: {
+      type: "and",
+      clauses: [
+        { type: "supertag", tag: task },
+        { type: "done", done: false },
+      ],
+    },
+    viewType: "table",
+  });
+  assert(openTasksTab !== undefined, "Could not add open-tasks homepage tab");
+  assert(
+    workspace.execute(addSupertagSearchTab, task, {
+      name: "任务大纲",
+      query: { type: "supertag", tag: task },
+      viewType: "outline",
+    }) !== undefined,
+    "Could not add task outline homepage tab",
+  );
+
+  const defaultTaskTab = workspace.readSupertagHomepage(task)?.entries[0]?.node;
+  if (defaultTaskTab !== undefined) {
+    workspace.execute(setViewColumns, defaultTaskTab, [ownerField.field, statusField.field, dueField.field]);
+  }
+  workspace.execute(setViewColumns, openTasksTab, [ownerField.field, statusField.field, dueField.field]);
 
   const draft = createNamedNode(workspace, home, "草稿");
   const live = createNamedNode(workspace, home, "发布说明");
@@ -65,6 +118,7 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
   createNamedNode(workspace, interfaceTag, "间距");
   assert(workspace.execute(publish, interfaceTag), "Could not publish the interface tag");
   assert(workspace.execute(addTag, [live, edited], task), "Could not apply the task tag");
+  assert(workspace.execute(setDone, live, true), "Could not mark the live release notes task done");
   assert(workspace.execute(addTag, [edited], interfaceTag), "Could not apply the interface tag");
 
   const branch = workspace.readOutline(edited).rows.find((row) => row.name[0]?.text === "清单");
@@ -87,7 +141,126 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
   createNamedNode(workspace, obsolete, "附注");
   assert(workspace.execute(deleteOccurrence, { parent: draft, node: obsolete }), "Could not seed Trash");
 
+  populateShowcase(workspace, {
+    task,
+    interfaceTag,
+    ownerField: ownerField.field,
+    dueField: dueField.field,
+    statusField: statusField.field,
+  });
+
   return [draft, edited, draftNotes, interfaceTag];
+}
+
+function populateShowcase(
+  workspace: Workspace,
+  taskMeta: Readonly<{
+    task: NodeId;
+    interfaceTag: NodeId;
+    ownerField: NodeId;
+    dueField: NodeId;
+    statusField: NodeId;
+  }>,
+): void {
+  const { home } = workspace.system;
+
+  // 1. #人物 supertag: mirrors multi-column table + expandable non-column fields + nested inline table inside a row.
+  const person = workspace.execute(createSupertag, "人物");
+  const roleField = workspace.execute(createOptionalField, person, "角色");
+  const teamField = workspace.execute(createOptionalField, person, "团队");
+  const emailField = workspace.execute(createOptionalField, person, "邮箱");
+  assert(roleField && teamField && emailField, "Could not create person optional fields");
+  const defaultPersonTab = workspace.readSupertagHomepage(person)?.entries[0]?.node;
+  if (defaultPersonTab !== undefined) {
+    workspace.execute(setViewColumns, defaultPersonTab, [roleField.field, teamField.field]);
+  }
+  assert(
+    workspace.execute(addSupertagSearchTab, person, {
+      name: "人物大纲",
+      query: { type: "supertag", tag: person },
+      viewType: "outline",
+    }) !== undefined,
+    "Could not add person outline homepage tab",
+  );
+
+  const showcase = createNamedNode(workspace, home, "阶段三状态演示");
+  const statusOptions = createNamedNode(workspace, showcase, "任务状态选项");
+  const statusTodo = createNamedNode(workspace, statusOptions, "待办");
+  const statusDoing = createNamedNode(workspace, statusOptions, "进行中");
+  const statusDone = createNamedNode(workspace, statusOptions, "已完成");
+  createBlockReference(workspace, taskMeta.statusField, statusTodo);
+  createBlockReference(workspace, taskMeta.statusField, statusDoing);
+  createBlockReference(workspace, taskMeta.statusField, statusDone);
+  assert(
+    workspace.execute(setDoneStateMapping, taskMeta.task, {
+      checked: [{ field: taskMeta.statusField, action: "setValues", values: [statusDone] }],
+      unchecked: [{ field: taskMeta.statusField, action: "setValues", values: [statusTodo] }],
+    }),
+    "Could not configure task done-state mapping",
+  );
+  const teamGroup = createNamedNode(workspace, showcase, "成员目录");
+  const alice = createNamedNode(workspace, teamGroup, "Alice");
+  const bob = createNamedNode(workspace, teamGroup, "Bob");
+  assert(workspace.execute(addTag, [alice, bob], person), "Could not tag seed people");
+  setOptionalFieldText(workspace, alice, roleField.field, "核心架构师");
+  setOptionalFieldText(workspace, alice, teamField.field, "桌面客户端");
+  setOptionalFieldText(workspace, alice, emailField.field, "alice@lode.dev");
+  const aliceModules = createNamedNode(workspace, alice, "负责模块");
+  createNamedNode(workspace, aliceModules, "大纲与表格同源节点");
+  createNamedNode(workspace, aliceModules, "CRDT 并发收敛");
+  assert(workspace.execute(setViewType, aliceModules, "table"), "Could not switch Alice modules to table");
+
+  setOptionalFieldText(workspace, bob, roleField.field, "交互设计师");
+  setOptionalFieldText(workspace, bob, emailField.field, "bob@lode.dev");
+  createNamedNode(workspace, bob, "待评审：表格展开视觉层次与快捷键");
+
+  // 2. Enriched #任务 instances showing reference field values, done-mapped status, empty optional cells, and nested table inside a task row.
+  const taskBoard = createNamedNode(workspace, showcase, "任务样例");
+  const unifyTask = createNamedNode(workspace, taskBoard, "统一表格与大纲节点渲染");
+  const seedTask = createNamedNode(workspace, taskBoard, "补充多状态演示数据");
+  const fieldTask = createNamedNode(workspace, taskBoard, "调研 Field 节点演进路线");
+  assert(workspace.execute(addTag, [unifyTask, seedTask, fieldTask], taskMeta.task), "Could not tag showcase tasks");
+  assert(workspace.execute(addTag, [unifyTask], taskMeta.interfaceTag), "Could not apply multi-tag to unifyTask");
+  setOptionalFieldReference(workspace, unifyTask, taskMeta.ownerField, alice);
+  setOptionalFieldReference(workspace, unifyTask, taskMeta.statusField, statusDoing);
+  setOptionalFieldText(workspace, unifyTask, taskMeta.dueField, "2026-04-15");
+  const subTasks = createNamedNode(workspace, unifyTask, "子任务拆解");
+  createNamedNode(workspace, subTasks, "Table 第一列直接复用 OutlineRow");
+  createNamedNode(workspace, subTasks, "展开行自动过滤已展示的列字段");
+  assert(workspace.execute(setViewType, subTasks, "table"), "Could not switch task sub-items to table");
+
+  setOptionalFieldReference(workspace, seedTask, taskMeta.ownerField, bob);
+  setOptionalFieldText(workspace, seedTask, taskMeta.dueField, "2026-04-12");
+  createNamedNode(workspace, seedTask, "覆盖复选框三态、字段映射、内联表格与搜索节点");
+  assert(workspace.execute(setDone, seedTask, true), "Could not mark seed task done");
+
+  // 3. Inline Table directly inside the Home outline with all 3 checkbox states (none / unchecked / checked).
+  const milestoneTable = createNamedNode(workspace, showcase, "里程碑检查表");
+  createNamedNode(workspace, milestoneTable, "普通节点（无复选框）");
+  const manualTodo = createNamedNode(workspace, milestoneTable, "手动复选框（未完成）");
+  assert(workspace.execute(setShowCheckbox, manualTodo, true), "Could not enable manual checkbox");
+  const manualDone = createNamedNode(workspace, milestoneTable, "手动复选框（已完成）");
+  assert(workspace.execute(setShowCheckbox, manualDone, true), "Could not enable manual done checkbox");
+  assert(workspace.execute(setDone, manualDone, true), "Could not mark manual checkbox done");
+  assert(workspace.execute(setViewType, milestoneTable, "table"), "Could not switch milestone node to table");
+
+  // 4. Inline Live Search node right inside the Home outline (shows search bullet and expandable live hits).
+  const inlineSearch = createNamedNode(workspace, showcase, "未完成 #任务（内联搜索）");
+  assert(
+    workspace.execute(
+      convertToSearch,
+      { parent: showcase, node: inlineSearch },
+      {
+        type: "and",
+        clauses: [
+          { type: "supertag", tag: taskMeta.task },
+          { type: "done", done: false },
+        ],
+      },
+      "未完成 #任务（内联搜索）",
+    ) !== undefined,
+    "Could not convert showcase node to inline search",
+  );
 }
 
 function populateCalendar(workspace: Workspace): void {
@@ -100,6 +273,25 @@ function populateCalendar(workspace: Workspace): void {
   const date = "2025-03-12";
   workspace.execute(findOrCreateJournalPart, date);
   workspace.execute(findOrCreateJournalPart, date, "month");
+}
+
+function setOptionalFieldText(workspace: Workspace, host: NodeId, field: NodeId, text: string): void {
+  const tuple = workspace.execute(insertOptionalField, host, field);
+  assert(tuple !== undefined, `Could not insert optional field ${field}`);
+  const slot = workspace.readOutline(tuple).rows[0]?.node;
+  assert(slot !== undefined, `Missing value slot for optional field ${field}`);
+  assert(workspace.execute(editText, slot, [{ insert: text }]) !== undefined, `Could not write field text ${text}`);
+}
+
+function setOptionalFieldReference(workspace: Workspace, host: NodeId, field: NodeId, target: NodeId): void {
+  const tuple = workspace.execute(insertOptionalField, host, field);
+  assert(tuple !== undefined, `Could not insert optional field ${field}`);
+  const slot = workspace.readOutline(tuple).rows[0]?.node;
+  assert(slot !== undefined, `Missing value slot for optional field ${field}`);
+  assert(
+    workspace.execute(enterReference, { parent: tuple, node: slot }, target, "pick") !== undefined,
+    `Could not pick reference ${target}`,
+  );
 }
 
 function createBlockReference(workspace: Workspace, parent: NodeId, node: NodeId): void {

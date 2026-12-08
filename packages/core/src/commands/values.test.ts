@@ -20,7 +20,7 @@ import { exec, named, typed, version } from "./commands.test-support.ts";
 import { deleteOccurrence } from "./delete.ts";
 import { addTag } from "./tags.ts";
 import { editText } from "./text.ts";
-import { enterReference } from "./values.ts";
+import { enterReference, replaceFieldValue } from "./values.ts";
 
 const home = id("home");
 const trash = id("trash");
@@ -142,3 +142,33 @@ for (const owned of [true, false]) {
     deepStrictEqual([values(r, id("G")), ownerOf(r, empty!)], [[empty], id("G")]);
   });
 }
+
+test("replaceFieldValue swaps only the primary value atomically, preserves additional sibling values and their subtrees, and restores everything in one Undo", () => {
+  const [r] = workspace([
+    { name: "X", parent: "home" },
+    { name: "optA", parent: "home" },
+    { name: "optB", parent: "home" },
+    { name: "S" },
+    { name: "F", parent: "S" },
+  ]);
+  field(r!, "X", "FT", "F", "initial");
+  command(r!, [child("note", "FT"), child("sub", "note")]);
+  name(r!, "note");
+  name(r!, "sub");
+  strictEqual(exec(r!, replaceFieldValue, FT, id("optA")), true);
+  deepStrictEqual(values(r!, FT), [id("optA"), id("note")]);
+
+  strictEqual(exec(r!, replaceFieldValue, FT, id("optB")), true);
+  deepStrictEqual(values(r!, FT), [id("optB"), id("note")]);
+  deepStrictEqual(listedNodes(r!, id("note")), [id("sub")]);
+
+  // Choosing the already-primary value is a strict no-op (version untouched).
+  const afterReplace = version(r!);
+  strictEqual(exec(r!, replaceFieldValue, FT, id("optB")), false);
+  deepStrictEqual(version(r!), afterReplace);
+
+  // Single Undo restores optA as primary while keeping the sibling note and its subtree intact.
+  history(r!).undo();
+  deepStrictEqual(values(r!, FT), [id("optA"), id("note")]);
+  deepStrictEqual(listedNodes(r!, id("note")), [id("sub")]);
+});

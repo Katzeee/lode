@@ -1,0 +1,44 @@
+// Purpose: Declares the single NodeView registry and dispatcher (outline, table, and future views) used uniformly by pages, tabs, expanded rows, and table cells.
+
+import type { ComponentType, ReactNode } from "react";
+import type { NodeAddress, NodeId, NodeViewItems, ViewType } from "@lode/core";
+import type { OutlineInset } from "@cairn/ui";
+import { useNodeTreePane } from "./node-tree-context.tsx";
+import { viewAccountFor } from "./node-view-helpers.ts";
+import type { NodePath } from "./workspace-helpers.ts";
+
+export type NodeViewProps = Readonly<{
+  node: NodeAddress;
+  nodePath: NodePath;
+  title?: string;
+  viewItems?: NodeViewItems;
+  forceViewType?: ViewType;
+  inset?: OutlineInset;
+  defaultCollapseTopLevel?: boolean;
+  excludeFieldDefinitions?: ReadonlySet<NodeId>;
+  inTableCell?: boolean;
+  showPlaceholder?: boolean;
+  createRowSignal?: number;
+}>;
+
+export type NodeViewComponent = ComponentType<NodeViewProps>;
+
+const registry = new Map<ViewType, NodeViewComponent>();
+
+export function registerNodeView(viewType: ViewType, component: NodeViewComponent): void {
+  registry.set(viewType, component);
+}
+
+/**
+ * Resolves and renders any node's active view through the single registered view table
+ * (matching the reference system's `Pg(node) → ViewClass`), eliminating per-container view branches.
+ */
+export function NodeView(props: NodeViewProps): ReactNode {
+  const { replica } = useNodeTreePane();
+  const effectiveViewType: ViewType =
+    props.forceViewType ??
+    props.viewItems?.view.config.viewType ??
+    replica.readNodeView(props.node, viewAccountFor(replica)).config.viewType;
+  const ViewComponent = registry.get(effectiveViewType) ?? registry.get("outline");
+  return ViewComponent === undefined ? null : <ViewComponent {...props} />;
+}

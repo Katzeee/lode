@@ -126,13 +126,15 @@ export function visiblePositionAt(
 }
 
 /**
- * Moves the occurrence to the end of the children of the line shown just before it, as the outline
- * shows the parent's lines, template lines included: a projected previous line materializes to take it.
- * Nothing for the parent's first line, and nothing into a line holding the tag-definition or
- * field-definition role, which a reference command path refuses as an indent destination; that check
- * reads the projected role too, so a projected definition is refused before it is copied.
+ * Moves the occurrence to the end of the children of the line shown just before it (or `target`,
+ * when a filtered view names an earlier visible sibling under the same parent), as the outline
+ * shows the parent's lines, template lines included: a projected previous line materializes to take
+ * it. Nothing for the parent's first line, nothing when `target` is not an earlier sibling under
+ * `at.parent`, and nothing into a line holding the tag-definition or field-definition role, which a
+ * reference command path refuses as an indent destination; that check reads the projected role too,
+ * so a projected definition is refused before it is copied.
  */
-export function indent(writer: Writer, at: OccurrenceAddress): boolean {
+export function indent(writer: Writer, at: OccurrenceAddress, target?: NodeAddress): boolean {
   const { graph } = writer;
   const lines = outlineLines(graph, at.parent);
   const node = resolveAddress(graph, at.node);
@@ -140,7 +142,17 @@ export function indent(writer: Writer, at: OccurrenceAddress): boolean {
   if (index <= 0) {
     return false;
   }
-  const above = lines[index - 1]!.node;
+  let above: NodeAddress;
+  if (target === undefined) {
+    above = lines[index - 1]!.node;
+  } else {
+    const resolvedTarget = resolveAddress(graph, target);
+    const targetIndex = lines.findIndex((line) => sameAddress(line.node, resolvedTarget));
+    if (targetIndex < 0 || targetIndex >= index) {
+      return false;
+    }
+    above = lines[targetIndex]!.node;
+  }
   return !isSupertagAt(graph, above) && !isFieldDefinitionAt(graph, above) && move(writer, at, above);
 }
 

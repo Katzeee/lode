@@ -1,54 +1,26 @@
-// Purpose: Renders a Supertag Homepage with ordered tabs (default live search, custom searches, notes, references) and the right-hand Configure Supertag Inspector.
+// Purpose: Renders a Supertag Homepage with clean header actions, underlined search view tabs matching the reference "+ Add view" flow, and navigation to the 2nd-level Configure page.
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
-  removeSupertagTab,
-  reorderSupertagTab,
+  addSupertagSearchTab,
+  addTag,
+  create,
   type NodeAddress,
   type NodeId,
   type SupertagHomepage,
+  type ViewType,
   type Workspace,
 } from "@lode/core";
-import {
-  Box,
-  Button,
-  DropdownMenu,
-  EmptyState,
-  Flex,
-  Icon,
-  IconButton,
-  Inspector,
-  Page,
-  PageBar,
-  Tabs,
-  type BreadcrumbItem,
-} from "@cairn/ui";
-import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpRight,
-  Ellipsis,
-  FileText,
-  Link2,
-  Plus,
-  Search as SearchIcon,
-  SlidersHorizontal,
-  Trash2,
-} from "lucide-react";
+import { Button, DropdownMenu, EmptyState, Flex, Icon, Page, PageBar, Tabs, type BreadcrumbItem } from "@cairn/ui";
+import { List as ListIcon, Plus, Search as SearchIcon, SlidersHorizontal, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { EmbeddedOutline } from "./embedded-outline.tsx";
 import type { PinFor } from "./node-menu.tsx";
-import { NodeTableView } from "./node-table-view.tsx";
-import { collectCandidateFields, LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
-import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
-import { SupertagConfigurePanel } from "./supertag-configure.tsx";
+import { SupertagTabBody } from "./supertag-tab-body.tsx";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
 import { plainText } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type SupertagPageProps = Readonly<{
-  sessions: WorkspaceSessions;
   replica: Workspace;
   root: NodeAddress;
   homepage: SupertagHomepage;
@@ -59,14 +31,13 @@ type SupertagPageProps = Readonly<{
   pinFor: PinFor;
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
-  onZoomOut: () => void;
+  onOpenConfigure: () => void;
   onOpenAddTag: (host: NodeAddress) => void;
   onCopyReference: (node: NodeAddress, label: string) => void;
   onPasteReferenceInRoot: () => void;
 }>;
 
 export function SupertagPage({
-  sessions,
   replica,
   root,
   homepage,
@@ -77,213 +48,159 @@ export function SupertagPage({
   pinFor,
   onHistory,
   onOpenNode,
-  onZoomOut,
+  onOpenConfigure,
   onOpenAddTag,
   onCopyReference,
   onPasteReferenceInRoot,
 }: SupertagPageProps) {
   const { t } = useI18n();
-  const [configureOpen, setConfigureOpen] = useState(false);
   const [selectedTab, setSelectedTab] = useState<NodeId | undefined>(() => homepage.entries[0]?.node);
   const [dialogMode, setDialogMode] = useState<HomepageDialogMode>();
+  const [showToolbar, setShowToolbar] = useState(false);
+  const [createRowSignal, setCreateRowSignal] = useState(0);
 
   useEffect(() => {
-    setConfigureOpen(false);
     setSelectedTab(homepage.entries[0]?.node);
+    setShowToolbar(false);
   }, [replica, homepage.supertag]);
 
   const activeEntry = homepage.entries.find((entry) => entry.node === selectedTab) ?? homepage.entries[0];
   const activeIndex = activeEntry === undefined ? -1 : homepage.entries.indexOf(activeEntry);
   const activeTabValue = activeEntry?.node ?? "";
   const existingTabIds = new Set(homepage.entries.map((entry) => entry.node));
+  const isTable = activeEntry?.view.config.viewType === "table";
 
-  const activeViewItems =
-    activeEntry === undefined ? undefined : replica.readViewItems(activeEntry.node, LOCAL_VIEW_ACCOUNT);
-  const activeTabTitle =
-    activeEntry === undefined ? title : plainText(activeEntry.header.name).trim() || t("nav.untitled");
-  const candidateFields =
-    activeEntry === undefined || activeViewItems === undefined
-      ? []
-      : collectCandidateFields(replica, activeEntry.node, activeViewItems, homepage.supertag);
+  const createQuickSearchView = (viewType: ViewType) => {
+    const created = replica.execute(addSupertagSearchTab, root, { viewType });
+    if (created !== undefined) {
+      setSelectedTab(created);
+    }
+  };
 
+  const handleCreateInstance = () => {
+    if (isTable && activeEntry !== undefined && replica.readLiveSearch(activeEntry.node) !== undefined) {
+      setCreateRowSignal((count) => count + 1);
+      return;
+    }
+    const created = replica.execute(create, replica.system.home);
+    if (created !== undefined) {
+      replica.execute(addTag, [created], homepage.supertag);
+      onOpenNode(created);
+    }
+  };
+
+  // Matches the reference "$pt → onAddTabClick": "+ Add view" creates search views for everything tagged #<name>.
   const addTabMenu = (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
-        <IconButton aria-label={t("homepage.addTab")} disabled={closing} size="sm" variant="ghost">
+        <Button aria-label={t("homepage.addTab")} disabled={closing} size="sm" variant="ghost">
           <Icon glyph={Plus} size="xs" />
-        </IconButton>
+          {t("homepage.addView")}
+        </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Content align="start">
+        <DropdownMenu.Group>
+          <DropdownMenu.Label>{t("homepage.addViewHeading", title)}</DropdownMenu.Label>
+          <DropdownMenu.Item onSelect={() => createQuickSearchView("outline")}>
+            <Icon glyph={ListIcon} size="sm" />
+            {t("view.outline")}
+          </DropdownMenu.Item>
+          <DropdownMenu.Item onSelect={() => createQuickSearchView("table")}>
+            <Icon glyph={Table2} size="sm" />
+            {t("view.table")}
+          </DropdownMenu.Item>
+        </DropdownMenu.Group>
+        <DropdownMenu.Separator />
         <DropdownMenu.Item onSelect={() => setDialogMode("search")}>
           <Icon glyph={SearchIcon} size="sm" />
           {t("homepage.addSearchTab")}
-        </DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={() => setDialogMode("note")}>
-          <Icon glyph={FileText} size="sm" />
-          {t("homepage.addNoteTab")}
-        </DropdownMenu.Item>
-        <DropdownMenu.Item onSelect={() => setDialogMode("reference")}>
-          <Icon glyph={Link2} size="sm" />
-          {t("homepage.addReferenceTab")}
         </DropdownMenu.Item>
       </DropdownMenu.Content>
     </DropdownMenu.Root>
   );
 
   const tabsRow = (
-    <PageBar.TabList>
+    <PageBar.TabList variant="underline">
       {homepage.entries.map((entry) => (
         <Tabs.Trigger key={entry.node} value={entry.node}>
           {plainText(entry.header.name).trim() || t("nav.untitled")}
         </Tabs.Trigger>
       ))}
-      <Box pl="1">{addTabMenu}</Box>
+      {addTabMenu}
     </PageBar.TabList>
+  );
+
+  const headerActions = (
+    <Flex align="center" gap="2" wrap="wrap">
+      <Button disabled={closing} onClick={handleCreateInstance} size="sm" variant="secondary">
+        <Icon glyph={Plus} size="xs" />
+        {t("homepage.createNew")}
+      </Button>
+      <Button disabled={closing} onClick={onOpenConfigure} size="sm" variant="ghost">
+        <Icon glyph={SlidersHorizontal} size="xs" />
+        {t("homepage.configure")}
+      </Button>
+    </Flex>
   );
 
   return (
     <>
-      <Inspector.Root onOpenChange={setConfigureOpen} open={configureOpen} resizable>
-        <Inspector.Main label={title}>
-          <Tabs.Root onValueChange={(next) => setSelectedTab(next as NodeId)} value={activeTabValue}>
-            <Page.Root width="wide">
-              <OutlinePageBar
-                banner={banner}
-                breadcrumbs={breadcrumbs}
-                closing={closing}
-                extraActions={
-                  <PageBar.Action
-                    disabled={closing}
-                    icon={SlidersHorizontal}
-                    label={configureOpen ? t("homepage.closeConfigure") : t("homepage.configure")}
-                    onSelect={() => setConfigureOpen((open) => !open)}
-                    priority="primary"
-                  />
-                }
-                offersChildInput={false}
-                onCopyReference={onCopyReference}
-                onHistory={onHistory}
-                onOpenAddTag={onOpenAddTag}
-                onOpenNode={onOpenNode}
-                onPasteReferenceInRoot={onPasteReferenceInRoot}
-                pinFor={pinFor}
-                replica={replica}
-                root={root}
-                tabs={tabsRow}
-                title={title}
-              />
-              <Page.Content spacing="compact">
-                {activeEntry === undefined || activeViewItems === undefined ? (
-                  <EmptyState>
-                    <EmptyState.Title>{t("homepage.emptyTitle")}</EmptyState.Title>
-                    <EmptyState.Description>{t("homepage.emptyDescription")}</EmptyState.Description>
-                    <EmptyState.Actions>
-                      <Button disabled={closing} onClick={() => setDialogMode("search")} size="sm" variant="secondary">
-                        <Icon glyph={Plus} size="sm" />
-                        {t("homepage.addTab")}
-                      </Button>
-                    </EmptyState.Actions>
-                  </EmptyState>
-                ) : (
-                  <Flex direction="column" gap="3">
-                    <Flex align="center" gap="2" justify="between" wrap="wrap">
-                      <Box flexGrow="1" minWidth="0">
-                        <NodeViewToolbar
-                          address={activeEntry.node}
-                          candidateFields={candidateFields}
-                          closing={closing}
-                          replica={replica}
-                          view={activeViewItems.view}
-                        />
-                      </Box>
-                      <DropdownMenu.Root>
-                        <DropdownMenu.Trigger>
-                          <IconButton aria-label={t("nav.nodeActions")} disabled={closing} size="sm" variant="ghost">
-                            <Icon glyph={Ellipsis} size="sm" />
-                          </IconButton>
-                        </DropdownMenu.Trigger>
-                        <DropdownMenu.Content align="end">
-                          <DropdownMenu.Item onSelect={() => onOpenNode(activeEntry.node)}>
-                            <Icon glyph={ArrowUpRight} size="sm" />
-                            {t("homepage.openTabNode")}
-                          </DropdownMenu.Item>
-                          <DropdownMenu.Separator />
-                          <DropdownMenu.Item
-                            disabled={activeIndex <= 0}
-                            onSelect={() =>
-                              void replica.execute(reorderSupertagTab, root, activeEntry.node, activeIndex - 1)
-                            }
-                          >
-                            <Icon glyph={ArrowLeft} size="sm" />
-                            {t("homepage.moveTabLeft")}
-                          </DropdownMenu.Item>
-                          <DropdownMenu.Item
-                            disabled={activeIndex < 0 || activeIndex >= homepage.entries.length - 1}
-                            onSelect={() =>
-                              void replica.execute(reorderSupertagTab, root, activeEntry.node, activeIndex + 1)
-                            }
-                          >
-                            <Icon glyph={ArrowRight} size="sm" />
-                            {t("homepage.moveTabRight")}
-                          </DropdownMenu.Item>
-                          <DropdownMenu.Separator />
-                          <DropdownMenu.Item
-                            onSelect={() => {
-                              if (replica.execute(removeSupertagTab, root, activeEntry.node)) {
-                                setSelectedTab(undefined);
-                              }
-                            }}
-                            variant="destructive"
-                          >
-                            <Icon glyph={Trash2} size="sm" />
-                            {t("homepage.removeTab")}
-                          </DropdownMenu.Item>
-                        </DropdownMenu.Content>
-                      </DropdownMenu.Root>
-                    </Flex>
-
-                    {activeViewItems.view.config.viewType === "table" ? (
-                      <NodeTableView
-                        address={activeEntry.node}
-                        closing={closing}
-                        onOpenNode={onOpenNode}
-                        replica={replica}
-                        title={activeTabTitle}
-                        viewItems={activeViewItems}
-                      />
-                    ) : (
-                      <EmbeddedOutline
-                        closing={closing}
-                        onOpenNode={onOpenNode}
-                        onZoomOut={onZoomOut}
-                        pinFor={pinFor}
-                        replica={replica}
-                        root={activeEntry.node}
-                        sessions={sessions}
-                        title={activeTabTitle}
-                        viewItems={activeViewItems}
-                      />
-                    )}
-                  </Flex>
-                )}
-              </Page.Content>
-            </Page.Root>
-          </Tabs.Root>
-        </Inspector.Main>
-
-        <Inspector.Panel label={t("configure.title")}>
-          <SupertagConfigurePanel
+      <Tabs.Root onValueChange={(next) => setSelectedTab(next as NodeId)} value={activeTabValue}>
+        <Page.Root width={isTable ? "wide" : "standard"}>
+          <OutlinePageBar
+            banner={banner}
+            breadcrumbs={breadcrumbs}
             closing={closing}
-            onClose={() => setConfigureOpen(false)}
+            offersChildInput={false}
+            onCopyReference={onCopyReference}
+            onHistory={onHistory}
+            onOpenAddTag={onOpenAddTag}
             onOpenNode={onOpenNode}
-            onZoomOut={onZoomOut}
+            onPasteReferenceInRoot={onPasteReferenceInRoot}
             pinFor={pinFor}
             replica={replica}
-            sessions={sessions}
-            supertag={root}
+            root={root}
+            tabs={tabsRow}
+            title={title}
+            titleActions={headerActions}
           />
-        </Inspector.Panel>
-      </Inspector.Root>
+          <Page.Content spacing="compact">
+            {activeEntry === undefined ? (
+              <EmptyState>
+                <EmptyState.Title>{t("homepage.emptyTitle")}</EmptyState.Title>
+                <EmptyState.Description>{t("homepage.emptyDescription")}</EmptyState.Description>
+                <EmptyState.Actions>
+                  <Button
+                    disabled={closing}
+                    onClick={() => createQuickSearchView("table")}
+                    size="sm"
+                    variant="secondary"
+                  >
+                    <Icon glyph={Plus} size="sm" />
+                    {t("homepage.addView")}
+                  </Button>
+                </EmptyState.Actions>
+              </EmptyState>
+            ) : (
+              <SupertagTabBody
+                closing={closing}
+                createRowSignal={createRowSignal}
+                entry={activeEntry}
+                entryCount={homepage.entries.length}
+                entryIndex={activeIndex}
+                onOpenNode={onOpenNode}
+                onQuickCreate={handleCreateInstance}
+                onShowToolbarChange={setShowToolbar}
+                onTabRemoved={() => setSelectedTab(undefined)}
+                replica={replica}
+                root={root}
+                showToolbar={showToolbar}
+                supertagId={homepage.supertag}
+              />
+            )}
+          </Page.Content>
+        </Page.Root>
+      </Tabs.Root>
 
       <SupertagTabDialogs
         existingTabIds={existingTabIds}

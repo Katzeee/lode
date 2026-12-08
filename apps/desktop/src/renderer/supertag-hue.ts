@@ -41,20 +41,30 @@ export function supertagHueByName(name: string): Hue | undefined {
     : SUPERTAG_HUES[hashKey(normalized) % SUPERTAG_HUES.length];
 }
 
+export function resolveRowBulletHues(
+  node: NodeAddress,
+  header: Pick<NodeHeader, "isSupertag" | "name" | "tags">,
+): readonly Hue[] {
+  if (header.isSupertag) {
+    const hue = supertagHue(node, plainText(header.name));
+    return hue === undefined ? [] : [hue];
+  }
+  const hues: Hue[] = [];
+  for (const tag of header.tags) {
+    const hue = supertagHue(tag.node, plainText(tag.name));
+    if (hue !== undefined) {
+      hues.push(hue);
+      if (hues.length === 4) {
+        break;
+      }
+    }
+  }
+  return hues;
+}
+
 export function resolveRowBulletHue(
   node: NodeAddress,
   header: Pick<NodeHeader, "isSupertag" | "name" | "tags">,
 ): Hue | undefined {
-  if (header.isSupertag) {
-    return supertagHue(node, plainText(header.name));
-  }
-  // Intentional difference: the reference system segments colors for multiple tags. A single hue
-  // keeps the marker legible at its small size, with each applied tag's color still visible in its chip.
-  for (const tag of header.tags) {
-    const hue = supertagHue(tag.node, plainText(tag.name));
-    if (hue !== undefined) {
-      return hue;
-    }
-  }
-  return undefined;
+  return resolveRowBulletHues(node, header)[0];
 }

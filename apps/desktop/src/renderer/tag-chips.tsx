@@ -11,11 +11,12 @@ type TagChipsProps = Readonly<{
   host: NodeAddress;
   tags: NodeHeader["tags"];
   canRemove: boolean;
+  compact?: boolean;
   closing: boolean;
   onOpenNode: (node: NodeAddress) => void;
 }>;
 
-export function TagChips({ replica, host, tags, canRemove, closing, onOpenNode }: TagChipsProps) {
+export function TagChips({ replica, host, tags, canRemove, compact = false, closing, onOpenNode }: TagChipsProps) {
   const { t } = useI18n();
   if (tags.length === 0) {
     return null;
@@ -26,11 +27,14 @@ export function TagChips({ replica, host, tags, canRemove, closing, onOpenNode }
         const name = plainText(tag.name);
         return (
           <Chip
+            compact={compact}
             disabled={closing}
             hue={supertagHue(tag.node, name)}
             inline
             key={addressKey(tag.node)}
-            onRemove={canRemove && !closing ? () => void replica.execute(removeTag, [host], tag.node) : undefined}
+            onRemove={
+              !compact && canRemove && !closing ? () => void replica.execute(removeTag, [host], tag.node) : undefined
+            }
             onSelect={() => onOpenNode(tag.node)}
             prefix="#"
             removeLabel={t("tag.remove", name)}
