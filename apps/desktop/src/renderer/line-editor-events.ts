@@ -44,7 +44,8 @@ export type LineEditorProps = {
   onPasteReference?: (reference: NodeReference) => void;
   onClickMention?: (offset: number) => void;
   edit?: (delta: LineDelta[], caret: number) => void;
-  act?: (action: LineAction, range: LineRange) => void;
+  /** Returns true when the host handled the action; false lets ProseMirror/browser handle the key natively. */
+  act?: (action: LineAction, range: LineRange) => boolean;
 };
 
 export type CompositionState = {

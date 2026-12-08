@@ -32,7 +32,7 @@ export type ActionContext = Readonly<{
   onRetainSelectionPaths?: (paths: readonly string[]) => void;
 }>;
 
-export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRange, context: ActionContext): void {
+export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRange, context: ActionContext): boolean {
   const {
     replica,
     visible,
@@ -139,11 +139,17 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       break;
     }
     case "outline.selectUp":
-      onStepSelection?.(row, "up");
-      break;
+      if (onStepSelection === undefined) {
+        return false;
+      }
+      onStepSelection(row, "up");
+      return true;
     case "outline.selectDown":
-      onStepSelection?.(row, "down");
-      break;
+      if (onStepSelection === undefined) {
+        return false;
+      }
+      onStepSelection(row, "down");
+      return true;
     case "outline.cycleDone":
     case "outline.escape":
     case "outline.selectAll":
@@ -160,6 +166,7 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     case "outline.undo":
     case "outline.redo":
       executeCommand(action, row, range);
-      break;
+      return true;
   }
+  return true;
 }

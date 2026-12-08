@@ -1,6 +1,6 @@
-// Purpose: Registers the active page's header and view context with CommandHostProvider and cleans up on unmount or deactivation.
+// Purpose: Registers page fallback command context and focus-activated header command surfaces with CommandHostProvider.
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useId, useRef } from "react";
 import type { NodeAddress } from "@lode/core";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
@@ -30,4 +30,26 @@ export function usePageCommandContext(
     const token = tokenRef.current;
     return () => clearPageContext(token);
   }, [clearPageContext]);
+}
+
+/**
+ * Registers a focusable node header (page title or Supertag tab header) as an ActiveCommandSurface
+ * so keyboard command entry (Cmd/Ctrl+K) targets the exact same header target and view context as
+ * the header's context menu, and clears any stale selection on the previous outline surface.
+ */
+export function useHeaderCommandSurface(target: PageHeaderTarget, view?: CommandViewContext): () => void {
+  const { setActiveSurface, clearActiveSurface } = useCommandHost();
+  const surfaceId = useId();
+  const latestRef = useRef({ target, view });
+  latestRef.current = { target, view };
+
+  useEffect(() => () => clearActiveSurface(surfaceId), [clearActiveSurface, surfaceId]);
+
+  return useCallback(() => {
+    setActiveSurface({
+      id: surfaceId,
+      getTarget: () => latestRef.current.target,
+      getView: () => latestRef.current.view,
+    });
+  }, [setActiveSurface, surfaceId]);
 }

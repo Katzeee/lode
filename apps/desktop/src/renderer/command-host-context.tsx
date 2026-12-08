@@ -216,14 +216,14 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     onCloseCommandLine: closeCommandLine,
   });
 
+  const surfaceTarget = commandLineOverride === undefined ? activeSurfaceRef.current?.getTarget() : undefined;
+  const surfaceView = surfaceTarget !== undefined ? activeSurfaceRef.current?.getView?.() : undefined;
   const commandLineContext =
     commandLineOpen && activeWorkspace !== undefined
       ? buildContext(
-          commandLineOverride?.target ??
-            activeSurfaceRef.current?.getTarget() ??
-            pageHeaderRef.current ?? { kind: "global" },
+          commandLineOverride?.target ?? surfaceTarget ?? pageHeaderRef.current ?? { kind: "global" },
           activeWorkspace,
-          commandLineOverride?.view,
+          commandLineOverride?.view ?? surfaceView,
         )
       : undefined;
 

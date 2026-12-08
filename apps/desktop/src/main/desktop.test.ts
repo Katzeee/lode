@@ -11,6 +11,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Workspace } from "@lode/core";
+import { readSeedOutlinePreset, seedWorkspace } from "@lode/daemon/dev-seed";
 import { databasePath, latestSnapshot } from "@lode/store/snapshot";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
 import { parseEmergencySnapshot } from "../renderer/emergency-snapshot.ts";
@@ -675,12 +676,32 @@ test(
       await openTable.getByRole("textbox").filter({ hasText: "任务乙" }).waitFor({ timeout: 5000 });
       strictEqual(await openTable.getByRole("textbox").filter({ hasText: "任务甲" }).count(), 0);
 
-      // Edit the Search Node title inline directly inside the tab body.
+      // Edit the Search Node title inline directly inside the tab body, and verify native Shift+ArrowUp text selection (P2)
+      // plus Enter staying single-line and Cmd/Ctrl+K targeting the tab header instead of a previously focused row (P1).
       const tabTitleEditor = page.getByRole("textbox", { name: "编辑标题" });
       await tabTitleEditor.click();
       await page.keyboard.press("End");
       await page.keyboard.insertText("列表");
       await page.getByRole("tab", { name: "未完成任务列表" }).waitFor({ timeout: 5000 });
+      await page.keyboard.press("Shift+ArrowUp");
+      strictEqual(await page.evaluate(() => window.getSelection()?.toString() ?? ""), "未完成任务列表");
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      strictEqual(await tabTitleEditor.textContent(), "未完成任务列表");
+
+      const commandLine = page.getByRole("dialog", { name: "命令面板" });
+      await page
+        .getByRole("table", { name: "未完成任务列表 表格" })
+        .getByRole("textbox")
+        .filter({ hasText: "任务乙" })
+        .first()
+        .click();
+      await tabTitleEditor.click();
+      await page.keyboard.press(`${modKey}+k`);
+      await commandLine.getByText("当前页面：未完成任务列表", { exact: true }).waitFor({ timeout: 5000 });
+      strictEqual(await commandLine.getByText("标记为已完成", { exact: true }).count(), 0);
+      await page.keyboard.press("Escape");
+      await commandLine.waitFor({ state: "hidden" });
 
       await page.getByRole("button", { name: "配置", exact: true }).click();
       await page.getByRole("button", { name: "新建说明标签页…" }).click();
@@ -690,6 +711,22 @@ test(
       await noteTabDialog.waitFor({ state: "hidden" });
       await page.getByRole("button", { name: "返回 #任务" }).click();
       await page.getByRole("tab", { name: "项目说明" }).waitFor({ timeout: 5000 });
+      await page.getByRole("tab", { name: "项目说明" }).click();
+      await page.getByRole("list", { name: "项目说明 大纲" }).waitFor({ timeout: 5000 });
+      await page.getByRole("list", { name: "项目说明 大纲" }).getByRole("button", { name: "新建节点" }).click();
+      await page.keyboard.insertText("保留的说明");
+      await page
+        .getByRole("list", { name: "项目说明 大纲" })
+        .getByRole("textbox")
+        .filter({ hasText: "保留的说明" })
+        .first()
+        .click();
+      await page.getByRole("textbox", { name: "编辑标题" }).click();
+      await page.keyboard.press(`${modKey}+k`);
+      await commandLine.getByText("当前页面：项目说明", { exact: true }).waitFor({ timeout: 5000 });
+      strictEqual(await commandLine.getByText("当前节点：保留的说明", { exact: true }).count(), 0);
+      await page.keyboard.press("Escape");
+      await commandLine.waitFor({ state: "hidden" });
 
       // 4. Switch to Home: verify inline Table edit landed on originals, test Cmd/Ctrl+Enter 3-state cycling,
       //    and test Outline <-> Table view switch via the quiet "..." view menu + Save for everyone / Discard.
@@ -734,7 +771,6 @@ test(
       // (matching reference path-scoped view commands), leaving the outer Workspace page in Outline mode.
       await homeList.getByRole("textbox").filter({ hasText: "普通待办" }).first().click();
       await page.keyboard.press(`${modKey}+k`);
-      const commandLine = page.getByRole("dialog", { name: "命令面板" });
       await commandLine.getByRole("textbox").fill("表格");
       await commandLine.getByText("显示为: 表格", { exact: true }).waitFor({ timeout: 5000 });
       await commandLine.getByRole("textbox").press("Enter");
@@ -775,6 +811,14 @@ test(
       strictEqual(await homeList.getByRole("textbox").filter({ hasText: "批量一" }).count(), 1);
       await page.keyboard.press(undo);
       await inlineTable.getByRole("textbox").filter({ hasText: "子项甲" }).waitFor({ timeout: 5000 });
+
+      // Focusing the page heading updates Command Line target to the page header instead of the previously focused row.
+      await homeList.getByRole("textbox").filter({ hasText: "批量一" }).first().click();
+      await page.getByRole("heading", { level: 1, name: "Workspace" }).click();
+      await page.keyboard.press(`${modKey}+k`);
+      await commandLine.getByText("当前页面：Workspace", { exact: true }).waitFor({ timeout: 5000 });
+      await page.keyboard.press("Escape");
+      await commandLine.waitFor({ state: "hidden" });
 
       // Open Command Line explicitly from the page header context menu ("More commands") to switch Home itself to Table.
       await page.getByRole("heading", { level: 1, name: "Workspace" }).click({ button: "right" });
@@ -864,6 +908,47 @@ test(
       await reopened.getByRole("tab", { name: "项目说明" }).waitFor({ timeout: 5000 });
 
       await closeWindow(application, reopened);
+
+      // 6. Multi-editor workspace Supertag tab with personal override renders Save for everyone / Discard exactly once (P3),
+      //    and its search tab title supports Shift+ArrowUp text selection (P2) and Cmd/Ctrl+K header targeting (P1).
+      const primarySeed = await seedWorkspace(join(profile, "seed"), { fresh: true });
+      const preset = await readSeedOutlinePreset(primarySeed);
+      const sharedSeed = preset?.extraWorkspaces?.[0];
+      ok(sharedSeed !== undefined, "Expected companion multi-editor seed workspace");
+      writeFileSync(join(profile, "last-workspace"), sharedSeed);
+      application = await launch(profile);
+      applicationProcess = application.process();
+      await watchSpawn(application, profile);
+      const sharedPage = await application.firstWindow();
+      await clickNavigationButton(sharedPage, "Supertags");
+      const sharedSchema = sharedPage.getByRole("list", { name: "Schema 大纲" });
+      await sharedSchema.waitFor({ timeout: 10_000 });
+      await sharedSchema
+        .getByRole("listitem")
+        .filter({ hasText: "需求" })
+        .first()
+        .getByRole("button", { name: "打开节点" })
+        .click();
+      const sharedTable = sharedPage.getByRole("table", { name: "Everything tagged #需求 表格" });
+      await sharedTable.waitFor({ timeout: 5000 });
+      strictEqual(await sharedPage.getByRole("button", { name: "保存为共享默认" }).count(), 1);
+      strictEqual(await sharedPage.getByRole("button", { name: "放弃修改" }).count(), 1);
+
+      const sharedTitle = sharedPage.getByRole("textbox", { name: "编辑标题" });
+      await sharedTable.getByRole("textbox").first().click();
+      await sharedTitle.click();
+      await sharedPage.keyboard.press("End");
+      await sharedPage.keyboard.press("Shift+ArrowUp");
+      strictEqual(await sharedPage.evaluate(() => window.getSelection()?.toString() ?? ""), "Everything tagged #需求");
+      await sharedPage.keyboard.press(`${modKey}+k`);
+      const sharedCommandLine = sharedPage.getByRole("dialog", { name: "命令面板" });
+      await sharedCommandLine
+        .getByText("当前页面：Everything tagged #需求", { exact: true })
+        .waitFor({ timeout: 5000 });
+      await sharedPage.keyboard.press("Escape");
+      await sharedCommandLine.waitFor({ state: "hidden" });
+
+      await closeWindow(application, sharedPage);
     } finally {
       await cleanupElectron(application, applicationProcess, knownDaemons, profile);
     }

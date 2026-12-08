@@ -4,7 +4,7 @@ import { useEffect, type RefObject } from "react";
 import type { Workspace } from "@lode/core";
 import type { ActiveCommandSurface } from "./command-host-types.ts";
 import { executeRegistryCommand, isRegistryCommandId } from "./commands/registry.ts";
-import type { CommandContext, CommandTarget, RegistryCommandId } from "./commands/types.ts";
+import type { CommandContext, CommandTarget, CommandViewContext, RegistryCommandId } from "./commands/types.ts";
 import { matchCommand } from "./keybindings.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -13,7 +13,11 @@ type Options = Readonly<{
   activeWorkspace: Workspace | undefined;
   closing: boolean;
   activeSurfaceRef: RefObject<ActiveCommandSurface | undefined>;
-  buildContext: (target: CommandTarget) => CommandContext;
+  buildContext: (
+    target: CommandTarget,
+    replicaOverride?: Workspace,
+    viewOverride?: CommandViewContext,
+  ) => CommandContext;
   onToggleCommandLine: () => void;
   onCloseCommandLine: () => void;
 }>;
@@ -49,7 +53,9 @@ export function useGlobalShortcuts({
         if (globalCmd === "nav.search") {
           onCloseCommandLine();
         }
-        const ctx = buildContext(activeSurfaceRef.current?.getTarget() ?? { kind: "global" });
+        const surfaceTarget = activeSurfaceRef.current?.getTarget();
+        const surfaceView = surfaceTarget !== undefined ? activeSurfaceRef.current?.getView?.() : undefined;
+        const ctx = buildContext(surfaceTarget ?? { kind: "global" }, undefined, surfaceView);
         if (isRegistryCommandId(globalCmd) && executeRegistryCommand(globalCmd, ctx)) {
           event.preventDefault();
         }

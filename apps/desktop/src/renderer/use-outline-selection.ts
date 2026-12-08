@@ -72,6 +72,7 @@ export function useOutlineSelection({ replica, root, visible, rootRef, onActivat
   const selectedTopLevel = useMemo(() => resolveTopLevelRows(selection, visible), [selection, visible]);
 
   const clearSelection = useCallback(() => setRawSelection(EMPTY_SELECTION), []);
+  const clearFocus = useCallback(() => setFocusedPathKey(undefined), []);
   const selectSingle = useCallback((pathKey: string) => {
     setRawSelection(selectSinglePath(pathKey));
     setFocusedPathKey(pathKey);
@@ -255,6 +256,7 @@ export function useOutlineSelection({ replica, root, visible, rootRef, onActivat
     selectedTopLevel,
     focusedPathKey,
     clearSelection,
+    clearFocus,
     selectSingle,
     retainSelectionPaths,
     stepSelection,

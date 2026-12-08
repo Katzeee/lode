@@ -20,6 +20,7 @@ import { isCustomJournalName, isUntitledNode } from "./journal-format.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { TagChips } from "./tag-chips.tsx";
+import { useHeaderCommandSurface } from "./use-page-command-context.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type EditablePageTitleProps = Readonly<{
@@ -29,6 +30,7 @@ type EditablePageTitleProps = Readonly<{
   displayTitle: string;
   untitled: boolean;
   writable: boolean;
+  onFocusTitle: () => void;
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
 }>;
@@ -40,6 +42,7 @@ function EditablePageTitle({
   displayTitle,
   untitled,
   writable,
+  onFocusTitle,
   onHistory,
   onOpenNode,
 }: EditablePageTitleProps) {
@@ -54,10 +57,11 @@ function EditablePageTitle({
   const renderedTitle = untitled ? <Text tone="subtle">{displayTitle}</Text> : displayTitle;
 
   if (!writable) {
-    return <LineEditor focus={undefined} runs={[{ text: displayTitle }]} writable={false} />;
+    return <LineEditor focus={undefined} onFocus={onFocusTitle} runs={[{ text: displayTitle }]} writable={false} />;
   }
 
   const startEditing = () => {
+    onFocusTitle();
     setEditing(true);
     setFocus((previous) => ({
       key: addressKey(node),
@@ -67,12 +71,16 @@ function EditablePageTitle({
   };
 
   if (editing) {
-    const act = (action: LineAction) => {
+    const act = (action: LineAction): boolean => {
       if (action === "outline.enter" || action === "outline.escape") {
         setEditing(false);
-      } else if (action === "outline.undo" || action === "outline.redo") {
-        onHistory(action === "outline.undo" ? "undo" : "redo");
+        return true;
       }
+      if (action === "outline.undo" || action === "outline.redo") {
+        onHistory(action === "outline.undo" ? "undo" : "redo");
+        return true;
+      }
+      return false;
     };
     const handleAnchorEdit = (edit: AnchorEdit) => {
       const updated = replica.execute(deleteText, { host: node, start: edit.deleteStart, end: edit.deleteEnd });
@@ -98,6 +106,7 @@ function EditablePageTitle({
         onAnchorEdit={handleAnchorEdit}
         onBlur={() => setEditing(false)}
         onClickMention={handleClickMention}
+        onFocus={onFocusTitle}
         placeholder={t("nav.untitled")}
         runs={runs}
         writable={writable}
@@ -110,6 +119,7 @@ function EditablePageTitle({
       as="span"
       display="block"
       onClick={startEditing}
+      onFocus={onFocusTitle}
       onKeyDown={(event) => {
         if (event.key === "Enter" || event.key === " ") {
           event.preventDefault();
@@ -179,6 +189,7 @@ export function OutlinePageBar({
     isSchemaRoot,
     onPasteInRoot: onPasteReferenceInRoot,
   };
+  const activateHeaderSurface = useHeaderCommandSurface(headerTarget, viewContext);
   const contextMenu = (
     <CommandMenuItems
       getContext={() => commandHost.buildContext(headerTarget, replica, viewContext)}
@@ -202,6 +213,7 @@ export function OutlinePageBar({
             <EditablePageTitle
               displayTitle={title}
               node={root}
+              onFocusTitle={activateHeaderSurface}
               onHistory={onHistory}
               onOpenNode={onOpenNode}
               replica={replica}

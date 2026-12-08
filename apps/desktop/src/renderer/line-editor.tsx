@@ -137,8 +137,12 @@ export function LineEditor(props: LineEditorProps) {
           return true;
         }
         const action = lineAction(active, event, current.current.props.hasRowSelection === true);
+        if (action === "outline.enter" && current.current.props.act === undefined) {
+          return true;
+        }
         if (
           action === undefined ||
+          current.current.props.act === undefined ||
           (!current.current.props.writable && (action === "outline.undo" || action === "outline.redo"))
         ) {
           if (
@@ -152,19 +156,21 @@ export function LineEditor(props: LineEditorProps) {
           }
           return false;
         }
-        if (current.current.props.writable || isNavigationAction(action)) {
-          const { from, to, head } = active.state.selection;
-          let caretX: number | undefined;
-          if (action === "outline.moveUp" || action === "outline.moveDown") {
-            try {
-              caretX = active.coordsAtPos(head).left;
-            } catch {
-              caretX = undefined;
-            }
-          }
-          current.current.props.act?.(action, { start: from - 1, end: to - 1, caretX });
+        if (!current.current.props.writable && !isNavigationAction(action)) {
+          return action === "outline.enter";
         }
-        return true;
+        const { from, to, head } = active.state.selection;
+        let caretX: number | undefined;
+        if (action === "outline.moveUp" || action === "outline.moveDown") {
+          try {
+            caretX = active.coordsAtPos(head).left;
+          } catch {
+            caretX = undefined;
+          }
+        }
+        return (
+          current.current.props.act(action, { start: from - 1, end: to - 1, caretX }) || action === "outline.enter"
+        );
       },
       dispatchTransaction: (transaction) => {
         const before = view.state;

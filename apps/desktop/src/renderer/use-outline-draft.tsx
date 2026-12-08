@@ -20,10 +20,11 @@ type Options = Readonly<{
   root: NodeAddress;
   visible: readonly TreeRow[];
   clearSelection: () => void;
+  clearFocus: () => void;
   createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
 }>;
 
-export function useOutlineDraft({ root, visible, clearSelection, createDraftNode }: Options) {
+export function useOutlineDraft({ root, visible, clearSelection, clearFocus, createDraftNode }: Options) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
@@ -46,12 +47,12 @@ export function useOutlineDraft({ root, visible, clearSelection, createDraftNode
     }
   };
 
-  const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction) => {
+  const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction): boolean => {
     if (action === "outline.enter") {
       // On a live search container, pressing Enter on an empty draft keeps the draft editable
       // instead of creating an empty untitled node that may not stay visible or focused.
       if (replica.readNodeHeader(parent).kind === "search") {
-        return;
+        return true;
       }
       const created = spawnDraft(parent);
       if (created !== undefined) {
@@ -59,18 +60,18 @@ export function useOutlineDraft({ root, visible, clearSelection, createDraftNode
         const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, created)));
         pane.directFocus(created, 0, undefined, targetPath);
       }
-      return;
+      return true;
     }
     if (action === "outline.undo" || action === "outline.redo") {
       pane.history(action === "outline.undo" ? "undo" : "redo");
-      return;
+      return true;
     }
     if (action === "outline.escape" || action === "nav.zoomOut") {
       pane.clearDraft();
       if (action === "nav.zoomOut") {
         pane.onZoomOut();
       }
-      return;
+      return true;
     }
     if (action === "outline.backspaceStart" || action === "outline.moveUp") {
       pane.clearDraft();
@@ -81,7 +82,9 @@ export function useOutlineDraft({ root, visible, clearSelection, createDraftNode
       } else if (!sameAddress(parent, root)) {
         pane.directFocus(parent, 0, undefined, parentPathKey);
       }
+      return true;
     }
+    return false;
   };
 
   function renderPlaceholder(parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode {
@@ -96,6 +99,10 @@ export function useOutlineDraft({ root, visible, clearSelection, createDraftNode
               edit={(delta, caret) => materializeDraft(parent, parentPath, delta, caret)}
               focus={pane.focus?.key === key ? pane.focus : undefined}
               onBlur={pane.clearDraft}
+              onFocus={() => {
+                clearSelection();
+                clearFocus();
+              }}
               onPasteReference={closing ? undefined : (reference) => pane.pasteInParent(parent, parentPath, reference)}
               onResetGoal={pane.resetGoal}
               placeholder={t("outline.emptyHint")}
@@ -112,6 +119,7 @@ export function useOutlineDraft({ root, visible, clearSelection, createDraftNode
         label={label ?? t("outline.addNode")}
         onActivate={() => {
           clearSelection();
+          clearFocus();
           pane.activateDraft(parentPathKey);
         }}
       />

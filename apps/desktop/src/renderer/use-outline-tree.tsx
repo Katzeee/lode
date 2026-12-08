@@ -61,6 +61,7 @@ export function useOutlineTree({
     root,
     visible,
     clearSelection: sel.clearSelection,
+    clearFocus: sel.clearFocus,
     createDraftNode,
   });
 
@@ -185,7 +186,10 @@ export function useOutlineTree({
   activateSurfaceRef.current = () => {
     host.setActiveSurface({
       id: surfaceId,
-      getTarget: () => liveRef.current.buildRowsTarget(),
+      getTarget: () => {
+        const target = liveRef.current.buildRowsTarget();
+        return target.focusedRow === undefined && target.selectedRows.length === 0 ? undefined : target;
+      },
       stepSelection: (direction) => liveRef.current.stepSelection(direction),
       clearSelection: () => liveRef.current.clearSelection(),
     });

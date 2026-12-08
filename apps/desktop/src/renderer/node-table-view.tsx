@@ -1,10 +1,11 @@
 // Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow (with selection and Command Registry menus) and field cells delegate to <NodeView>.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { addTag, create, editText, setViewColumns, type NodeId } from "@lode/core";
 import { Flex, Icon, Outline, Table, Text } from "@cairn/ui";
 import { Hash } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { useCommandHost } from "./command-host-context.tsx";
 import { LineEditor } from "./line-editor.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
@@ -28,6 +29,10 @@ export function NodeTableView({
   createRowSignal = 0,
 }: NodeViewProps) {
   const { t } = useI18n();
+  const commandHost = useCommandHost();
+  const columnHeaderSurfaceId = useId();
+  const { clearActiveSurface } = commandHost;
+  useEffect(() => () => clearActiveSurface(columnHeaderSurfaceId), [clearActiveSurface, columnHeaderSurfaceId]);
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
   const viewAccount = viewAccountFor(replica);
@@ -119,13 +124,29 @@ export function NodeTableView({
                       act={(action) => {
                         if (action === "outline.undo") {
                           replica.undo();
-                        } else if (action === "outline.redo") {
-                          replica.redo();
+                          return true;
                         }
+                        if (action === "outline.redo") {
+                          replica.redo();
+                          return true;
+                        }
+                        return false;
                       }}
                       edit={(delta) => replica.execute(editText, fieldId, delta)}
                       focus={undefined}
                       immediatePlaceholder
+                      onFocus={() =>
+                        commandHost.setActiveSurface({
+                          id: columnHeaderSurfaceId,
+                          getTarget: () => ({
+                            kind: "page-header",
+                            node: fieldId,
+                            title: plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled"),
+                            offersChildInput: false,
+                            isSchemaRoot: false,
+                          }),
+                        })
+                      }
                       placeholder={t("outline.emptyHint")}
                       runs={fieldHeader.name}
                       writable={!closing && fieldHeader.canEditName}

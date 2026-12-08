@@ -20,7 +20,8 @@ import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type ActiveCommandSurface = Readonly<{
   id: string;
-  getTarget: () => CommandTarget;
+  getTarget: () => CommandTarget | undefined;
+  getView?: () => CommandViewContext | undefined;
   stepSelection?: (direction: "up" | "down") => boolean;
   clearSelection?: () => void;
 }>;

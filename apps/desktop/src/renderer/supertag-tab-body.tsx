@@ -1,17 +1,15 @@
 // Purpose: Renders the active tab of a Supertag Homepage as a real node header (NodeBullet, editable LineEditor, registry context menu, synced view actions) above the unified <NodeView>.
 
 import {
-  discardPersonalView,
   editText,
-  savePersonalViewAsDefault,
   setViewType,
   type NodeAddress,
   type NodeId,
   type SupertagHomepageEntry,
   type Workspace,
 } from "@lode/core";
-import { Badge, Button, ContextMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
-import { List as ListIcon, Plus, RotateCcw, Save, Table2 } from "lucide-react";
+import { ContextMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
+import { List as ListIcon, Plus, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
@@ -23,6 +21,7 @@ import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
+import { useHeaderCommandSurface } from "./use-page-command-context.ts";
 import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagTabBodyProps = Readonly<{
@@ -90,6 +89,7 @@ export function SupertagTabBody({
   };
 
   const buildTabMenuContext = () => commandHost.buildContext(tabHeaderTarget, replica, tabViewContext);
+  const activateHeaderSurface = useHeaderCommandSurface(tabHeaderTarget, tabViewContext);
 
   const headerContextMenu = (
     <>
@@ -157,48 +157,28 @@ export function SupertagTabBody({
             act={(action) => {
               if (action === "outline.undo") {
                 replica.undo();
-              } else if (action === "outline.redo") {
-                replica.redo();
-              } else if (action === "nav.zoomIn") {
-                onOpenNode(entry.node);
+                return true;
               }
+              if (action === "outline.redo") {
+                replica.redo();
+                return true;
+              }
+              if (action === "nav.zoomIn") {
+                onOpenNode(entry.node);
+                return true;
+              }
+              return false;
             }}
             edit={(delta) => replica.execute(editText, entry.node, delta)}
             focus={undefined}
             label={t("outline.editTitle")}
+            onFocus={activateHeaderSurface}
             placeholder={t("nav.untitled")}
             runs={entry.header.name}
             writable={!closing && entry.header.canEditName}
           />
         }
         contextMenu={headerContextMenu}
-        trailing={
-          viewItems.view.hasPersonalOverride && viewAccount !== undefined ? (
-            <>
-              <Badge size="sm" tone="info">
-                {t("view.personalBadge")}
-              </Badge>
-              <Button
-                disabled={closing}
-                onClick={() => void replica.execute(savePersonalViewAsDefault, entry.node, viewAccount)}
-                size="sm"
-                variant="secondary"
-              >
-                <Icon glyph={Save} size="xs" />
-                {t("view.saveForEveryone")}
-              </Button>
-              <Button
-                disabled={closing}
-                onClick={() => void replica.execute(discardPersonalView, entry.node, viewAccount)}
-                size="sm"
-                variant="ghost"
-              >
-                <Icon glyph={RotateCcw} size="xs" />
-                {t("view.discardPersonal")}
-              </Button>
-            </>
-          ) : undefined
-        }
       />
 
       <NodeViewToolbar
