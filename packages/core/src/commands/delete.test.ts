@@ -4,7 +4,7 @@ import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { command, id, type Replica } from "../graph/graph.test-support.ts";
 import { listedNodes, occurrences } from "../graph/occurrences.ts";
-import { ownerOf } from "../graph/presence.ts";
+import { isPresent, ownerOf } from "../graph/presence.ts";
 import { history } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
 import { support } from "../store/facts.ts";
@@ -17,7 +17,18 @@ import { effectiveHolder } from "../graph/associations.ts";
 import { mention } from "../operations/materialize/materialize.test-support.ts";
 import { nameAs } from "../projection/projection.test-support.ts";
 import { associate, version } from "./commands.test-support.ts";
-import { deleteFromOwner, deleteOccurrence } from "./delete.ts";
+import { effectiveShowCheckbox } from "../done/reads.ts";
+import { readNodeView } from "../views/reads.ts";
+import { setShowCheckbox } from "./done.ts";
+import { setViewType } from "./views.ts";
+import { deleteFromOwner, deleteOccurrence, deleteOccurrences } from "./delete.ts";
+import { convertToSearch } from "./search.ts";
+import { insertReference } from "./reference.ts";
+import { searchQueryAt } from "../search/reads.ts";
+import { readDocId } from "../store/doc-id.ts";
+import { copyId } from "../projection/address.ts";
+import { outlineLines } from "../projection/outline.ts";
+import { create } from "./outline.ts";
 import { promote } from "./ownership.ts";
 import { editText } from "./text.ts";
 
@@ -127,4 +138,170 @@ test("a projected node is not deleted from its owner on its own page, and nothin
   const before = version(r!);
   strictEqual(exec(r!, deleteFromOwner, at(id("I"), "c")), false);
   deepStrictEqual(version(r!), before);
+});
+
+test("deleteOccurrences deletes multiple occurrences in one undo step and keeps descendants under a deleted original regardless of input order", () => {
+  const [r] = workspace([
+    { name: "P", parent: "home" },
+    { name: "C", parent: "P" },
+    { name: "Q", parent: "home" },
+  ]);
+  const [P, C, Q] = [id("P"), id("C"), id("Q")];
+  // Pass child before parent to confirm ancestor-skipping is independent of input order.
+  strictEqual(
+    exec(r!, deleteOccurrences, [
+      { parent: P, node: C },
+      { parent: home, node: P },
+      { parent: home, node: Q },
+    ]),
+    true,
+  );
+  deepStrictEqual(listedNodes(r!, home), []);
+  // C stays owned by P inside Trash rather than being lifted to Trash root.
+  deepStrictEqual([ownerOf(r!, P), ownerOf(r!, C), ownerOf(r!, Q)], [trash, P, trash]);
+  deepStrictEqual(listedNodes(r!, trash), [Q, P]);
+
+  history(r!).undo();
+  deepStrictEqual(listedNodes(r!, home), [P, Q]);
+  deepStrictEqual([ownerOf(r!, P), ownerOf(r!, C), ownerOf(r!, Q)], [home, P, home]);
+});
+
+test("deleteOccurrences on a projected parent and its projected child keeps the child owned by the parent in Trash regardless of input order", () => {
+  for (const childFirst of [false, true]) {
+    const [r] = workspace([{ name: "I", parent: "home" }]);
+    template(r!, "A", "R");
+    const rId = id("R");
+    const cId = exec(r!, create, rId)!;
+    tag(r!, "I", ["A"]);
+
+    const projR = at(id("I"), "R");
+    const projC = { instance: id("I"), root: rId, source: cId, mode: "template" as const };
+    const targets = childFirst
+      ? [
+          { parent: projR, node: projC },
+          { parent: id("I"), node: projR },
+        ]
+      : [
+          { parent: id("I"), node: projR },
+          { parent: projR, node: projC },
+        ];
+
+    strictEqual(exec(r!, deleteOccurrences, targets), true);
+    const copyR = copyId(projR);
+    const copyC = copyId(projC);
+    deepStrictEqual(listedNodes(r!, trash), [copyR]);
+    deepStrictEqual(listedNodes(r!, copyR), [copyC]);
+    deepStrictEqual([ownerOf(r!, copyR), ownerOf(r!, copyC)], [trash, copyR]);
+
+    history(r!).undo();
+    deepStrictEqual([isPresent(r!, copyR), isPresent(r!, copyC)], [false, false]);
+    deepStrictEqual(
+      outlineLines(r!, id("I")).map((line) => line.node),
+      [projR],
+    );
+    history(r!).redo();
+    deepStrictEqual([isPresent(r!, copyR), isPresent(r!, copyC)], [true, true]);
+    strictEqual(listedNodes(r!, trash)[0], copyR);
+    deepStrictEqual(listedNodes(r!, copyR), [copyC]);
+    deepStrictEqual([ownerOf(r!, copyR), ownerOf(r!, copyC)], [trash, copyR]);
+  }
+});
+
+test("deleting a live search with owned children clears only its search expression and child refs while preserving checkbox, personal table view, and owned children", () => {
+  const [r] = workspace([
+    { name: "S", parent: "home" },
+    { name: "RefTarget", parent: "home" },
+  ]);
+  const [S, RefTarget] = [id("S"), id("RefTarget")];
+  strictEqual(exec(r!, convertToSearch, { parent: home, node: S }, { type: "empty" }, "Search"), S);
+  const ownChild = exec(r!, create, S)!;
+  strictEqual(exec(r!, setShowCheckbox, S, true), true);
+  strictEqual(exec(r!, setViewType, S, "table", "local"), true);
+  strictEqual(
+    exec(
+      r!,
+      insertReference,
+      { workspace: readDocId(r!.store.doc)!, node: RefTarget },
+      { kind: "insert", parent: S },
+    ) !== undefined,
+    true,
+  );
+  deepStrictEqual(listedNodes(r!, S), [ownChild, RefTarget]);
+
+  // Deleting S as original keeps S in home with ownChild, clears search query, removes RefTarget ref,
+  // and keeps checkbox + personal Table view intact.
+  strictEqual(exec(r!, deleteOccurrence, { parent: home, node: S }), true);
+  strictEqual(ownerOf(r!, S), home);
+  strictEqual(searchQueryAt(r!, S), undefined);
+  strictEqual(effectiveShowCheckbox(r!, S), true);
+  strictEqual(readNodeView(r!, S, "local").config.viewType, "table");
+  deepStrictEqual(listedNodes(r!, S), [ownChild]);
+  strictEqual(listedNodes(r!, trash).includes(S), false);
+
+  // Single Undo restores search query and child ref.
+  history(r!).undo();
+  strictEqual(searchQueryAt(r!, S)?.type, "empty");
+  deepStrictEqual(listedNodes(r!, S), [ownChild, RefTarget]);
+});
+
+test("deleteOccurrences plans top-level pruning before first write for projected [x, d, c] and search+own-child [X, S] regardless of order", () => {
+  // 1. Projected template R with sibling x and parent c -> child d: deleting [x, d, c] vs [c, d, x].
+  for (const order of ["x-d-c", "c-d-x"] as const) {
+    const [r] = workspace([{ name: "I", parent: "home" }]);
+    template(r!, "A", "R");
+    const rId = id("R");
+    const xId = exec(r!, create, rId)!;
+    const cId = exec(r!, create, rId)!;
+    const dId = exec(r!, create, cId)!;
+    tag(r!, "I", ["A"]);
+
+    const projR = at(id("I"), "R");
+    const projX = { instance: id("I"), root: rId, source: xId, mode: "template" as const };
+    const projC = { instance: id("I"), root: rId, source: cId, mode: "template" as const };
+    const projD = { instance: id("I"), root: rId, source: dId, mode: "template" as const };
+    const targets =
+      order === "x-d-c"
+        ? [
+            { parent: projR, node: projX },
+            { parent: projC, node: projD },
+            { parent: projR, node: projC },
+          ]
+        : [
+            { parent: projR, node: projC },
+            { parent: projC, node: projD },
+            { parent: projR, node: projX },
+          ];
+
+    strictEqual(exec(r!, deleteOccurrences, targets), true);
+    const copyX = copyId(projX);
+    const copyC = copyId(projC);
+    const copyD = copyId(projD);
+    deepStrictEqual([ownerOf(r!, copyX), ownerOf(r!, copyC), ownerOf(r!, copyD)], [trash, trash, copyC]);
+    deepStrictEqual(listedNodes(r!, copyC), [copyD]);
+    strictEqual(listedNodes(r!, trash).includes(copyD), false);
+  }
+
+  // 2. Live search S with owned child X: deleting [S, X] vs [X, S] both clear S and preserve X under S.
+  for (const childFirst of [false, true]) {
+    const [r] = workspace([{ name: "S", parent: "home" }]);
+    const S = id("S");
+    strictEqual(exec(r!, convertToSearch, { parent: home, node: S }, { type: "empty" }, "Search"), S);
+    const X = exec(r!, create, S)!;
+    const targets = childFirst
+      ? [
+          { parent: S, node: X },
+          { parent: home, node: S },
+        ]
+      : [
+          { parent: home, node: S },
+          { parent: S, node: X },
+        ];
+    strictEqual(exec(r!, deleteOccurrences, targets), true);
+    strictEqual(ownerOf(r!, S), home);
+    strictEqual(searchQueryAt(r!, S), undefined);
+    strictEqual(ownerOf(r!, X), S);
+    deepStrictEqual(listedNodes(r!, S), [X]);
+    strictEqual(listedNodes(r!, trash).includes(S), false);
+    strictEqual(listedNodes(r!, trash).includes(X), false);
+  }
 });

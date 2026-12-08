@@ -21,7 +21,12 @@ import { supertags, tag } from "../tags/tags.test-support.ts";
 import { exec, I, J, tagged, version } from "./commands.test-support.ts";
 import { run } from "../history/history.test-support.ts";
 import { deleteOccurrence } from "./delete.ts";
+import { convertToSearch } from "./search.ts";
 import { create, indent, move, outdent } from "./outline.ts";
+import { indentOccurrences, outdentOccurrences } from "./outline-batch.ts";
+import { moveOccurrencesDown, moveOccurrencesUp } from "./outline-batch-move.ts";
+import { inlineMentions } from "../store/text.ts";
+import { nameOf } from "../graph/content.ts";
 
 const home = id("home");
 const trash = id("trash");
@@ -449,4 +454,318 @@ test("create converts its visible position to a raw entry index, so a hidden ent
   deepStrictEqual(listedNodes(r!, id("P")), [id("A"), id("B")]);
   history(r!).redo();
   deepStrictEqual(listedNodes(r!, id("P")), [id("A"), made, id("B")]);
+});
+
+test("batch indent, outdent, and move preserve sibling order in one undo step without collapsing blocked selections", () => {
+  const [r] = workspace([
+    { name: "P", parent: "home" },
+    { name: "A", parent: "home" },
+    { name: "B", parent: "home" },
+    { name: "C", parent: "home" },
+  ]);
+  const [H, P, A, B, C] = [id("home"), id("P"), id("A"), id("B"), id("C")];
+
+  // Selecting [P, A] at top cannot indent A under P since P itself could not indent.
+  const beforeBlocked = untouched(r!);
+  deepStrictEqual(
+    [
+      exec(r!, indentOccurrences, [
+        { parent: H, node: P },
+        { parent: H, node: A },
+      ]),
+      untouched(r!),
+    ],
+    [[], beforeBlocked],
+  );
+
+  // Indenting [B, A] (reversed input) normalizes sibling order and moves both under P in order [A, B].
+  const indented = exec(r!, indentOccurrences, [
+    { parent: H, node: B },
+    { parent: H, node: A },
+    { parent: H, node: A },
+  ]);
+  deepStrictEqual(indented, [
+    { from: { parent: H, node: A }, to: { parent: P, node: A }, effect: "moved" },
+    { from: { parent: H, node: B }, to: { parent: P, node: B }, effect: "moved" },
+  ]);
+  deepStrictEqual(
+    [listedNodes(r!, H), listedNodes(r!, P)],
+    [
+      [P, C],
+      [A, B],
+    ],
+  );
+
+  // Outdenting [B, A] (reversed input) normalizes order and lands [P, A, B, C] in one step.
+  const outdented = exec(r!, outdentOccurrences, [
+    { at: { parent: P, node: B }, grandparent: H },
+    { at: { parent: P, node: A }, grandparent: H },
+  ]);
+  deepStrictEqual(outdented, [
+    { from: { parent: P, node: B }, to: { parent: H, node: B }, effect: "moved" },
+    { from: { parent: P, node: A }, to: { parent: H, node: A }, effect: "moved" },
+  ]);
+  deepStrictEqual([listedNodes(r!, H), listedNodes(r!, P)], [[P, A, B, C], []]);
+  history(r!).undo();
+  deepStrictEqual(
+    [listedNodes(r!, H), listedNodes(r!, P)],
+    [
+      [P, C],
+      [A, B],
+    ],
+  );
+  history(r!).redo();
+  deepStrictEqual(listedNodes(r!, H), [P, A, B, C]);
+
+  // Duplicate moveOccurrencesUp([C, C]) deduplicates and only moves C up by one slot.
+  const movedC = exec(r!, moveOccurrencesUp, [
+    { parent: H, node: C },
+    { parent: H, node: C },
+  ]);
+  strictEqual(movedC.length, 1);
+  deepStrictEqual(listedNodes(r!, H), [P, A, C, B]);
+  history(r!).undo();
+  deepStrictEqual(listedNodes(r!, H), [P, A, B, C]);
+
+  // Moving [B, A] up crosses P as a block; moving again when flush at top is a no-op.
+  strictEqual(
+    exec(r!, moveOccurrencesUp, [
+      { parent: H, node: B },
+      { parent: H, node: A },
+    ]).length,
+    2,
+  );
+  deepStrictEqual(listedNodes(r!, H), [A, B, P, C]);
+  const atTop = untouched(r!);
+  deepStrictEqual(
+    [
+      exec(r!, moveOccurrencesUp, [
+        { parent: H, node: A },
+        { parent: H, node: B },
+      ]),
+      untouched(r!),
+    ],
+    [[], atTop],
+  );
+
+  // Moving [A, B] down twice crosses P then C, then stops at bottom cleanly.
+  strictEqual(
+    exec(r!, moveOccurrencesDown, [
+      { parent: H, node: A },
+      { parent: H, node: B },
+    ]).length,
+    2,
+  );
+  deepStrictEqual(listedNodes(r!, H), [P, A, B, C]);
+  strictEqual(
+    exec(r!, moveOccurrencesDown, [
+      { parent: H, node: A },
+      { parent: H, node: B },
+    ]).length,
+    2,
+  );
+  deepStrictEqual(listedNodes(r!, H), [P, C, A, B]);
+  const atBottom = untouched(r!);
+  deepStrictEqual(
+    [
+      exec(r!, moveOccurrencesDown, [
+        { parent: H, node: A },
+        { parent: H, node: B },
+      ]),
+      untouched(r!),
+    ],
+    [[], atBottom],
+  );
+  history(r!).undo();
+  deepStrictEqual(listedNodes(r!, H), [P, A, B, C]);
+});
+
+test("indent into a collapsed reference creates a local inline-ref wrapper without mutating the referenced original", () => {
+  const [r] = workspace([
+    { name: "Origin", parent: "home" },
+    { name: "Target", parent: "Origin" },
+    { name: "Host", parent: "home" },
+    { name: "X", parent: "Host" },
+    { name: "Y", parent: "Host" },
+  ]);
+  const [Target, Host, X, Y] = [id("Target"), id("Host"), id("X"), id("Y")];
+  // List Target as a reference before X and Y under Host.
+  insertListing(r!.store, Host, Target, 0);
+  r!.store.doc.commit();
+  deepStrictEqual(listedNodes(r!, Host), [Target, X, Y]);
+
+  // Indent [X, Y] under collapsed reference Target -> creates one local wrapper mentioning Target and moves X, Y into it.
+  const moved = exec(r!, indentOccurrences, [
+    { at: { parent: Host, node: X }, above: Target, aboveExpanded: false },
+    { at: { parent: Host, node: Y }, above: X },
+  ]);
+  strictEqual(moved.length, 2);
+  const wrapper = moved[0]!.to.parent;
+  strictEqual(moved[1]!.to.parent, wrapper);
+  // Target original was never modified!
+  deepStrictEqual(listedNodes(r!, Target), []);
+  // Wrapper replaced Target in Host, mentions Target inline, and owns X and Y.
+  deepStrictEqual(listedNodes(r!, Host), [wrapper]);
+  deepStrictEqual(listedNodes(r!, wrapper as typeof Target), [X, Y]);
+  strictEqual(ownerOf(r!, X), wrapper);
+  strictEqual(ownerOf(r!, Y), wrapper);
+  deepStrictEqual(
+    inlineMentions(nameOf(r!, wrapper as typeof Target)).map((m) => m.target),
+    [Target],
+  );
+
+  // Single Undo restores Target reference and X, Y directly under Host.
+  history(r!).undo();
+  deepStrictEqual(listedNodes(r!, Host), [Target, X, Y]);
+  strictEqual(ownerOf(r!, X), Host);
+});
+
+test("collapsed reference indent refuses alias/listing conflict before any write, allocation, or Undo step", () => {
+  const [r] = workspace([
+    { name: "Origin", parent: "home" },
+    { name: "T", parent: "Origin" },
+    { name: "Host", parent: "home" },
+    { name: "X", parent: "Host" },
+    { name: "HolderT", parent: "Host", listed: false },
+    { name: "HolderHostX", parent: "Host", listed: false },
+    { name: "HolderTX", parent: "HolderT", listed: false },
+  ]);
+  const [T, Host, X, HolderT, HolderHostX, HolderTX] = [
+    id("T"),
+    id("Host"),
+    id("X"),
+    id("HolderT"),
+    id("HolderHostX"),
+    id("HolderTX"),
+  ];
+  insertListing(r!.store, Host, T, 0);
+  insertListing(r!.store, HolderT, X, 0);
+  r!.store.doc.commit();
+  run(r!, (w) => {
+    setAssociatedDataFor(w, Host, T, HolderT);
+    setAssociatedDataFor(w, Host, X, HolderHostX);
+    setAssociatedDataFor(w, HolderT, X, HolderTX);
+  });
+  const beforeVersion = untouched(r!);
+  const beforeIds = [...r!.store.ownership.ids()].sort();
+
+  const moved = exec(r!, indentOccurrences, [{ at: { parent: Host, node: X }, above: T, aboveExpanded: false }]);
+  deepStrictEqual(moved, []);
+  deepStrictEqual(listedNodes(r!, Host), [T, X]);
+  strictEqual(effectiveHolder(r!, Host, T), HolderT);
+  strictEqual(effectiveHolder(r!, Host, X), HolderHostX);
+  strictEqual(effectiveHolder(r!, HolderT, X), HolderTX);
+  deepStrictEqual([...r!.store.ownership.ids()].sort(), beforeIds);
+  deepStrictEqual(untouched(r!), beforeVersion);
+});
+
+test("filtered indent honors above: null on first visible row and explicit above on later selected siblings", () => {
+  const [r] = workspace([
+    { name: "Hidden", parent: "home" },
+    { name: "A", parent: "home" },
+    { name: "B", parent: "home" },
+    { name: "C", parent: "home" },
+  ]);
+  const [H, Hidden, A, B, C] = [id("home"), id("Hidden"), id("A"), id("B"), id("C")];
+  // Hidden is filtered out; selecting [A, C] passes above: null for A and above: B for C.
+  const moved = exec(r!, indentOccurrences, [
+    { at: { parent: H, node: A }, above: null },
+    { at: { parent: H, node: C }, above: B },
+  ]);
+  deepStrictEqual(moved, [{ from: { parent: H, node: C }, to: { parent: B, node: C }, effect: "moved" }]);
+  deepStrictEqual(listedNodes(r!, Hidden), []);
+  deepStrictEqual(listedNodes(r!, B), [C]);
+  deepStrictEqual(listedNodes(r!, H), [Hidden, A, B]);
+});
+
+test("outdentOccurrences resolves conflicting grandparents for one occurrence deterministically independent of input order", () => {
+  for (const refFirst of [false, true]) {
+    const [r] = workspace([
+      { name: "G1", parent: "home" },
+      { name: "G2", parent: "home" },
+      { name: "P", parent: "G1" },
+      { name: "X", parent: "P" },
+    ]);
+    const [G1, G2, P, X] = [id("G1"), id("G2"), id("P"), id("X")];
+    insertListing(r!.store, G2, P, 0);
+    r!.store.doc.commit();
+
+    const targets = refFirst
+      ? [
+          { at: { parent: P, node: X }, grandparent: G2 },
+          { at: { parent: P, node: X }, grandparent: G1 },
+        ]
+      : [
+          { at: { parent: P, node: X }, grandparent: G1 },
+          { at: { parent: P, node: X }, grandparent: G2 },
+        ];
+    const moved = exec(r!, outdentOccurrences, targets);
+    deepStrictEqual(moved, [{ from: { parent: P, node: X }, to: { parent: G1, node: X }, effect: "moved" }]);
+    strictEqual(ownerOf(r!, X), G1);
+    deepStrictEqual(listedNodes(r!, G1), [P, X]);
+    deepStrictEqual(listedNodes(r!, G2), [P]);
+  }
+});
+
+test("live-search indent/outdent guards: refuses indent into/under search and outdent into search, while outdenting from search reports effect: referenced", () => {
+  const [r] = workspace([
+    { name: "S", parent: "home" },
+    { name: "N", parent: "home" },
+    { name: "Child", parent: "N" },
+  ]);
+  const [H, S, N, Child] = [id("home"), id("S"), id("N"), id("Child")];
+  strictEqual(exec(r!, convertToSearch, { parent: H, node: S }, { type: "empty" }, "Search"), S);
+  // Add an owned child OwnX under live search S and list N as a child under S to test real grandparent path.
+  const OwnX = exec(r!, create, S)!;
+  insertListing(r!.store, S, N);
+  r!.store.doc.commit();
+
+  const before = untouched(r!);
+  deepStrictEqual(
+    [
+      exec(r!, indent, { parent: H, node: N }),
+      exec(r!, indentOccurrences, [{ parent: H, node: N }]),
+      // Outdenting Child (under N, which IS listed under live-search grandparent S) into S is refused!
+      exec(r!, outdent, { parent: N, node: Child }, S),
+      untouched(r!),
+    ],
+    [false, [], false, before],
+  );
+
+  // Outdenting OwnX from live-search parent S into normal grandparent H adds a reference with effect: "referenced".
+  const res = exec(r!, outdentOccurrences, [{ at: { parent: S, node: OwnX }, grandparent: H }]);
+  deepStrictEqual(res, [{ from: { parent: S, node: OwnX }, to: { parent: H, node: OwnX }, effect: "referenced" }]);
+  strictEqual(ownerOf(r!, OwnX), S);
+  deepStrictEqual(listedNodes(r!, S), [OwnX, N]);
+  deepStrictEqual(listedNodes(r!, H), [S, OwnX, N]);
+});
+
+test("moveOccurrencesUp/Down with explicit visible neighbor skips hidden siblings for multi-select blocks in one Undo step", () => {
+  const [r] = workspace([
+    { name: "A", parent: "home" },
+    { name: "Hidden", parent: "home" },
+    { name: "B", parent: "home" },
+    { name: "C", parent: "home" },
+  ]);
+  const [H, A, Hidden, B, C] = [id("home"), id("A"), id("Hidden"), id("B"), id("C")];
+
+  // Move multi-selected [B, C] up past visible predecessor A (skipping Hidden between A and B).
+  const up = exec(r!, moveOccurrencesUp, [
+    { at: { parent: H, node: B }, neighbor: A },
+    { at: { parent: H, node: C }, neighbor: B },
+  ]);
+  strictEqual(up.length, 2);
+  deepStrictEqual(listedNodes(r!, H), [B, C, A, Hidden]);
+
+  // Single undo restores original order.
+  r!.undo.undo();
+  deepStrictEqual(listedNodes(r!, H), [A, Hidden, B, C]);
+
+  // Top visible block [A] with neighbor: null is blocked (does not swap with hidden siblings).
+  deepStrictEqual(exec(r!, moveOccurrencesUp, [{ at: { parent: H, node: A }, neighbor: null }]), []);
+
+  // Move [A] down past visible next sibling B (skipping Hidden).
+  const down = exec(r!, moveOccurrencesDown, [{ at: { parent: H, node: A }, neighbor: B }]);
+  strictEqual(down.length, 1);
+  deepStrictEqual(listedNodes(r!, H), [Hidden, B, A, C]);
 });

@@ -26,6 +26,16 @@ export function activateSearch(writer: Writer, node: NodeId, query: SearchQuery)
 }
 
 /**
+ * Drops only the node's search expression / search document type while keeping its independent
+ * views, tags, checkbox display, and done mappings intact (matching the reference system's
+ * `deleteSearchExpression` used when deleting a live search that owns child nodes).
+ */
+export function clearSearchExpression(writer: Writer, node: NodeId): void {
+  writer.touch(node);
+  kindEdits.write(writer.graph.store, node, writer.command, { type: "plain" });
+}
+
+/**
  * Converts a search or URL node back to a plain node: clears its document type, shared and personal
  * views, own checkbox/done-mapping config, and all observed tags in one undoable command, while
  * keeping the node's own completion state (`doneState`), matching the reference system (`Z2e`).

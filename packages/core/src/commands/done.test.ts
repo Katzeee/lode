@@ -26,6 +26,7 @@ import {
   setViewFilters,
   setViewSort,
   toggleDone,
+  toggleShowCheckbox,
   Workspace,
   type NodeId,
 } from "../index.ts";
@@ -912,4 +913,114 @@ test("keyboard merge (Backspace/Delete) and split unwrap on mapped field values 
   equal(w.readDoneState(task2).isDone, true);
   ok(w.undo());
   equal(w.readDoneState(task2).isDone, false);
+});
+
+test("cycleDoneState aligns mixed selections in three phases, deduplicates repeated addresses, and undoes in one step", (t) => {
+  const w = open(t);
+  const plain = named(w, "Plain");
+  const openBox = named(w, "OpenBox");
+  const doneBox = named(w, "DoneBox");
+  w.execute(setShowCheckbox, openBox, true);
+  w.execute(setShowCheckbox, doneBox, true);
+  w.execute(setDone, doneBox, true);
+
+  // Phase 1: not all have checkboxes -> only plain gains a checkbox; duplicate addresses do not double-cycle.
+  ok(w.execute(cycleDoneState, [plain, openBox, doneBox, plain]));
+  deepStrictEqual(
+    [plain, openBox, doneBox].map((n) => {
+      const s = w.readDoneState(n);
+      return [s.showCheckbox, s.isDone];
+    }),
+    [
+      [true, false],
+      [true, false],
+      [true, true],
+    ],
+  );
+
+  // Phase 2: all have checkboxes, some open -> remaining open nodes become done.
+  ok(w.execute(cycleDoneState, [plain, openBox, doneBox]));
+  deepStrictEqual(
+    [plain, openBox, doneBox].map((n) => w.readDoneState(n).isDone),
+    [true, true, true],
+  );
+
+  // Phase 3: all are done -> all cycle back (unchecked & own checkbox removed) in one step.
+  ok(w.execute(cycleDoneState, [plain, openBox, doneBox]));
+  deepStrictEqual(
+    [plain, openBox, doneBox].map((n) => {
+      const s = w.readDoneState(n);
+      return [s.showCheckbox, s.isDone];
+    }),
+    [
+      [false, false],
+      [false, false],
+      [false, false],
+    ],
+  );
+
+  // Single Undo reverses phase 3 cleanly.
+  ok(w.undo());
+  deepStrictEqual(
+    [plain, openBox, doneBox].map((n) => {
+      const s = w.readDoneState(n);
+      return [s.showCheckbox, s.isDone];
+    }),
+    [
+      [true, true],
+      [true, true],
+      [true, true],
+    ],
+  );
+
+  // toggleDone marks all open when all are done, then all done when any is open, and toggleShowCheckbox/setDone work atomically.
+  ok(w.execute(toggleDone, [plain, openBox, doneBox]));
+  deepStrictEqual(
+    [plain, openBox, doneBox].map((n) => w.readDoneState(n).isDone),
+    [false, false, false],
+  );
+  ok(w.execute(setDone, [plain, openBox], true));
+  ok(w.execute(toggleDone, [plain, openBox, doneBox]));
+  deepStrictEqual(
+    [plain, openBox, doneBox].map((n) => w.readDoneState(n).isDone),
+    [true, true, true],
+  );
+  ok(w.execute(toggleShowCheckbox, [plain, openBox]));
+  deepStrictEqual(
+    [plain, openBox].map((n) => w.readDoneState(n).showCheckbox),
+    [false, false],
+  );
+});
+
+test("cycleDoneState across a supertag and its instance stops at phase 1 (checkbox shown, not done) in either input order", (t) => {
+  for (const order of ["tag-first", "instance-first"] as const) {
+    const w = open(t);
+    const tag = w.execute(createSupertag, "Task");
+    const inst = named(w, "Instance");
+    w.execute(addTag, [inst], tag);
+
+    const targets = order === "tag-first" ? [tag, inst] : [inst, tag];
+    ok(w.execute(cycleDoneState, targets));
+    deepStrictEqual(
+      [tag, inst].map((n) => {
+        const s = w.readDoneState(n);
+        return [s.showCheckbox, s.isDone];
+      }),
+      [
+        [true, false],
+        [true, false],
+      ],
+    );
+    ok(w.undo());
+    deepStrictEqual(
+      [tag, inst].map((n) => {
+        const s = w.readDoneState(n);
+        return [s.showCheckbox, s.isDone];
+      }),
+      [
+        [false, false],
+        [false, false],
+      ],
+    );
+  }
 });

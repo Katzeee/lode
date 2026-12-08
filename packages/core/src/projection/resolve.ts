@@ -2,7 +2,7 @@
 
 import { isPresent } from "../graph/presence.ts";
 import type { Graph } from "../graph/graph.ts";
-import { allocatedGenerations } from "../store/derived-id.ts";
+import { allocatedGenerations, nextDerivedId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { copyId, isProjected, type NodeAddress } from "./address.ts";
 
@@ -55,6 +55,24 @@ export function resolveThrough(graph: Graph, copies: ReadonlyMap<NodeId, NodeId>
     mode: address.mode,
   };
   return copies.get(copyId(parts)) ?? resolveAddress(graph, parts);
+}
+
+/**
+ * The exact `NodeId` `address` already resolves to, or the next generation id `Copier` will
+ * allocate when it materializes. Pure read-only; invariant across materialization of any generation.
+ */
+export function stableNodeId(graph: Graph, address: NodeAddress): NodeId {
+  const resolved = resolveAddress(graph, address);
+  if (!isProjected(resolved)) {
+    return resolved;
+  }
+  const materialized = {
+    instance: stableNodeId(graph, resolved.instance),
+    root: stableNodeId(graph, resolved.root),
+    source: stableNodeId(graph, resolved.source),
+    mode: resolved.mode,
+  };
+  return nextDerivedId(graph.store, copyId(materialized));
 }
 
 /**

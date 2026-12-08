@@ -18,6 +18,7 @@ import type { Kind } from "../store/kinds.ts";
 
 export type NodeHeader = {
   name: OutlineNameRun[];
+  kind: Kind | undefined;
   canEditName: boolean;
   description: string | undefined;
   tags: { node: NodeAddress; name: OutlineNameRun[] }[];
@@ -30,7 +31,6 @@ export type NodeHeader = {
 
 export type OutlineRow = OutlineLine &
   NodeHeader & {
-    kind: Kind | undefined;
     definition: NodeAddress | undefined;
     hasChildren: boolean;
     offersChildInput: boolean;
@@ -59,6 +59,7 @@ function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHe
   const alreadyPublished = !isProjected(node) && ownerOf(graph, node) === schema && lists(graph, schema, node);
   return {
     name: outlineName(graph, label),
+    kind: kindAt(graph, node),
     canEditName: canEditName(graph, endOf(resolveAddress(graph, label))),
     description: descriptionRead(graph, storedNode(node)),
     tags: tagBadgesAt(graph, node).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
@@ -81,7 +82,6 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
     return {
       ...line,
       ...readHeader(graph, target, label),
-      kind: kindAt(graph, target),
       definition,
       hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
       offersChildInput: offersChildInput(graph, target),

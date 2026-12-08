@@ -30,7 +30,7 @@ import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { clearDoneStateMapping, doneState, doneStateMapping, showCheckbox } from "../store/facts.ts";
 import { isUsableNewLocalField } from "../views/validate.ts";
-import { nodeForWrite } from "./address.ts";
+import { addressForWrite, distinctAddresses, nodeForWrite } from "./address.ts";
 
 function canEditDoneConfigAt(graph: Graph, address: NodeAddress): boolean {
   const resolved = resolveAddress(graph, address);
@@ -62,8 +62,15 @@ function acceptsDoneMappingRules(graph: Graph, rules: readonly DoneMappingRule[]
   });
 }
 
-/** Sets or clears a node's own checkbox display setting (`null` clears to inherit from supertags). */
-export function setShowCheckbox(writer: Writer, address: NodeAddress, show: boolean | null): boolean {
+function isAddressList(target: NodeAddress | readonly NodeAddress[]): target is readonly NodeAddress[] {
+  return Array.isArray(target);
+}
+
+function toAddressList(target: NodeAddress | readonly NodeAddress[]): readonly NodeAddress[] {
+  return isAddressList(target) ? target : [target];
+}
+
+function setShowCheckboxOne(writer: Writer, address: NodeAddress, show: boolean | null): boolean {
   const { graph } = writer;
   const resolved = resolveAddress(graph, address);
   if (!canEditDoneConfigAt(graph, resolved)) {
@@ -82,11 +89,45 @@ export function setShowCheckbox(writer: Writer, address: NodeAddress, show: bool
   return true;
 }
 
+/** Sets or clears checkbox display on one or more nodes (`null` clears to inherit from supertags) in one Undo step. */
+export function setShowCheckbox(
+  writer: Writer,
+  target: NodeAddress | readonly NodeAddress[],
+  show: boolean | null,
+): boolean {
+  let changed = false;
+  for (const each of distinctAddresses(writer, toAddressList(target))) {
+    if (setShowCheckboxOne(writer, addressForWrite(writer, each), show)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 /**
- * Sets a node's completion state and applies any effective `doneStateMapping` (when checked) or
- * `clearDoneStateMapping` (when unchecked) in one atomic Undo step.
+ * Toggles effective checkbox display across one or more nodes in one Undo step: hides checkboxes
+ * when every eligible node currently displays one (storing `false` only when inherited, else `null`),
+ * and shows checkboxes otherwise.
  */
-export function setDone(writer: Writer, address: NodeAddress, done: boolean): boolean {
+export function toggleShowCheckbox(writer: Writer, target: NodeAddress | readonly NodeAddress[]): boolean {
+  const { graph } = writer;
+  const eligible = distinctAddresses(writer, toAddressList(target)).filter((each) => canEditDoneConfigAt(graph, each));
+  if (eligible.length === 0) {
+    return false;
+  }
+  const allShown = eligible.every((each) => effectiveShowCheckbox(graph, storedNode(resolveAddress(graph, each))));
+  let changed = false;
+  for (const each of eligible) {
+    const resolved = addressForWrite(writer, each);
+    const value = allShown ? (inheritedShowCheckbox(graph, storedNode(resolved)) ? false : null) : true;
+    if (setShowCheckboxOne(writer, resolved, value)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+function setDoneOne(writer: Writer, address: NodeAddress, done: boolean): boolean {
   const { graph } = writer;
   const resolved = resolveAddress(graph, address);
   if (!canEditDoneStateAt(graph, resolved)) {
@@ -119,46 +160,96 @@ export function setDone(writer: Writer, address: NodeAddress, done: boolean): bo
   return true;
 }
 
-/** Toggles a node's completion state, applying bidirectional field mappings when configured. */
-export function toggleDone(writer: Writer, address: NodeAddress): boolean {
+/**
+ * Sets completion state on one or more nodes and applies any effective `doneStateMapping` (checked)
+ * or `clearDoneStateMapping` (unchecked) in one atomic Undo step.
+ */
+export function setDone(writer: Writer, target: NodeAddress | readonly NodeAddress[], done: boolean): boolean {
+  let changed = false;
+  for (const each of distinctAddresses(writer, toAddressList(target))) {
+    if (setDoneOne(writer, addressForWrite(writer, each), done)) {
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** Toggles completion state across one or more nodes in one step: marks all done if any is open, else all open. */
+export function toggleDone(writer: Writer, target: NodeAddress | readonly NodeAddress[]): boolean {
   const { graph } = writer;
-  const resolved = resolveAddress(graph, address);
-  if (!canEditDoneStateAt(graph, resolved)) {
+  const eligible = distinctAddresses(writer, toAddressList(target)).filter((each) => canEditDoneStateAt(graph, each));
+  if (eligible.length === 0) {
     return false;
   }
-  const current = isDoneRead(graph, storedNode(resolved));
-  return setDone(writer, resolved, !current);
+  const allDone = eligible.every((each) => isDoneRead(graph, storedNode(resolveAddress(graph, each))));
+  return setDone(writer, eligible, !allDone);
 }
 
 /**
- * Reference-aligned 3-state checkbox cycle (`cycleDoneState` / Cmd+Enter):
- * - When a supertag supplies the checkbox: simply toggles `done`.
- * - Otherwise: no checkbox → unchecked checkbox → checked (`done = true`) → unchecked & remove own checkbox.
+ * Reference-aligned 3-state checkbox cycle (`Cmd/Ctrl+Enter`) across one or more nodes in one Undo step:
+ * 1. If any eligible node lacks a checkbox, show checkboxes on every node that still lacks one
+ *    (re-checking dynamically so enabling a supertag never spills its instances into "done").
+ * 2. Else if any eligible node is not done, mark those open nodes done.
+ * 3. Else (all have checkboxes and are done), uncheck every eligible node and clear non-inherited own checkboxes.
  */
-export function cycleDoneState(writer: Writer, address: NodeAddress): boolean {
+export function cycleDoneState(writer: Writer, target: NodeAddress | readonly NodeAddress[]): boolean {
   const { graph } = writer;
-  const resolved = resolveAddress(graph, address);
-  if (!canEditDoneStateAt(graph, resolved)) {
+  const eligible = distinctAddresses(writer, toAddressList(target)).filter((each) => canEditDoneStateAt(graph, each));
+  if (eligible.length === 0) {
     return false;
   }
-  const target = storedNode(resolved);
-  if (inheritedShowCheckbox(graph, target)) {
-    return toggleDone(writer, resolved);
+  const hasWithoutCheckbox = eligible.some(
+    (each) => !effectiveShowCheckbox(graph, storedNode(resolveAddress(graph, each))),
+  );
+  if (hasWithoutCheckbox) {
+    let changed = false;
+    for (const each of eligible) {
+      const addr = addressForWrite(writer, each);
+      if (
+        !effectiveShowCheckbox(graph, storedNode(resolveAddress(graph, addr))) &&
+        setShowCheckboxOne(writer, addr, true)
+      ) {
+        changed = true;
+      }
+    }
+    return changed;
   }
-  const own = ownShowCheckbox(graph, target);
-  if (own !== true) {
-    return setShowCheckbox(writer, resolved, true);
+  const notDone = eligible.filter((each) => !isDoneRead(graph, storedNode(resolveAddress(graph, each))));
+  if (notDone.length > 0) {
+    let changed = false;
+    for (const each of notDone) {
+      const addr = addressForWrite(writer, each);
+      if (!isDoneRead(graph, storedNode(resolveAddress(graph, addr))) && setDoneOne(writer, addr, true)) {
+        changed = true;
+      }
+    }
+    return changed;
   }
-  if (!isDoneRead(graph, target)) {
-    return setDone(writer, resolved, true);
+  let changed = false;
+  for (const each of eligible) {
+    const addr = addressForWrite(writer, each);
+    const resolved = resolveAddress(graph, addr);
+    if (!canEditDoneStateAt(graph, resolved)) {
+      continue;
+    }
+    const targetNode = storedNode(resolved);
+    if (inheritedShowCheckbox(graph, targetNode)) {
+      if (setDoneOne(writer, resolved, false)) {
+        changed = true;
+      }
+      continue;
+    }
+    const node = nodeForWrite(writer, resolved);
+    if (node === undefined) {
+      continue;
+    }
+    const clearedDone = setDoneOne(writer, node, false);
+    const clearedBox = setShowCheckboxOne(writer, node, null);
+    if (clearedDone || clearedBox) {
+      changed = true;
+    }
   }
-  const node = nodeForWrite(writer, resolved);
-  if (node === undefined) {
-    return false;
-  }
-  setDone(writer, node, false);
-  setShowCheckbox(writer, node, null);
-  return true;
+  return changed;
 }
 
 /** Configures checked/unchecked field mapping rules on a supertag or node in one command. */

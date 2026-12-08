@@ -3,6 +3,9 @@
 export type { InlineRange, OccurrenceAddress } from "./commands/address.ts";
 export type { AddSupertagSearchTabOptions } from "./commands/homepage.ts";
 export type { CreatedOptionalField } from "./commands/optional-fields.ts";
+export type { IndentOptions, OutlineMoveResult } from "./commands/outline.ts";
+export type { IndentTarget, MovedOccurrence, OutdentTarget } from "./commands/outline-batch.ts";
+export type { MoveTarget } from "./commands/outline-batch-move.ts";
 export type { ReferenceDestination } from "./commands/reference.ts";
 export type {
   DoneMappingConfig,
@@ -14,7 +17,14 @@ export type {
 export type { ChangeListener } from "./events/notifications.ts";
 export type { OptionalFieldEntry } from "./graph/optional-fields.ts";
 export type { SystemNodes } from "./graph/system-nodes.ts";
-export { addressKey, isProjected, sameAddress, type NodeAddress, type Projected } from "./projection/address.ts";
+export {
+  addressKey,
+  copyId,
+  isProjected,
+  sameAddress,
+  type NodeAddress,
+  type Projected,
+} from "./projection/address.ts";
 export type { OutlineNameRun } from "./projection/line-text.ts";
 export type { SearchQuery } from "./search/query.ts";
 export type { LiveSearch, SearchMatch, SearchOptions } from "./search/reads.ts";

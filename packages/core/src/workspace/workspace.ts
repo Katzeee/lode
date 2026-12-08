@@ -16,6 +16,7 @@ import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
+import { stableNodeId } from "../projection/resolve.ts";
 import { readLiveSearch, type LiveSearch, type SearchOptions } from "../search/reads.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
 import { support, workspaceEditors } from "../store/facts.ts";
@@ -115,6 +116,12 @@ export class Workspace {
   readNodeHeader(address: NodeAddress): NodeHeader {
     this.#requireCommitted();
     return readNodeHeader(this.#graph, address);
+  }
+
+  /** The exact NodeId this address holds now or will allocate on next materialization (generation-aware). */
+  readStableId(address: NodeAddress): NodeId {
+    this.#requireCommitted();
+    return stableNodeId(this.#graph, address);
   }
 
   /**

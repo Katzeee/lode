@@ -11,7 +11,7 @@ import { mergedList } from "./merged.ts";
 import { nameAs } from "./projection.test-support.ts";
 import { project } from "./proxy.ts";
 import { nameKey } from "./readers.ts";
-import { resolveAddress } from "./resolve.ts";
+import { resolveAddress, stableNodeId } from "./resolve.ts";
 
 const context = { instance: id("I"), root: id("R"), mode: "template" } as const;
 
@@ -102,3 +102,35 @@ for (const outerFirst of [true, false]) {
     deepStrictEqual([resolveAddress(r, nested), nameKey(r, nested)], [id0, "nested copy"]);
   });
 }
+
+test("stableNodeId predicts the next generation copy id across retirement and nested layers without allocating", () => {
+  const r = fixture();
+  const saved: NodeAddress = project(r, context, id("C"));
+  const gen0 = copyId(saved as Projected);
+  const gen1 = `${gen0}#1` as NodeId;
+  const gen2 = `${gen0}#2` as NodeId;
+
+  strictEqual(stableNodeId(r, saved), gen0);
+  strictEqual(r.store.has(gen0), false, "stableNodeId never allocates");
+
+  command(r, [child(gen0, "I", { kind: "chat", sourceId: id("C") })]);
+  strictEqual(stableNodeId(r, saved), gen0);
+
+  moveAs(r, gen0, id("trash"));
+  strictEqual(stableNodeId(r, saved), gen1);
+  strictEqual(r.store.has(gen1), false);
+
+  command(r, [child(gen1, "I", { kind: "chat", sourceId: id("C") })]);
+  strictEqual(stableNodeId(r, saved), gen1);
+
+  moveAs(r, gen1, id("trash"));
+  strictEqual(stableNodeId(r, saved), gen2);
+
+  // Nested projection predicts the next-generation copies of both its outer instance N (#1) and outer source C (#2).
+  const n = project(r, context, id("N"));
+  const nested: NodeAddress = mergedList(r, n, { kind: "outline" })[0]!.node;
+  const nGen0 = copyId(n as Projected);
+  command(r, [child(nGen0, "I", { sourceId: id("N") })]);
+  moveAs(r, nGen0, id("trash"));
+  strictEqual(stableNodeId(r, nested), `~(${nGen0}#1,${gen2})`);
+});
