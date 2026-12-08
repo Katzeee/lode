@@ -1,0 +1,99 @@
+// Purpose: Runs the single global keydown dispatcher, routing global and selection-mode shortcuts through the unified Command Registry.
+
+import { useEffect, type RefObject } from "react";
+import type { Workspace } from "@lode/core";
+import type { ActiveCommandSurface } from "./command-host-types.ts";
+import { executeRegistryCommand, isRegistryCommandId } from "./commands/registry.ts";
+import type { CommandContext, CommandTarget, RegistryCommandId } from "./commands/types.ts";
+import { matchCommand } from "./keybindings.ts";
+import type { WorkspaceSessions } from "./workspace-sessions.ts";
+
+type Options = Readonly<{
+  sessions: WorkspaceSessions | undefined;
+  activeWorkspace: Workspace | undefined;
+  closing: boolean;
+  activeSurfaceRef: RefObject<ActiveCommandSurface | undefined>;
+  buildContext: (target: CommandTarget) => CommandContext;
+  onToggleCommandLine: () => void;
+  onCloseCommandLine: () => void;
+}>;
+
+export function useGlobalShortcuts({
+  sessions,
+  activeWorkspace,
+  closing,
+  activeSurfaceRef,
+  buildContext,
+  onToggleCommandLine,
+  onCloseCommandLine,
+}: Options): void {
+  useEffect(() => {
+    if (sessions === undefined) {
+      return;
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) {
+        return;
+      }
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const inDialog = target?.closest('[role="dialog"]') !== null;
+      const inInput = target !== null && target.matches("input, textarea");
+
+      const globalCmd = matchCommand(event, "global");
+      if (globalCmd === "command.openLine") {
+        event.preventDefault();
+        onToggleCommandLine();
+        return;
+      }
+      if (globalCmd !== undefined && (!inDialog || globalCmd === "nav.search") && activeWorkspace !== undefined) {
+        if (globalCmd === "nav.search") {
+          onCloseCommandLine();
+        }
+        const ctx = buildContext(activeSurfaceRef.current?.getTarget() ?? { kind: "global" });
+        if (isRegistryCommandId(globalCmd) && executeRegistryCommand(globalCmd, ctx)) {
+          event.preventDefault();
+        }
+        return;
+      }
+
+      if (closing || inDialog || inInput || activeWorkspace === undefined) {
+        return;
+      }
+
+      const surface = activeSurfaceRef.current;
+      const activeTarget = surface?.getTarget();
+      const outlineCmd = matchCommand(event, "outline");
+      if (outlineCmd === undefined) {
+        return;
+      }
+
+      // Selection-mode shortcuts when focus is outside a LineEditor textbox.
+      if (activeTarget?.kind === "outline-rows" && activeTarget.selectedRows.length > 0) {
+        if (outlineCmd === "outline.selectUp" || outlineCmd === "outline.selectDown") {
+          if (surface?.stepSelection?.(outlineCmd === "outline.selectUp" ? "up" : "down") === true) {
+            event.preventDefault();
+          }
+          return;
+        }
+        const mapped: RegistryCommandId | undefined =
+          outlineCmd === "outline.backspaceStart" || outlineCmd === "outline.deleteEnd"
+            ? "outline.deleteNode"
+            : isRegistryCommandId(outlineCmd)
+              ? outlineCmd
+              : undefined;
+        if (mapped !== undefined && executeRegistryCommand(mapped, buildContext(activeTarget))) {
+          event.preventDefault();
+        }
+        return;
+      }
+
+      if (outlineCmd === "outline.undo" || outlineCmd === "outline.redo") {
+        if (executeRegistryCommand(outlineCmd, buildContext({ kind: "global" }))) {
+          event.preventDefault();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [activeSurfaceRef, activeWorkspace, buildContext, closing, onCloseCommandLine, onToggleCommandLine, sessions]);
+}

@@ -1,4 +1,4 @@
-// Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow and field cells delegate to <NodeView>, sharing the pane's path-keyed NodeTreeContext.
+// Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow (with selection and Command Registry menus) and field cells delegate to <NodeView>.
 
 import { useEffect, useRef } from "react";
 import { addTag, create, editText, setViewColumns, type NodeId } from "@lode/core";
@@ -83,106 +83,112 @@ export function NodeTableView({
   const totalColumns = columns.length + 2;
 
   return (
-    <Table.Root cellAlign="top" label={t("view.tableLabel", resolvedTitle)} size="sm" stickyHeader variant="plain">
-      <Table.Header>
-        <Table.Row>
-          <Table.Head
-            minWidth="lg"
-            onSort={() => toggleViewSort(replica, node, { type: "name" }, view.config.sort)}
-            sort={sortDirectionFor(view.config.sort, { type: "name" })}
-          >
-            {queryTagName !== undefined ? (
-              <Flex align="center" gap="1">
-                <Icon glyph={Hash} size="xs" />
-                {queryTagName}
-              </Flex>
-            ) : (
-              t("view.tableNameColumn")
-            )}
-          </Table.Head>
-          {columns.map((fieldId) => {
-            const fieldHeader = replica.readNodeHeader(fieldId);
-            const fieldName = plainText(fieldHeader.name).trim();
-            const sortField = { type: "field", field: fieldId } as const;
-            return (
-              <Table.Head
-                key={fieldId}
-                minWidth="sm"
-                onSort={fieldName === "" ? undefined : () => toggleViewSort(replica, node, sortField, view.config.sort)}
-                sort={fieldName === "" ? undefined : sortDirectionFor(view.config.sort, sortField)}
-              >
-                {fieldName === "" ? (
-                  <LineEditor
-                    act={(action) => {
-                      if (action === "undo") {
-                        replica.undo();
-                      } else if (action === "redo") {
-                        replica.redo();
-                      }
-                    }}
-                    edit={(delta) => replica.execute(editText, fieldId, delta)}
-                    focus={undefined}
-                    immediatePlaceholder
-                    placeholder={t("outline.emptyHint")}
-                    runs={fieldHeader.name}
-                    writable={!closing && fieldHeader.canEditName}
-                  />
-                ) : (
-                  fieldName
-                )}
-              </Table.Head>
-            );
-          })}
-          <TableAddColumnHead
-            candidateFields={candidateFields}
-            closing={closing}
-            columnSet={columnSet}
-            onToggleColumn={toggleColumn}
-            replica={replica}
-          />
-        </Table.Row>
-      </Table.Header>
-      <Table.Body>
-        {tree.roots.length === 0 && !canAddRow ? (
+    <div onMouseDown={tree.onRootMouseDown} ref={tree.rootRef}>
+      <Table.Root cellAlign="top" label={t("view.tableLabel", resolvedTitle)} size="sm" stickyHeader variant="plain">
+        <Table.Header>
           <Table.Row>
-            <Table.Cell colSpan={totalColumns}>
-              <Text size="label" tone="muted">
-                {t("view.tableEmpty")}
-              </Text>
-            </Table.Cell>
+            <Table.Head
+              minWidth="lg"
+              onSort={() => toggleViewSort(replica, node, { type: "name" }, view.config.sort)}
+              sort={sortDirectionFor(view.config.sort, { type: "name" })}
+            >
+              {queryTagName !== undefined ? (
+                <Flex align="center" gap="1">
+                  <Icon glyph={Hash} size="xs" />
+                  {queryTagName}
+                </Flex>
+              ) : (
+                t("view.tableNameColumn")
+              )}
+            </Table.Head>
+            {columns.map((fieldId) => {
+              const fieldHeader = replica.readNodeHeader(fieldId);
+              const fieldName = plainText(fieldHeader.name).trim();
+              const sortField = { type: "field", field: fieldId } as const;
+              return (
+                <Table.Head
+                  key={fieldId}
+                  minWidth="sm"
+                  onSort={
+                    fieldName === "" ? undefined : () => toggleViewSort(replica, node, sortField, view.config.sort)
+                  }
+                  sort={fieldName === "" ? undefined : sortDirectionFor(view.config.sort, sortField)}
+                >
+                  {fieldName === "" ? (
+                    <LineEditor
+                      act={(action) => {
+                        if (action === "outline.undo") {
+                          replica.undo();
+                        } else if (action === "outline.redo") {
+                          replica.redo();
+                        }
+                      }}
+                      edit={(delta) => replica.execute(editText, fieldId, delta)}
+                      focus={undefined}
+                      immediatePlaceholder
+                      placeholder={t("outline.emptyHint")}
+                      runs={fieldHeader.name}
+                      writable={!closing && fieldHeader.canEditName}
+                    />
+                  ) : (
+                    fieldName
+                  )}
+                </Table.Head>
+              );
+            })}
+            <TableAddColumnHead
+              candidateFields={candidateFields}
+              closing={closing}
+              columnSet={columnSet}
+              onToggleColumn={toggleColumn}
+              replica={replica}
+            />
           </Table.Row>
-        ) : (
-          tree.roots.map((row) => (
-            <Table.Row interactive key={row.key}>
-              <Table.Cell minWidth="lg">
+        </Table.Header>
+        <Table.Body>
+          {tree.roots.length === 0 && !canAddRow ? (
+            <Table.Row>
+              <Table.Cell colSpan={totalColumns}>
+                <Text size="label" tone="muted">
+                  {t("view.tableEmpty")}
+                </Text>
+              </Table.Cell>
+            </Table.Row>
+          ) : (
+            tree.roots.map((row) => (
+              <Table.Row interactive key={row.pathKey} onFocusCapture={() => tree.onRowFocus(row)}>
+                <Table.Cell minWidth="lg">
+                  <Outline.Root busy={closing} inset="inline">
+                    <OutlineRow
+                      actionContext={tree.actionContext}
+                      inTable
+                      interactions={tree.rowInteractions}
+                      renderPlaceholder={tree.renderPlaceholder}
+                      row={row}
+                      selection={tree.selection}
+                    />
+                  </Outline.Root>
+                </Table.Cell>
+                {columns.map((fieldId) => (
+                  <Table.Cell key={fieldId} minWidth="sm">
+                    <TableFieldCell fieldId={fieldId} itemAddress={row.line.node} rowPath={row.path} />
+                  </Table.Cell>
+                ))}
+                <Table.Cell />
+              </Table.Row>
+            ))
+          )}
+          {canAddRow && (
+            <Table.Row>
+              <Table.Cell colSpan={totalColumns}>
                 <Outline.Root busy={closing} inset="inline">
-                  <OutlineRow
-                    actionContext={tree.actionContext}
-                    inTable
-                    renderPlaceholder={tree.renderPlaceholder}
-                    row={row}
-                  />
+                  {tree.renderPlaceholder(node, nodePath, t("view.tableAddRow"))}
                 </Outline.Root>
               </Table.Cell>
-              {columns.map((fieldId) => (
-                <Table.Cell key={fieldId} minWidth="sm">
-                  <TableFieldCell fieldId={fieldId} itemAddress={row.line.node} rowPath={row.path} />
-                </Table.Cell>
-              ))}
-              <Table.Cell />
             </Table.Row>
-          ))
-        )}
-        {canAddRow && (
-          <Table.Row>
-            <Table.Cell colSpan={totalColumns}>
-              <Outline.Root busy={closing} inset="inline">
-                {tree.renderPlaceholder(node, nodePath, t("view.tableAddRow"))}
-              </Outline.Root>
-            </Table.Cell>
-          </Table.Row>
-        )}
-      </Table.Body>
-    </Table.Root>
+          )}
+        </Table.Body>
+      </Table.Root>
+    </div>
   );
 }

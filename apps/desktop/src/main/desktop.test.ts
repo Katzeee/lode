@@ -78,7 +78,7 @@ test(
         ["English", 0],
         ["中文", 1],
       ]);
-      await home.keyboard.press(`${modKey}+k`);
+      await home.keyboard.press(`${modKey}+s`);
       const search = home.getByRole("dialog");
       await search.getByRole("textbox").fill("中文");
       await search.getByText("中文", { exact: true }).waitFor();
@@ -560,10 +560,10 @@ test(
       );
       await homeList.getByRole("textbox").filter({ hasText: "目标原件改名" }).waitFor({ timeout: 5000 });
 
-      // 4. Create a fresh node and immediately search via Cmd/Ctrl+K (minVersion + CJK 2-char bigram).
+      // 4. Create a fresh node and immediately search via Cmd/Ctrl+S (minVersion + CJK 2-char bigram).
       await page.getByRole("button", { name: "新建节点" }).click();
       await page.keyboard.insertText("即时索引验证");
-      await page.keyboard.press(`${modKey}+k`);
+      await page.keyboard.press(`${modKey}+s`);
       const searchDialog = page.getByRole("dialog", { name: "搜索工作区" });
       await searchDialog.getByRole("textbox").fill("索引");
       await searchDialog.getByText("即时索引验证", { exact: true }).waitFor({ timeout: 5000 });
@@ -589,7 +589,7 @@ test(
       await reopenedHome.getByRole("textbox").filter({ hasText: "即时索引验证" }).waitFor({ timeout: 5000 });
 
       // Verify daemon rebuilt index.sqlite in background and serves Chinese 2-char searches.
-      await reopened.keyboard.press(`${modKey}+k`);
+      await reopened.keyboard.press(`${modKey}+s`);
       const rebuiltSearch = reopened.getByRole("dialog", { name: "搜索工作区" });
       await rebuiltSearch.getByRole("textbox").fill("改名");
       await rebuiltSearch.getByText("目标原件改名", { exact: true }).waitFor({ timeout: 10_000 });
@@ -707,36 +707,129 @@ test(
       await page.keyboard.press(`${modKey}+Enter`);
       strictEqual(await plainCheckbox.getAttribute("aria-checked"), "true");
 
-      // Switch an inline child node inside the Outline to Table via row context menu -> View as -> Table.
-      const plainRow = homeList.getByRole("listitem").filter({ hasText: "普通待办" });
-      await plainRow.click({ button: "right" });
-      await page.getByRole("menuitem", { name: "显示为" }).hover();
-      await page.getByRole("menuitem", { name: "表格" }).click();
+      // Test Shift+ArrowUp multi-selection + batch Cmd/Ctrl+Enter + batch delete + single-step Undo.
+      await page.getByRole("button", { name: "新建节点" }).click();
+      await page.keyboard.insertText("批量一");
+      await page.keyboard.press("Enter");
+      await page.keyboard.insertText("批量二");
+      await page.keyboard.press("Shift+ArrowUp");
+      await until(async () =>
+        (await homeList.locator('[role="listitem"][data-selected="true"]').count()) === 2 ? true : undefined,
+      );
+      await page.keyboard.press(`${modKey}+Enter`);
+      await homeList.getByRole("checkbox", { name: "切换「批量一」的完成状态" }).waitFor({ timeout: 5000 });
+      await homeList.getByRole("checkbox", { name: "切换「批量二」的完成状态" }).waitFor({ timeout: 5000 });
+      await page.keyboard.press(`${modKey}+Shift+Backspace`);
+      await until(async () =>
+        (await homeList.getByRole("textbox").filter({ hasText: "批量一" }).count()) === 0 &&
+        (await homeList.getByRole("textbox").filter({ hasText: "批量二" }).count()) === 0
+          ? true
+          : undefined,
+      );
+      await page.keyboard.press(undo);
+      await homeList.getByRole("textbox").filter({ hasText: "批量一" }).waitFor({ timeout: 5000 });
+      await homeList.getByRole("textbox").filter({ hasText: "批量二" }).waitFor({ timeout: 5000 });
+
+      // Focusing a child row and running Cmd/Ctrl+K -> View as Table switches THAT child row to an inline table
+      // (matching reference path-scoped view commands), leaving the outer Workspace page in Outline mode.
+      await homeList.getByRole("textbox").filter({ hasText: "普通待办" }).first().click();
+      await page.keyboard.press(`${modKey}+k`);
+      const commandLine = page.getByRole("dialog", { name: "命令面板" });
+      await commandLine.getByRole("textbox").fill("表格");
+      await commandLine.getByText("显示为: 表格", { exact: true }).waitFor({ timeout: 5000 });
+      await commandLine.getByRole("textbox").press("Enter");
+      await commandLine.waitFor({ state: "hidden" });
       const inlineTable = homeList.getByRole("table", { name: "普通待办 表格" });
       await inlineTable.waitFor({ timeout: 5000 });
       await inlineTable.getByRole("button", { name: "新建行" }).click();
       await page.keyboard.insertText("子项甲");
       await inlineTable.getByRole("textbox").filter({ hasText: "子项甲" }).waitFor({ timeout: 5000 });
+      await inlineTable.getByRole("button", { name: "新建行" }).click();
+      await page.keyboard.insertText("子项乙");
+      await inlineTable.getByRole("textbox").filter({ hasText: "子项乙" }).waitFor({ timeout: 5000 });
 
-      // Switch Home to Table via View options -> View as -> Table, save as shared default, then test Discard.
-      await page.getByRole("button", { name: "视图选项" }).click();
-      const viewOptionsMenu = page.getByRole("menu", { name: "视图选项" });
-      await viewOptionsMenu.getByRole("menuitem", { name: "显示为" }).hover();
-      await page.getByRole("menuitem", { name: "表格" }).click();
+      // Regression (P1): Focus an outer Outline row, then Ctrl/Meta+Click two inline Table bullets and press
+      // Ctrl/Meta+Shift+Backspace -> deletes the selected inline Table rows, NOT the outer Outline row.
+      await homeList.getByRole("textbox").filter({ hasText: "批量一" }).first().click();
+      const childModifier = process.platform === "darwin" ? "Meta" : "Control";
+      await inlineTable
+        .getByRole("listitem")
+        .filter({ hasText: "子项甲" })
+        .getByRole("button", { name: "打开节点" })
+        .click({ modifiers: [childModifier] });
+      await inlineTable
+        .getByRole("listitem")
+        .filter({ hasText: "子项乙" })
+        .getByRole("button", { name: "打开节点" })
+        .click({ modifiers: [childModifier] });
+      await until(async () =>
+        (await inlineTable.locator('[role="listitem"][data-selected="true"]').count()) === 2 ? true : undefined,
+      );
+      await page.keyboard.press(`${modKey}+Shift+Backspace`);
+      await until(async () =>
+        (await inlineTable.getByRole("textbox").filter({ hasText: "子项甲" }).count()) === 0 &&
+        (await inlineTable.getByRole("textbox").filter({ hasText: "子项乙" }).count()) === 0
+          ? true
+          : undefined,
+      );
+      strictEqual(await homeList.getByRole("textbox").filter({ hasText: "批量一" }).count(), 1);
+      await page.keyboard.press(undo);
+      await inlineTable.getByRole("textbox").filter({ hasText: "子项甲" }).waitFor({ timeout: 5000 });
+
+      // Open Command Line explicitly from the page header context menu ("More commands") to switch Home itself to Table.
+      await page.getByRole("heading", { level: 1, name: "Workspace" }).click({ button: "right" });
+      await page.getByRole("menuitem", { name: "更多命令…" }).click();
+      await commandLine.getByRole("textbox").fill("表格");
+      await commandLine.getByText("显示为: 表格", { exact: true }).waitFor({ timeout: 5000 });
+      await commandLine.getByRole("textbox").press("Enter");
+      await commandLine.waitFor({ state: "hidden" });
       const homeTable = page.getByRole("table", { name: "Workspace 表格" });
       await homeTable.waitFor({ timeout: 5000 });
 
-      // Expand a Table row right inside the Table's first column to verify it reuses OutlineRow (and nests its inline Table).
+      // Regression (P2): Standalone Table page supports mouse drag-selection across rows.
+      const batchOneBox = await homeTable.getByRole("textbox").filter({ hasText: "批量一" }).first().boundingBox();
+      const batchTwoBox = await homeTable.getByRole("textbox").filter({ hasText: "批量二" }).first().boundingBox();
+      if (batchOneBox === null || batchTwoBox === null) {
+        throw new Error("Expected table row textboxes to have layout bounds");
+      }
+      await page.mouse.move(batchOneBox.x + 8, batchOneBox.y + batchOneBox.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(batchTwoBox.x + 8, batchTwoBox.y + batchTwoBox.height / 2, { steps: 6 });
+      await page.mouse.up();
+      await until(async () =>
+        (await homeTable.locator('[role="listitem"][data-selected="true"]').count()) === 2 ? true : undefined,
+      );
+      await page.keyboard.press("Escape");
+
+      // Regression (P1): Focusing a non-editor control inside a Table row updates Command Line target to THAT row.
+      await homeTable.getByRole("textbox").filter({ hasText: "批量一" }).first().click();
+      await homeTable.getByRole("checkbox", { name: "切换「批量二」的完成状态" }).focus();
+      await page.keyboard.press(`${modKey}+k`);
+      await commandLine.getByText("当前节点：批量二", { exact: true }).waitFor({ timeout: 5000 });
+      await commandLine.getByRole("textbox").fill("删除节点");
+      await commandLine.getByText("删除节点", { exact: true }).waitFor({ timeout: 5000 });
+      await commandLine.getByRole("textbox").press("Enter");
+      await commandLine.waitFor({ state: "hidden" });
+      await until(async () =>
+        (await homeTable.getByRole("textbox").filter({ hasText: "批量二" }).count()) === 0 ? true : undefined,
+      );
+      strictEqual(await homeTable.getByRole("textbox").filter({ hasText: "批量一" }).count(), 1);
+      await page.keyboard.press(undo);
+      await homeTable.getByRole("textbox").filter({ hasText: "批量二" }).waitFor({ timeout: 5000 });
+
+      // Verify a Table row right inside the Table's first column reuses OutlineRow (and nests its inline Table).
       const plainTableRow = homeTable.getByRole("listitem").filter({ hasText: "普通待办" }).first();
-      await plainTableRow.hover();
-      await plainTableRow.getByRole("button", { name: "展开节点" }).click();
+      if ((await homeTable.getByRole("table", { name: "普通待办 表格" }).count()) === 0) {
+        await plainTableRow.hover();
+        await plainTableRow.getByRole("button", { name: "展开节点" }).first().click();
+      }
       await homeTable.getByRole("table", { name: "普通待办 表格" }).waitFor({ timeout: 5000 });
 
       // Single-user workspace edits shared defaults directly without personal view draft buttons.
       strictEqual(await page.getByRole("button", { name: "保存为共享默认" }).count(), 0);
       strictEqual(await page.getByRole("button", { name: "放弃修改" }).count(), 0);
 
-      await page.getByRole("button", { name: "大纲", exact: true }).click();
+      await page.getByRole("button", { name: "大纲", exact: true }).first().click();
       await page.getByRole("list", { name: "Workspace 大纲" }).waitFor({ timeout: 5000 });
       await page.getByRole("button", { name: "视图选项" }).click();
       await page.getByRole("menu", { name: "视图选项" }).getByRole("menuitem", { name: "显示为" }).hover();

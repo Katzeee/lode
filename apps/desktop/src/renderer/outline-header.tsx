@@ -1,13 +1,11 @@
-// Purpose: Renders the outline page bar with editable non-journal title, supertag/reference menu items, and Schema actions.
+// Purpose: Renders the outline page bar with editable non-journal title, Schema actions, and unified registry header context menu.
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
   addressKey,
   deleteText,
   editText,
-  isProjected,
   publish,
-  sameAddress,
   type NodeAddress,
   type OutlineNameRun,
   type Workspace,
@@ -15,11 +13,12 @@ import {
 import { Box, Breadcrumbs, Flex, Icon, PageBar, Text, type BreadcrumbItem } from "@cairn/ui";
 import { Hash, Plus, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { useCommandHost } from "./command-host-context.tsx";
+import { CommandMenuItems } from "./commands/command-menu.tsx";
+import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
 import { isCustomJournalName, isUntitledNode } from "./journal-format.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
-import { NodeHeaderMenu } from "./node-header-menu.tsx";
-import type { PinFor } from "./node-menu.tsx";
 import { TagChips } from "./tag-chips.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -69,10 +68,10 @@ function EditablePageTitle({
 
   if (editing) {
     const act = (action: LineAction) => {
-      if (action === "enter" || action === "escape") {
+      if (action === "outline.enter" || action === "outline.escape") {
         setEditing(false);
-      } else if (action === "undo" || action === "redo") {
-        onHistory(action);
+      } else if (action === "outline.undo" || action === "outline.redo") {
+        onHistory(action === "outline.undo" ? "undo" : "redo");
       }
     };
     const handleAnchorEdit = (edit: AnchorEdit) => {
@@ -133,7 +132,8 @@ type OutlinePageBarProps = Readonly<{
   breadcrumbs: readonly BreadcrumbItem[];
   closing: boolean;
   offersChildInput: boolean;
-  pinFor: PinFor;
+  isSchemaRoot?: boolean;
+  viewContext?: CommandViewContext;
   banner?: ReactNode;
   back?: Readonly<{ label: string; onSelect: () => void }>;
   titleActions?: ReactNode;
@@ -141,9 +141,7 @@ type OutlinePageBarProps = Readonly<{
   tabs?: ReactNode;
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
-  onOpenAddTag: (host: NodeAddress) => void;
   onOpenCreateSupertag?: () => void;
-  onCopyReference: (node: NodeAddress, label: string) => void;
   onPasteReferenceInRoot: () => void;
 }>;
 
@@ -154,7 +152,8 @@ export function OutlinePageBar({
   breadcrumbs,
   closing,
   offersChildInput,
-  pinFor,
+  isSchemaRoot = false,
+  viewContext,
   banner,
   back,
   titleActions,
@@ -162,34 +161,28 @@ export function OutlinePageBar({
   tabs,
   onHistory,
   onOpenNode,
-  onOpenAddTag,
   onOpenCreateSupertag,
-  onCopyReference,
   onPasteReferenceInRoot,
 }: OutlinePageBarProps) {
   const { t } = useI18n();
+  const commandHost = useCommandHost();
   const header = replica.readNodeHeader(root);
   const journalDate = replica.readJournalDate(root);
   const hasFormattedDate = journalDate !== undefined && !isCustomJournalName(journalDate, plainText(header.name));
   const untitled = isUntitledNode(replica, root);
-  const canSwitchView =
-    !isProjected(root) &&
-    !sameAddress(root, replica.system.schema) &&
-    !sameAddress(root, replica.system.trash) &&
-    !header.isSupertag;
+
+  const headerTarget: PageHeaderTarget = {
+    kind: "page-header",
+    node: root,
+    title,
+    offersChildInput,
+    isSchemaRoot,
+    onPasteInRoot: onPasteReferenceInRoot,
+  };
   const contextMenu = (
-    <NodeHeaderMenu
-      canSwitchView={canSwitchView}
-      closing={closing}
-      node={root}
-      offersChildInput={offersChildInput}
-      onCopyReference={onCopyReference}
-      onHistory={onHistory}
-      onOpenAddTag={onOpenAddTag}
-      onPasteReference={onPasteReferenceInRoot}
-      pinFor={pinFor}
-      replica={replica}
-      title={title}
+    <CommandMenuItems
+      getContext={() => commandHost.buildContext(headerTarget, replica, viewContext)}
+      placement="header-menu"
     />
   );
 

@@ -1,13 +1,14 @@
-// Purpose: Presents any workspace node (Supertag Homepages, 2nd-level Configure pages, generic NodeViews, Schema, and Trash) inside one Pane-scoped NodeTreeProvider.
+// Purpose: Presents any workspace node (Supertag Homepages, 2nd-level Configure pages, generic NodeViews, Schema, and Trash) inside one Pane-scoped NodeTreeProvider wired to CommandHost.
 
 import "./register-node-views.ts";
-import { useEffect, useState, type ReactNode } from "react";
-import { addressKey, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
+import type { ReactNode } from "react";
+import { move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
 import { Box, Flex, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import { useCommandHost } from "./command-host-context.tsx";
+import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
 import { nodeDisplayLabel } from "./journal-format.ts";
 import type { PageMode } from "./navigation-history.ts";
-import type { PinFor } from "./node-menu.tsx";
 import { NodeTreeProvider, useNodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
@@ -21,16 +22,15 @@ import { seedExpandedOverrides } from "./seed-outline.ts";
 import type { SaveStatus } from "./session.ts";
 import { SupertagConfigurePage } from "./supertag-configure.tsx";
 import { SupertagPage } from "./supertag-page.tsx";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
+import { usePageCommandContext } from "./use-page-command-context.ts";
+import { extendPath, pathKeyOf, stableAddressKey } from "./workspace-helpers.ts";
 
 type OutlinePageProps = Readonly<{
-  sessions: WorkspaceSessions;
   replica: Workspace;
   root: NodeAddress;
   mode?: PageMode;
   status: SaveStatus;
   closing: boolean;
-  pinFor: PinFor;
   onZoomOut: () => void;
   onOpenNode: (node: NodeAddress) => void;
   onOpenConfigure: (node: NodeAddress) => void;
@@ -41,7 +41,7 @@ type OutlinePageProps = Readonly<{
 
 export function OutlinePage(props: OutlinePageProps) {
   const { t } = useI18n();
-  const { sessions, replica, root, closing, pinFor, onOpenNode, onZoomOut } = props;
+  const { replica, root, closing, onOpenNode, onZoomOut } = props;
   const isSchemaRoot = sameAddress(root, replica.system.schema);
   const isTrashRoot = sameAddress(root, replica.system.trash);
 
@@ -61,9 +61,7 @@ export function OutlinePage(props: OutlinePageProps) {
       onRestoreFromTrash={restoreFromTrash}
       onZoomOut={onZoomOut}
       paneRoot={root}
-      pinFor={pinFor}
       replica={replica}
-      sessions={sessions}
     >
       <OutlinePageBody {...props} onRestoreFromTrash={restoreFromTrash} />
     </NodeTreeProvider>
@@ -76,7 +74,6 @@ function OutlinePageBody({
   mode,
   status,
   closing,
-  pinFor,
   onOpenNode,
   onOpenConfigure,
   onOpenToday,
@@ -85,12 +82,8 @@ function OutlinePageBody({
   onRestoreFromTrash,
 }: OutlinePageProps & Readonly<{ onRestoreFromTrash: (node: NodeAddress) => void }>) {
   const { locale, t } = useI18n();
+  const commandHost = useCommandHost();
   const pane = useNodeTreePane();
-  const [showToolbar, setShowToolbar] = useState(false);
-
-  useEffect(() => {
-    setShowToolbar(false);
-  }, [replica, root]);
 
   const title = nodeDisplayLabel(replica, root, locale, t);
   const ancestors = [...replica.readAncestors(root)].reverse();
@@ -100,7 +93,8 @@ function OutlinePageBody({
   const isInsideTrash = !isTrashRoot && trashAncestorIndex >= 0;
   const topTrashedNode = isInsideTrash ? (ancestors[trashAncestorIndex + 1] ?? root) : undefined;
   const rootOutline = replica.readOutline(root);
-  const rootPath = [addressKey(root)];
+  const rootKey = stableAddressKey(replica, root);
+  const rootPath = [rootKey];
 
   const homeTitle = nodeDisplayLabel(replica, replica.system.home, locale, t, "compact");
   const homeCrumb = { label: homeTitle, onSelect: () => onOpenNode(replica.system.home), current: false };
@@ -127,6 +121,34 @@ function OutlinePageBody({
   const supportsNodeView = !isSchemaRoot && !isTrashRoot && !isInsideTrash && homepage === undefined;
   const viewItems = supportsNodeView ? replica.readViewItems(root, viewAccount) : undefined;
   const candidateFields = viewItems === undefined ? [] : collectCandidateFields(replica, root, viewItems);
+
+  const pageViewKey = `page:${rootKey}`;
+  const viewContext: CommandViewContext | undefined =
+    viewItems === undefined
+      ? undefined
+      : { address: root, viewKey: pageViewKey, view: viewItems.view, candidateFields };
+
+  const pageHeaderTarget: PageHeaderTarget = {
+    kind: "page-header",
+    node: root,
+    title,
+    offersChildInput: rootOutline.offersChildInput,
+    isSchemaRoot,
+    onPasteInRoot: () => pane.pasteInParent(root, rootPath),
+  };
+
+  usePageCommandContext(
+    homepage === undefined,
+    pageHeaderTarget,
+    viewContext,
+    isSchemaRoot
+      ? (node, caret) => {
+          const createdPath = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, node)));
+          pane.setExpanded(createdPath, true);
+          pane.directFocus(node, caret, undefined, createdPath);
+        }
+      : undefined,
+  );
 
   const pageBanners: ReactNode[] = [
     ...(status.failed || !status.connected
@@ -160,12 +182,9 @@ function OutlinePageBody({
         breadcrumbs={breadcrumbItems}
         closing={closing}
         onBack={() => onOpenNode(root)}
-        onCopyReference={(node, label) => void pane.interactions.copyReference(node, label, true)}
         onHistory={pane.history}
-        onOpenAddTag={pane.interactions.setAddTagHost}
         onOpenNode={onOpenNode}
-        onPasteReferenceInRoot={() => pane.interactions.pasteInParent(root, rootPath)}
-        pinFor={pinFor}
+        onPasteReferenceInRoot={() => pane.pasteInParent(root, rootPath)}
         replica={replica}
         supertag={root}
         title={title}
@@ -176,13 +195,10 @@ function OutlinePageBody({
         breadcrumbs={breadcrumbItems}
         closing={closing}
         homepage={homepage}
-        onCopyReference={(node, label) => void pane.interactions.copyReference(node, label, true)}
         onHistory={pane.history}
-        onOpenAddTag={pane.interactions.setAddTagHost}
         onOpenConfigure={() => onOpenConfigure(root)}
         onOpenNode={onOpenNode}
-        onPasteReferenceInRoot={() => pane.interactions.pasteInParent(root, rootPath)}
-        pinFor={pinFor}
+        onPasteReferenceInRoot={() => pane.pasteInParent(root, rootPath)}
         replica={replica}
         root={root}
         title={title}
@@ -191,13 +207,6 @@ function OutlinePageBody({
   }
 
   const isTableMode = viewItems !== undefined && viewItems.view.config.viewType === "table";
-  const showInlineToolbar =
-    viewItems !== undefined &&
-    (showToolbar ||
-      isTableMode ||
-      viewItems.view.config.filters.length > 0 ||
-      viewItems.view.config.sort.length > 0 ||
-      viewItems.view.hasPersonalOverride);
 
   return (
     <Page.Root width={isTableMode ? "wide" : "standard"}>
@@ -205,14 +214,12 @@ function OutlinePageBody({
         banner={pageBanner}
         breadcrumbs={breadcrumbItems}
         closing={closing}
+        isSchemaRoot={isSchemaRoot}
         offersChildInput={rootOutline.offersChildInput}
-        onCopyReference={(node, label) => void pane.interactions.copyReference(node, label, true)}
         onHistory={pane.history}
-        onOpenAddTag={pane.interactions.setAddTagHost}
-        onOpenCreateSupertag={isSchemaRoot ? () => pane.interactions.setCreateSupertagOpen(true) : undefined}
+        onOpenCreateSupertag={isSchemaRoot ? commandHost.ui.openCreateSupertag : undefined}
         onOpenNode={onOpenNode}
-        onPasteReferenceInRoot={() => pane.interactions.pasteInParent(root, rootPath)}
-        pinFor={pinFor}
+        onPasteReferenceInRoot={() => pane.pasteInParent(root, rootPath)}
         replica={replica}
         root={root}
         title={title}
@@ -222,13 +229,13 @@ function OutlinePageBody({
               address={root}
               candidateFields={candidateFields}
               closing={closing}
-              onShowToolbarChange={setShowToolbar}
               replica={replica}
-              showToolbar={showToolbar}
               view={viewItems.view}
+              viewKey={pageViewKey}
             />
           )
         }
+        viewContext={viewContext}
       />
       <Page.Content spacing="compact">
         <JournalNavigator
@@ -238,7 +245,7 @@ function OutlinePageBody({
           replica={replica}
           root={root}
         />
-        {showInlineToolbar && (
+        {viewItems !== undefined && (
           <Box pb="2">
             <NodeViewToolbar
               address={root}
@@ -246,6 +253,7 @@ function OutlinePageBody({
               closing={closing}
               replica={replica}
               view={viewItems.view}
+              viewKey={pageViewKey}
             />
           </Box>
         )}

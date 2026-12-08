@@ -1,8 +1,7 @@
-// Purpose: Manages active workspace view, browsing history, fallback on deletion, and global navigation shortcuts.
+// Purpose: Manages active workspace view, browsing history, fallback on deletion, and mouse back/forward navigation.
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isProjected, sameAddress, type DocId, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
-import { matchCommand } from "./keybindings.ts";
 import {
   findBackIndex,
   findForwardIndex,
@@ -19,11 +18,7 @@ import type { WorkspaceSessions } from "./workspace-sessions.ts";
 export type ActiveView = Readonly<{ workspace: Workspace; node: NodeAddress; mode?: PageMode }>;
 type CachedPath = Readonly<{ workspace: DocId; node: NodeAddress; ancestors: readonly NodeId[]; wasInTrash: boolean }>;
 
-export function useDesktopNavigation(
-  sessions: WorkspaceSessions | undefined,
-  revision: number,
-  onToggleSearch: () => void,
-) {
+export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, revision: number) {
   const [view, setView] = useState<ActiveView>();
   const [historyState, setHistoryState] = useState<NavigationHistoryState>();
   const lastPath = useRef<CachedPath | undefined>(undefined);
@@ -86,35 +81,17 @@ export function useDesktopNavigation(
     if (sessions === undefined) {
       return;
     }
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) {
-        return;
-      }
-      const command = matchCommand(event, "global");
-      if (command === "nav.search") {
-        event.preventDefault();
-        onToggleSearch();
-      } else if (command === "nav.back") {
-        event.preventDefault();
-        zoomOutOrBack();
-      } else if (command === "nav.forward") {
-        event.preventDefault();
-        stepNav("forward");
-      }
-    };
     const onMouseUp = (event: MouseEvent) => {
       if (event.button === 3 || event.button === 4) {
         event.preventDefault();
         stepNav(event.button === 3 ? "back" : "forward");
       }
     };
-    window.addEventListener("keydown", onKeyDown);
     window.addEventListener("mouseup", onMouseUp);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("mouseup", onMouseUp);
     };
-  }, [onToggleSearch, sessions, stepNav, zoomOutOrBack]);
+  }, [sessions, stepNav]);
 
   useEffect(() => {
     if (sessions === undefined || view === undefined) {

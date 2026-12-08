@@ -14,6 +14,8 @@ export type LineRange = { start: number; end: number; caretX?: number };
 export type CopyReferencePayload = Readonly<{ reference: NodeReference; label: string }>;
 export type Focus = {
   key: string;
+  /** Exact occurrence pathKey when targeting one occurrence of a node that may appear multiple times. */
+  pathKey?: string;
   offset: number;
   end?: number;
   targetX?: number;
@@ -30,8 +32,11 @@ export type LineEditorProps = {
   label?: string;
   placeholder?: string;
   immediatePlaceholder?: boolean;
+  hasRowSelection?: boolean;
+  onFocus?: () => void;
   onBlur?: () => void;
   onResetGoal?: () => void;
+  onClearSelection?: () => void;
   onKeyIntercept?: (event: KeyboardEvent) => boolean;
   onTagTrigger?: (trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
   onAnchorEdit?: (edit: AnchorEdit) => void;

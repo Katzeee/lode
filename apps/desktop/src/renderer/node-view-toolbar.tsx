@@ -1,91 +1,65 @@
-// Purpose: Renders the generic Node View toolbar (Outline/Table switch, filters, sort, columns, and personal/shared view controls).
+// Purpose: Renders the generic Node View toolbar with path-scoped ViewToolbarController visibility and Filter/Sort/Columns panels.
 
-import { useState } from "react";
 import {
   discardPersonalView,
   savePersonalViewAsDefault,
   setViewColumns,
-  setViewFilters,
   setViewSort,
   setViewType,
   type EffectiveNodeView,
   type NodeAddress,
   type NodeId,
-  type ViewFilter,
   type ViewSortField,
   type Workspace,
 } from "@lode/core";
-import { Badge, Button, DropdownMenu, Flex, Icon, Popover, SegmentedControl, Text, TextField } from "@cairn/ui";
-import {
-  ArrowDown,
-  ArrowUp,
-  ArrowUpDown,
-  Columns3,
-  Filter,
-  Hash,
-  List as ListIcon,
-  RotateCcw,
-  Save,
-  Table2,
-  X,
-} from "lucide-react";
+import { Badge, Box, Button, DropdownMenu, Flex, Icon, SegmentedControl, Text } from "@cairn/ui";
+import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, List as ListIcon, RotateCcw, Save, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { useViewToolbar } from "./command-host-context.tsx";
+import { ViewFilterPopover } from "./node-view-filter-popover.tsx";
 import { sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
+import { defaultViewToolbarVisible, viewToolbarKey } from "./view-toolbar-controller.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type NodeViewToolbarProps = Readonly<{
   replica: Workspace;
   address: NodeAddress;
+  viewKey: string;
   view: EffectiveNodeView;
   candidateFields: readonly NodeId[];
   closing: boolean;
+  inline?: boolean;
 }>;
 
-export function NodeViewToolbar({ replica, address, view, candidateFields, closing }: NodeViewToolbarProps) {
+export function NodeViewToolbar({
+  replica,
+  address,
+  viewKey,
+  view,
+  candidateFields,
+  closing,
+  inline = false,
+}: NodeViewToolbarProps) {
   const { t } = useI18n();
-  const [filterOpen, setFilterOpen] = useState(false);
+  const toolbar = useViewToolbar();
   const viewAccount = viewAccountFor(replica);
+
+  const key = viewToolbarKey(replica, viewKey);
+  const defaultVisible = defaultViewToolbarVisible(replica, address, view);
+  const visible = toolbar.isVisible(key, defaultVisible);
+  const openPanel = toolbar.openPanelFor(key);
+
+  if (!visible) {
+    return null;
+  }
 
   const { config } = view;
   const viewMode = config.viewType === "table" ? "table" : "outline";
-  const activeTextFilter = config.filters.find(
-    (filter): filter is Extract<ViewFilter, { type: "text" }> => filter.type === "text",
-  );
-  const activeDoneFilter = config.filters.find(
-    (filter): filter is Extract<ViewFilter, { type: "done" }> => filter.type === "done",
-  );
-  const activeTagFilter = config.filters.find(
-    (filter): filter is Extract<ViewFilter, { type: "supertag" }> => filter.type === "supertag",
-  );
-  const doneValue = activeDoneFilter === undefined ? "all" : activeDoneFilter.done ? "completed" : "open";
-  const publishedTags = replica.readPublishedSupertags();
-  const activeTagLabel =
-    activeTagFilter === undefined
-      ? t("view.filterSupertagAll")
-      : plainText(replica.readNodeHeader(activeTagFilter.tag).name).trim() || t("nav.untitled");
-
-  const updateFilters = (next: readonly ViewFilter[]) => {
-    replica.execute(setViewFilters, address, next, viewAccount);
-  };
-  const setTextQuery = (query: string) => {
-    const rest = config.filters.filter((filter) => filter.type !== "text");
-    updateFilters(query.trim() === "" ? rest : [...rest, { type: "text", query }]);
-  };
-  const setDoneFilter = (next: string) => {
-    const rest = config.filters.filter((filter) => filter.type !== "done");
-    updateFilters(next === "all" ? rest : [...rest, { type: "done", done: next === "completed" }]);
-  };
-  const setTagFilter = (tag: NodeId | undefined) => {
-    const rest = config.filters.filter((filter) => filter.type !== "supertag");
-    updateFilters(tag === undefined ? rest : [...rest, { type: "supertag", tag }]);
-  };
-
   const fieldLabel = (fieldId: NodeId): string =>
     plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled");
   const columns = config.columns ?? [];
   const columnSet = new Set(columns);
   const allColumnOptions = [...columns, ...candidateFields.filter((field) => !columnSet.has(field))];
-
   const toggleColumn = (field: NodeId, checked: boolean) => {
     const next = checked
       ? columnSet.has(field)
@@ -94,7 +68,6 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
       : columns.filter((col) => col !== field);
     replica.execute(setViewColumns, address, next, viewAccount);
   };
-
   const renderSortIcon = (field: ViewSortField) => {
     const dir = sortDirectionFor(config.sort, field);
     return dir === "asc" ? (
@@ -104,7 +77,7 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
     ) : null;
   };
 
-  return (
+  const bar = (
     <Flex align="center" gap="2" justify="between" wrap="wrap">
       <Flex align="center" gap="2" wrap="wrap">
         <SegmentedControl.Root
@@ -128,76 +101,16 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
           </SegmentedControl.Item>
         </SegmentedControl.Root>
 
-        <Popover.Root onOpenChange={setFilterOpen} open={filterOpen}>
-          <Popover.Trigger>
-            <Button disabled={closing} size="sm" variant={config.filters.length > 0 ? "secondary" : "ghost"}>
-              <Icon glyph={Filter} size="xs" />
-              {t("view.filter")}
-              {config.filters.length > 0 && (
-                <Badge size="sm" tone="info">
-                  {config.filters.length}
-                </Badge>
-              )}
-            </Button>
-          </Popover.Trigger>
-          <Popover.Content align="start" size="sm">
-            <Flex direction="column" gap="3">
-              <TextField.Root
-                aria-label={t("view.filter")}
-                onChange={(event) => setTextQuery(event.target.value)}
-                placeholder={t("view.filterTextPlaceholder")}
-                size="sm"
-                value={activeTextFilter?.query ?? ""}
-              />
-              <SegmentedControl.Root
-                aria-label={t("view.filter")}
-                disabled={closing}
-                onValueChange={setDoneFilter}
-                size="sm"
-                value={doneValue}
-              >
-                <SegmentedControl.Item value="all">{t("view.filterDoneAll")}</SegmentedControl.Item>
-                <SegmentedControl.Item value="open">{t("view.filterDoneOpen")}</SegmentedControl.Item>
-                <SegmentedControl.Item value="completed">{t("view.filterDoneCompleted")}</SegmentedControl.Item>
-              </SegmentedControl.Root>
-              {publishedTags.length > 0 && (
-                <Flex align="center" gap="2" justify="between">
-                  <Text size="label" tone="muted">
-                    {t("view.filterSupertag")}
-                  </Text>
-                  <DropdownMenu.Root>
-                    <DropdownMenu.Trigger>
-                      <Button disabled={closing} size="sm" variant="secondary">
-                        <Icon glyph={Hash} size="xs" />
-                        {activeTagLabel}
-                      </Button>
-                    </DropdownMenu.Trigger>
-                    <DropdownMenu.Content align="end">
-                      <DropdownMenu.Item onSelect={() => setTagFilter(undefined)}>
-                        {t("view.filterSupertagAll")}
-                      </DropdownMenu.Item>
-                      <DropdownMenu.Separator />
-                      {publishedTags.map((entry) => (
-                        <DropdownMenu.Item key={entry.node} onSelect={() => setTagFilter(entry.node)}>
-                          <Icon glyph={Hash} size="xs" />
-                          {t("outline.tag", entry.name)}
-                        </DropdownMenu.Item>
-                      ))}
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Root>
-                </Flex>
-              )}
-              {config.filters.length > 0 && (
-                <Button disabled={closing} onClick={() => updateFilters([])} size="sm" variant="ghost">
-                  <Icon glyph={X} size="xs" />
-                  {t("view.filterClear")}
-                </Button>
-              )}
-            </Flex>
-          </Popover.Content>
-        </Popover.Root>
+        <ViewFilterPopover
+          address={address}
+          closing={closing}
+          filters={config.filters}
+          onOpenChange={(open) => toolbar.setPanelOpen(key, "filter", open)}
+          open={openPanel === "filter"}
+          replica={replica}
+        />
 
-        <DropdownMenu.Root>
+        <DropdownMenu.Root onOpenChange={(open) => toolbar.setPanelOpen(key, "sort", open)} open={openPanel === "sort"}>
           <DropdownMenu.Trigger>
             <Button disabled={closing} size="sm" variant={config.sort.length > 0 ? "secondary" : "ghost"}>
               <Icon glyph={ArrowUpDown} size="xs" />
@@ -242,7 +155,10 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
         </DropdownMenu.Root>
 
         {viewMode === "table" && (
-          <DropdownMenu.Root>
+          <DropdownMenu.Root
+            onOpenChange={(open) => toolbar.setPanelOpen(key, "columns", open)}
+            open={openPanel === "columns"}
+          >
             <DropdownMenu.Trigger>
               <Button disabled={closing} size="sm" variant="ghost">
                 <Icon glyph={Columns3} size="xs" />
@@ -299,4 +215,5 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
       )}
     </Flex>
   );
+  return inline ? <Box py="1">{bar}</Box> : bar;
 }

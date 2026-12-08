@@ -1,11 +1,8 @@
-// Purpose: Renders the active tab of a Supertag Homepage as a real node header (NodeBullet, editable LineEditor, inline view actions) above the unified <NodeView>.
+// Purpose: Renders the active tab of a Supertag Homepage as a real node header (NodeBullet, editable LineEditor, registry context menu, synced view actions) above the unified <NodeView>.
 
 import {
-  addressKey,
   discardPersonalView,
   editText,
-  removeSupertagTab,
-  reorderSupertagTab,
   savePersonalViewAsDefault,
   setViewType,
   type NodeAddress,
@@ -13,28 +10,20 @@ import {
   type SupertagHomepageEntry,
   type Workspace,
 } from "@lode/core";
-import { Badge, Button, ContextMenu, DropdownMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
-import {
-  ArrowLeft,
-  ArrowRight,
-  ArrowUpRight,
-  List as ListIcon,
-  Plus,
-  RotateCcw,
-  Save,
-  Table2,
-  Trash2,
-} from "lucide-react";
+import { Badge, Button, ContextMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
+import { List as ListIcon, Plus, RotateCcw, Save, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { useCommandHost } from "./command-host-context.tsx";
+import { CommandMenuItems } from "./commands/command-menu.tsx";
+import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
 import { LineEditor } from "./line-editor.tsx";
-import { NodeHeaderMenu } from "./node-header-menu.tsx";
 import { NodeBullet } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
-import { plainText } from "./workspace-helpers.ts";
+import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagTabBodyProps = Readonly<{
   replica: Workspace;
@@ -43,8 +32,7 @@ type SupertagTabBodyProps = Readonly<{
   entry: SupertagHomepageEntry;
   entryIndex: number;
   entryCount: number;
-  showToolbar: boolean;
-  onShowToolbarChange: (show: boolean) => void;
+  viewKey: string;
   createRowSignal: number;
   onQuickCreate: () => void;
   closing: boolean;
@@ -59,8 +47,7 @@ export function SupertagTabBody({
   entry,
   entryIndex,
   entryCount,
-  showToolbar,
-  onShowToolbarChange,
+  viewKey,
   createRowSignal,
   onQuickCreate,
   closing,
@@ -68,100 +55,52 @@ export function SupertagTabBody({
   onTabRemoved,
 }: SupertagTabBodyProps) {
   const { t } = useI18n();
+  const commandHost = useCommandHost();
   const pane = useNodeTreePane();
   const viewAccount = viewAccountFor(replica);
   const viewItems = replica.readViewItems(entry.node, viewAccount);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
   const candidateFields = collectCandidateFields(replica, entry.node, viewItems, supertagId);
-  const isSearchTab = entry.kind === "search" || replica.readLiveSearch(entry.node) !== undefined;
+  const isSearchTab = entry.kind === "search" || entry.header.kind === "search";
   const isTable = viewItems.view.config.viewType === "table";
-  const toolbarVisible = showToolbar || viewItems.view.config.filters.length > 0;
-  const tabPath = [addressKey(root), addressKey(entry.node)];
+  const tabPath = [stableAddressKey(replica, root), stableAddressKey(replica, entry.node)];
   const entryOutline = replica.readOutline(entry.node);
 
-  const tabContextExtraItems = (
-    <>
-      <ContextMenu.Item
-        disabled={closing || entryIndex <= 0}
-        onSelect={() => void replica.execute(reorderSupertagTab, root, entry.node, entryIndex - 1)}
-      >
-        <Icon glyph={ArrowLeft} size="sm" />
-        {t("homepage.moveTabLeft")}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        disabled={closing || entryIndex < 0 || entryIndex >= entryCount - 1}
-        onSelect={() => void replica.execute(reorderSupertagTab, root, entry.node, entryIndex + 1)}
-      >
-        <Icon glyph={ArrowRight} size="sm" />
-        {t("homepage.moveTabRight")}
-      </ContextMenu.Item>
-      <ContextMenu.Item
-        disabled={closing}
-        onSelect={() => {
-          if (replica.execute(removeSupertagTab, root, entry.node)) {
-            onTabRemoved();
-          }
-        }}
-        variant="destructive"
-      >
-        <Icon glyph={Trash2} size="sm" />
-        {t("homepage.removeTab")}
-      </ContextMenu.Item>
-    </>
-  );
+  const tabHeaderTarget: PageHeaderTarget = {
+    kind: "page-header",
+    node: entry.node,
+    title: tabTitle,
+    offersChildInput: !isSearchTab && entryOutline.offersChildInput,
+    isSchemaRoot: false,
+    onPasteInRoot: () => pane.pasteInParent(entry.node, tabPath),
+  };
 
-  // Matches the reference system (`Upt → onContextMenu → RR(node)`): right-clicking a tab's
-  // search-node header opens the same unified node context menu as any zoomed node header.
+  const tabViewContext: CommandViewContext = {
+    address: entry.node,
+    viewKey,
+    view: viewItems.view,
+    candidateFields,
+    homepage: {
+      supertag: root,
+      activeTab: entry.node,
+      tabIndex: entryIndex,
+      tabCount: entryCount,
+      onTabRemoved,
+    },
+  };
+
+  const buildTabMenuContext = () => commandHost.buildContext(tabHeaderTarget, replica, tabViewContext);
+
   const headerContextMenu = (
-    <NodeHeaderMenu
-      canSwitchView
-      closing={closing}
-      extraItems={tabContextExtraItems}
-      node={entry.node}
-      offersChildInput={!isSearchTab && entryOutline.offersChildInput}
-      onCopyReference={(node, label) => void pane.interactions.copyReference(node, label, true)}
-      onHistory={pane.history}
-      onOpenAddTag={pane.interactions.setAddTagHost}
-      onOpenSelf={() => onOpenNode(entry.node)}
-      onPasteReference={() => pane.interactions.pasteInParent(entry.node, tabPath)}
-      pinFor={pane.pinFor}
-      replica={replica}
-      title={tabTitle}
-    />
+    <>
+      <CommandMenuItems getContext={buildTabMenuContext} placement="header-menu" />
+      <ContextMenu.Separator />
+      <CommandMenuItems getContext={buildTabMenuContext} placement="homepage-tab-menu" />
+    </>
   );
 
   const tabMenuItems = (
-    <>
-      <DropdownMenu.Item onSelect={() => onOpenNode(entry.node)}>
-        <Icon glyph={ArrowUpRight} size="sm" />
-        {t("homepage.openTabNode")}
-      </DropdownMenu.Item>
-      <DropdownMenu.Item
-        disabled={entryIndex <= 0}
-        onSelect={() => void replica.execute(reorderSupertagTab, root, entry.node, entryIndex - 1)}
-      >
-        <Icon glyph={ArrowLeft} size="sm" />
-        {t("homepage.moveTabLeft")}
-      </DropdownMenu.Item>
-      <DropdownMenu.Item
-        disabled={entryIndex < 0 || entryIndex >= entryCount - 1}
-        onSelect={() => void replica.execute(reorderSupertagTab, root, entry.node, entryIndex + 1)}
-      >
-        <Icon glyph={ArrowRight} size="sm" />
-        {t("homepage.moveTabRight")}
-      </DropdownMenu.Item>
-      <DropdownMenu.Item
-        onSelect={() => {
-          if (replica.execute(removeSupertagTab, root, entry.node)) {
-            onTabRemoved();
-          }
-        }}
-        variant="destructive"
-      >
-        <Icon glyph={Trash2} size="sm" />
-        {t("homepage.removeTab")}
-      </DropdownMenu.Item>
-    </>
+    <CommandMenuItems getContext={buildTabMenuContext} placement="homepage-tab-menu" surface="dropdown" />
   );
 
   return (
@@ -198,10 +137,9 @@ export function SupertagTabBody({
               candidateFields={candidateFields}
               closing={closing}
               extraItems={tabMenuItems}
-              onShowToolbarChange={onShowToolbarChange}
               replica={replica}
-              showToolbar={showToolbar}
               view={viewItems.view}
+              viewKey={viewKey}
             />
           </>
         }
@@ -217,11 +155,11 @@ export function SupertagTabBody({
         content={
           <LineEditor
             act={(action) => {
-              if (action === "undo") {
+              if (action === "outline.undo") {
                 replica.undo();
-              } else if (action === "redo") {
+              } else if (action === "outline.redo") {
                 replica.redo();
-              } else if (action === "zoom-in") {
+              } else if (action === "nav.zoomIn") {
                 onOpenNode(entry.node);
               }
             }}
@@ -263,15 +201,14 @@ export function SupertagTabBody({
         }
       />
 
-      {toolbarVisible && (
-        <NodeViewToolbar
-          address={entry.node}
-          candidateFields={candidateFields}
-          closing={closing}
-          replica={replica}
-          view={viewItems.view}
-        />
-      )}
+      <NodeViewToolbar
+        address={entry.node}
+        candidateFields={candidateFields}
+        closing={closing}
+        replica={replica}
+        view={viewItems.view}
+        viewKey={viewKey}
+      />
 
       <NodeView
         createRowSignal={createRowSignal}

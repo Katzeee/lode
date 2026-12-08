@@ -1,44 +1,61 @@
-// Purpose: Renders the outline page's floating tag completion popup and supertag/alias modal dialogs.
+// Purpose: Renders the single shell-level overlay host for inline tag completion, batch Add Tag, Alias, and Create Supertag dialogs.
 
 import type { NodeAddress, Workspace } from "@lode/core";
 import { AddTagDialog } from "./add-tag-dialog.tsx";
-import { AliasDialog } from "./reference-dialogs.tsx";
+import { AliasDialog, type AliasEditTarget } from "./reference-dialogs.tsx";
 import { CreateSupertagDialog } from "./schema-panel.tsx";
-import { InlineTagPopup } from "./tag-picker.tsx";
-import type { useOutlineInteractions } from "./use-outline-interactions.ts";
+import { InlineTagPopup, type InlineTagSession, type SuggestionKeyEvent } from "./tag-picker.tsx";
 import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type OutlineOverlaysProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
-  isSchemaRoot: boolean;
-  interactions: ReturnType<typeof useOutlineInteractions>;
+  inlineTagReplica: Workspace;
+  inlineTag: InlineTagSession | undefined;
+  addTagHosts: readonly NodeAddress[] | undefined;
+  aliasTarget: AliasEditTarget | undefined;
+  createSupertagOpen: boolean;
+  tagKeyHandlerRef: { current: ((event: SuggestionKeyEvent) => boolean) | undefined };
+  onTagAccepted: (host: NodeAddress, caret: number) => void;
+  onDismissInlineTag: () => void;
+  onClearAddTag: () => void;
+  onClearAlias: () => void;
+  onSetCreateSupertagOpen: (open: boolean) => void;
   onCreatedSupertag: (node: NodeAddress, caret: number) => void;
 }>;
 
 export function OutlineOverlays({
   sessions,
   replica,
-  isSchemaRoot,
-  interactions,
+  inlineTagReplica,
+  inlineTag,
+  addTagHosts,
+  aliasTarget,
+  createSupertagOpen,
+  tagKeyHandlerRef,
+  onTagAccepted,
+  onDismissInlineTag,
+  onClearAddTag,
+  onClearAlias,
+  onSetCreateSupertagOpen,
   onCreatedSupertag,
 }: OutlineOverlaysProps) {
   return (
     <>
       <InlineTagPopup
-        keyHandlerRef={interactions.tagKeyHandlerRef}
-        onAccepted={interactions.handleTagAccepted}
-        onDismiss={interactions.dismissInlineTag}
-        replica={replica}
-        session={interactions.inlineTag}
+        keyHandlerRef={tagKeyHandlerRef}
+        onAccepted={onTagAccepted}
+        onDismiss={onDismissInlineTag}
+        replica={inlineTagReplica}
+        session={inlineTag}
         sessions={sessions}
       />
       <AddTagDialog
-        host={interactions.addTagHost}
+        hosts={addTagHosts}
         onOpenChange={(open) => {
           if (!open) {
-            interactions.setAddTagHost(undefined);
+            onClearAddTag();
           }
         }}
         replica={replica}
@@ -47,22 +64,20 @@ export function OutlineOverlays({
       <AliasDialog
         onOpenChange={(open) => {
           if (!open) {
-            interactions.setAliasTarget(undefined);
+            onClearAlias();
           }
         }}
         replica={replica}
-        target={interactions.aliasTarget}
+        target={aliasTarget}
       />
-      {isSchemaRoot && (
-        <CreateSupertagDialog
-          onCreated={(node) => {
-            onCreatedSupertag(node, plainText(replica.readNodeHeader(node).name).length);
-          }}
-          onOpenChange={interactions.setCreateSupertagOpen}
-          open={interactions.createSupertagOpen}
-          replica={replica}
-        />
-      )}
+      <CreateSupertagDialog
+        onCreated={(node) => {
+          onCreatedSupertag(node, plainText(replica.readNodeHeader(node).name).length);
+        }}
+        onOpenChange={onSetCreateSupertagOpen}
+        open={createSupertagOpen}
+        replica={replica}
+      />
     </>
   );
 }

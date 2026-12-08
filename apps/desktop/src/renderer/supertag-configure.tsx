@@ -28,14 +28,15 @@ import {
 } from "@cairn/ui";
 import { Hash, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { PinFor } from "./node-menu.tsx";
+import type { PageHeaderTarget } from "./commands/types.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { DoneMappingEditor } from "./supertag-done-mapping.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { SupertagOptionalFieldsSection } from "./supertag-optional-fields.tsx";
 import { SupertagShortcutsSection } from "./supertag-shortcuts.tsx";
-import { plainText } from "./workspace-helpers.ts";
+import { usePageCommandContext } from "./use-page-command-context.ts";
+import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagConfigurePageProps = Readonly<{
   replica: Workspace;
@@ -44,11 +45,8 @@ type SupertagConfigurePageProps = Readonly<{
   breadcrumbs: readonly BreadcrumbItem[];
   banner?: ReactNode;
   closing: boolean;
-  pinFor: PinFor;
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
-  onOpenAddTag: (host: NodeAddress) => void;
-  onCopyReference: (node: NodeAddress, label: string) => void;
   onPasteReferenceInRoot: () => void;
   onBack: () => void;
 }>;
@@ -60,11 +58,8 @@ export function SupertagConfigurePage({
   breadcrumbs,
   banner,
   closing,
-  pinFor,
   onHistory,
   onOpenNode,
-  onOpenAddTag,
-  onCopyReference,
   onPasteReferenceInRoot,
   onBack,
 }: SupertagConfigurePageProps) {
@@ -86,6 +81,16 @@ export function SupertagConfigurePage({
     setMappingOpen(hasStoredMapping);
   }, [replica, supertag, hasStoredMapping]);
 
+  const headerTarget: PageHeaderTarget = {
+    kind: "page-header",
+    node: supertag,
+    title,
+    offersChildInput: false,
+    isSchemaRoot: false,
+    onPasteInRoot: onPasteReferenceInRoot,
+  };
+  usePageCommandContext(true, headerTarget, undefined);
+
   const configureBreadcrumbs: readonly BreadcrumbItem[] = [
     ...breadcrumbs,
     { label: t("outline.tag", supertagName), onSelect: onBack, current: false },
@@ -106,12 +111,9 @@ export function SupertagConfigurePage({
         breadcrumbs={configureBreadcrumbs}
         closing={closing}
         offersChildInput={false}
-        onCopyReference={onCopyReference}
         onHistory={onHistory}
-        onOpenAddTag={onOpenAddTag}
         onOpenNode={onOpenNode}
         onPasteReferenceInRoot={onPasteReferenceInRoot}
-        pinFor={pinFor}
         replica={replica}
         root={supertag}
         title={title}
@@ -208,7 +210,7 @@ export function SupertagConfigurePage({
                     forceViewType="outline"
                     inset="inline"
                     node={supertag}
-                    nodePath={[addressKey(supertag)]}
+                    nodePath={[stableAddressKey(replica, supertag)]}
                     title={supertagName}
                   />
                 </Card>

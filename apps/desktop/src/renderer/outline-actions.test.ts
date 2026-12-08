@@ -1,9 +1,10 @@
-// Purpose: Guards keyboard reordering (including filtered columns), path-keyed duplicate-reference focus/expansion, original vs reference deletion, and zoom actions.
+// Purpose: Guards outline keyboard dispatch through the unified Command Registry for reordering (including filtered columns), path-keyed duplicate-reference focus/expansion, multi-select batch commands, and zoom actions.
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   addTag,
+  convertToSearch,
   create,
   createOptionalField,
   createSupertag,
@@ -12,45 +13,97 @@ import {
   insertReference,
   move,
   promote,
+  setViewSort,
   Workspace,
   type NodeAddress,
 } from "@lode/core";
+import { createTranslator } from "../i18n/index.ts";
+import { createPinFor } from "./commands/pin.ts";
+import { executeRegistryCommand } from "./commands/registry.ts";
+import type { CommandContext, RegistryCommandId } from "./commands/types.ts";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
-import { buildOutlineTree, plainText, type BuildOutlineOptions } from "./workspace-helpers.ts";
+import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
+import { buildOutlineTree, plainText, type BuildOutlineOptions, type TreeRow } from "./workspace-helpers.ts";
 
 function createContext(
   workspace: Workspace,
   root: NodeAddress,
-  expanded: ReadonlyMap<string, boolean> = new Map(),
+  selectedTopLevel: readonly TreeRow[] = [],
+  expandedOverrides: ReadonlyMap<string, boolean> = new Map(),
   options: BuildOutlineOptions = {},
 ) {
-  const { visible } = buildOutlineTree(workspace, root, expanded, options);
-  const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
-  const focused: { key: string; offset: number }[] = [];
+  const { visible } = buildOutlineTree(workspace, root, expandedOverrides, options);
+  const visibleIndex = new Map(visible.map((row, index) => [row.pathKey, index]));
+  const focused: { node: NodeAddress; offset: number; pathKey?: string }[] = [];
   const opened: NodeAddress[] = [];
   const expandedWrites: { key: string; open: boolean }[] = [];
   let wentBack = 0;
+  let cleared = 0;
   const context: ActionContext = {
     replica: workspace,
     visible,
     visibleIndex,
-    directFocus: (key, offset) => focused.push({ key, offset }),
-    moveFocusVertical: (key, _direction, range) => focused.push({ key, offset: range.start }),
+    selectedTopLevel,
+    directFocus: (node, offset, _end, pathKey) => focused.push({ node, offset, pathKey }),
+    moveFocusVertical: (node, _direction, range, pathKey) => focused.push({ node, offset: range.start, pathKey }),
     resetGoal: () => {},
     setExpanded: (key, open) => expandedWrites.push({ key, open }),
-    onOpenNode: (node) => opened.push(node),
-    onGoBack: () => {
-      wentBack += 1;
+    onClearSelection: () => {
+      cleared += 1;
     },
-    history: (action) => {
-      if (action === "undo") {
-        workspace.undo();
-      } else {
-        workspace.redo();
-      }
+    executeCommand: (id: RegistryCommandId, row: TreeRow, range) => {
+      const ctx: CommandContext = {
+        replica: workspace,
+        closing: false,
+        target: {
+          kind: "outline-rows",
+          root,
+          focusedRow: row,
+          caretRange: range,
+          selectedRows: selectedTopLevel,
+          isTrashRoot: false,
+          onDeleteRows: (rows) => void runBatchDelete(rows, context),
+          onIndentRows: (rows, r) => void runBatchIndent(rows, context, r),
+          onOutdentRows: (rows, r) => void runBatchOutdent(rows, context, r),
+          onMoveRows: (rows, dir, r) => void runBatchMove(rows, dir, context, r),
+          onRestoreCaret: (node, r, pathKey) => focused.push({ node, offset: r.start, pathKey }),
+          onClearSelection: context.onClearSelection,
+          onZoomOut: () => {
+            wentBack += 1;
+          },
+        },
+        pinFor: createPinFor(workspace),
+        toolbar: {
+          isVisible: () => false,
+          openPanelFor: () => null,
+          showToolbar: () => {},
+          hideToolbar: () => {},
+          openPanel: () => {},
+          setPanelOpen: () => {},
+        },
+        ui: {
+          openNode: (node) => opened.push(node),
+          openToday: () => {},
+          openSearch: () => {},
+          openCommandLine: () => {},
+          goBack: () => {
+            wentBack += 1;
+          },
+          goForward: () => {},
+          canGoBack: false,
+          canGoForward: false,
+          openAddTag: () => {},
+          openAlias: () => {},
+          openCreateSupertag: () => {},
+          copyReference: () => {},
+          history: (action) => (action === "undo" ? workspace.undo() : workspace.redo()),
+        },
+        t: createTranslator("en"),
+      };
+      return executeRegistryCommand(id, ctx);
     },
   };
-  return { visible, context, focused, opened, expandedWrites, getWentBack: () => wentBack };
+  return { visible, context, focused, opened, expandedWrites, getWentBack: () => wentBack, getCleared: () => cleared };
 }
 
 test("reorders nodes up and down within a 100+ node bilingual outline and keeps focus", () => {
@@ -64,14 +117,14 @@ test("reorders nodes up and down within a 100+ node bilingual outline and keeps 
     strictEqual(before.visible.length, 105);
 
     const target = before.visible[50]!;
-    runOutlineAction("move-row-up", target, { start: 2, end: 2 }, before.context);
+    runOutlineAction("outline.moveRowUp", target, { start: 2, end: 2 }, before.context);
     const afterUp = workspace.readOutline(workspace.system.home).rows;
     strictEqual(plainText(afterUp[49]!.name), "节点 051 Item");
     strictEqual(plainText(afterUp[50]!.name), "节点 050 Item");
-    strictEqual(before.focused.at(-1)?.key, target.key);
+    strictEqual(before.focused.at(-1)?.pathKey, target.pathKey);
 
     const mid = createContext(workspace, workspace.system.home);
-    runOutlineAction("move-row-down", mid.visible[49]!, { start: 2, end: 2 }, mid.context);
+    runOutlineAction("outline.moveRowDown", mid.visible[49]!, { start: 2, end: 2 }, mid.context);
     const afterDown = workspace.readOutline(workspace.system.home).rows;
     strictEqual(plainText(afterDown[50]!.name), "节点 051 Item");
     strictEqual(plainText(afterDown[49]!.name), "节点 050 Item");
@@ -80,7 +133,7 @@ test("reorders nodes up and down within a 100+ node bilingual outline and keeps 
   }
 });
 
-test("delete-node sends an original with children to Trash, while deleting a reference removes only that occurrence", () => {
+test("delete-node sends an original with children to Trash, while batch delete removes all selected rows in one undo step", () => {
   const workspace = Workspace.create(1n, { name: "DeleteSemantics" });
   try {
     const original = workspace.execute(create, workspace.system.home)!;
@@ -89,7 +142,7 @@ test("delete-node sends an original with children to Trash, while deleting a ref
     workspace.execute(editText, child, [{ insert: "子节点" }]);
 
     const ctx1 = createContext(workspace, workspace.system.home);
-    runOutlineAction("delete-node", ctx1.visible[0]!, { start: 0, end: 0 }, ctx1.context);
+    runOutlineAction("outline.deleteNode", ctx1.visible[0]!, { start: 0, end: 0 }, ctx1.context);
     strictEqual(workspace.readOutline(workspace.system.home).rows.length, 0);
     const trashed = workspace.readOutline(workspace.system.trash).rows;
     deepStrictEqual(
@@ -102,14 +155,55 @@ test("delete-node sends an original with children to Trash, while deleting a ref
     );
 
     workspace.undo();
-    const container = workspace.execute(create, workspace.system.home)!;
-    workspace.execute(editText, container, [{ insert: "容器" }]);
+    const sibling = workspace.execute(create, workspace.system.home)!;
+    workspace.execute(editText, sibling, [{ insert: "兄弟节点" }]);
+
     const ctx2 = createContext(workspace, workspace.system.home);
-    runOutlineAction("zoom-in", ctx2.visible[0]!, { start: 0, end: 0 }, ctx2.context);
+    runOutlineAction("nav.zoomIn", ctx2.visible[0]!, { start: 0, end: 0 }, ctx2.context);
     strictEqual(ctx2.opened[0], original);
-    runOutlineAction("zoom-out", ctx2.visible[0]!, { start: 0, end: 0 }, ctx2.context);
+    runOutlineAction("nav.zoomOut", ctx2.visible[0]!, { start: 0, end: 0 }, ctx2.context);
     strictEqual(ctx2.getWentBack(), 1);
     strictEqual(typeof promote, "function");
+
+    // Batch cycleDone & batch delete on top-level rows [original, sibling] undo in single steps.
+    const topRows = [ctx2.visible[0]!, ctx2.visible[2]!];
+    const batchCtx = createContext(workspace, workspace.system.home, topRows);
+    runOutlineAction("outline.cycleDone", topRows[0]!, { start: 0, end: 0 }, batchCtx.context);
+    deepStrictEqual(
+      [original, sibling].map((n) => workspace.readDoneState(n).showCheckbox),
+      [true, true],
+    );
+    runOutlineAction("outline.deleteNode", topRows[0]!, { start: 0, end: 0 }, batchCtx.context);
+    strictEqual(workspace.readOutline(workspace.system.home).rows.length, 0);
+    strictEqual(batchCtx.getCleared(), 1);
+    workspace.undo();
+    strictEqual(workspace.readOutline(workspace.system.home).rows.length, 2);
+  } finally {
+    workspace.close();
+  }
+});
+
+test("caret-only outdent from a live search inserts a reference in grandparent while preserving exact pathKey focus on the original search row", () => {
+  const workspace = Workspace.create(1n, { name: "SearchOutdentCaretFocus" });
+  try {
+    const search = workspace.execute(create, workspace.system.home)!;
+    workspace.execute(editText, search, [{ insert: "MySearch" }]);
+    workspace.execute(convertToSearch, { parent: workspace.system.home, node: search }, { type: "empty" }, "MySearch");
+    const ownChild = workspace.execute(create, search)!;
+    workspace.execute(editText, ownChild, [{ insert: "SearchItem" }]);
+
+    const searchPathKey = `${workspace.system.home}/${search}`;
+    const ctx = createContext(workspace, workspace.system.home, [], new Map([[searchPathKey, true]]));
+    const childRow = ctx.visible.find((row) => row.line.node === ownChild)!;
+    strictEqual(childRow.pathKey, `${workspace.system.home}/${search}/${ownChild}`);
+
+    runOutlineAction("outline.outdent", childRow, { start: 3, end: 3 }, ctx.context);
+    // Reference was added under Home right after search, while focus stays strictly on the original search pathKey!
+    deepStrictEqual(
+      workspace.readOutline(workspace.system.home).rows.map((r) => r.node),
+      [search, ownChild],
+    );
+    deepStrictEqual(ctx.focused.at(-1), { node: ownChild, offset: 3, pathKey: childRow.pathKey });
   } finally {
     workspace.close();
   }
@@ -141,18 +235,18 @@ test("duplicate references to the same node have distinct occurrence paths for i
     strictEqual(sharedRows.length, 3);
     const refInA = sharedRows[1]!;
     const refInB = sharedRows[2]!;
-    strictEqual(refInA.key === refInB.key, false);
+    strictEqual(refInA.pathKey === refInB.pathKey, false);
 
     // Collapsing only refInB leaves refInA expanded, and moving down from refInB focuses After B (not After A).
-    const collapsed = new Map<string, boolean>([[refInB.key, false]]);
-    const afterCollapse = createContext(workspace, home, collapsed);
-    const refInAAfter = afterCollapse.visible.find((row) => row.key === refInA.key)!;
-    const refInBAfter = afterCollapse.visible.find((row) => row.key === refInB.key)!;
+    const collapsed = new Map<string, boolean>([[refInB.pathKey, false]]);
+    const afterCollapse = createContext(workspace, home, [], collapsed);
+    const refInAAfter = afterCollapse.visible.find((row) => row.pathKey === refInA.pathKey)!;
+    const refInBAfter = afterCollapse.visible.find((row) => row.pathKey === refInB.pathKey)!;
     strictEqual(refInAAfter.expanded, true);
     strictEqual(refInBAfter.expanded, false);
 
-    runOutlineAction("move-down", refInBAfter, { start: 0, end: 0 }, afterCollapse.context);
-    const focusedRow = afterCollapse.visible.find((row) => row.key === afterCollapse.focused.at(-1)?.key);
+    runOutlineAction("outline.moveDown", refInBAfter, { start: 0, end: 0 }, afterCollapse.context);
+    const focusedRow = afterCollapse.visible.find((row) => row.pathKey === afterCollapse.focused.at(-1)?.pathKey);
     strictEqual(plainText(focusedRow!.line.name), "After B");
   } finally {
     workspace.close();
@@ -180,36 +274,36 @@ test("reordering under hidden table columns resolves the real unfiltered target 
     // Unfiltered Alice order: [角色, 团队, 邮箱, 负责模块].
     // With 角色 & 团队 hidden as table columns, visible children are [邮箱, 负责模块].
     const expanded = new Map<string, boolean>([[`${home}/${alice}`, true]]);
-    const ctx = createContext(workspace, home, expanded, {
+    const ctx = createContext(workspace, home, [], expanded, {
       defaultCollapseTopLevel: true,
       excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
     });
     const emailRow = ctx.visible.find((row) => plainText(row.line.name) === "邮箱")!;
-    runOutlineAction("move-row-down", emailRow, { start: 0, end: 0 }, ctx.context);
+    runOutlineAction("outline.moveRowDown", emailRow, { start: 0, end: 0 }, ctx.context);
 
     deepStrictEqual(
       workspace.readOutline(alice).rows.map((row) => plainText(row.name)),
       ["角色", "团队", "负责模块", "邮箱"],
     );
 
-    const ctxAfter = createContext(workspace, home, expanded, {
+    const ctxAfter = createContext(workspace, home, [], expanded, {
       defaultCollapseTopLevel: true,
       excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
     });
     const emailRowAfter = ctxAfter.visible.find((row) => plainText(row.line.name) === "邮箱")!;
-    runOutlineAction("move-row-up", emailRowAfter, { start: 0, end: 0 }, ctxAfter.context);
+    runOutlineAction("outline.moveRowUp", emailRowAfter, { start: 0, end: 0 }, ctxAfter.context);
     deepStrictEqual(
       workspace.readOutline(alice).rows.map((row) => plainText(row.name)),
       ["角色", "团队", "邮箱", "负责模块"],
     );
 
     // Pressing Tab on the first visible child (邮箱) must NOT indent into the hidden 团队 column tuple.
-    const ctxIndent = createContext(workspace, home, expanded, {
+    const ctxIndent = createContext(workspace, home, [], expanded, {
       defaultCollapseTopLevel: true,
       excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
     });
     const firstVisible = ctxIndent.visible.find((row) => plainText(row.line.name) === "邮箱")!;
-    runOutlineAction("indent", firstVisible, { start: 0, end: 0 }, ctxIndent.context);
+    runOutlineAction("outline.indent", firstVisible, { start: 0, end: 0 }, ctxIndent.context);
     deepStrictEqual(
       workspace.readOutline(alice).rows.map((row) => plainText(row.name)),
       ["角色", "团队", "邮箱", "负责模块"],
@@ -224,12 +318,12 @@ test("reordering under hidden table columns resolves the real unfiltered target 
     // Ensure a hidden column tuple sits between 前备注 and 后备注 by moving 团队 before 后备注.
     const noteBeforeIndex = workspace.readOutline(alice).rows.findIndex((row) => row.node === noteBefore);
     workspace.execute(move, { parent: alice, node: teamTuple.node }, alice, noteBeforeIndex + 1);
-    const ctxSkipHidden = createContext(workspace, home, expanded, {
+    const ctxSkipHidden = createContext(workspace, home, [], expanded, {
       defaultCollapseTopLevel: true,
       excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
     });
     const afterRow = ctxSkipHidden.visible.find((row) => plainText(row.line.name) === "后备注")!;
-    runOutlineAction("indent", afterRow, { start: 0, end: 0 }, ctxSkipHidden.context);
+    runOutlineAction("outline.indent", afterRow, { start: 0, end: 0 }, ctxSkipHidden.context);
     deepStrictEqual(
       workspace.readOutline(noteBefore).rows.map((row) => plainText(row.name)),
       ["后备注"],
@@ -237,6 +331,49 @@ test("reordering under hidden table columns resolves the real unfiltered target 
     deepStrictEqual(
       workspace.readOutline(teamTuple.node).rows.map((row) => plainText(row.name)),
       [""],
+    );
+
+    // Multi-select batch move up on [B, C] skips a hidden column tuple sitting between A and B.
+    const hiddenHost = workspace.execute(create, home)!;
+    workspace.execute(editText, hiddenHost, [{ insert: "Host" }]);
+    workspace.execute(addTag, [hiddenHost], person);
+    const itemA = workspace.execute(create, hiddenHost)!;
+    workspace.execute(editText, itemA, [{ insert: "ItemA" }]);
+    workspace.execute(insertOptionalField, hiddenHost, roleField.field);
+    const itemB = workspace.execute(create, hiddenHost)!;
+    workspace.execute(editText, itemB, [{ insert: "ItemB" }]);
+    const itemC = workspace.execute(create, hiddenHost)!;
+    workspace.execute(editText, itemC, [{ insert: "ItemC" }]);
+    // Place the hidden 角色 field tuple strictly between ItemA and ItemB -> [ItemA, 角色, ItemB, ItemC].
+    const roleTuple = workspace.readOutline(hiddenHost).rows.find((row) => plainText(row.name) === "角色")!;
+    workspace.execute(move, { parent: hiddenHost, node: roleTuple.node }, hiddenHost, 1);
+    deepStrictEqual(
+      workspace.readOutline(hiddenHost).rows.map((row) => plainText(row.name)),
+      ["ItemA", "角色", "ItemB", "ItemC"],
+    );
+
+    const hostExpanded = new Map<string, boolean>([[`${home}/${hiddenHost}`, true]]);
+    const hostOptions = {
+      defaultCollapseTopLevel: true,
+      excludeFieldDefinitions: new Set([roleField.field]),
+    };
+    const beforeBatch = createContext(workspace, home, [], hostExpanded, hostOptions);
+    const rowB = beforeBatch.visible.find((row) => plainText(row.line.name) === "ItemB")!;
+    const rowC = beforeBatch.visible.find((row) => plainText(row.line.name) === "ItemC")!;
+    const batchMoveCtx = createContext(workspace, home, [rowB, rowC], hostExpanded, hostOptions);
+    runOutlineAction("outline.moveRowUp", rowB, { start: 0, end: 0 }, batchMoveCtx.context);
+    deepStrictEqual(
+      workspace.readOutline(hiddenHost).rows.map((row) => plainText(row.name)),
+      ["ItemB", "ItemC", "ItemA", "角色"],
+    );
+
+    // Enabling name sort on hiddenHost still keeps displayed table column tuples (角色) excluded from its expanded outline.
+    workspace.execute(setViewSort, hiddenHost, [{ field: { type: "name" }, direction: "asc" }]);
+    const sortedHost = createContext(workspace, home, [], hostExpanded, hostOptions);
+    const hostRow = sortedHost.visible.find((row) => row.line.node === hiddenHost)!;
+    deepStrictEqual(
+      hostRow.children.map((child) => plainText(child.line.name)),
+      ["ItemA", "ItemB", "ItemC"],
     );
   } finally {
     workspace.close();

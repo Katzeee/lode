@@ -14,7 +14,9 @@ export type KeyChord = Readonly<{
 }>;
 
 export type CommandId =
+  | "command.openLine"
   | "nav.search"
+  | "nav.today"
   | "nav.back"
   | "nav.forward"
   | "nav.zoomIn"
@@ -31,10 +33,14 @@ export type CommandId =
   | "outline.moveDown"
   | "outline.moveRowUp"
   | "outline.moveRowDown"
+  | "outline.selectUp"
+  | "outline.selectDown"
+  | "outline.selectAll"
   | "outline.expand"
   | "outline.collapse"
   | "outline.undo"
   | "outline.redo"
+  | "tag.add"
   | "format.bold"
   | "format.italic"
   | "format.strike"
@@ -63,7 +69,16 @@ export const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.p
 export const currentPlatform: KeybindingPlatform = isMac ? "mac" : "other";
 
 export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
-  { command: "nav.search", scope: "global", all: [{ key: "k", mod: true }] },
+  {
+    command: "command.openLine",
+    scope: "global",
+    all: [
+      { key: "k", mod: true },
+      { key: "p", mod: true, shift: true },
+    ],
+  },
+  { command: "nav.search", scope: "global", all: [{ key: "s", mod: true }] },
+  { command: "nav.today", scope: "global", all: [{ key: "d", ctrl: true, shift: true }] },
   {
     command: "nav.back",
     scope: "global",
@@ -124,6 +139,9 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
       { key: "ArrowDown", alt: true, shift: true },
     ],
   },
+  { command: "outline.selectUp", scope: "outline", all: [{ key: "ArrowUp", shift: true }] },
+  { command: "outline.selectDown", scope: "outline", all: [{ key: "ArrowDown", shift: true }] },
+  { command: "outline.selectAll", scope: "outline", all: [{ key: "a", mod: true }] },
   { command: "outline.collapse", scope: "outline", all: [{ key: "ArrowUp", mod: true }] },
   { command: "outline.expand", scope: "outline", all: [{ key: "ArrowDown", mod: true }] },
   { command: "outline.moveUp", scope: "outline", all: [{ key: "ArrowUp" }] },
@@ -137,6 +155,7 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
       { key: "y", mod: true },
     ],
   },
+  { command: "tag.add", scope: "outline", all: [{ key: "t", ctrl: true, shift: true }] },
   { command: "format.bold", scope: "format", all: [{ key: "b", mod: true }] },
   { command: "format.italic", scope: "format", all: [{ key: "i", mod: true }] },
   { command: "format.strike", scope: "format", all: [{ key: "x", mod: true, shift: true }] },

@@ -56,7 +56,7 @@ export function SupertagShortcutsSection({
               <Flex direction="column" gap="2">
                 {homepage.entries.map((entry) => {
                   const label = plainText(entry.header.name).trim() || t("nav.untitled");
-                  const isSearch = entry.kind === "search" || replica.readLiveSearch(entry.node) !== undefined;
+                  const isSearch = entry.kind === "search" || entry.header.kind === "search";
                   return (
                     <Flex align="center" gap="2" justify="between" key={entry.node}>
                       <Flex align="center" gap="2" minWidth="0">

@@ -1,8 +1,9 @@
-// Purpose: Builds path-keyed outline trees (with filtered/sorted/search views, inline custom views, and table-column tuple filtering) and reads text runs.
+// Purpose: Builds materialization-invariant path-keyed outline trees (with filtered/sorted/search views, inline custom views, and table-column tuple filtering) and reads text runs.
 
 import {
   addressKey,
   isProjected,
+  sameAddress,
   type NodeAddress,
   type NodeId,
   type NodeViewItems,
@@ -10,8 +11,19 @@ import {
   type OutlineRow,
   type Workspace,
 } from "@lode/core";
+import { viewAccountFor } from "./node-view-helpers.ts";
 
-/** Full occurrence path of address keys from the enclosing pane root down to a specific row. */
+/**
+ * Materialization-invariant identity for a node address in Desktop UI state (`pathKey`, selection,
+ * `expandedOverrides`, `ViewToolbarController`, focus): reads the exact `NodeId` the address holds
+ * or will allocate on next materialization (including 2nd+ template copy generations `#1`, `#2`, ...),
+ * so UI state keyed by path survives materialization at every generation without migration.
+ */
+export function stableAddressKey(replica: Workspace, address: NodeAddress): string {
+  return replica.readStableId(address);
+}
+
+/** Full occurrence path of materialization-invariant node keys from the enclosing pane root down to a specific row. */
 export type NodePath = readonly string[];
 
 export const pathKeyOf = (path: NodePath): string => path.join("/");
@@ -22,30 +34,45 @@ export type TreeRow = {
   line: OutlineRow;
   /** Occurrence path from the pane root to this row (distinguishes duplicate references). */
   path: NodePath;
-  /** Stable occurrence key (`pathKeyOf(path)`) for UI expansion, focus, and selection. */
+  /** Materialization-invariant node key (`stableAddressKey(replica, line.node)`). */
   key: string;
+  /** Stable occurrence key (`pathKeyOf(path)`) for UI expansion, focus, selection, and inline toolbars. */
+  pathKey: string;
   depth: number;
   siblingIndex: number;
   siblingCount: number;
   grandparent: NodeAddress | undefined;
   previousSibling: OutlineRow | undefined;
+  previousSiblingPathKey: string | undefined;
+  previousSiblingExpanded: boolean | undefined;
   nextSibling: OutlineRow | undefined;
   hasVisibleChildren: boolean;
   canExpand: boolean;
   expanded: boolean;
+  viewItems?: NodeViewItems;
   children: TreeRow[];
 };
 
 export type BuildOutlineOptions = Readonly<{
-  /** Path from pane root to `root` (defaults to `[addressKey(root)]`). Used for path-keyed state and cross-view cycle detection. */
+  /** Path from pane root to `root` (defaults to `[stableAddressKey(replica, root)]`). Used for path-keyed state and cross-view cycle detection. */
   rootPath?: NodePath;
   viewItems?: NodeViewItems;
   accountId?: string;
+  isTrashRoot?: boolean;
   /** Table rows start collapsed at top level (depth 0) until explicitly expanded, matching the reference system. */
   defaultCollapseTopLevel?: boolean;
   /** Tuple definitions already shown as columns in an enclosing Table are omitted from depth-0 expanded children. */
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
 }>;
+
+function isViewEligibleNode(replica: Workspace, line: OutlineRow, isTrashRoot: boolean): boolean {
+  return (
+    !isTrashRoot &&
+    line.kind !== "tuple" &&
+    !sameAddress(line.node, replica.system.schema) &&
+    !sameAddress(line.node, replica.system.trash)
+  );
+}
 
 function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeViewItems): OutlineRow[] {
   const outline = replica.readOutline(parent);
@@ -57,7 +84,7 @@ function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeVi
     }
     const header = replica.readNodeHeader(item.address);
     const sub = replica.readOutline(item.address);
-    const isSearch = replica.readLiveSearch(item.address) !== undefined;
+    const isSearch = header.kind === "search";
     return {
       parent,
       node: item.address,
@@ -97,12 +124,13 @@ export function buildOutlineTree(
   options: BuildOutlineOptions = {},
 ): { roots: TreeRow[]; visible: TreeRow[]; offersChildInput: boolean } {
   const {
-    rootPath = [addressKey(root)],
+    rootPath = [stableAddressKey(replica, root)],
     viewItems,
+    isTrashRoot = false,
     defaultCollapseTopLevel = false,
     excludeFieldDefinitions,
   } = options;
-  const accountId = "accountId" in options ? options.accountId : replica.usesPersonalViews() ? "local" : undefined;
+  const accountId = "accountId" in options ? options.accountId : viewAccountFor(replica);
   const visible: TreeRow[] = [];
 
   function visit(
@@ -114,12 +142,17 @@ export function buildOutlineTree(
   ): TreeRow[] {
     const rows: TreeRow[] = [];
     for (const [index, line] of lines.entries()) {
-      const nodeKey = addressKey(line.node);
+      const nodeKey = stableAddressKey(replica, line.node);
       const rowPath = extendPath(parentPath, nodeKey);
-      const key = pathKeyOf(rowPath);
-      const isCustomView =
-        line.kind !== "tuple" && replica.readNodeView(line.node, accountId).config.viewType !== "outline";
-      const isSearchLine = line.kind === "search";
+      const pathKey = pathKeyOf(rowPath);
+      const viewEligible = isViewEligibleNode(replica, line, isTrashRoot);
+      const isSearchLine = viewEligible && line.kind === "search";
+      const nodeView = viewEligible ? replica.readNodeView(line.node, accountId) : undefined;
+      const isCustomView = nodeView !== undefined && nodeView.config.viewType !== "outline";
+      const hasInlineView =
+        isSearchLine ||
+        (nodeView !== undefined &&
+          (isCustomView || nodeView.config.filters.length > 0 || nodeView.config.sort.length > 0));
       const excludeAtDepth = depth === 0 ? excludeFieldDefinitions : undefined;
       const filteredDirectChildren =
         !isSearchLine && line.hasChildren && excludeAtDepth !== undefined && excludeAtDepth.size > 0
@@ -128,21 +161,26 @@ export function buildOutlineTree(
       const hasVisibleChildren =
         filteredDirectChildren !== undefined ? filteredDirectChildren.length > 0 : line.hasChildren;
       const collapseByDefault = defaultCollapseTopLevel && depth === 0;
+      // Nested live searches stay collapsed by default so mutually-matching searches only evaluate on explicit user expand.
       const defaultExpanded =
         !collapseByDefault && (hasVisibleChildren || isCustomView) && line.kind !== "journal" && !isSearchLine;
-      const canExpand =
-        (hasVisibleChildren || line.offersChildInput || isSearchLine || isCustomView) && !parentPath.includes(nodeKey);
+      const canExpand = (hasVisibleChildren || line.offersChildInput || hasInlineView) && !parentPath.includes(nodeKey);
       // Path key takes precedence; single-segment nodeKey fallback preserves seed-collapse presets.
-      const expanded = canExpand && (expandedOverrides.get(key) ?? expandedOverrides.get(nodeKey) ?? defaultExpanded);
+      const expanded =
+        canExpand && (expandedOverrides.get(pathKey) ?? expandedOverrides.get(nodeKey) ?? defaultExpanded);
+      const previousRow = index > 0 ? rows[index - 1] : undefined;
       const row: TreeRow = {
         line,
         path: rowPath,
-        key,
+        key: nodeKey,
+        pathKey,
         depth,
         siblingIndex: index,
         siblingCount: lines.length,
         grandparent,
-        previousSibling: index > 0 ? lines[index - 1] : undefined,
+        previousSibling: previousRow?.line,
+        previousSiblingPathKey: previousRow?.pathKey,
+        previousSiblingExpanded: previousRow?.expanded,
         nextSibling: index + 1 < lines.length ? lines[index + 1] : undefined,
         hasVisibleChildren,
         canExpand,
@@ -151,11 +189,26 @@ export function buildOutlineTree(
       };
       rows.push(row);
       visible.push(row);
-      if (expanded && !isCustomView) {
-        if (isSearchLine) {
-          const searchItems = replica.readViewItems(line.node, accountId);
-          row.children = visit(line.node, rowPath, viewItemRows(replica, line.node, searchItems), depth + 1, parent);
-        } else if (filteredDirectChildren !== undefined) {
+      if (expanded) {
+        if (viewEligible) {
+          const childViewItems = replica.readViewItems(line.node, accountId);
+          row.viewItems = childViewItems;
+          if (isCustomView) {
+            continue;
+          }
+          const useChildView =
+            isSearchLine || childViewItems.view.config.filters.length > 0 || childViewItems.view.config.sort.length > 0;
+          if (useChildView) {
+            const viewRows = viewItemRows(replica, line.node, childViewItems);
+            const filteredViewRows =
+              !isSearchLine && excludeAtDepth !== undefined && excludeAtDepth.size > 0
+                ? filterDisplayedColumnTuples(viewRows, excludeAtDepth)
+                : viewRows;
+            row.children = visit(line.node, rowPath, filteredViewRows, depth + 1, parent);
+            continue;
+          }
+        }
+        if (filteredDirectChildren !== undefined) {
           row.children = visit(line.node, rowPath, filteredDirectChildren, depth + 1, parent);
         } else if (line.hasChildren) {
           row.children = visit(line.node, rowPath, replica.readOutline(line.node).rows, depth + 1, parent);
@@ -166,7 +219,7 @@ export function buildOutlineTree(
   }
 
   const outline = replica.readOutline(root);
-  const isSearch = replica.readLiveSearch(root) !== undefined;
+  const isSearch = replica.readNodeHeader(root).kind === "search";
   const useViewItems =
     viewItems !== undefined &&
     (isSearch || viewItems.view.config.filters.length > 0 || viewItems.view.config.sort.length > 0);

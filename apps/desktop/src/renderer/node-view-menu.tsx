@@ -31,16 +31,17 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { useViewToolbar } from "./command-host-context.tsx";
 import { sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
+import { defaultViewToolbarVisible, viewToolbarKey } from "./view-toolbar-controller.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type NodeViewMenuProps = Readonly<{
   replica: Workspace;
   address: NodeAddress;
+  viewKey: string;
   view: EffectiveNodeView;
   candidateFields: readonly NodeId[];
-  showToolbar: boolean;
-  onShowToolbarChange: (show: boolean) => void;
   closing: boolean;
   extraItems?: ReactNode;
 }>;
@@ -48,14 +49,18 @@ type NodeViewMenuProps = Readonly<{
 export function NodeViewMenu({
   replica,
   address,
+  viewKey,
   view,
   candidateFields,
-  showToolbar,
-  onShowToolbarChange,
   closing,
   extraItems,
 }: NodeViewMenuProps) {
   const { t } = useI18n();
+  const toolbar = useViewToolbar();
+  const key = viewToolbarKey(replica, viewKey);
+  const defaultVisible = defaultViewToolbarVisible(replica, address, view);
+  const showToolbar = toolbar.isVisible(key, defaultVisible);
+  const onShowToolbarChange = (show: boolean) => (show ? toolbar.showToolbar(key) : toolbar.hideToolbar(key));
   const viewAccount = viewAccountFor(replica);
   const { config } = view;
   const viewMode = config.viewType === "table" ? "table" : "outline";

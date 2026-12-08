@@ -1,4 +1,4 @@
-// Purpose: Provides the Add Tag dialog for applying or creating supertags from menus and headers.
+// Purpose: Provides the Add Tag dialog for applying or creating supertags across one or multiple selected nodes.
 
 import { useEffect, useRef, useState } from "react";
 import { addTag, createAndApplyTag, type NodeAddress, type Workspace } from "@lode/core";
@@ -11,16 +11,17 @@ import type { WorkspaceSessions } from "./workspace-sessions.ts";
 type AddTagDialogProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
-  host: NodeAddress | undefined;
+  hosts: readonly NodeAddress[] | undefined;
   onOpenChange: (open: boolean) => void;
 }>;
 
-export function AddTagDialog({ sessions, replica, host, onOpenChange }: AddTagDialogProps) {
+export function AddTagDialog({ sessions, replica, hosts, onOpenChange }: AddTagDialogProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const open = host !== undefined;
+  const primaryHost = hosts?.[0];
+  const open = primaryHost !== undefined;
 
   useEffect(() => {
     if (open) {
@@ -28,22 +29,24 @@ export function AddTagDialog({ sessions, replica, host, onOpenChange }: AddTagDi
       setSelectedIndex(0);
       queueMicrotask(() => inputRef.current?.focus());
     }
-  }, [open, host]);
+  }, [open, primaryHost]);
 
-  const { result, loading } = useTagQuery(open, sessions, replica, host, query);
+  const { result, loading } = useTagQuery(open, sessions, replica, primaryHost, query);
   const items =
-    host === undefined ? [] : buildTagOptions(replica, host, query, result, (name) => t("tag.create", name));
+    primaryHost === undefined
+      ? []
+      : buildTagOptions(replica, primaryHost, query, result, (name) => t("tag.create", name));
 
   const clampedIndex = items.length === 0 ? -1 : Math.min(selectedIndex, items.length - 1);
 
   const choose = (item: TagOption) => {
-    if (host === undefined) {
+    if (hosts === undefined || hosts.length === 0) {
       return;
     }
     if (item.kind === "existing") {
-      replica.execute(addTag, [host], item.node);
+      replica.execute(addTag, hosts, item.node);
     } else {
-      replica.execute(createAndApplyTag, [host], item.name);
+      replica.execute(createAndApplyTag, hosts, item.name);
     }
     onOpenChange(false);
   };

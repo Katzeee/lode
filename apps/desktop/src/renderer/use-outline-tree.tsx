@@ -1,23 +1,19 @@
-// Purpose: Connects a NodeView (outline or table) to the enclosing pane's path-keyed NodeTreeContext for tree building, actions, and inline drafts.
+// Purpose: Connects a NodeView (outline or table) to the pane's NodeTreeContext, occurrence-path selection, draft creation, and active Command Host surface registration.
 
-import type { ReactNode } from "react";
-import {
-  addressKey,
-  create,
-  editText,
-  sameAddress,
-  type NodeAddress,
-  type NodeId,
-  type NodeViewItems,
-} from "@lode/core";
-import { Outline } from "@cairn/ui";
-import { useI18n } from "../i18n/react.tsx";
-import type { LineDelta } from "./line-document.ts";
-import { LineEditor, type LineAction } from "./line-editor.tsx";
-import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
+import { useCallback, useEffect, useId, useMemo, useRef } from "react";
+import type { NodeAddress, NodeId, NodeViewItems } from "@lode/core";
+import { useCommandHost } from "./command-host-context.tsx";
+import type { OutlineRowsTarget, RegistryCommandId } from "./commands/types.ts";
+import type { LineRange } from "./line-editor.tsx";
+import { useNodeTreePane } from "./node-tree-context.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
 import type { ActionContext } from "./outline-actions.ts";
-import { buildOutlineTree, extendPath, pathKeyOf, plainText, type NodePath } from "./workspace-helpers.ts";
+import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
+import { isRowEffectivelySelected } from "./outline-selection.ts";
+import type { RowInteractionHandlers } from "./outline-row.tsx";
+import { useOutlineDraft } from "./use-outline-draft.tsx";
+import { useOutlineSelection } from "./use-outline-selection.ts";
+import { buildOutlineTree, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
   root: NodeAddress;
@@ -38,124 +34,193 @@ export function useOutlineTree({
   inTableCell = false,
   createDraftNode,
 }: Options) {
-  const { t } = useI18n();
+  const host = useCommandHost();
   const pane = useNodeTreePane();
-  const { replica, closing } = pane;
+  const { replica, isTrashRoot, directFocus, moveFocusVertical, moveFocusVerticalPath, resetGoal, setExpanded } = pane;
+  const surfaceId = useId();
+  const rootRef = useRef<HTMLDivElement>(null);
+  const { clearActiveSurface } = host;
+
+  useEffect(() => () => clearActiveSurface(surfaceId), [clearActiveSurface, surfaceId]);
 
   const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, pane.expandedByPath, {
     rootPath,
     viewItems,
     accountId: viewAccountFor(replica),
+    isTrashRoot,
     defaultCollapseTopLevel,
     excludeFieldDefinitions,
   });
-  const visibleIndex = new Map(visible.map((row, index) => [row.key, index]));
-  const actionContext: ActionContext = {
-    replica,
+  const visibleIndex = useMemo(() => new Map(visible.map((row, index) => [row.pathKey, index])), [visible]);
+
+  const activateSurfaceRef = useRef<() => void>(() => {});
+  const onActivateSurface = useCallback(() => activateSurfaceRef.current(), []);
+  const sel = useOutlineSelection({ replica, root, visible, rootRef, onActivateSurface });
+
+  const draft = useOutlineDraft({
+    root,
     visible,
-    visibleIndex,
-    directFocus: pane.directFocus,
-    moveFocusVertical: pane.moveFocusVertical,
-    resolveVerticalTarget: inTableCell ? undefined : pane.resolveVerticalTarget,
-    resetGoal: pane.resetGoal,
-    setExpanded: pane.setExpanded,
-    onOpenNode: pane.onOpenNode,
-    onGoBack: pane.onZoomOut,
-    history: pane.history,
+    clearSelection: sel.clearSelection,
+    createDraftNode,
+  });
+
+  type BuildRowsTarget = (
+    overrideFocused?: TreeRow,
+    overrideSelected?: readonly TreeRow[],
+    caretRange?: LineRange,
+    overrideSelectedTopLevel?: readonly TreeRow[],
+  ) => OutlineRowsTarget;
+  const liveRef = useRef<{
+    buildRowsTarget: BuildRowsTarget;
+    stepSelection: typeof sel.stepSelectionFromActive;
+    clearSelection: typeof sel.clearSelection;
+  }>({
+    buildRowsTarget: () => {
+      throw new Error("buildRowsTarget invoked before initialization");
+    },
+    stepSelection: sel.stepSelectionFromActive,
+    clearSelection: sel.clearSelection,
+  });
+
+  const executeRowCommand = useCallback(
+    (id: RegistryCommandId, row: TreeRow, range: LineRange): boolean =>
+      host.executeCommand(id, liveRef.current.buildRowsTarget(row, undefined, range), replica),
+    [host, replica],
+  );
+
+  const actionContext: ActionContext = useMemo(
+    () => ({
+      replica,
+      visible,
+      visibleIndex,
+      selection: sel.selection,
+      selectedTopLevel: sel.selectedTopLevel,
+      directFocus,
+      moveFocusVertical,
+      moveFocusVerticalPath,
+      resolveVerticalTarget: inTableCell ? undefined : pane.resolveVerticalTarget,
+      resetGoal,
+      setExpanded,
+      executeCommand: executeRowCommand,
+      onStepSelection: sel.stepSelection,
+      onClearSelection: sel.clearSelection,
+      onRetainSelectionPaths: sel.retainSelectionPaths,
+    }),
+    [
+      directFocus,
+      executeRowCommand,
+      inTableCell,
+      moveFocusVertical,
+      moveFocusVerticalPath,
+      pane.resolveVerticalTarget,
+      replica,
+      resetGoal,
+      sel.clearSelection,
+      sel.retainSelectionPaths,
+      sel.selection,
+      sel.selectedTopLevel,
+      sel.stepSelection,
+      setExpanded,
+      visible,
+      visibleIndex,
+    ],
+  );
+
+  const buildRowsTarget = useCallback(
+    (
+      overrideFocused?: TreeRow,
+      overrideSelected?: readonly TreeRow[],
+      caretRange?: LineRange,
+      overrideSelectedTopLevel?: readonly TreeRow[],
+    ): OutlineRowsTarget => {
+      const focusedRow =
+        overrideFocused ?? visible.find((row) => row.pathKey === sel.focusedPathKey) ?? sel.selectedTopLevel[0];
+      return {
+        kind: "outline-rows",
+        root,
+        focusedRow,
+        caretRange,
+        selectedRows: overrideSelected ?? sel.selectedRows,
+        selectedTopLevelRows:
+          overrideSelectedTopLevel ?? (overrideSelected === undefined ? sel.selectedTopLevel : overrideSelected),
+        isTrashRoot,
+        onToggleExpand: setExpanded,
+        onRestoreFromTrash: pane.onRestoreFromTrash,
+        onDeleteRows: (rows) => void runBatchDelete(rows, actionContext),
+        onIndentRows: (rows, range) => void runBatchIndent(rows, actionContext, range),
+        onOutdentRows: (rows, range) => void runBatchOutdent(rows, actionContext, range),
+        onMoveRows: (rows, dir, range) => void runBatchMove(rows, dir, actionContext, range),
+        onRestoreCaret: (node, range, pathKey) => directFocus(node, range.start, range.end, pathKey),
+        onSelectSingle: sel.selectSingle,
+        onSelectAll: () => sel.selectAll(focusedRow),
+        onClearSelection: sel.clearSelection,
+        onPasteAtRow: pane.pasteAtRow,
+        onZoomOut: pane.onZoomOut,
+      };
+    },
+    [
+      actionContext,
+      directFocus,
+      isTrashRoot,
+      pane.onRestoreFromTrash,
+      pane.onZoomOut,
+      pane.pasteAtRow,
+      root,
+      sel.clearSelection,
+      sel.focusedPathKey,
+      sel.selectAll,
+      sel.selectSingle,
+      sel.selectedRows,
+      sel.selectedTopLevel,
+      setExpanded,
+      visible,
+    ],
+  );
+  liveRef.current = {
+    buildRowsTarget,
+    stepSelection: sel.stepSelectionFromActive,
+    clearSelection: sel.clearSelection,
   };
 
-  const spawnDraft = (parent: NodeAddress): NodeAddress | undefined =>
-    createDraftNode !== undefined && sameAddress(parent, root)
-      ? createDraftNode(parent)
-      : replica.execute(create, parent);
-
-  const materializeDraft = (parent: NodeAddress, parentPath: NodePath, delta: LineDelta[], caret: number) => {
-    if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
-      return;
-    }
-    const node = spawnDraft(parent);
-    if (node !== undefined) {
-      replica.execute(editText, node, delta);
-      pane.clearDraft();
-      pane.directFocus(pathKeyOf(extendPath(parentPath, addressKey(node))), caret);
-    }
+  activateSurfaceRef.current = () => {
+    host.setActiveSurface({
+      id: surfaceId,
+      getTarget: () => liveRef.current.buildRowsTarget(),
+      stepSelection: (direction) => liveRef.current.stepSelection(direction),
+      clearSelection: () => liveRef.current.clearSelection(),
+    });
   };
 
-  const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction) => {
-    if (action === "enter") {
-      // On a live search container, pressing Enter on an empty draft keeps the draft editable
-      // instead of creating an empty untitled node that may not stay visible or focused.
-      if (replica.readLiveSearch(parent) !== undefined) {
-        return;
-      }
-      const created = spawnDraft(parent);
-      if (created !== undefined) {
-        pane.clearDraft();
-        pane.directFocus(pathKeyOf(extendPath(parentPath, addressKey(created))), 0);
-      }
-      return;
-    }
-    if (action === "undo" || action === "redo") {
-      pane.history(action);
-      return;
-    }
-    if (action === "escape" || action === "zoom-out") {
-      pane.clearDraft();
-      if (action === "zoom-out") {
-        pane.onZoomOut();
-      }
-      return;
-    }
-    if (action === "backspace-start" || action === "move-up") {
-      pane.clearDraft();
-      const target = sameAddress(parent, root)
-        ? visible.at(-1)
-        : visible.find((row) => row.key === pathKeyOf(parentPath));
-      if (target !== undefined) {
-        pane.directFocus(target.key, plainText(target.line.name).length);
-      } else if (!sameAddress(parent, root)) {
-        pane.directFocus(pathKeyOf(parentPath), 0);
-      }
-    }
+  const rowInteractions: RowInteractionHandlers = {
+    onKeyIntercept: (event) => host.tagKeyHandlerRef.current?.(event) ?? false,
+    onTagTrigger: pane.handleTagTrigger,
+    onCopyReference: pane.copyReference,
+    onPasteReferenceAtRow: pane.pasteAtRow,
+    onRowFocus: sel.onRowFocus,
+    onRowMouseDown: sel.onRowMouseDown,
+    onClearSelection: sel.clearSelection,
+    buildMenuTarget: (row) => {
+      const partOfSelection = sel.selectedRows.length > 1 && isRowEffectivelySelected(sel.selection, row.pathKey);
+      return partOfSelection
+        ? buildRowsTarget(row, sel.selectedRows, undefined, sel.selectedTopLevel)
+        : buildRowsTarget(row, [], undefined, []);
+    },
   };
-
-  function renderPlaceholder(parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode {
-    const parentPathKey = pathKeyOf(parentPath);
-    if (pane.draftPathKey === parentPathKey) {
-      const key = draftFocusKey(parentPathKey);
-      return (
-        <Outline.Placeholder
-          content={
-            <LineEditor
-              act={(action) => actDraft(parent, parentPath, action)}
-              edit={(delta, caret) => materializeDraft(parent, parentPath, delta, caret)}
-              focus={pane.focus?.key === key ? pane.focus : undefined}
-              onBlur={pane.clearDraft}
-              onPasteReference={
-                closing ? undefined : (reference) => pane.interactions.pasteInParent(parent, parentPath, reference)
-              }
-              onResetGoal={pane.resetGoal}
-              placeholder={t("outline.emptyHint")}
-              runs={[]}
-              writable={!closing}
-            />
-          }
-        />
-      );
-    }
-    return (
-      <Outline.Placeholder
-        disabled={closing}
-        label={label ?? t("outline.addNode")}
-        onActivate={() => pane.activateDraft(parentPathKey)}
-      />
-    );
-  }
 
   return {
+    rootRef,
     roots,
+    visible,
+    selection: sel.selection,
+    selectedRows: sel.selectedRows,
+    selectedTopLevel: sel.selectedTopLevel,
     offersChildInput,
     actionContext,
-    renderPlaceholder,
+    rowInteractions,
+    onRowFocus: sel.onRowFocus,
+    onRootMouseDown: sel.onRootMouseDown,
+    renderPlaceholder: draft.renderPlaceholder,
   };
 }
+
+export type OutlineTreeController = ReturnType<typeof useOutlineTree>;

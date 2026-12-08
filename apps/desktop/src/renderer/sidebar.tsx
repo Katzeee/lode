@@ -7,7 +7,7 @@ import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
 import { formatShortcut } from "./keybindings.ts";
 import { nodeDisplayLabel } from "./journal-format.ts";
-import type { PinFor } from "./node-menu.tsx";
+import type { PinFor } from "./commands/pin.ts";
 import { SidebarTreeBranch } from "./sidebar-tree.tsx";
 import { plainText } from "./workspace-helpers.ts";
 

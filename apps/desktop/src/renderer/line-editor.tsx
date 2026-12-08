@@ -69,8 +69,15 @@ export function LineEditor(props: LineEditorProps) {
           event.preventDefault();
           return true;
         },
-        mousedown: () => {
+        focus: () => {
+          current.current.props.onFocus?.();
+          return false;
+        },
+        mousedown: (_active, event) => {
           current.current.props.onResetGoal?.();
+          if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
+            current.current.props.onClearSelection?.();
+          }
           return false;
         },
         click: (active, event) => handleMentionClick(active, event, current.current.props),
@@ -129,14 +136,26 @@ export function LineEditor(props: LineEditorProps) {
           }
           return true;
         }
-        const action = lineAction(active, event);
-        if (action === undefined || (!current.current.props.writable && (action === "undo" || action === "redo"))) {
+        const action = lineAction(active, event, current.current.props.hasRowSelection === true);
+        if (
+          action === undefined ||
+          (!current.current.props.writable && (action === "outline.undo" || action === "outline.redo"))
+        ) {
+          if (
+            current.current.props.hasRowSelection === true &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.altKey &&
+            event.key.length === 1
+          ) {
+            current.current.props.onClearSelection?.();
+          }
           return false;
         }
         if (current.current.props.writable || isNavigationAction(action)) {
           const { from, to, head } = active.state.selection;
           let caretX: number | undefined;
-          if (action === "move-up" || action === "move-down") {
+          if (action === "outline.moveUp" || action === "outline.moveDown") {
             try {
               caretX = active.coordsAtPos(head).left;
             } catch {

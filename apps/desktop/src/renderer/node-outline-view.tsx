@@ -1,4 +1,4 @@
-// Purpose: Renders the registered "outline" NodeView backed by the pane's shared NodeTreeContext.
+// Purpose: Renders the registered "outline" NodeView backed by the pane's shared NodeTreeContext, multi-selection, and drag-box selection.
 
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
@@ -30,14 +30,22 @@ export function NodeOutlineView({
   });
 
   return (
-    <Outline.Root busy={closing} inset={inset} label={title === undefined ? undefined : t("outline.region", title)}>
+    <Outline.Root
+      busy={closing}
+      inset={inset}
+      label={title === undefined ? undefined : t("outline.region", title)}
+      onMouseDown={inTableCell ? undefined : tree.onRootMouseDown}
+      ref={tree.rootRef}
+    >
       {tree.roots.map((row) => (
         <OutlineRow
           actionContext={tree.actionContext}
           inTableCell={inTableCell}
-          key={row.key}
+          interactions={tree.rowInteractions}
+          key={row.pathKey}
           renderPlaceholder={tree.renderPlaceholder}
           row={row}
+          selection={tree.selection}
         />
       ))}
       {showPlaceholder && tree.offersChildInput && tree.renderPlaceholder(node, nodePath)}

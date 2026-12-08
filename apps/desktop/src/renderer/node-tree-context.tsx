@@ -1,35 +1,46 @@
-// Purpose: Provides pane-scoped node UI state (path-keyed expansion, focus, selection seam, drafts, and a single overlay host) shared across Outline, Table, and nested views.
+// Purpose: Provides pane-scoped node UI state (materialization-invariant path-keyed expansion, focus, drafts, reference paste, and vertical navigation) shared across Outline, Table, and nested views.
 
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { addressKey, type NodeAddress, type Workspace } from "@lode/core";
-import type { Focus, LineRange } from "./line-editor.tsx";
-import type { PinFor } from "./node-menu.tsx";
-import { OutlineOverlays } from "./outline-overlays.tsx";
-import { useOutlineInteractions } from "./use-outline-interactions.ts";
-import { extendPath, pathKeyOf } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { isProjected, type NodeAddress, type NodeReference, type Workspace } from "@lode/core";
+import { toast } from "@cairn/ui";
+import { useI18n } from "../i18n/react.tsx";
+import { readReferenceClipboard } from "./clipboard.ts";
+import { useCommandHost } from "./command-host-context.tsx";
+import type { CopyReferencePayload, Focus, LineRange } from "./line-editor.tsx";
+import { pasteReference } from "./reference-dialogs.tsx";
+import type { TagAnchorRect } from "./tag-picker.tsx";
+import type { TagTrigger } from "./tag-trigger.ts";
+import {
+  extendPath,
+  pathKeyOf,
+  plainText,
+  stableAddressKey,
+  type NodePath,
+  type TreeRow,
+} from "./workspace-helpers.ts";
 
 export type NodeTreePane = Readonly<{
-  sessions: WorkspaceSessions;
   replica: Workspace;
   paneRoot: NodeAddress;
   closing: boolean;
   isTrashRoot: boolean;
   isSchemaRoot: boolean;
-  pinFor: PinFor;
   expandedByPath: ReadonlyMap<string, boolean>;
-  selectedPaths: ReadonlySet<string>;
   focus: Focus | undefined;
   draftPathKey: string | undefined;
-  interactions: ReturnType<typeof useOutlineInteractions>;
   setExpanded: (pathKey: string, open: boolean) => void;
-  setSelectedPaths: (next: ReadonlySet<string>) => void;
-  directFocus: (pathKey: string, offset: number, end?: number) => void;
-  moveFocusVertical: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
+  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
+  focusPath: (pathKey: string, offset: number, end?: number) => void;
+  moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
+  moveFocusVerticalPath: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
   resolveVerticalTarget: (pathKey: string, direction: "up" | "down") => string | undefined;
   resetGoal: () => void;
   activateDraft: (parentPathKey: string) => void;
   clearDraft: () => void;
+  copyReference: (node: NodeAddress, label: string, writeOs: boolean) => CopyReferencePayload | undefined;
+  pasteInParent: (parent: NodeAddress, parentPath: NodePath, explicit?: NodeReference) => void;
+  pasteAtRow: (row: TreeRow, explicit?: NodeReference) => void;
+  handleTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
   onOpenNode: (node: NodeAddress) => void;
   onZoomOut: () => void;
   onRestoreFromTrash: (node: NodeAddress) => void;
@@ -48,14 +59,17 @@ export function useNodeTreePane(): NodeTreePane {
 
 export const draftFocusKey = (parentPathKey: string): string => `__lode_draft__:${parentPathKey}`;
 
+const leafKeyOf = (pathKey: string): string => {
+  const slash = pathKey.lastIndexOf("/");
+  return slash >= 0 ? pathKey.slice(slash + 1) : pathKey;
+};
+
 type NodeTreeProviderProps = Readonly<{
-  sessions: WorkspaceSessions;
   replica: Workspace;
   paneRoot: NodeAddress;
   closing: boolean;
   isTrashRoot?: boolean;
   isSchemaRoot?: boolean;
-  pinFor: PinFor;
   initialExpanded?: () => ReadonlyMap<string, boolean>;
   onOpenNode: (node: NodeAddress) => void;
   onZoomOut: () => void;
@@ -64,53 +78,87 @@ type NodeTreeProviderProps = Readonly<{
 }>;
 
 export function NodeTreeProvider({
-  sessions,
   replica,
   paneRoot,
   closing,
   isTrashRoot = false,
   isSchemaRoot = false,
-  pinFor,
   initialExpanded,
   onOpenNode,
   onZoomOut,
   onRestoreFromTrash = () => undefined,
   children,
 }: NodeTreeProviderProps) {
+  const { t } = useI18n();
+  const host = useCommandHost();
   const [focus, setFocus] = useState<Focus>();
   const [draftPathKey, setDraftPathKey] = useState<string>();
   const [expandedByPath, setExpandedByPath] = useState<ReadonlyMap<string, boolean>>(
     () => initialExpanded?.() ?? new Map<string, boolean>(),
   );
-  const [selectedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(() => new Set<string>());
   const paneRef = useRef<HTMLDivElement>(null);
   const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
+  const { clearInlineTag } = host;
 
   useEffect(() => {
     setDraftPathKey(undefined);
-    setSelectedPaths(new Set<string>());
     goalColumn.current = undefined;
-  }, [replica, paneRoot]);
+    clearInlineTag();
+  }, [clearInlineTag, replica, paneRoot]);
 
-  const resetGoal = () => {
+  const resetGoal = useCallback(() => {
     goalColumn.current = undefined;
-  };
-  const directFocus = (pathKey: string, offset: number, end?: number) => {
+  }, []);
+
+  const directFocus = useCallback(
+    (node: NodeAddress, offset: number, end?: number, pathKey?: string) => {
+      goalColumn.current = undefined;
+      const key = stableAddressKey(replica, node);
+      setFocus((previous) => ({ key, pathKey, offset, end, sequence: (previous?.sequence ?? 0) + 1 }));
+    },
+    [replica],
+  );
+
+  const focusPath = useCallback((pathKey: string, offset: number, end?: number) => {
     goalColumn.current = undefined;
-    setFocus((previous) => ({ key: pathKey, offset, end, sequence: (previous?.sequence ?? 0) + 1 }));
-  };
-  const moveFocusVertical = (pathKey: string, direction: "up" | "down", range: LineRange) => {
-    goalColumn.current ??= { x: range.caretX, column: range.start };
-    const goal = goalColumn.current;
     setFocus((previous) => ({
-      key: pathKey,
+      key: leafKeyOf(pathKey),
+      pathKey,
+      offset,
+      end,
+      sequence: (previous?.sequence ?? 0) + 1,
+    }));
+  }, []);
+
+  const moveFocusVertical = useCallback(
+    (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => {
+      const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
+      const key = stableAddressKey(replica, node);
+      setFocus((previous) => ({
+        key,
+        pathKey,
+        offset: goal.column,
+        targetX: goal.x,
+        fromDirection: direction,
+        sequence: (previous?.sequence ?? 0) + 1,
+      }));
+    },
+    [replica],
+  );
+
+  const moveFocusVerticalPath = useCallback((pathKey: string, direction: "up" | "down", range: LineRange) => {
+    const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
+    setFocus((previous) => ({
+      key: leafKeyOf(pathKey),
+      pathKey,
       offset: goal.column,
       targetX: goal.x,
       fromDirection: direction,
       sequence: (previous?.sequence ?? 0) + 1,
     }));
-  };
-  const resolveVerticalTarget = (pathKey: string, direction: "up" | "down"): string | undefined => {
+  }, []);
+
+  const resolveVerticalTarget = useCallback((pathKey: string, direction: "up" | "down"): string | undefined => {
     const container = paneRef.current;
     if (container === null) {
       return undefined;
@@ -122,8 +170,9 @@ export function NodeTreeProvider({
     }
     const next = direction === "up" ? items[index - 1] : items[index + 1];
     return next?.dataset.navKey;
-  };
-  const activateDraft = (parentPathKey: string) => {
+  }, []);
+
+  const activateDraft = useCallback((parentPathKey: string) => {
     goalColumn.current = undefined;
     setDraftPathKey(parentPathKey);
     setFocus((previous) => ({
@@ -131,64 +180,132 @@ export function NodeTreeProvider({
       offset: 0,
       sequence: (previous?.sequence ?? 0) + 1,
     }));
-  };
-  const clearDraft = () => setDraftPathKey(undefined);
-  const setExpanded = (pathKey: string, open: boolean) => {
+  }, []);
+
+  const clearDraft = useCallback(() => setDraftPathKey(undefined), []);
+
+  const setExpanded = useCallback((pathKey: string, open: boolean) => {
     setExpandedByPath((current) => (current.get(pathKey) === open ? current : new Map(current).set(pathKey, open)));
-  };
-  const history = (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo());
+  }, []);
 
-  const interactions = useOutlineInteractions({
-    replica,
-    root: paneRoot,
-    closing,
-    directFocus,
-    clearDraft,
-  });
+  const history = useCallback(
+    (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo()),
+    [replica],
+  );
 
-  const value: NodeTreePane = {
-    sessions,
-    replica,
-    paneRoot,
-    closing,
-    isTrashRoot,
-    isSchemaRoot,
-    pinFor,
-    expandedByPath,
-    selectedPaths,
-    focus,
-    draftPathKey,
-    interactions,
-    setExpanded,
-    setSelectedPaths,
-    directFocus,
-    moveFocusVertical,
-    resolveVerticalTarget,
-    resetGoal,
-    activateDraft,
-    clearDraft,
-    onOpenNode,
-    onZoomOut,
-    onRestoreFromTrash,
-    history,
-  };
+  const copyReference = useCallback(
+    (node: NodeAddress, label: string, writeOs: boolean): CopyReferencePayload | undefined =>
+      host.copyReference(replica, node, label, writeOs),
+    [host, replica],
+  );
+
+  const pasteInParent = useCallback(
+    (parent: NodeAddress, parentPath: NodePath, explicit?: NodeReference) => {
+      const reference = explicit ?? readReferenceClipboard();
+      if (reference === undefined) {
+        toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
+        return;
+      }
+      const inserted = pasteReference(replica, reference, { kind: "insert", parent }, t);
+      if (inserted !== undefined) {
+        clearDraft();
+        const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, inserted.node)));
+        directFocus(inserted.node, plainText(replica.readNodeHeader(inserted.node).name).length, undefined, targetPath);
+      }
+    },
+    [clearDraft, directFocus, replica, t],
+  );
+
+  const pasteAtRow = useCallback(
+    (row: TreeRow, explicit?: NodeReference) => {
+      const reference = explicit ?? readReferenceClipboard();
+      if (reference === undefined) {
+        toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
+        return;
+      }
+      const inserted = pasteReference(replica, reference, { kind: "atRow", row: row.line }, t);
+      if (inserted !== undefined) {
+        const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, inserted.node)));
+        directFocus(inserted.node, plainText(replica.readNodeHeader(inserted.node).name).length, undefined, targetPath);
+      }
+    },
+    [directFocus, replica, t],
+  );
+
+  const handleTagTrigger = useCallback(
+    (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => {
+      host.handleTagTrigger(replica, row.line.node, trigger, anchor, (acceptedHost, caret) => {
+        const updated = isProjected(acceptedHost)
+          ? replica.readOutline(row.line.parent).rows[row.siblingIndex]
+          : undefined;
+        directFocus(updated?.node ?? acceptedHost, caret, undefined, row.pathKey);
+      });
+    },
+    [directFocus, host, replica],
+  );
+
+  const value: NodeTreePane = useMemo(
+    () => ({
+      replica,
+      paneRoot,
+      closing,
+      isTrashRoot,
+      isSchemaRoot,
+      expandedByPath,
+      focus,
+      draftPathKey,
+      setExpanded,
+      directFocus,
+      focusPath,
+      moveFocusVertical,
+      moveFocusVerticalPath,
+      resolveVerticalTarget,
+      resetGoal,
+      activateDraft,
+      clearDraft,
+      copyReference,
+      pasteInParent,
+      pasteAtRow,
+      handleTagTrigger,
+      onOpenNode,
+      onZoomOut,
+      onRestoreFromTrash,
+      history,
+    }),
+    [
+      activateDraft,
+      clearDraft,
+      closing,
+      copyReference,
+      directFocus,
+      draftPathKey,
+      expandedByPath,
+      focus,
+      focusPath,
+      handleTagTrigger,
+      history,
+      isSchemaRoot,
+      isTrashRoot,
+      moveFocusVertical,
+      moveFocusVerticalPath,
+      onOpenNode,
+      onRestoreFromTrash,
+      onZoomOut,
+      paneRoot,
+      pasteAtRow,
+      pasteInParent,
+      replica,
+      resetGoal,
+      resolveVerticalTarget,
+      setExpanded,
+    ],
+  );
 
   return (
     <NodeTreePaneContext.Provider value={value}>
       <div className="lode-pane-root" ref={paneRef}>
         {children}
       </div>
-      <OutlineOverlays
-        interactions={interactions}
-        isSchemaRoot={isSchemaRoot}
-        onCreatedSupertag={(node, caret) => {
-          const createdPath = pathKeyOf(extendPath([addressKey(paneRoot)], addressKey(node)));
-          setExpanded(createdPath, true);
-          directFocus(createdPath, caret);
-        }}
-        replica={replica}
-        sessions={sessions}
-      />
     </NodeTreePaneContext.Provider>
   );
 }

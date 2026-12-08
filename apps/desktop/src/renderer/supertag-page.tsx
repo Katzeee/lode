@@ -1,4 +1,4 @@
-// Purpose: Renders a Supertag Homepage with clean header actions, underlined search view tabs matching the reference "+ Add view" flow, and navigation to the 2nd-level Configure page.
+// Purpose: Renders a Supertag Homepage with clean header actions, underlined search view tabs matching the reference "+ Add view" flow, Command Registry integration, and navigation to the 2nd-level Configure page.
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
@@ -14,11 +14,13 @@ import {
 import { Button, DropdownMenu, EmptyState, Flex, Icon, Page, PageBar, Tabs, type BreadcrumbItem } from "@cairn/ui";
 import { List as ListIcon, Plus, Search as SearchIcon, SlidersHorizontal, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { PinFor } from "./node-menu.tsx";
+import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
+import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { SupertagTabBody } from "./supertag-tab-body.tsx";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
-import { plainText } from "./workspace-helpers.ts";
+import { usePageCommandContext } from "./use-page-command-context.ts";
+import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagPageProps = Readonly<{
   replica: Workspace;
@@ -28,12 +30,9 @@ type SupertagPageProps = Readonly<{
   breadcrumbs: readonly BreadcrumbItem[];
   banner?: ReactNode;
   closing: boolean;
-  pinFor: PinFor;
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
   onOpenConfigure: () => void;
-  onOpenAddTag: (host: NodeAddress) => void;
-  onCopyReference: (node: NodeAddress, label: string) => void;
   onPasteReferenceInRoot: () => void;
 }>;
 
@@ -45,30 +44,57 @@ export function SupertagPage({
   breadcrumbs,
   banner,
   closing,
-  pinFor,
   onHistory,
   onOpenNode,
   onOpenConfigure,
-  onOpenAddTag,
-  onCopyReference,
   onPasteReferenceInRoot,
 }: SupertagPageProps) {
   const { t } = useI18n();
   const [selectedTab, setSelectedTab] = useState<NodeId | undefined>(() => homepage.entries[0]?.node);
   const [dialogMode, setDialogMode] = useState<HomepageDialogMode>();
-  const [showToolbar, setShowToolbar] = useState(false);
   const [createRowSignal, setCreateRowSignal] = useState(0);
 
   useEffect(() => {
     setSelectedTab(homepage.entries[0]?.node);
-    setShowToolbar(false);
   }, [replica, homepage.supertag]);
 
   const activeEntry = homepage.entries.find((entry) => entry.node === selectedTab) ?? homepage.entries[0];
   const activeIndex = activeEntry === undefined ? -1 : homepage.entries.indexOf(activeEntry);
   const activeTabValue = activeEntry?.node ?? "";
   const existingTabIds = new Set(homepage.entries.map((entry) => entry.node));
-  const isTable = activeEntry?.view.config.viewType === "table";
+  const viewAccount = viewAccountFor(replica);
+  const activeViewItems = activeEntry === undefined ? undefined : replica.readViewItems(activeEntry.node, viewAccount);
+  const isTable = activeViewItems?.view.config.viewType === "table";
+  const tabViewKey = activeEntry === undefined ? undefined : `tab:${stableAddressKey(replica, activeEntry.node)}`;
+
+  const viewContext: CommandViewContext | undefined =
+    activeEntry === undefined || activeViewItems === undefined || tabViewKey === undefined
+      ? undefined
+      : {
+          address: activeEntry.node,
+          viewKey: tabViewKey,
+          view: activeViewItems.view,
+          candidateFields: collectCandidateFields(replica, activeEntry.node, activeViewItems, homepage.supertag),
+          homepage: {
+            supertag: root,
+            activeTab: activeEntry.node,
+            tabIndex: activeIndex,
+            tabCount: homepage.entries.length,
+            onTabRemoved: () => setSelectedTab(undefined),
+          },
+          configureOpen: false,
+          onToggleConfigure: onOpenConfigure,
+        };
+
+  const headerTarget: PageHeaderTarget = {
+    kind: "page-header",
+    node: root,
+    title,
+    offersChildInput: false,
+    isSchemaRoot: false,
+    onPasteInRoot: onPasteReferenceInRoot,
+  };
+  usePageCommandContext(true, headerTarget, viewContext);
 
   const createQuickSearchView = (viewType: ViewType) => {
     const created = replica.execute(addSupertagSearchTab, root, { viewType });
@@ -78,7 +104,7 @@ export function SupertagPage({
   };
 
   const handleCreateInstance = () => {
-    if (isTable && activeEntry !== undefined && replica.readLiveSearch(activeEntry.node) !== undefined) {
+    if (isTable && activeEntry !== undefined && replica.readNodeHeader(activeEntry.node).kind === "search") {
       setCreateRowSignal((count) => count + 1);
       return;
     }
@@ -89,7 +115,7 @@ export function SupertagPage({
     }
   };
 
-  // Matches the reference "$pt → onAddTabClick": "+ Add view" creates search views for everything tagged #<name>.
+  // Matches the reference "$pt -> onAddTabClick": "+ Add view" creates search views for everything tagged #<name>.
   const addTabMenu = (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
@@ -152,20 +178,18 @@ export function SupertagPage({
             breadcrumbs={breadcrumbs}
             closing={closing}
             offersChildInput={false}
-            onCopyReference={onCopyReference}
             onHistory={onHistory}
-            onOpenAddTag={onOpenAddTag}
             onOpenNode={onOpenNode}
             onPasteReferenceInRoot={onPasteReferenceInRoot}
-            pinFor={pinFor}
             replica={replica}
             root={root}
             tabs={tabsRow}
             title={title}
             titleActions={headerActions}
+            viewContext={viewContext}
           />
           <Page.Content spacing="compact">
-            {activeEntry === undefined ? (
+            {activeEntry === undefined || tabViewKey === undefined ? (
               <EmptyState>
                 <EmptyState.Title>{t("homepage.emptyTitle")}</EmptyState.Title>
                 <EmptyState.Description>{t("homepage.emptyDescription")}</EmptyState.Description>
@@ -190,12 +214,11 @@ export function SupertagPage({
                 entryIndex={activeIndex}
                 onOpenNode={onOpenNode}
                 onQuickCreate={handleCreateInstance}
-                onShowToolbarChange={setShowToolbar}
                 onTabRemoved={() => setSelectedTab(undefined)}
                 replica={replica}
                 root={root}
-                showToolbar={showToolbar}
                 supertagId={homepage.supertag}
+                viewKey={tabViewKey}
               />
             )}
           </Page.Content>

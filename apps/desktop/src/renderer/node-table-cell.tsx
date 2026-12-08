@@ -16,7 +16,7 @@ import { ChevronDown, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
-import { extendPath, plainText, type NodePath } from "./workspace-helpers.ts";
+import { extendPath, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
 
 type TableFieldCellProps = Readonly<{
   itemAddress: NodeAddress;
@@ -78,7 +78,7 @@ export function TableFieldCell({ itemAddress, rowPath, fieldId }: TableFieldCell
           inTableCell
           inset="inline"
           node={tupleRow.node}
-          nodePath={extendPath(extendPath(rowPath, `cell:${fieldId}`), addressKey(tupleRow.node))}
+          nodePath={extendPath(extendPath(rowPath, `cell:${fieldId}`), stableAddressKey(replica, tupleRow.node))}
           showPlaceholder={false}
         />
       </Box>

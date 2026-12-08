@@ -1,34 +1,35 @@
-// Purpose: Executes outline keyboard actions against a workspace replica with path-scoped focus and unfiltered sibling reordering.
+// Purpose: Handles caret-local outline editor actions (including cross-view vertical focus) and delegates all shared structural, navigation, done, and tag shortcuts to the Command Registry.
 
 import {
-  addressKey,
-  cycleDoneState,
   deleteOccurrence,
   enter,
-  indent,
   mergeBackward,
   mergeForward,
-  move,
-  outdent,
   sameAddress,
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
+import type { RegistryCommandId } from "./commands/types.ts";
 import type { LineAction, LineRange } from "./line-editor.tsx";
-import { extendPath, pathKeyOf, plainText, type TreeRow } from "./workspace-helpers.ts";
+import type { OutlineSelection } from "./outline-selection.ts";
+import { extendPath, pathKeyOf, plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
 
 export type ActionContext = Readonly<{
   replica: Workspace;
   visible: readonly TreeRow[];
   visibleIndex: ReadonlyMap<string, number>;
-  directFocus: (pathKey: string, offset: number, end?: number) => void;
-  moveFocusVertical: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
+  selection?: OutlineSelection;
+  selectedTopLevel: readonly TreeRow[];
+  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
+  moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
+  moveFocusVerticalPath?: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
   resolveVerticalTarget?: (pathKey: string, direction: "up" | "down") => string | undefined;
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
-  onOpenNode: (node: NodeAddress) => void;
-  onGoBack: () => void;
-  history: (action: "undo" | "redo") => void;
+  executeCommand: (id: RegistryCommandId, row: TreeRow, range: LineRange) => boolean;
+  onStepSelection?: (row: TreeRow, direction: "up" | "down") => void;
+  onClearSelection?: () => void;
+  onRetainSelectionPaths?: (paths: readonly string[]) => void;
 }>;
 
 export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRange, context: ActionContext): void {
@@ -36,154 +37,129 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     replica,
     visible,
     visibleIndex,
+    selectedTopLevel,
     directFocus,
     moveFocusVertical,
+    moveFocusVerticalPath,
     resolveVerticalTarget,
     resetGoal,
-    setExpanded,
-    onOpenNode,
-    onGoBack,
-    history,
+    executeCommand,
+    onStepSelection,
+    onClearSelection,
   } = context;
-  const { line, path, key, depth, grandparent, previousSibling, nextSibling, expanded } = row;
+  const { line, path, key, pathKey, expanded } = row;
   const parentPath = path.slice(0, -1);
-  const index = visibleIndex.get(key) ?? -1;
-  if (action !== "move-up" && action !== "move-down") {
+  const index = visibleIndex.get(pathKey) ?? visibleIndex.get(key) ?? -1;
+  const hasMulti = selectedTopLevel.length > 0;
+
+  if (action !== "outline.moveUp" && action !== "outline.moveDown") {
     resetGoal();
   }
   switch (action) {
-    case "enter": {
+    case "outline.enter": {
+      if (hasMulti) {
+        onClearSelection?.();
+      }
       const node = replica.execute(enter, line, range, expanded);
       if (node !== undefined) {
+        const nodeKey = stableAddressKey(replica, node);
         const isDirectChild = replica.readOutline(line.node).rows.some((entry) => sameAddress(entry.node, node));
+        const isSibling =
+          !isDirectChild && replica.readOutline(line.parent).rows.some((entry) => sameAddress(entry.node, node));
         const targetPath = isDirectChild
-          ? extendPath(path, addressKey(node))
-          : extendPath(parentPath, addressKey(node));
-        directFocus(pathKeyOf(targetPath), 0);
+          ? pathKeyOf(extendPath(path, nodeKey))
+          : isSibling
+            ? pathKeyOf(extendPath(parentPath, nodeKey))
+            : undefined;
+        directFocus(node, 0, undefined, targetPath);
       }
       break;
     }
-    case "cycle-done":
-      if (replica.execute(cycleDoneState, line.node)) {
-        directFocus(key, range.start, range.end);
+    case "outline.backspaceStart": {
+      if (hasMulti) {
+        executeCommand("outline.deleteNode", row, range);
+        break;
       }
-      break;
-    case "escape":
-      break;
-    case "indent":
-      if (previousSibling !== undefined && replica.execute(indent, line, previousSibling.node)) {
-        const prevPath = extendPath(parentPath, addressKey(previousSibling.node));
-        setExpanded(pathKeyOf(prevPath), true);
-        directFocus(pathKeyOf(extendPath(prevPath, addressKey(line.node))), range.start, range.end);
-      }
-      break;
-    case "outdent":
-      if (grandparent !== undefined && replica.execute(outdent, line, grandparent)) {
-        const grandparentPath = path.slice(0, -2);
-        directFocus(pathKeyOf(extendPath(grandparentPath, addressKey(line.node))), range.start, range.end);
-      }
-      break;
-    case "move-row-up": {
-      const targetIndex =
-        previousSibling === undefined
-          ? -1
-          : replica.readOutline(line.parent).rows.findIndex((entry) => sameAddress(entry.node, previousSibling.node));
-      if (targetIndex >= 0 && replica.execute(move, line, line.parent, targetIndex)) {
-        directFocus(key, range.start, range.end);
-      }
-      break;
-    }
-    case "move-row-down": {
-      const targetIndex =
-        nextSibling === undefined
-          ? -1
-          : replica.readOutline(line.parent).rows.findIndex((entry) => sameAddress(entry.node, nextSibling.node));
-      if (targetIndex >= 0 && replica.execute(move, line, line.parent, targetIndex)) {
-        directFocus(key, range.start, range.end);
-      }
-      break;
-    }
-    case "delete-node": {
-      const previous = index > 0 ? visible[index - 1] : undefined;
-      const next = nextNonDescendant(visible, index, depth);
-      const target = previous ?? next;
-      const caret = previous === undefined ? 0 : plainText(previous.line.name).length;
-      if (replica.execute(deleteOccurrence, line) && target !== undefined) {
-        directFocus(target.key, caret);
-      }
-      break;
-    }
-    case "backspace-start": {
       const previous = index > 0 ? visible[index - 1] : undefined;
       if (plainText(line.name) === "" && !line.hasChildren) {
         const target = previous ?? visible[index + 1];
         const caret = previous === undefined ? 0 : plainText(previous.line.name).length;
         if (replica.execute(deleteOccurrence, line) && target !== undefined) {
-          directFocus(target.key, caret);
+          directFocus(target.line.node, caret, undefined, target.pathKey);
         }
         break;
       }
       if (previous !== undefined) {
         const caret = plainText(previous.line.name).length;
         if (replica.execute(mergeBackward, line, previous.line.node)) {
-          directFocus(previous.key, caret);
+          directFocus(previous.line.node, caret, undefined, previous.pathKey);
         }
       }
       break;
     }
-    case "delete-end": {
+    case "outline.deleteEnd": {
+      if (hasMulti) {
+        executeCommand("outline.deleteNode", row, range);
+        break;
+      }
       const next = index >= 0 ? visible[index + 1] : undefined;
       if (next !== undefined && replica.execute(mergeForward, line, next.line.node, expanded)) {
-        directFocus(key, range.start);
+        directFocus(line.node, range.start, undefined, row.pathKey);
       }
       break;
     }
-    case "move-up": {
-      const targetKey = resolveVerticalTarget?.(key, "up") ?? (index > 0 ? visible[index - 1]?.key : undefined);
-      if (targetKey !== undefined) {
-        moveFocusVertical(targetKey, "up", range);
+    case "outline.moveUp": {
+      if (hasMulti) {
+        onClearSelection?.();
+      }
+      const domTarget = resolveVerticalTarget?.(pathKey, "up");
+      if (domTarget !== undefined && moveFocusVerticalPath !== undefined) {
+        moveFocusVerticalPath(domTarget, "up", range);
+        break;
+      }
+      const previous = index > 0 ? visible[index - 1] : undefined;
+      if (previous !== undefined) {
+        moveFocusVertical(previous.line.node, "up", range, previous.pathKey);
       }
       break;
     }
-    case "move-down": {
-      const targetKey = resolveVerticalTarget?.(key, "down") ?? (index >= 0 ? visible[index + 1]?.key : undefined);
-      if (targetKey !== undefined) {
-        moveFocusVertical(targetKey, "down", range);
+    case "outline.moveDown": {
+      if (hasMulti) {
+        onClearSelection?.();
+      }
+      const domTarget = resolveVerticalTarget?.(pathKey, "down");
+      if (domTarget !== undefined && moveFocusVerticalPath !== undefined) {
+        moveFocusVerticalPath(domTarget, "down", range);
+        break;
+      }
+      const next = index >= 0 ? visible[index + 1] : undefined;
+      if (next !== undefined) {
+        moveFocusVertical(next.line.node, "down", range, next.pathKey);
       }
       break;
     }
-    case "expand":
-      if (row.canExpand) {
-        setExpanded(key, true);
-      }
+    case "outline.selectUp":
+      onStepSelection?.(row, "up");
       break;
-    case "collapse":
-      if (expanded) {
-        setExpanded(key, false);
-      }
+    case "outline.selectDown":
+      onStepSelection?.(row, "down");
       break;
-    case "zoom-in":
-      onOpenNode(line.node);
-      break;
-    case "zoom-out":
-      onGoBack();
-      break;
-    case "undo":
-    case "redo":
-      history(action);
+    case "outline.cycleDone":
+    case "outline.escape":
+    case "outline.selectAll":
+    case "tag.add":
+    case "outline.indent":
+    case "outline.outdent":
+    case "outline.moveRowUp":
+    case "outline.moveRowDown":
+    case "outline.deleteNode":
+    case "outline.expand":
+    case "outline.collapse":
+    case "nav.zoomIn":
+    case "nav.zoomOut":
+    case "outline.undo":
+    case "outline.redo":
+      executeCommand(action, row, range);
       break;
   }
-}
-
-function nextNonDescendant(visible: readonly TreeRow[], index: number, depth: number): TreeRow | undefined {
-  if (index < 0) {
-    return undefined;
-  }
-  for (let i = index + 1; i < visible.length; i++) {
-    const candidate = visible[i];
-    if (candidate !== undefined && candidate.depth <= depth) {
-      return candidate;
-    }
-  }
-  return undefined;
 }

@@ -1,28 +1,34 @@
-// Purpose: Maps declarative keybinding commands into ProseMirror inline format marks and outline structural actions.
+// Purpose: Resolves ProseMirror inline formatting shortcuts and caret-boundary-guarded outline command IDs.
 
 import type { EditorView } from "prosemirror-view";
 import { matchCommand, type CommandId } from "./keybindings.ts";
 import type { FormatMark } from "./line-document.ts";
 
-export type LineAction =
-  | "enter"
-  | "cycle-done"
-  | "escape"
-  | "indent"
-  | "outdent"
-  | "backspace-start"
-  | "delete-end"
-  | "delete-node"
-  | "move-up"
-  | "move-down"
-  | "move-row-up"
-  | "move-row-down"
-  | "expand"
-  | "collapse"
-  | "zoom-in"
-  | "zoom-out"
-  | "undo"
-  | "redo";
+export type LineAction = Extract<
+  CommandId,
+  | "outline.enter"
+  | "outline.cycleDone"
+  | "outline.escape"
+  | "outline.indent"
+  | "outline.outdent"
+  | "outline.backspaceStart"
+  | "outline.deleteEnd"
+  | "outline.deleteNode"
+  | "outline.moveUp"
+  | "outline.moveDown"
+  | "outline.moveRowUp"
+  | "outline.moveRowDown"
+  | "outline.selectUp"
+  | "outline.selectDown"
+  | "outline.selectAll"
+  | "outline.expand"
+  | "outline.collapse"
+  | "nav.zoomIn"
+  | "nav.zoomOut"
+  | "outline.undo"
+  | "outline.redo"
+  | "tag.add"
+>;
 
 const FORMAT_COMMANDS: Readonly<Partial<Record<CommandId, FormatMark>>> = {
   "format.bold": "bold",
@@ -31,35 +37,18 @@ const FORMAT_COMMANDS: Readonly<Partial<Record<CommandId, FormatMark>>> = {
   "format.code": "code",
 };
 
-const OUTLINE_COMMANDS: Readonly<Partial<Record<CommandId, LineAction>>> = {
-  "outline.enter": "enter",
-  "outline.cycleDone": "cycle-done",
-  "outline.escape": "escape",
-  "outline.indent": "indent",
-  "outline.outdent": "outdent",
-  "outline.deleteNode": "delete-node",
-  "outline.backspaceStart": "backspace-start",
-  "outline.deleteEnd": "delete-end",
-  "outline.moveRowUp": "move-row-up",
-  "outline.moveRowDown": "move-row-down",
-  "outline.collapse": "collapse",
-  "outline.expand": "expand",
-  "outline.moveUp": "move-up",
-  "outline.moveDown": "move-down",
-  "nav.zoomIn": "zoom-in",
-  "nav.zoomOut": "zoom-out",
-  "outline.undo": "undo",
-  "outline.redo": "redo",
-};
-
 export function isNavigationAction(action: LineAction): boolean {
   return (
-    action === "move-up" ||
-    action === "move-down" ||
-    action === "expand" ||
-    action === "collapse" ||
-    action === "zoom-in" ||
-    action === "zoom-out"
+    action === "outline.moveUp" ||
+    action === "outline.moveDown" ||
+    action === "outline.selectUp" ||
+    action === "outline.selectDown" ||
+    action === "outline.selectAll" ||
+    action === "outline.escape" ||
+    action === "outline.expand" ||
+    action === "outline.collapse" ||
+    action === "nav.zoomIn" ||
+    action === "nav.zoomOut"
   );
 }
 
@@ -78,21 +67,37 @@ export function formatShortcut(view: EditorView, event: KeyboardEvent): FormatMa
   return plainBacktick ? "code" : undefined;
 }
 
-export function lineAction(view: EditorView, event: KeyboardEvent): LineAction | undefined {
-  const command = matchCommand(event, "outline");
-  const action = command === undefined ? undefined : OUTLINE_COMMANDS[command];
-  if (action === undefined) {
+export function lineAction(view: EditorView, event: KeyboardEvent, hasRowSelection = false): LineAction | undefined {
+  const command = matchCommand(event, "outline") as LineAction | undefined;
+  if (command === undefined) {
     return undefined;
   }
   const { selection, doc } = view.state;
-  if (action === "backspace-start" && (!selection.empty || selection.from !== 1)) {
+  const maxPos = doc.content.size - 1;
+  if (command === "outline.backspaceStart" && !hasRowSelection && (!selection.empty || selection.from !== 1)) {
     return undefined;
   }
-  if (action === "delete-end" && (!selection.empty || selection.to !== doc.content.size - 1)) {
+  if (command === "outline.deleteEnd" && !hasRowSelection && (!selection.empty || selection.to !== maxPos)) {
     return undefined;
   }
-  if (action === "move-up" && !view.endOfTextblock("up")) {
+  if (command === "outline.moveUp" && !hasRowSelection && !view.endOfTextblock("up")) {
     return undefined;
   }
-  return action === "move-down" && !view.endOfTextblock("down") ? undefined : action;
+  if (command === "outline.moveDown" && !hasRowSelection && !view.endOfTextblock("down")) {
+    return undefined;
+  }
+  if (command === "outline.selectUp" && !hasRowSelection && !view.endOfTextblock("up")) {
+    return undefined;
+  }
+  if (command === "outline.selectDown" && !hasRowSelection && !view.endOfTextblock("down")) {
+    return undefined;
+  }
+  if (command === "outline.selectAll" && !hasRowSelection) {
+    const emptyLine = maxPos <= 1;
+    const allTextSelected = selection.from === 1 && selection.to === maxPos;
+    if (!emptyLine && !allTextSelected) {
+      return undefined;
+    }
+  }
+  return command;
 }
