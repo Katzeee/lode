@@ -4,7 +4,7 @@ import type { MouseEvent, ReactNode } from "react";
 import type { NodeAddress, OutlineRow } from "@lode/core";
 import { Outline, type IconGlyph } from "@cairn/ui";
 import { Hash, Search } from "lucide-react";
-import { resolveRowBulletHue } from "./supertag-hue.ts";
+import { resolveRowBulletHues } from "./supertag-hue.ts";
 
 export type NodeBulletKind = Readonly<{
   isSupertag: boolean;
@@ -29,7 +29,7 @@ export function NodeBullet({ node, header, reference = false, label, onClick, co
   return (
     <Outline.Bullet
       contextMenu={contextMenu}
-      hue={resolveRowBulletHue(node, header)}
+      hues={resolveRowBulletHues(node, header)}
       icon={nodeIconFor(header)}
       label={label}
       onClick={onClick}

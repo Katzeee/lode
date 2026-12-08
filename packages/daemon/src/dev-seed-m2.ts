@@ -5,6 +5,7 @@ import {
   addJournalDefaultTag,
   addSupertagSearchTab,
   addTag,
+  addWorkspaceArea,
   convertToSearch,
   convertToSupertag,
   create,
@@ -25,6 +26,7 @@ import {
   setShowCheckbox,
   setViewColumns,
   setViewType,
+  type DocId,
   type JournalGranularity,
   type NodeId,
   type Workspace,
@@ -37,9 +39,15 @@ const journalTemplates = [
   ["year", "年计划"],
 ] as const satisfies readonly (readonly [JournalGranularity, string])[];
 
-export function populateM2Seed(workspace: Workspace): readonly NodeId[] {
+export function populateM2Seed(
+  workspace: Workspace,
+  options?: Readonly<{ extraWorkspaceIds?: readonly DocId[] }>,
+): readonly NodeId[] {
   const collapsed = populateOutline(workspace);
   populateCalendar(workspace);
+  for (const extraId of options?.extraWorkspaceIds ?? []) {
+    workspace.execute(addWorkspaceArea, extraId);
+  }
   return collapsed;
 }
 
@@ -135,6 +143,7 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
 
   populateShowcase(workspace, {
     task,
+    interfaceTag,
     ownerField: ownerField.field,
     dueField: dueField.field,
     statusField: statusField.field,
@@ -147,6 +156,7 @@ function populateShowcase(
   workspace: Workspace,
   taskMeta: Readonly<{
     task: NodeId;
+    interfaceTag: NodeId;
     ownerField: NodeId;
     dueField: NodeId;
     statusField: NodeId;
@@ -210,6 +220,7 @@ function populateShowcase(
   const seedTask = createNamedNode(workspace, taskBoard, "补充多状态演示数据");
   const fieldTask = createNamedNode(workspace, taskBoard, "调研 Field 节点演进路线");
   assert(workspace.execute(addTag, [unifyTask, seedTask, fieldTask], taskMeta.task), "Could not tag showcase tasks");
+  assert(workspace.execute(addTag, [unifyTask], taskMeta.interfaceTag), "Could not apply multi-tag to unifyTask");
   setOptionalFieldReference(workspace, unifyTask, taskMeta.ownerField, alice);
   setOptionalFieldReference(workspace, unifyTask, taskMeta.statusField, statusDoing);
   setOptionalFieldText(workspace, unifyTask, taskMeta.dueField, "2026-04-15");

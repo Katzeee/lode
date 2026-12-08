@@ -18,7 +18,7 @@ import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
 import { readLiveSearch, type LiveSearch, type SearchOptions } from "../search/reads.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
-import { support } from "../store/facts.ts";
+import { support, workspaceEditors } from "../store/facts.ts";
 import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
 import { readNodeView, readViewItems, type NodeViewItems } from "../views/reads.ts";
@@ -175,6 +175,20 @@ export class Workspace {
   readNodeView(address: NodeAddress, accountId?: string): EffectiveNodeView {
     this.#requireCommitted();
     return readNodeView(this.#graph, address, accountId);
+  }
+
+  /** Registered editor account ids for this workspace, in deterministic sorted order. */
+  readWorkspaceEditors(): string[] {
+    this.#requireCommitted();
+    return workspaceEditors.readAll(this.#graph.store, this.system.root);
+  }
+
+  /**
+   * Matches the reference system's `shouldCreateUserView()`: personal view overrides apply only when
+   * 2 or more editors collaborate in a workspace; single-user workspaces edit shared defaults directly.
+   */
+  usesPersonalViews(): boolean {
+    return this.readWorkspaceEditors().length >= 2;
   }
 
   readViewItems(address: NodeAddress, accountId?: string, options?: SearchOptions): NodeViewItems {

@@ -21,7 +21,9 @@ test("the development seed reopens the current copy and starts a distinct worksp
       const { home } = workspace.system;
       const draft = child(workspace, home, "草稿");
       const live = child(workspace, home, "发布说明");
-      deepStrictEqual(await readSeedOutlinePreset(original), {
+      const preset = await readSeedOutlinePreset(original);
+      ok(preset !== undefined);
+      deepStrictEqual(preset, {
         workspace: workspace.id,
         collapsedKeys: [
           draft.node,
@@ -29,10 +31,32 @@ test("the development seed reopens the current copy and starts a distinct worksp
           child(workspace, live.node, "发布说明").node,
           child(workspace, home, "界面").node,
         ].map(addressKey),
+        extraWorkspaces: [`${original}-shared`],
       });
+      strictEqual(workspace.usesPersonalViews(), false);
       verifyTemplateScenarios(workspace);
       verifyReleaseScenarios(workspace);
       verifyJournalScenarios(workspace);
+
+      // Verify companion multi-editor shared workspace for Personal View testing.
+      const sharedDir = preset.extraWorkspaces?.[0];
+      ok(sharedDir !== undefined);
+      const sharedWorkspace = Workspace.open(latestSnapshot(sharedDir).snapshot, 3n);
+      try {
+        deepStrictEqual(sharedWorkspace.readWorkspaceEditors(), ["local", "teammate"]);
+        strictEqual(sharedWorkspace.usesPersonalViews(), true);
+        ok(
+          workspace.readNavigation("sidebarAreas").some((area) => area.workspace === sharedWorkspace.id),
+          "Primary seed workspace must register the shared team workspace in sidebarAreas",
+        );
+        const reqTag = child(sharedWorkspace, sharedWorkspace.system.schema, "需求");
+        const reqHomepage = sharedWorkspace.readSupertagHomepage(reqTag.node, "local");
+        ok(reqHomepage !== undefined && reqHomepage.entries.length >= 2);
+        strictEqual(reqHomepage.entries[0]!.view.hasPersonalOverride, true);
+        strictEqual(reqHomepage.entries[1]!.view.hasPersonalOverride, false);
+      } finally {
+        sharedWorkspace.close();
+      }
     } finally {
       workspace.close();
     }

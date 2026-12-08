@@ -9,7 +9,7 @@ import { nodeDisplayLabel } from "./journal-format.ts";
 import type { PageMode } from "./navigation-history.ts";
 import type { PinFor } from "./node-menu.tsx";
 import { NodeTreeProvider, useNodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields, LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
@@ -119,12 +119,13 @@ function OutlinePageBody({
         ]
       : isSchemaRoot || isTrashRoot
         ? [homeCrumb]
-        : [{ label: title, current: true }];
+        : [];
 
+  const viewAccount = viewAccountFor(replica);
   const isSupertagHomepage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
-  const homepage = isSupertagHomepage ? replica.readSupertagHomepage(root, LOCAL_VIEW_ACCOUNT) : undefined;
+  const homepage = isSupertagHomepage ? replica.readSupertagHomepage(root, viewAccount) : undefined;
   const supportsNodeView = !isSchemaRoot && !isTrashRoot && !isInsideTrash && homepage === undefined;
-  const viewItems = supportsNodeView ? replica.readViewItems(root, LOCAL_VIEW_ACCOUNT) : undefined;
+  const viewItems = supportsNodeView ? replica.readViewItems(root, viewAccount) : undefined;
   const candidateFields = viewItems === undefined ? [] : collectCandidateFields(replica, root, viewItems);
 
   const pageBanners: ReactNode[] = [

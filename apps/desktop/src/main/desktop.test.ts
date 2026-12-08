@@ -374,12 +374,13 @@ test(
       const wsPath = await readLastWorkspace(profile);
       knownDaemons.push(await daemonPid(application));
 
-      // Verify Home has top breadcrumbs and no "+ 添加标签" button.
-      await page.getByRole("navigation", { name: "面包屑导航" }).waitFor();
+      // Verify Home has no redundant parent breadcrumbs and no "+ 添加标签" button; navigating to Schema shows Home breadcrumb.
+      strictEqual(await page.getByRole("navigation", { name: "面包屑导航" }).count(), 0);
       strictEqual(await page.getByRole("button", { name: "添加标签" }).count(), 0);
 
       // 1. Open Supertags (Schema), create #任务 with template child 检查清单, and set up journal default tags.
       await clickNavigationButton(page, "Supertags");
+      await page.getByRole("navigation", { name: "面包屑导航" }).waitFor();
       await page.getByRole("list", { name: "Schema 大纲" }).waitFor();
       await page.getByRole("button", { name: "新建 Supertag", exact: true }).click();
       const newTagDialog = page.getByRole("dialog", { name: "新建 Supertag" });
@@ -731,12 +732,15 @@ test(
       await plainTableRow.getByRole("button", { name: "展开节点" }).click();
       await homeTable.getByRole("table", { name: "普通待办 表格" }).waitFor({ timeout: 5000 });
 
-      await page.getByRole("button", { name: "保存为共享默认" }).click();
-      await page.getByRole("button", { name: "保存为共享默认" }).waitFor({ state: "hidden", timeout: 5000 });
+      // Single-user workspace edits shared defaults directly without personal view draft buttons.
+      strictEqual(await page.getByRole("button", { name: "保存为共享默认" }).count(), 0);
+      strictEqual(await page.getByRole("button", { name: "放弃修改" }).count(), 0);
 
       await page.getByRole("button", { name: "大纲", exact: true }).click();
       await page.getByRole("list", { name: "Workspace 大纲" }).waitFor({ timeout: 5000 });
-      await page.getByRole("button", { name: "放弃修改" }).click();
+      await page.getByRole("button", { name: "视图选项" }).click();
+      await page.getByRole("menu", { name: "视图选项" }).getByRole("menuitem", { name: "显示为" }).hover();
+      await page.getByRole("menuitem", { name: "表格" }).click();
       await page.getByRole("table", { name: "Workspace 表格" }).waitFor({ timeout: 5000 });
 
       // 5. Close cleanly and reopen Electron: verify Table default, Done states, and Supertag Homepage tabs persist.

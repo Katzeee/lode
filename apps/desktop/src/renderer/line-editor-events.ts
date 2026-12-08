@@ -26,6 +26,7 @@ export type LineEditorProps = {
   focus: Focus | undefined;
   writable: boolean;
   inline?: boolean;
+  navKey?: string;
   label?: string;
   placeholder?: string;
   immediatePlaceholder?: boolean;

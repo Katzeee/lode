@@ -10,6 +10,7 @@ import {
   editText,
   insertOptionalField,
   insertReference,
+  move,
   promote,
   Workspace,
   type NodeAddress,
@@ -200,6 +201,42 @@ test("reordering under hidden table columns resolves the real unfiltered target 
     deepStrictEqual(
       workspace.readOutline(alice).rows.map((row) => plainText(row.name)),
       ["角色", "团队", "邮箱", "负责模块"],
+    );
+
+    // Pressing Tab on the first visible child (邮箱) must NOT indent into the hidden 团队 column tuple.
+    const ctxIndent = createContext(workspace, home, expanded, {
+      defaultCollapseTopLevel: true,
+      excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
+    });
+    const firstVisible = ctxIndent.visible.find((row) => plainText(row.line.name) === "邮箱")!;
+    runOutlineAction("indent", firstVisible, { start: 0, end: 0 }, ctxIndent.context);
+    deepStrictEqual(
+      workspace.readOutline(alice).rows.map((row) => plainText(row.name)),
+      ["角色", "团队", "邮箱", "负责模块"],
+    );
+
+    // Pressing Tab on a later visible sibling skips hidden column tuples and indents into the visible predecessor.
+    const noteBefore = workspace.execute(create, alice)!;
+    workspace.execute(editText, noteBefore, [{ insert: "前备注" }]);
+    const teamTuple = workspace.readOutline(alice).rows.find((row) => plainText(row.name) === "团队")!;
+    const noteAfter = workspace.execute(create, alice)!;
+    workspace.execute(editText, noteAfter, [{ insert: "后备注" }]);
+    // Ensure a hidden column tuple sits between 前备注 and 后备注 by moving 团队 before 后备注.
+    const noteBeforeIndex = workspace.readOutline(alice).rows.findIndex((row) => row.node === noteBefore);
+    workspace.execute(move, { parent: alice, node: teamTuple.node }, alice, noteBeforeIndex + 1);
+    const ctxSkipHidden = createContext(workspace, home, expanded, {
+      defaultCollapseTopLevel: true,
+      excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
+    });
+    const afterRow = ctxSkipHidden.visible.find((row) => plainText(row.line.name) === "后备注")!;
+    runOutlineAction("indent", afterRow, { start: 0, end: 0 }, ctxSkipHidden.context);
+    deepStrictEqual(
+      workspace.readOutline(noteBefore).rows.map((row) => plainText(row.name)),
+      ["后备注"],
+    );
+    deepStrictEqual(
+      workspace.readOutline(teamTuple.node).rows.map((row) => plainText(row.name)),
+      [""],
     );
   } finally {
     workspace.close();

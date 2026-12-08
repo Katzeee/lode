@@ -6,7 +6,7 @@ import { Button, Card, Flex, Heading, Icon, IconButton, Separator, Text, Tooltip
 import { FileText, Link2, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { NodeBullet } from "./node-line.tsx";
-import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { viewAccountFor } from "./node-view-helpers.ts";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -27,7 +27,7 @@ export function SupertagShortcutsSection({
 }: SupertagShortcutsSectionProps) {
   const { t } = useI18n();
   const [dialogMode, setDialogMode] = useState<HomepageDialogMode>();
-  const homepage = replica.readSupertagHomepage(supertag, LOCAL_VIEW_ACCOUNT);
+  const homepage = replica.readSupertagHomepage(supertag, viewAccountFor(replica));
   if (homepage === undefined) {
     return null;
   }

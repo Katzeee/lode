@@ -4,6 +4,7 @@ import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
   addTag,
+  addWorkspaceEditor,
   convertToPlainNode,
   convertToSearch,
   create,
@@ -13,6 +14,7 @@ import {
   insertReference,
   isProjected,
   move,
+  removeWorkspaceEditor,
   savePersonalViewAsDefault,
   setNodeView,
   setViewColumns,
@@ -774,4 +776,43 @@ test("concurrent table column adoptions merge in deterministic numeric peer orde
     ok(reopened.execute(setViewType, host, "table", "eve"));
     deepStrictEqual(reopened.readNodeView(host, "eve").config.columns, [baseField, priority, milestone]);
   }
+});
+
+test("workspace editor membership enables personal views only at 2+ editors and converges across replicas with peer-scoped Undo", (t) => {
+  const a = open(t, 1n);
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  deepStrictEqual(a.readWorkspaceEditors(), []);
+  equal(a.usesPersonalViews(), false);
+
+  ok(a.execute(addWorkspaceEditor, "local"));
+  equal(a.execute(addWorkspaceEditor, "local"), false);
+  deepStrictEqual(a.readWorkspaceEditors(), ["local"]);
+  equal(a.usesPersonalViews(), false);
+
+  // Concurrent second editor added on replica B converges to 2 editors on both replicas.
+  ok(b.execute(addWorkspaceEditor, "teammate"));
+  exchange(a, b);
+
+  deepStrictEqual(a.readWorkspaceEditors(), ["local", "teammate"]);
+  deepStrictEqual(b.readWorkspaceEditors(), ["local", "teammate"]);
+  equal(a.usesPersonalViews(), true);
+  equal(b.usesPersonalViews(), true);
+
+  // Undoing on replica A withdraws only "local"; "teammate" stays active and personal views disable (< 2).
+  ok(a.undo());
+  exchange(a, b);
+  deepStrictEqual(a.readWorkspaceEditors(), ["teammate"]);
+  deepStrictEqual(b.readWorkspaceEditors(), ["teammate"]);
+  equal(a.usesPersonalViews(), false);
+
+  // Redo restores 2 editors; removing "teammate" disables personal views again.
+  ok(a.redo());
+  exchange(a, b);
+  equal(a.usesPersonalViews(), true);
+  ok(a.execute(removeWorkspaceEditor, "teammate"));
+  exchange(a, b);
+  deepStrictEqual(b.readWorkspaceEditors(), ["local"]);
+  equal(b.usesPersonalViews(), false);
 });

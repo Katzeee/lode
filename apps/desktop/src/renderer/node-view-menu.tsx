@@ -31,7 +31,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { LOCAL_VIEW_ACCOUNT, sortDirectionFor, toggleViewSort } from "./node-view-helpers.ts";
+import { sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type NodeViewMenuProps = Readonly<{
@@ -56,6 +56,7 @@ export function NodeViewMenu({
   extraItems,
 }: NodeViewMenuProps) {
   const { t } = useI18n();
+  const viewAccount = viewAccountFor(replica);
   const { config } = view;
   const viewMode = config.viewType === "table" ? "table" : "outline";
   const activeDoneFilter = config.filters.find(
@@ -72,7 +73,7 @@ export function NodeViewMenu({
   const setDoneFilter = (next: string) => {
     const rest = config.filters.filter((filter) => filter.type !== "done");
     const updated = next === "all" ? rest : [...rest, { type: "done" as const, done: next === "completed" }];
-    replica.execute(setViewFilters, address, updated, LOCAL_VIEW_ACCOUNT);
+    replica.execute(setViewFilters, address, updated, viewAccount);
   };
 
   const toggleColumn = (field: NodeId, checked: boolean) => {
@@ -81,7 +82,7 @@ export function NodeViewMenu({
         ? columns
         : [...columns, field]
       : columns.filter((col) => col !== field);
-    replica.execute(setViewColumns, address, next, LOCAL_VIEW_ACCOUNT);
+    replica.execute(setViewColumns, address, next, viewAccount);
   };
 
   const renderSortIcon = (field: ViewSortField) => {
@@ -107,13 +108,11 @@ export function NodeViewMenu({
             {t("view.viewAs")}
           </DropdownMenu.SubTrigger>
           <DropdownMenu.SubContent>
-            <DropdownMenu.Item
-              onSelect={() => void replica.execute(setViewType, address, "outline", LOCAL_VIEW_ACCOUNT)}
-            >
+            <DropdownMenu.Item onSelect={() => void replica.execute(setViewType, address, "outline", viewAccount)}>
               <Icon glyph={viewMode === "outline" ? Check : ListIcon} size="sm" />
               {t("view.outline")}
             </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => void replica.execute(setViewType, address, "table", LOCAL_VIEW_ACCOUNT)}>
+            <DropdownMenu.Item onSelect={() => void replica.execute(setViewType, address, "table", viewAccount)}>
               <Icon glyph={viewMode === "table" ? Check : Table2} size="sm" />
               {t("view.table")}
             </DropdownMenu.Item>
@@ -147,9 +146,7 @@ export function NodeViewMenu({
             {config.filters.length > 0 && (
               <>
                 <DropdownMenu.Separator />
-                <DropdownMenu.Item
-                  onSelect={() => void replica.execute(setViewFilters, address, [], LOCAL_VIEW_ACCOUNT)}
-                >
+                <DropdownMenu.Item onSelect={() => void replica.execute(setViewFilters, address, [], viewAccount)}>
                   <Icon glyph={X} size="xs" />
                   {t("view.filterClear")}
                 </DropdownMenu.Item>
@@ -164,7 +161,7 @@ export function NodeViewMenu({
             {t("view.sort")}
           </DropdownMenu.SubTrigger>
           <DropdownMenu.SubContent>
-            <DropdownMenu.Item onSelect={() => void replica.execute(setViewSort, address, [], LOCAL_VIEW_ACCOUNT)}>
+            <DropdownMenu.Item onSelect={() => void replica.execute(setViewSort, address, [], viewAccount)}>
               {t("view.sortNone")}
             </DropdownMenu.Item>
             <DropdownMenu.Separator />
@@ -228,19 +225,19 @@ export function NodeViewMenu({
           </DropdownMenu.Sub>
         )}
 
-        {view.hasPersonalOverride && (
+        {view.hasPersonalOverride && viewAccount !== undefined && (
           <>
             <DropdownMenu.Separator />
             <DropdownMenu.Item
               disabled={closing}
-              onSelect={() => void replica.execute(savePersonalViewAsDefault, address, LOCAL_VIEW_ACCOUNT)}
+              onSelect={() => void replica.execute(savePersonalViewAsDefault, address, viewAccount)}
             >
               <Icon glyph={Save} size="sm" />
               {t("view.saveForEveryone")}
             </DropdownMenu.Item>
             <DropdownMenu.Item
               disabled={closing}
-              onSelect={() => void replica.execute(discardPersonalView, address, LOCAL_VIEW_ACCOUNT)}
+              onSelect={() => void replica.execute(discardPersonalView, address, viewAccount)}
             >
               <Icon glyph={RotateCcw} size="sm" />
               {t("view.discardPersonal")}

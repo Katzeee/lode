@@ -15,7 +15,7 @@ export function NodeOutlineView({
   inset = "gutter",
   defaultCollapseTopLevel = false,
   excludeFieldDefinitions,
-  hiddenTagId,
+  inTableCell = false,
   showPlaceholder = true,
 }: NodeViewProps) {
   const { t } = useI18n();
@@ -26,6 +26,7 @@ export function NodeOutlineView({
     viewItems,
     defaultCollapseTopLevel,
     excludeFieldDefinitions,
+    inTableCell,
   });
 
   return (
@@ -33,7 +34,7 @@ export function NodeOutlineView({
       {tree.roots.map((row) => (
         <OutlineRow
           actionContext={tree.actionContext}
-          hiddenTagId={hiddenTagId}
+          inTableCell={inTableCell}
           key={row.key}
           renderPlaceholder={tree.renderPlaceholder}
           row={row}

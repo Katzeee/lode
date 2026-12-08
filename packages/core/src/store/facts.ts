@@ -7,8 +7,16 @@ import type { SearchQuery } from "../search/query.ts";
 import type { NodeViewConfig } from "../views/view.ts";
 import { peerOf, type CommandId } from "./command-id.ts";
 import {
+  readCommandRecords,
+  removeCommandRecords,
+  writeCommandRecord,
+  type CommandRecord,
+  type RecordCodec,
+} from "./command-contribution.ts";
+import {
   compareCommands,
   keysWithPrefix,
+  readAllCausalScopeEntries,
   readAllCausalScopes,
   readCausalValue,
   writeAllCausalScopes,
@@ -72,6 +80,7 @@ const NAME_SEEDED = "nameSeeded";
 const REAL = "real|";
 const SUPPORT = "sup|";
 const PERSONAL_VIEW = "view|user|";
+const WORKSPACE_EDITOR = "editor|";
 
 /**
  * The root map `node:<id>`, shared by every incarnation of the node, so concurrent creations of one
@@ -343,6 +352,21 @@ export const tableFieldDefaults = {
     tableFieldDefaults.removeEntries(store, host, tableFieldDefaults.readEntries(store, host), command),
 };
 
+const workspaceEditorPrefix = (accountId: string): string => `${WORKSPACE_EDITOR}${encodeURIComponent(accountId)}|`;
+
+/** Per-account workspace editor membership on the workspace root; drives multi-editor personal view policy. */
+export const workspaceEditors = {
+  read: (store: Store, root: NodeId, accountId: string): boolean =>
+    readCausalValue<boolean>(factsOf(store, root), workspaceEditorPrefix(accountId)) === true,
+  readAll: (store: Store, root: NodeId): string[] =>
+    readAllCausalScopeEntries<boolean>(factsOf(store, root), WORKSPACE_EDITOR)
+      .filter(([, active]) => active)
+      .map(([scope]) => decodeURIComponent(scope))
+      .sort(),
+  write: (store: Store, root: NodeId, accountId: string, command: CommandId, active: boolean): void =>
+    writeCausalEntry(writableFacts(store, root), workspaceEditorPrefix(accountId), command, active),
+};
+
 const personalViewPrefix = (accountId: string): string => `${PERSONAL_VIEW}${encodeURIComponent(accountId)}|`;
 
 /** Per-account personal view override attached to any node; independent of other accounts and shared default. */
@@ -386,8 +410,6 @@ export const tagEntries = {
 /** Whether the node carries the entity flag. Add tag sets it, and no command clears it. */
 export const entity = peerContribution("entity|", () => true, anyWriter);
 
-type CommandRecord<R> = R & { key: string; command: CommandId };
-
 type CommandContribution<R> = {
   /** Every record the host stores, whoever wrote it. */
   read(store: Store, host: NodeId): CommandRecord<R>[];
@@ -400,38 +422,19 @@ type CommandContribution<R> = {
   remove(store: Store, host: NodeId, observed: readonly CommandRecord<R>[]): void;
 };
 
-type RecordCodec<R> = {
-  key(record: R, command: CommandId): string;
-  /** The record a key encodes, or undefined for a key that is not one. */
-  parse(key: string): CommandRecord<R> | undefined;
-  same(a: R, b: R): boolean;
-};
-
 /** A fresh key per asserting command; `changed` updates what is derived from the host's records. */
 function commandContribution<R>(
   codec: RecordCodec<R>,
   changed: (store: Store, host: NodeId) => void,
 ): CommandContribution<R> {
-  const read = (store: Store, host: NodeId) =>
-    ((factsOf(store, host)?.keys() ?? []) as string[]).flatMap((key) => codec.parse(key) ?? []);
   return {
-    read,
+    read: (store, host) => readCommandRecords(factsOf(store, host), codec),
     write(store, host, record, command) {
-      const peer = peerOf(command);
-      const facts = writableFacts(store, host);
-      for (const stored of read(store, host)) {
-        if (codec.same(stored, record) && peerOf(stored.command) === peer) {
-          facts.delete(stored.key);
-        }
-      }
-      facts.set(codec.key(record, command), true);
+      writeCommandRecord(writableFacts(store, host), codec, record, command);
       changed(store, host);
     },
     remove(store, host, observed) {
-      const facts = writableFacts(store, host);
-      for (const stored of observed) {
-        facts.delete(stored.key);
-      }
+      removeCommandRecords(writableFacts(store, host), observed);
       changed(store, host);
     },
   };

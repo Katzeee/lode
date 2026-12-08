@@ -75,9 +75,10 @@ export function TableFieldCell({ itemAddress, rowPath, fieldId }: TableFieldCell
         <NodeView
           defaultCollapseTopLevel
           forceViewType="outline"
+          inTableCell
           inset="inline"
           node={tupleRow.node}
-          nodePath={extendPath(rowPath, addressKey(tupleRow.node))}
+          nodePath={extendPath(extendPath(rowPath, `cell:${fieldId}`), addressKey(tupleRow.node))}
           showPlaceholder={false}
         />
       </Box>

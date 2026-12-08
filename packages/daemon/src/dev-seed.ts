@@ -3,17 +3,22 @@
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { Workspace, addressKey, coversVersion } from "@lode/core";
+import { Workspace, addressKey, coversVersion, type DocId } from "@lode/core";
 import { latestSnapshot } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
 import { populateM2Seed } from "./dev-seed-m2.ts";
+import { populateSharedTeamSeed } from "./dev-seed-shared.ts";
 import { protocolVersion } from "./protocol.ts";
 import { serve } from "./serve.ts";
 
 export const developmentSeedRoot = resolve(import.meta.dirname, "../../../_local/dev-seed");
 const outlinePresetFile = "seed-outline.json";
 
-type SeedOutlinePreset = Readonly<{ workspace: string; collapsedKeys: readonly string[] }>;
+type SeedOutlinePreset = Readonly<{
+  workspace: string;
+  collapsedKeys: readonly string[];
+  extraWorkspaces?: readonly string[];
+}>;
 
 export async function readSeedOutlinePreset(directory: string): Promise<SeedOutlinePreset | undefined> {
   try {
@@ -48,24 +53,27 @@ export async function seedWorkspace(root: string, { fresh = false }: { fresh?: b
   }
 
   const directory = await mkdtemp(join(root, "workspace-"));
+  const sharedDirectory = `${directory}-shared`;
+  await mkdir(sharedDirectory, { recursive: true });
   try {
-    await initialize(directory);
+    await initialize(directory, sharedDirectory);
     const selection = join(directory, "current.tmp");
     await writeFile(selection, basename(directory));
     await rename(selection, current);
     return directory;
   } catch (error) {
     await rm(directory, { recursive: true, force: true });
+    await rm(sharedDirectory, { recursive: true, force: true });
     throw error;
   }
 }
 
-async function initialize(directory: string): Promise<void> {
+async function initialize(directory: string, sharedDirectory: string): Promise<void> {
   const profile = await realpath(await mkdtemp(join(tmpdir(), "lode-seed-")));
   try {
     // The daemon's clean idle exit releases the writer lock before another client opens the seed.
     const daemon = serve(profile, { idleMs: 500 });
-    const [closed, written] = await Promise.allSettled([daemon, persistSeed(profile, directory)]);
+    const [closed, written] = await Promise.allSettled([daemon, persistSeeds(profile, directory, sharedDirectory)]);
     if (closed.status === "rejected") {
       throw closed.reason;
     }
@@ -78,10 +86,15 @@ async function initialize(directory: string): Promise<void> {
   }
 }
 
-async function persistSeed(profile: string, directory: string): Promise<SeedOutlinePreset> {
+async function persistOneWorkspace<T>(
+  profile: string,
+  directory: string,
+  name: string,
+  populate: (workspace: Workspace) => T,
+): Promise<{ id: DocId; result: T }> {
   const connection = await DaemonConnection.connect(profile);
   try {
-    const mounted = await connection.request({ type: "mount", directory, create: { name: "Lode M2 Seed" } });
+    const mounted = await connection.request({ type: "mount", directory, create: { name } });
     if (mounted.type !== "mounted") {
       throw new Error("The daemon did not mount the development seed workspace");
     }
@@ -102,7 +115,7 @@ async function persistSeed(profile: string, directory: string): Promise<SeedOutl
     }
     const workspace = Workspace.open(base.snapshot, BigInt(opened.lease.peer));
     try {
-      const collapsed = populateM2Seed(workspace);
+      const result = populate(workspace);
       const version = workspace.version();
       const ack = await connection.request({
         type: "sync",
@@ -116,11 +129,25 @@ async function persistSeed(profile: string, directory: string): Promise<SeedOutl
       if (released.type !== "released") {
         throw new Error("The daemon did not release the development seed peer");
       }
-      return { workspace: workspace.id, collapsedKeys: collapsed.map(addressKey) };
+      return { id: workspace.id, result };
     } finally {
       workspace.close();
     }
   } finally {
     connection.close();
   }
+}
+
+async function persistSeeds(profile: string, directory: string, sharedDirectory: string): Promise<SeedOutlinePreset> {
+  const shared = await persistOneWorkspace(profile, sharedDirectory, "团队协作演示", (workspace) => {
+    populateSharedTeamSeed(workspace);
+  });
+  const primary = await persistOneWorkspace(profile, directory, "Lode M2 Seed", (workspace) =>
+    populateM2Seed(workspace, { extraWorkspaceIds: [shared.id] }),
+  );
+  return {
+    workspace: primary.id,
+    collapsedKeys: primary.result.map(addressKey),
+    extraWorkspaces: [sharedDirectory],
+  };
 }

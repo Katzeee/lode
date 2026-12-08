@@ -10,7 +10,6 @@ import {
   sameAddress,
   toggleDone,
   type NodeAddress,
-  type NodeId,
   type NodeReference,
 } from "@lode/core";
 import { Box, Button, Checkbox, DropdownMenu, Icon, Outline } from "@cairn/ui";
@@ -21,12 +20,12 @@ import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type CopyReferencePayload } from "./line-editor.tsx";
 import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { viewAccountFor } from "./node-view-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
 import { OutlineRowMenu } from "./outline-row-menu.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
-import { resolveRowBulletHue } from "./supertag-hue.ts";
+import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
@@ -44,11 +43,18 @@ export type RowInteractionHandlers = Readonly<{
 type OutlineRowProps = Readonly<{
   row: TreeRow;
   actionContext: ActionContext;
-  hiddenTagId?: NodeId;
+  inTable?: boolean;
+  inTableCell?: boolean;
   renderPlaceholder: (parent: NodeAddress, parentPath: NodePath) => ReactNode;
 }>;
 
-export function OutlineRow({ row, actionContext, hiddenTagId, renderPlaceholder }: OutlineRowProps): ReactNode {
+export function OutlineRow({
+  row,
+  actionContext,
+  inTable = false,
+  inTableCell = false,
+  renderPlaceholder,
+}: OutlineRowProps): ReactNode {
   const { locale, t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing, isTrashRoot, pinFor, focus, interactions } = pane;
@@ -65,18 +71,20 @@ export function OutlineRow({ row, actionContext, hiddenTagId, renderPlaceholder 
   const isTopTrashItem = isTrashRoot && depth === 0;
   const canInlineTag = !closing && !line.hasAlias && line.kind !== "tuple" && replica.canTagFromText(line.node);
 
-  const bulletHue = resolveRowBulletHue(line.node, line);
-  const visibleTags =
-    hiddenTagId === undefined ? line.tags : line.tags.filter((tag) => !sameAddress(tag.node, hiddenTagId));
+  const bulletHues = resolveRowBulletHues(line.node, line);
+  // Matches the reference system (`S1 → ignoreLabel`): table rows collapse tag chips to a colored `#`
+  // with tooltip while collapsed, and expand to full `# Tag` labels once the row is expanded.
+  const compactTags = inTable && !expanded;
   const tags =
-    visibleTags.length === 0 ? undefined : (
+    line.tags.length === 0 ? undefined : (
       <TagChips
         canRemove={line.canRemoveTags}
         closing={closing}
+        compact={compactTags}
         host={line.node}
         onOpenNode={pane.onOpenNode}
         replica={replica}
-        tags={visibleTags}
+        tags={line.tags}
       />
     );
 
@@ -122,6 +130,7 @@ export function OutlineRow({ row, actionContext, hiddenTagId, renderPlaceholder 
       focus={focus?.key === key ? focus : undefined}
       immediatePlaceholder={isTopTrashItem}
       inline={tags !== undefined}
+      navKey={inTableCell ? undefined : key}
       onAnchorEdit={line.hasAlias ? undefined : handleAnchorEdit}
       onClickMention={line.hasAlias ? undefined : handleClickMention}
       onCopyReference={
@@ -189,7 +198,7 @@ export function OutlineRow({ row, actionContext, hiddenTagId, renderPlaceholder 
   const hasCustomChildView =
     !isTrashRoot &&
     line.kind !== "tuple" &&
-    replica.readNodeView(line.node, LOCAL_VIEW_ACCOUNT).config.viewType !== "outline";
+    replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline";
 
   const childContent =
     expanded && hasCustomChildView ? (
@@ -200,7 +209,13 @@ export function OutlineRow({ row, actionContext, hiddenTagId, renderPlaceholder 
     ) : children.length > 0 ? (
       <>
         {children.map((child) => (
-          <OutlineRow actionContext={actionContext} key={child.key} renderPlaceholder={renderPlaceholder} row={child} />
+          <OutlineRow
+            actionContext={actionContext}
+            inTableCell={inTableCell}
+            key={child.key}
+            renderPlaceholder={renderPlaceholder}
+            row={child}
+          />
         ))}
         {optionalInsertRow}
       </>
@@ -223,7 +238,7 @@ export function OutlineRow({ row, actionContext, hiddenTagId, renderPlaceholder 
       expandLabel={t("outline.expandNode")}
       expanded={expanded}
       hasChildren={row.hasVisibleChildren || hasCustomChildView}
-      hue={bulletHue}
+      hues={bulletHues}
       icon={nodeIconFor(line)}
       leading={leadingCheckbox}
       onBulletClick={() => pane.onOpenNode(line.node)}

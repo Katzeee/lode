@@ -10,10 +10,10 @@ import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import {
   collectCandidateFields,
-  LOCAL_VIEW_ACCOUNT,
   primarySupertagInQuery,
   sortDirectionFor,
   toggleViewSort,
+  viewAccountFor,
 } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import { OutlineRow } from "./outline-row.tsx";
@@ -30,7 +30,8 @@ export function NodeTableView({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
-  const viewItems = providedViewItems ?? replica.readViewItems(node, LOCAL_VIEW_ACCOUNT);
+  const viewAccount = viewAccountFor(replica);
+  const viewItems = providedViewItems ?? replica.readViewItems(node, viewAccount);
   const { view } = viewItems;
   const columns = view.config.columns ?? [];
   const columnSet = new Set(columns);
@@ -76,7 +77,7 @@ export function NodeTableView({
         ? columns
         : [...columns, fieldId]
       : columns.filter((col) => col !== fieldId);
-    replica.execute(setViewColumns, node, next, LOCAL_VIEW_ACCOUNT);
+    replica.execute(setViewColumns, node, next, viewAccount);
   };
 
   const totalColumns = columns.length + 2;
@@ -157,7 +158,7 @@ export function NodeTableView({
                 <Outline.Root busy={closing} inset="inline">
                   <OutlineRow
                     actionContext={tree.actionContext}
-                    hiddenTagId={queryTag}
+                    inTable
                     renderPlaceholder={tree.renderPlaceholder}
                     row={row}
                   />

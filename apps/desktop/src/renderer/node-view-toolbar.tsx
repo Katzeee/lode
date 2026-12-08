@@ -30,7 +30,7 @@ import {
   X,
 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { LOCAL_VIEW_ACCOUNT, sortDirectionFor, toggleViewSort } from "./node-view-helpers.ts";
+import { sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type NodeViewToolbarProps = Readonly<{
@@ -44,6 +44,7 @@ type NodeViewToolbarProps = Readonly<{
 export function NodeViewToolbar({ replica, address, view, candidateFields, closing }: NodeViewToolbarProps) {
   const { t } = useI18n();
   const [filterOpen, setFilterOpen] = useState(false);
+  const viewAccount = viewAccountFor(replica);
 
   const { config } = view;
   const viewMode = config.viewType === "table" ? "table" : "outline";
@@ -64,7 +65,7 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
       : plainText(replica.readNodeHeader(activeTagFilter.tag).name).trim() || t("nav.untitled");
 
   const updateFilters = (next: readonly ViewFilter[]) => {
-    replica.execute(setViewFilters, address, next, LOCAL_VIEW_ACCOUNT);
+    replica.execute(setViewFilters, address, next, viewAccount);
   };
   const setTextQuery = (query: string) => {
     const rest = config.filters.filter((filter) => filter.type !== "text");
@@ -91,7 +92,7 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
         ? columns
         : [...columns, field]
       : columns.filter((col) => col !== field);
-    replica.execute(setViewColumns, address, next, LOCAL_VIEW_ACCOUNT);
+    replica.execute(setViewColumns, address, next, viewAccount);
   };
 
   const renderSortIcon = (field: ViewSortField) => {
@@ -111,7 +112,7 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
           disabled={closing}
           onValueChange={(next) => {
             if (next === "outline" || next === "table") {
-              replica.execute(setViewType, address, next, LOCAL_VIEW_ACCOUNT);
+              replica.execute(setViewType, address, next, viewAccount);
             }
           }}
           size="sm"
@@ -204,7 +205,7 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
             </Button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Content align="start">
-            <DropdownMenu.Item onSelect={() => void replica.execute(setViewSort, address, [], LOCAL_VIEW_ACCOUNT)}>
+            <DropdownMenu.Item onSelect={() => void replica.execute(setViewSort, address, [], viewAccount)}>
               {t("view.sortNone")}
             </DropdownMenu.Item>
             <DropdownMenu.Separator />
@@ -271,14 +272,14 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
         )}
       </Flex>
 
-      {view.hasPersonalOverride && (
+      {view.hasPersonalOverride && viewAccount !== undefined && (
         <Flex align="center" gap="1" wrap="wrap">
           <Badge size="sm" tone="info">
             {t("view.personalBadge")}
           </Badge>
           <Button
             disabled={closing}
-            onClick={() => void replica.execute(savePersonalViewAsDefault, address, LOCAL_VIEW_ACCOUNT)}
+            onClick={() => void replica.execute(savePersonalViewAsDefault, address, viewAccount)}
             size="sm"
             variant="secondary"
           >
@@ -287,7 +288,7 @@ export function NodeViewToolbar({ replica, address, view, candidateFields, closi
           </Button>
           <Button
             disabled={closing}
-            onClick={() => void replica.execute(discardPersonalView, address, LOCAL_VIEW_ACCOUNT)}
+            onClick={() => void replica.execute(discardPersonalView, address, viewAccount)}
             size="sm"
             variant="ghost"
           >
