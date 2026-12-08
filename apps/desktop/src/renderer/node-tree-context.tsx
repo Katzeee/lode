@@ -26,6 +26,7 @@ export type NodeTreePane = Readonly<{
   setSelectedPaths: (next: ReadonlySet<string>) => void;
   directFocus: (pathKey: string, offset: number, end?: number) => void;
   moveFocusVertical: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
+  resolveVerticalTarget: (pathKey: string, direction: "up" | "down") => string | undefined;
   resetGoal: () => void;
   activateDraft: (parentPathKey: string) => void;
   clearDraft: () => void;
@@ -82,6 +83,7 @@ export function NodeTreeProvider({
     () => initialExpanded?.() ?? new Map<string, boolean>(),
   );
   const [selectedPaths, setSelectedPaths] = useState<ReadonlySet<string>>(() => new Set<string>());
+  const paneRef = useRef<HTMLDivElement>(null);
   const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
 
   useEffect(() => {
@@ -107,6 +109,19 @@ export function NodeTreeProvider({
       fromDirection: direction,
       sequence: (previous?.sequence ?? 0) + 1,
     }));
+  };
+  const resolveVerticalTarget = (pathKey: string, direction: "up" | "down"): string | undefined => {
+    const container = paneRef.current;
+    if (container === null) {
+      return undefined;
+    }
+    const items = [...container.querySelectorAll<HTMLElement>("[data-nav-key]")];
+    const index = items.findIndex((element) => element.dataset.navKey === pathKey);
+    if (index < 0) {
+      return undefined;
+    }
+    const next = direction === "up" ? items[index - 1] : items[index + 1];
+    return next?.dataset.navKey;
   };
   const activateDraft = (parentPathKey: string) => {
     goalColumn.current = undefined;
@@ -148,6 +163,7 @@ export function NodeTreeProvider({
     setSelectedPaths,
     directFocus,
     moveFocusVertical,
+    resolveVerticalTarget,
     resetGoal,
     activateDraft,
     clearDraft,
@@ -159,7 +175,9 @@ export function NodeTreeProvider({
 
   return (
     <NodeTreePaneContext.Provider value={value}>
-      {children}
+      <div className="lode-pane-root" ref={paneRef}>
+        {children}
+      </div>
       <OutlineOverlays
         interactions={interactions}
         isSchemaRoot={isSchemaRoot}

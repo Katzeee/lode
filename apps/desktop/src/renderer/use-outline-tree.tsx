@@ -15,6 +15,7 @@ import { useI18n } from "../i18n/react.tsx";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type LineAction } from "./line-editor.tsx";
 import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
+import { viewAccountFor } from "./node-view-helpers.ts";
 import type { ActionContext } from "./outline-actions.ts";
 import { buildOutlineTree, extendPath, pathKeyOf, plainText, type NodePath } from "./workspace-helpers.ts";
 
@@ -24,6 +25,7 @@ type Options = Readonly<{
   viewItems?: NodeViewItems;
   defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
+  inTableCell?: boolean;
   createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
 }>;
 
@@ -33,6 +35,7 @@ export function useOutlineTree({
   viewItems,
   defaultCollapseTopLevel,
   excludeFieldDefinitions,
+  inTableCell = false,
   createDraftNode,
 }: Options) {
   const { t } = useI18n();
@@ -42,6 +45,7 @@ export function useOutlineTree({
   const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, pane.expandedByPath, {
     rootPath,
     viewItems,
+    accountId: viewAccountFor(replica),
     defaultCollapseTopLevel,
     excludeFieldDefinitions,
   });
@@ -52,6 +56,7 @@ export function useOutlineTree({
     visibleIndex,
     directFocus: pane.directFocus,
     moveFocusVertical: pane.moveFocusVertical,
+    resolveVerticalTarget: inTableCell ? undefined : pane.resolveVerticalTarget,
     resetGoal: pane.resetGoal,
     setExpanded: pane.setExpanded,
     onOpenNode: pane.onOpenNode,

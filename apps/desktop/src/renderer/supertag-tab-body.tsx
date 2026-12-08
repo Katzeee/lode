@@ -13,7 +13,7 @@ import {
   type SupertagHomepageEntry,
   type Workspace,
 } from "@lode/core";
-import { Badge, Box, Button, DropdownMenu, Flex, Icon, IconButton, Text, Tooltip } from "@cairn/ui";
+import { Badge, Button, DropdownMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
 import {
   ArrowLeft,
   ArrowRight,
@@ -28,7 +28,7 @@ import {
 import { useI18n } from "../i18n/react.tsx";
 import { LineEditor } from "./line-editor.tsx";
 import { NodeBullet } from "./node-line.tsx";
-import { collectCandidateFields, LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
@@ -66,7 +66,8 @@ export function SupertagTabBody({
   onTabRemoved,
 }: SupertagTabBodyProps) {
   const { t } = useI18n();
-  const viewItems = replica.readViewItems(entry.node, LOCAL_VIEW_ACCOUNT);
+  const viewAccount = viewAccountFor(replica);
+  const viewItems = replica.readViewItems(entry.node, viewAccount);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
   const candidateFields = collectCandidateFields(replica, entry.node, viewItems, supertagId);
   const isSearchTab = entry.kind === "search" || replica.readLiveSearch(entry.node) !== undefined;
@@ -110,37 +111,9 @@ export function SupertagTabBody({
 
   return (
     <Flex direction="column" gap="3">
-      <Flex align="center" gap="2" justify="between" wrap="wrap">
-        <Flex align="center" gap="2" minWidth="0" wrap="wrap">
-          <NodeBullet
-            header={{ ...entry.header, kind: isSearchTab ? "search" : undefined }}
-            label={t("homepage.openTabNode")}
-            node={entry.node}
-            onClick={() => onOpenNode(entry.node)}
-            reference={entry.link === "reference"}
-          />
-          <Box minWidth="0">
-            <Text as="div" size="body" weight="semibold">
-              <LineEditor
-                act={(action) => {
-                  if (action === "undo") {
-                    replica.undo();
-                  } else if (action === "redo") {
-                    replica.redo();
-                  } else if (action === "zoom-in") {
-                    onOpenNode(entry.node);
-                  }
-                }}
-                edit={(delta) => replica.execute(editText, entry.node, delta)}
-                focus={undefined}
-                label={t("outline.editTitle")}
-                placeholder={t("nav.untitled")}
-                runs={entry.header.name}
-                writable={!closing && entry.header.canEditName}
-              />
-            </Text>
-          </Box>
-          <Flex align="center" gap="1">
+      <Outline.Header
+        actions={
+          <>
             <Tooltip content={t("homepage.createNew")}>
               <IconButton
                 aria-label={t("homepage.createNew")}
@@ -157,7 +130,7 @@ export function SupertagTabBody({
                 aria-label={isTable ? t("view.outline") : t("view.table")}
                 disabled={closing}
                 onClick={() =>
-                  void replica.execute(setViewType, entry.node, isTable ? "outline" : "table", LOCAL_VIEW_ACCOUNT)
+                  void replica.execute(setViewType, entry.node, isTable ? "outline" : "table", viewAccount)
                 }
                 size="sm"
                 variant="ghost"
@@ -175,35 +148,64 @@ export function SupertagTabBody({
               showToolbar={showToolbar}
               view={viewItems.view}
             />
-          </Flex>
-        </Flex>
-
-        {viewItems.view.hasPersonalOverride && (
-          <Flex align="center" gap="1" wrap="wrap">
-            <Badge size="sm" tone="info">
-              {t("view.personalBadge")}
-            </Badge>
-            <Button
-              disabled={closing}
-              onClick={() => void replica.execute(savePersonalViewAsDefault, entry.node, LOCAL_VIEW_ACCOUNT)}
-              size="sm"
-              variant="secondary"
-            >
-              <Icon glyph={Save} size="xs" />
-              {t("view.saveForEveryone")}
-            </Button>
-            <Button
-              disabled={closing}
-              onClick={() => void replica.execute(discardPersonalView, entry.node, LOCAL_VIEW_ACCOUNT)}
-              size="sm"
-              variant="ghost"
-            >
-              <Icon glyph={RotateCcw} size="xs" />
-              {t("view.discardPersonal")}
-            </Button>
-          </Flex>
-        )}
-      </Flex>
+          </>
+        }
+        bullet={
+          <NodeBullet
+            header={{ ...entry.header, kind: isSearchTab ? "search" : undefined }}
+            label={t("homepage.openTabNode")}
+            node={entry.node}
+            onClick={() => onOpenNode(entry.node)}
+            reference={entry.link === "reference"}
+          />
+        }
+        content={
+          <LineEditor
+            act={(action) => {
+              if (action === "undo") {
+                replica.undo();
+              } else if (action === "redo") {
+                replica.redo();
+              } else if (action === "zoom-in") {
+                onOpenNode(entry.node);
+              }
+            }}
+            edit={(delta) => replica.execute(editText, entry.node, delta)}
+            focus={undefined}
+            label={t("outline.editTitle")}
+            placeholder={t("nav.untitled")}
+            runs={entry.header.name}
+            writable={!closing && entry.header.canEditName}
+          />
+        }
+        trailing={
+          viewItems.view.hasPersonalOverride && viewAccount !== undefined ? (
+            <>
+              <Badge size="sm" tone="info">
+                {t("view.personalBadge")}
+              </Badge>
+              <Button
+                disabled={closing}
+                onClick={() => void replica.execute(savePersonalViewAsDefault, entry.node, viewAccount)}
+                size="sm"
+                variant="secondary"
+              >
+                <Icon glyph={Save} size="xs" />
+                {t("view.saveForEveryone")}
+              </Button>
+              <Button
+                disabled={closing}
+                onClick={() => void replica.execute(discardPersonalView, entry.node, viewAccount)}
+                size="sm"
+                variant="ghost"
+              >
+                <Icon glyph={RotateCcw} size="xs" />
+                {t("view.discardPersonal")}
+              </Button>
+            </>
+          ) : undefined
+        }
+      />
 
       {toolbarVisible && (
         <NodeViewToolbar

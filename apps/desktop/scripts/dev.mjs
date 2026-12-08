@@ -29,6 +29,9 @@ try {
     }
     const profile = join(developmentSeedRoot, "electron", basename(workspace));
     args.push("--user-data-dir=" + profile, "--workspace=" + workspace);
+    for (const extraWorkspace of outlinePreset?.extraWorkspaces ?? []) {
+      args.push("--mount-workspace=" + extraWorkspace);
+    }
   }
 } catch (error) {
   await server.close();

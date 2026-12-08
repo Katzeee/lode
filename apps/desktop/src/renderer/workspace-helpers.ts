@@ -99,10 +99,10 @@ export function buildOutlineTree(
   const {
     rootPath = [addressKey(root)],
     viewItems,
-    accountId = "local",
     defaultCollapseTopLevel = false,
     excludeFieldDefinitions,
   } = options;
+  const accountId = "accountId" in options ? options.accountId : replica.usesPersonalViews() ? "local" : undefined;
   const visible: TreeRow[] = [];
 
   function visit(

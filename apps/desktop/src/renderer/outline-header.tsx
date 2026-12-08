@@ -236,7 +236,7 @@ export function OutlinePageBar({
   );
 
   return (
-    <PageBar.Root rowAlignment="pane" titleDisplay="large">
+    <PageBar.Root divider="none" rowAlignment="pane" titleDisplay="large">
       {back !== undefined && <PageBar.Back label={back.label} onSelect={back.onSelect} />}
       {breadcrumbs.length > 0 && (
         <PageBar.Breadcrumbs>

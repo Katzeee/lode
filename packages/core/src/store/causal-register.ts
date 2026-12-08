@@ -52,16 +52,21 @@ function causalScopes(facts: LoroMap | undefined, base: string): Set<string> {
   return scopes;
 }
 
-/** Reads every resolved `<base><scope>|` causal register under `facts`. */
-export function readAllCausalScopes<V>(facts: LoroMap | undefined, base: string): V[] {
-  const values: V[] = [];
+/** Reads every resolved `<base><scope>|` causal register under `facts` as `[scope, value]` pairs. */
+export function readAllCausalScopeEntries<V>(facts: LoroMap | undefined, base: string): [string, V][] {
+  const entries: [string, V][] = [];
   for (const scope of causalScopes(facts, base)) {
     const value = readCausalValue<V>(facts, `${base}${scope}|`);
     if (value !== undefined) {
-      values.push(value);
+      entries.push([scope, value]);
     }
   }
-  return values;
+  return entries;
+}
+
+/** Reads every resolved `<base><scope>|` causal register under `facts`. */
+export function readAllCausalScopes<V>(facts: LoroMap | undefined, base: string): V[] {
+  return readAllCausalScopeEntries<V>(facts, base).map(([, value]) => value);
 }
 
 /** Writes `value` into every observed `<base><scope>|` causal register under `facts`. */

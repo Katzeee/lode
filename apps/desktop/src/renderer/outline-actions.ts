@@ -23,6 +23,7 @@ export type ActionContext = Readonly<{
   visibleIndex: ReadonlyMap<string, number>;
   directFocus: (pathKey: string, offset: number, end?: number) => void;
   moveFocusVertical: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
+  resolveVerticalTarget?: (pathKey: string, direction: "up" | "down") => string | undefined;
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   onOpenNode: (node: NodeAddress) => void;
@@ -37,6 +38,7 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     visibleIndex,
     directFocus,
     moveFocusVertical,
+    resolveVerticalTarget,
     resetGoal,
     setExpanded,
     onOpenNode,
@@ -69,14 +71,10 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     case "escape":
       break;
     case "indent":
-      if (replica.execute(indent, line)) {
-        if (previousSibling !== undefined) {
-          const prevPath = extendPath(parentPath, addressKey(previousSibling.node));
-          setExpanded(pathKeyOf(prevPath), true);
-          directFocus(pathKeyOf(extendPath(prevPath, addressKey(line.node))), range.start, range.end);
-        } else {
-          directFocus(key, range.start, range.end);
-        }
+      if (previousSibling !== undefined && replica.execute(indent, line, previousSibling.node)) {
+        const prevPath = extendPath(parentPath, addressKey(previousSibling.node));
+        setExpanded(pathKeyOf(prevPath), true);
+        directFocus(pathKeyOf(extendPath(prevPath, addressKey(line.node))), range.start, range.end);
       }
       break;
     case "outdent":
@@ -141,16 +139,16 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       break;
     }
     case "move-up": {
-      const previous = index > 0 ? visible[index - 1] : undefined;
-      if (previous !== undefined) {
-        moveFocusVertical(previous.key, "up", range);
+      const targetKey = resolveVerticalTarget?.(key, "up") ?? (index > 0 ? visible[index - 1]?.key : undefined);
+      if (targetKey !== undefined) {
+        moveFocusVertical(targetKey, "up", range);
       }
       break;
     }
     case "move-down": {
-      const next = index >= 0 ? visible[index + 1] : undefined;
-      if (next !== undefined) {
-        moveFocusVertical(next.key, "down", range);
+      const targetKey = resolveVerticalTarget?.(key, "down") ?? (index >= 0 ? visible[index + 1]?.key : undefined);
+      if (targetKey !== undefined) {
+        moveFocusVertical(targetKey, "down", range);
       }
       break;
     }

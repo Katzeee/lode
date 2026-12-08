@@ -4,7 +4,7 @@ import type { ComponentType, ReactNode } from "react";
 import type { NodeAddress, NodeId, NodeViewItems, ViewType } from "@lode/core";
 import type { OutlineInset } from "@cairn/ui";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { viewAccountFor } from "./node-view-helpers.ts";
 import type { NodePath } from "./workspace-helpers.ts";
 
 export type NodeViewProps = Readonly<{
@@ -16,7 +16,7 @@ export type NodeViewProps = Readonly<{
   inset?: OutlineInset;
   defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
-  hiddenTagId?: NodeId;
+  inTableCell?: boolean;
   showPlaceholder?: boolean;
   createRowSignal?: number;
 }>;
@@ -38,7 +38,7 @@ export function NodeView(props: NodeViewProps): ReactNode {
   const effectiveViewType: ViewType =
     props.forceViewType ??
     props.viewItems?.view.config.viewType ??
-    replica.readNodeView(props.node, LOCAL_VIEW_ACCOUNT).config.viewType;
+    replica.readNodeView(props.node, viewAccountFor(replica)).config.viewType;
   const ViewComponent = registry.get(effectiveViewType) ?? registry.get("outline");
   return ViewComponent === undefined ? null : <ViewComponent {...props} />;
 }

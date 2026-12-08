@@ -13,6 +13,14 @@ import {
 
 export const LOCAL_VIEW_ACCOUNT = "local";
 
+/**
+ * Matches the reference system's `shouldCreateUserView()`: multi-editor workspaces edit personal
+ * drafts (`LOCAL_VIEW_ACCOUNT`), whereas single-user workspaces write directly to shared defaults.
+ */
+export function viewAccountFor(replica: Workspace): string | undefined {
+  return replica.usesPersonalViews() ? LOCAL_VIEW_ACCOUNT : undefined;
+}
+
 export function sameSortField(a: ViewSortField, b: ViewSortField): boolean {
   return a.type === b.type && (a.type !== "field" || a.field === (b as typeof a).field);
 }
@@ -31,7 +39,7 @@ export function toggleViewSort(
   const existing = currentSort.find((entry) => sameSortField(entry.field, field));
   const defaultDirection = field.type === "createdAt" || field.type === "doneAt" ? "desc" : "asc";
   const nextDirection = existing === undefined ? defaultDirection : existing.direction === "asc" ? "desc" : "asc";
-  replica.execute(setViewSort, address, [{ field, direction: nextDirection }], LOCAL_VIEW_ACCOUNT);
+  replica.execute(setViewSort, address, [{ field, direction: nextDirection }], viewAccountFor(replica));
 }
 
 export function primarySupertagInQuery(query: SearchQuery): NodeId | undefined {

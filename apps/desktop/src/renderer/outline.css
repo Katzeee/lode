@@ -1,5 +1,8 @@
 /* Purpose: Resets ProseMirror inline editor presentation, inline formatting marks, and focus-delayed empty hint inside Cairn Outline rows. */
 
+.lode-pane-root {
+  display: contents;
+}
 .lode-line-editor .ProseMirror {
   position: relative;
   white-space: break-spaces;
