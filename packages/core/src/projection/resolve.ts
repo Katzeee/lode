@@ -6,7 +6,11 @@ import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
-import { isSearchExpressionContainer, searchExpressionContainerOf } from "../graph/search-expression.ts";
+import {
+  isInRetiredSearchExpression,
+  isSearchExpressionContainer,
+  searchExpressionContainerOf,
+} from "../graph/search-expression.ts";
 import {
   allocatedGenerations,
   fieldOptionsId,
@@ -55,36 +59,40 @@ export function resolveAddress(graph: Graph, address: NodeAddress): NodeAddress 
 type DerivedRole = {
   readonly owner: NodeAddress;
   readonly derive: (copyOwner: NodeId) => NodeId;
-  readonly isActive?: (copyOwner: NodeId, copyContainer: NodeId) => boolean;
+  readonly matchCopy?: (copyOwner: NodeId, copyContainer: NodeId) => boolean;
+  readonly isSourceActive?: () => boolean;
 };
 
 /**
  * Recognizes a derived container (directly or through nested projection layers) and returns its
  * owner address together with the exact generation-preserving ID rule `Copier.#ownDerivedContainer`
- * allocates. Only an *active* template search expression carries the derived role, and resolution
- * verifies both the copy's `"creation"` generation and that the copy was sourced from that exact
- * template container—so neither template nor instance re-activation can redirect a stale address.
+ * allocates. For an already-materialized instance copy, `matchCopy` checks the instance's own
+ * `"creation"` generation and recorded `sourceId` independent of later template re-activations;
+ * `isSourceActive` is consulted only while the instance is still projected (following the template).
  */
 function derivedSourceRole(graph: Graph, source: NodeAddress): DerivedRole | undefined {
   if (isProjected(source)) {
     const inner = derivedSourceRole(graph, source.source);
     return inner === undefined
       ? undefined
-      : { owner: { ...source, source: inner.owner }, derive: inner.derive, isActive: inner.isActive };
+      : {
+          owner: { ...source, source: inner.owner },
+          derive: inner.derive,
+          matchCopy: inner.matchCopy,
+          isSourceActive: inner.isSourceActive,
+        };
   }
   const owner = ownerOf(graph, source);
   if (owner === undefined) {
     return undefined;
   }
   if (isSearchExpressionContainer(graph, source)) {
-    if (searchExpressionContainerOf(graph, owner) !== source) {
-      return undefined;
-    }
     return {
       owner,
       derive: (copyOwner) => searchExpressionId(copyOwner, "creation"),
-      isActive: (copyOwner, copyContainer) =>
+      matchCopy: (copyOwner, copyContainer) =>
         searchGenerationRead(graph, copyOwner) === "creation" && sourceRead(graph, copyContainer) === source,
+      isSourceActive: () => searchExpressionContainerOf(graph, owner) === source,
     };
   }
   if (isHomepageContainer(graph, source)) {
@@ -112,7 +120,7 @@ function resolveDerivedContainerCopy(graph: Graph, resolved: Projected, instance
     return undefined;
   }
   const copyContainer = role.derive(copyOwner);
-  if (role.isActive !== undefined && !role.isActive(copyOwner, copyContainer)) {
+  if (role.matchCopy !== undefined && !role.matchCopy(copyOwner, copyContainer)) {
     return undefined;
   }
   return isCurrentCopy(graph, copyContainer, instance) ? copyContainer : undefined;
@@ -148,7 +156,7 @@ export function stableNodeId(graph: Graph, address: NodeAddress): NodeId {
   }
   if (!sameAddress(resolved.source, resolved.root)) {
     const role = derivedSourceRole(graph, resolved.source);
-    if (role !== undefined) {
+    if (role !== undefined && (role.isSourceActive?.() ?? true)) {
       return role.derive(stableNodeId(graph, { ...resolved, source: role.owner }));
     }
   }
@@ -169,5 +177,10 @@ export function stableNodeId(graph: Graph, address: NodeAddress): NodeId {
  */
 function isCurrentCopy(graph: Graph, copy: NodeId, instance: NodeId): boolean {
   const owner = graph.store.ownership.physicalOwner(copy);
-  return isPresent(graph, copy) && owner !== undefined && graph.store.ownership.ownsOrIs(instance, owner);
+  return (
+    isPresent(graph, copy) &&
+    owner !== undefined &&
+    graph.store.ownership.ownsOrIs(instance, owner) &&
+    !isInRetiredSearchExpression(graph, copy)
+  );
 }

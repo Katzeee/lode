@@ -22,7 +22,7 @@ export function activateSearch(writer: Writer, node: NodeId, clauses: readonly S
   const { command, graph } = writer;
   writer.touch(node);
   kindEdits.write(graph.store, node, command, { type: "search", generation: command });
-  replaceSearchExpressionClauses(writer, node, clauses, command);
+  replaceSearchExpressionClauses(writer, node, clauses, command, { initial: true });
 }
 
 /**

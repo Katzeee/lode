@@ -16,6 +16,7 @@ import { isEmptyByValueAt } from "../projection/emptiness.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
+import { creation, personalView, real, sharedView } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { ANCHOR, dateMarkContains, inlineDates } from "../store/text.ts";
 import { activeTags } from "../tags/templates.ts";
@@ -242,13 +243,29 @@ function nonEmptyFieldValues(graph: Graph, tuple: NodeAddress): NodeAddress[] {
   return values;
 }
 
-/** Mirrors reference `nr_isDateValueType → nr_isSimpleTextLine`: a plain, untagged, childless leaf whose name is solely an inline date. */
+function hasNonOutlineView(graph: Graph, node: NodeId): boolean {
+  const { store } = graph;
+  const shared = sharedView.read(store, node);
+  const effectiveShared =
+    shared !== undefined
+      ? (shared ?? undefined)
+      : real.read(store, node)
+        ? undefined
+        : creation.sharedView.read(store, node);
+  return (
+    (effectiveShared !== undefined && effectiveShared.viewType !== "outline") ||
+    personalView.readAll(store, node).some((view) => view.viewType !== "outline")
+  );
+}
+
+/** Mirrors reference `nr_isDateValueType → nr_isSimpleTextLine`: a plain, untagged, childless, default-outline leaf whose name is solely an inline date. */
 function isPureInlineDateNode(graph: Graph, node: NodeId): boolean {
   if (
     kindRead(graph, node) !== undefined ||
     (descriptionRead(graph, node) ?? "") !== "" ||
     listedNodes(graph, node).length > 0 ||
-    activeTags(graph, node).length > 0
+    activeTags(graph, node).length > 0 ||
+    hasNonOutlineView(graph, node)
   ) {
     return false;
   }

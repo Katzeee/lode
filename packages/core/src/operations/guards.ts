@@ -2,7 +2,7 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { journalDateRead, ownerOf } from "../graph/presence.ts";
-import { isRetiredSearchExpressionContainer } from "../graph/search-expression.ts";
+import { isInRetiredSearchExpression } from "../graph/search-expression.ts";
 import {
   isJournalRoot,
   isNavigationContainer,
@@ -35,7 +35,12 @@ export function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
 export function canEditName(graph: Graph, node: End): boolean {
   const { system } = graph;
   return !stored(node, (id) => {
-    if (isSystemNode(system, id) || isSpecialRootNode(graph, id) || isJournalRoot(system, id)) {
+    if (
+      isSystemNode(system, id) ||
+      isSpecialRootNode(graph, id) ||
+      isJournalRoot(system, id) ||
+      isInRetiredSearchExpression(graph, id)
+    ) {
       return true;
     }
     const calendar = journalRoot(system);
@@ -105,7 +110,7 @@ export function canList(graph: Graph, parent: End): boolean {
     (id) =>
       isSystemNode(graph.system, id) ||
       isNavigationContainer(graph.system, id) ||
-      isRetiredSearchExpressionContainer(graph, id),
+      isInRetiredSearchExpression(graph, id),
   );
 }
 

@@ -987,10 +987,14 @@ test("external plain node references match ownership descendants only, and bare 
   const bareHomeDate = w.execute(create, w.system.home)!;
   ok(w.execute(setDateValue, bareHomeDate, "2026-04-10"));
 
-  // A date-titled node under Home WITH a child note is NOT a pure date value leaf (`nr_isSimpleTextLine`), so it matches.
+  // A date-titled node under Home WITH a child note OR a non-outline shared view is NOT a pure date leaf (`nr_isSimpleTextLine`), so both match.
   const datedWithChild = w.execute(create, w.system.home)!;
   ok(w.execute(setDateValue, datedWithChild, "2026-04-10"));
   named(w, "notes", datedWithChild);
+
+  const datedTableNode = w.execute(create, w.system.home)!;
+  ok(w.execute(setDateValue, datedTableNode, "2026-04-10"));
+  ok(w.execute(setViewType, datedTableNode, "table"));
 
   const dateSearch = named(w, "Date search");
   ok(w.execute(convertToSearch, { parent: w.system.home, node: dateSearch }, [], "Date search"));
@@ -999,12 +1003,18 @@ test("external plain node references match ownership descendants only, and bare 
   const dateClause = w.execute(create, dateExpr)!;
   ok(w.execute(setDateValue, dateClause, "2026-04-10"));
 
-  deepStrictEqual(new Set(w.readLiveSearch(dateSearch)?.matches.map((m) => m.node)), new Set([report, datedWithChild]));
+  deepStrictEqual(
+    new Set(w.readLiveSearch(dateSearch)?.matches.map((m) => m.node)),
+    new Set([report, datedWithChild, datedTableNode]),
+  );
   ok(!w.readLiveSearch(dateSearch)!.matches.some((m) => m.node === dueVal || m.node === bareHomeDate));
 
   // Date range `2026-04-01/2026-04-30` contains `2026-04-10` via `dateMarkContains` (`temporal.contains`).
   ok(w.execute(setDateValue, dateClause, "2026-04-01/2026-04-30"));
-  deepStrictEqual(new Set(w.readLiveSearch(dateSearch)?.matches.map((m) => m.node)), new Set([report, datedWithChild]));
+  deepStrictEqual(
+    new Set(w.readLiveSearch(dateSearch)?.matches.map((m) => m.node)),
+    new Set([report, datedWithChild, datedTableNode]),
+  );
 
   // Repeated `setSearchExpression` with duplicate reference clauses deduplicates cleanly without rewriting or trashing clauses.
   const dedupeSearch = named(w, "Dedupe search");
@@ -1118,4 +1128,197 @@ test("reference-before-original clauses in template expressions and custom homep
       [openUrgentMine],
     );
   }
+});
+
+test("declarative Undo matrix: normal-outline clause reference, first/subsequent setSearchExpression Undo, and independent clause Undo", (t) => {
+  // 1. Normal-outline reference to a search clause (traversed before derived container): A switches view, B appends `mine`, A undoes.
+  const a = open(t, 1n);
+  const project = a.execute(createSupertag, "Project");
+  const tplSearch = named(a, "OutlineRef Search", project);
+  ok(
+    a.execute(
+      convertToSearch,
+      { parent: project, node: tplSearch },
+      [{ type: "text", text: "urgent" }],
+      "OutlineRef Search",
+    ),
+  );
+  const tplExpr = a.readSearchExpressionContainer(tplSearch) as NodeId;
+  const urgentClause = a.readOutline(tplExpr).rows[0]!.node as NodeId;
+  ok(a.execute(insertReference, { workspace: a.id, node: urgentClause }, { kind: "insert", parent: tplSearch }));
+
+  const urgentMine = named(a, "urgent mine");
+  const plainMine = named(a, "plain mine");
+  const inst1 = named(a, "Inst 1");
+  ok(a.execute(addTag, [inst1], project));
+  const proj1 = a.readOutline(inst1).rows[0]!.node;
+  ok(isProjected(proj1));
+
+  // Also set up template "old" for first-edit and post-materialization `setSearchExpression` Undo.
+  const oldTag = a.execute(createSupertag, "OldTpl");
+  const oldSearch = named(a, "OldQuery", oldTag);
+  ok(a.execute(convertToSearch, { parent: oldTag, node: oldSearch }, [{ type: "text", text: "old" }], "OldQuery"));
+  const oldMine = named(a, "old mine");
+  const newMine = named(a, "new mine");
+
+  const instUnmat = named(a, "Inst Unmat");
+  const instMat = named(a, "Inst Mat");
+  ok(a.execute(addTag, [instUnmat, instMat], oldTag));
+  const projUnmat = a.readOutline(instUnmat).rows[0]!.node;
+  const projMat = a.readOutline(instMat).rows[0]!.node;
+  ok(isProjected(projUnmat) && isProjected(projMat));
+  ok(a.execute(setViewType, projMat, "table"));
+  const copyMat = a.readOutline(instMat).rows[0]!.node as NodeId;
+
+  // Existing non-template search for independent clause Undo.
+  const standalone = named(a, "Standalone");
+  const tagT = a.execute(createSupertag, "TagT");
+  ok(a.execute(addTag, [oldMine, newMine], tagT));
+  ok(
+    a.execute(
+      convertToSearch,
+      { parent: a.system.home, node: standalone },
+      [{ type: "supertag", tag: tagT }],
+      "Standalone",
+    ),
+  );
+
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  // 1a. Normal-outline reference to `urgent` survives A's view-switch Undo.
+  ok(a.execute(setViewType, proj1, "table"));
+  const copy1 = a.readOutline(inst1).rows[0]!.node as NodeId;
+  exchange(a, b);
+  ok(b.execute(appendSearchClause, copy1, { type: "text", text: "mine" }));
+  exchange(a, b);
+  ok(a.undo());
+  exchange(a, b);
+  const reopen1 = Workspace.open(a.snapshot(), 3n);
+  t.after(() => reopen1.close());
+  for (const w of [a, b, reopen1]) {
+    equal(w.readNodeView(copy1).config.viewType, "outline");
+    deepStrictEqual(
+      w.readLiveSearch(copy1)?.matches.map((m) => m.node),
+      [urgentMine],
+    );
+    ok(!w.readLiveSearch(copy1)!.matches.some((m) => m.node === plainMine));
+  }
+
+  // 2. Unmaterialized instance first `setSearchExpression(old -> new)`, B appends `mine`, A undoes -> `old AND mine`.
+  ok(a.execute(setSearchExpression, projUnmat, [{ type: "text", text: "new" }]));
+  const copyUnmat = a.readOutline(instUnmat).rows[0]!.node as NodeId;
+  exchange(a, b);
+  ok(b.execute(appendSearchClause, copyUnmat, { type: "text", text: "mine" }));
+  exchange(a, b);
+  ok(a.undo());
+  exchange(a, b);
+  const reopen2 = Workspace.open(a.snapshot(), 4n);
+  t.after(() => reopen2.close());
+  for (const w of [a, b, reopen2]) {
+    const expr = w.readSearchExpressionContainer(copyUnmat) as NodeId;
+    deepStrictEqual(
+      new Set(w.readOutline(expr).rows.map((r) => r.name.map((run) => run.text).join(""))),
+      new Set(["old", "mine"]),
+    );
+    deepStrictEqual(
+      w.readLiveSearch(copyUnmat)?.matches.map((m) => m.node),
+      [oldMine],
+    );
+  }
+
+  // 3. Already-materialized instance `setSearchExpression(old -> new)`, B appends `mine`, A undoes -> `old AND mine`.
+  ok(a.execute(setSearchExpression, copyMat, [{ type: "text", text: "new" }]));
+  exchange(a, b);
+  ok(b.execute(appendSearchClause, copyMat, { type: "text", text: "mine" }));
+  exchange(a, b);
+  ok(a.undo());
+  exchange(a, b);
+  const reopen3 = Workspace.open(a.snapshot(), 5n);
+  t.after(() => reopen3.close());
+  for (const w of [a, b, reopen3]) {
+    const expr = w.readSearchExpressionContainer(copyMat) as NodeId;
+    deepStrictEqual(
+      new Set(w.readOutline(expr).rows.map((r) => r.name.map((run) => run.text).join(""))),
+      new Set(["old", "mine"]),
+    );
+    deepStrictEqual(
+      w.readLiveSearch(copyMat)?.matches.map((m) => m.node),
+      [oldMine],
+    );
+  }
+
+  // 4. Independent clause addition on an existing search undoes cleanly even while B concurrently appends `mine`.
+  ok(a.execute(appendSearchClause, standalone, { type: "text", text: "old" }));
+  exchange(a, b);
+  ok(b.execute(appendSearchClause, standalone, { type: "text", text: "mine" }));
+  exchange(a, b);
+  ok(a.undo());
+  exchange(a, b);
+  for (const w of [a, b]) {
+    deepStrictEqual(new Set(w.readLiveSearch(standalone)?.matches.map((m) => m.node)), new Set([oldMine, newMine]));
+  }
+});
+
+test("generation matrix: rejected stale clause edit preserves template link, template switch preserves materialized instance, and undone container rejects create", (t) => {
+  const w = open(t, 1n);
+  const tag = w.execute(createSupertag, "Tpl");
+  const tplSearch = named(w, "Query", tag);
+  ok(w.execute(convertToSearch, { parent: tag, node: tplSearch }, [{ type: "text", text: "old" }], "Query"));
+
+  const instFollow = named(w, "Follow");
+  const instIndep = named(w, "Independent");
+  ok(w.execute(addTag, [instFollow, instIndep], tag));
+
+  const projFollow = w.readOutline(instFollow).rows[0]!.node;
+  const projIndep = w.readOutline(instIndep).rows[0]!.node;
+  const followExpr = w.readSearchExpressionContainer(projFollow)!;
+  const followClause = w.readOutline(followExpr).rows[0]!.node;
+  const indepExpr = w.readSearchExpressionContainer(projIndep)!;
+  ok(isProjected(followExpr) && isProjected(followClause) && isProjected(indepExpr));
+
+  // Materialize `instIndep` first and confirm its `readStableId` matches the live container.
+  ok(w.execute(setViewType, projIndep, "table"));
+  const indepCopy = w.readOutline(instIndep).rows[0]!.node as NodeId;
+  const indepLiveExpr = w.readSearchExpressionContainer(indepCopy) as NodeId;
+  equal(w.readStableId(indepExpr), indepLiveExpr);
+
+  // Switch ONLY the template from "old" to "new".
+  ok(w.execute(convertToPlainNode, tplSearch));
+  ok(w.execute(convertToSearch, { parent: tag, node: tplSearch }, [{ type: "text", text: "new" }], "Query"));
+
+  // 1. Unmaterialized instance: editing stale `followClause` returns undefined, zero version advance, stays projected.
+  const beforeStaleEdit = w.version();
+  equal(w.execute(editText, followClause, [{ insert: "!" }]), undefined);
+  deepStrictEqual(w.version(), beforeStaleEdit);
+  ok(isProjected(w.readOutline(instFollow).rows[0]!.node));
+
+  // Template updates to "latest" -> `instFollow` still follows template and sees "latest"!
+  ok(w.execute(setSearchExpression, tplSearch, [{ type: "text", text: "latest" }]));
+  const latestFollowExpr = w.readSearchExpressionContainer(w.readOutline(instFollow).rows[0]!.node)!;
+  deepStrictEqual(
+    w.readOutline(latestFollowExpr).rows.map((r) => r.name.map((run) => run.text).join("")),
+    ["latest"],
+  );
+
+  // 2. Already-materialized `instIndep`: template re-activation never breaks `indepExpr`'s `readStableId` or writes.
+  equal(w.readStableId(indepExpr), indepLiveExpr);
+  deepStrictEqual(
+    w.readOutline(indepExpr).rows.map((r) => r.name.map((run) => run.text).join("")),
+    ["old"],
+  );
+  const added = w.execute(create, indepExpr);
+  ok(added);
+  equal(w.readOutline(indepLiveExpr).rows.length, 2);
+
+  // 3. Direct container ID + Undo of `convertToSearch`: `create(directContainer)` refuses without reviving via `makeReal`.
+  const directNode = named(w, "Direct");
+  ok(w.execute(convertToSearch, { parent: w.system.home, node: directNode }, [{ type: "text", text: "x" }], "Direct"));
+  const directContainer = w.readSearchExpressionContainer(directNode) as NodeId;
+  ok(w.undo());
+  equal(w.readSearchExpressionContainer(directNode), undefined);
+  const beforeUndoneCreate = w.version();
+  equal(w.execute(create, directContainer), undefined);
+  deepStrictEqual(w.version(), beforeUndoneCreate);
+  equal(w.readOutline(directContainer).rows.length, 0);
 });

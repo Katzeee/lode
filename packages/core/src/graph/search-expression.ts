@@ -59,3 +59,16 @@ export function isRetiredSearchExpressionContainer(graph: Graph, node: NodeId): 
   const owner = ownerOf(graph, node);
   return owner === undefined || searchExpressionContainerOf(graph, owner) !== node;
 }
+
+/** True when `node` is a retired search-expression container or owned anywhere inside one. */
+export function isInRetiredSearchExpression(graph: Graph, node: NodeId): boolean {
+  const seen = new Set<NodeId>();
+  for (let current: NodeId | undefined = node; current !== undefined && !seen.has(current);) {
+    if (isRetiredSearchExpressionContainer(graph, current)) {
+      return true;
+    }
+    seen.add(current);
+    current = ownerOf(graph, current);
+  }
+  return false;
+}

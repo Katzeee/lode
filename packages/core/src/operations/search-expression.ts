@@ -94,14 +94,15 @@ export function replaceSearchExpressionClauses(
   searchNode: NodeId,
   clauses: readonly SearchClauseSpec[],
   generation?: SearchGeneration,
+  options?: { readonly initial?: boolean; readonly bindContainer?: boolean },
 ): NodeId | undefined {
   const resolvedGen = generation ?? searchGenerationRead(writer.graph, searchNode);
   if (resolvedGen === undefined) {
     return undefined;
   }
   const containerId = searchExpressionId(searchNode, resolvedGen);
-  const container = ensureDerivedContainer(writer, searchNode, containerId);
-  const bindInitial = writer.isCreated(container);
+  const container = ensureDerivedContainer(writer, searchNode, containerId, { bindToOwner: options?.bindContainer });
+  const bindInitial = options?.initial === true;
   for (const existing of [...listedNodes(writer.graph, container)]) {
     deleteMe(writer, existing, container);
   }

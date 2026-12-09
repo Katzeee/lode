@@ -90,7 +90,7 @@ export function addSupertagSearchTab(
       nameBase: label !== "" ? [{ insert: label }] : undefined,
     },
   ]);
-  replaceSearchExpressionClauses(writer, tab, clauses, "creation");
+  replaceSearchExpressionClauses(writer, tab, clauses, "creation", { initial: true, bindContainer: true });
   return tab;
 }
 

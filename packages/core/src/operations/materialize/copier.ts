@@ -1,7 +1,11 @@
 // Purpose: Runs the reference system's recursive copy of a projection directly: each copy created when first reached, with its creation facts, along exactly the four relations a copy carries.
 
-import { ownerOf } from "../../graph/presence.ts";
+import { isFieldConfigContainer } from "../../graph/field-containers.ts";
+import { isHomepageContainer } from "../../graph/homepage.ts";
 import { lists } from "../../graph/occurrences.ts";
+import { isOptionalFieldsContainer } from "../../graph/optional-fields.ts";
+import { ownerOf } from "../../graph/presence.ts";
+import { isSearchExpressionContainer } from "../../graph/search-expression.ts";
 import type { LaterFact } from "../../store/allocate.ts";
 import {
   fieldOptionsId,
@@ -47,7 +51,7 @@ export class Copier {
   readonly #reached = new Set<NodeId>();
   readonly #reads = new Map<NodeId, ProjectionReads>();
   readonly #pending = new PendingIdentity();
-  #boundDepth = 0;
+  readonly #boundCopies = new Set<NodeId>();
 
   constructor(writer: Writer) {
     this.#writer = writer;
@@ -163,6 +167,9 @@ export class Copier {
     // A copy with no projected owner is adopted by what attaches it, as `addChild` adopts.
     const parent = owner === undefined ? attach?.parent : isProjected(owner) ? undefined : owner;
     const listedByParent = attach?.listed === true && attach.parent === parent;
+    const bind =
+      this.#isBoundInDerivedSubtree(address) ||
+      (reads.owner === undefined && parent !== undefined && this.#boundCopies.has(parent));
     this.#writer.create([
       {
         ...creationFacts(
@@ -172,18 +179,21 @@ export class Copier {
           (each) => this.#softIdOf(each),
         ),
         parent,
-        boundOwner: this.#boundDepth > 0 && parent !== undefined ? parent : undefined,
+        boundOwner: bind && parent !== undefined ? parent : undefined,
         listed: listedByParent,
       },
     ]);
     this.#created.add(id);
+    if (bind) {
+      this.#boundCopies.add(id);
+    }
     this.#copies.set(base, id);
     if (owner !== undefined && isProjected(owner)) {
       // Intentional difference from the reference system, for an owner never copied: the reference copy
       // keeps a ghost owner, so a later addChild lists it as a reference and a later materialization of
       // the owner binds it. A tree parent must exist, so the copy waits here and, with no owner copy by
       // the end of the copying, stays ownerless (a recorded deviation).
-      this.#pending.awaitOwner(id, copyId(owner), this.#boundDepth > 0);
+      this.#pending.awaitOwner(id, copyId(owner), bind);
     }
     const later: LaterFact[] =
       attach?.listed && !listedByParent ? [{ type: "listing", parent: attach.parent, id }] : [];
@@ -247,7 +257,11 @@ export class Copier {
     const later: LaterFact[] = [];
     const ownerless = ownerOf(graph, copy) === undefined && !this.#pending.hasPendingOwner(copy);
     if (ownerless && canChangeOwner(graph, copy, parent)) {
-      later.push({ type: "owner", id: copy, owner: parent, ...(this.#boundDepth > 0 ? { bind: true } : {}) });
+      const bind = this.#boundCopies.has(parent);
+      if (bind) {
+        this.#boundCopies.add(copy);
+      }
+      later.push({ type: "owner", id: copy, owner: parent, ...(bind ? { bind: true } : {}) });
     }
     if (listed && !lists(graph, parent, copy)) {
       later.push({ type: "listing", parent, id: copy });
@@ -290,8 +304,34 @@ export class Copier {
   }
 
   /**
-   * Copies a projected supertag's derived container (homepage or optional fields) under `targetId`
-   * so owned entries are cloned and external references stay references.
+   * True when `address`'s source is a derived container or physically owned inside one within this
+   * copying's root boundary. Pure source-graph property, independent of reference/original visit order.
+   */
+  #isBoundInDerivedSubtree(address: Projected): boolean {
+    const { graph } = this.#writer;
+    const rootSource = storedNode(address.root);
+    const seen = new Set<NodeId>();
+    for (
+      let current: NodeId | undefined = storedNode(address);
+      current !== undefined && current !== rootSource && !seen.has(current);
+      current = ownerOf(graph, current)
+    ) {
+      if (
+        isSearchExpressionContainer(graph, current) ||
+        isHomepageContainer(graph, current) ||
+        isOptionalFieldsContainer(graph, current) ||
+        isFieldConfigContainer(graph, current)
+      ) {
+        return true;
+      }
+      seen.add(current);
+    }
+    return false;
+  }
+
+  /**
+   * Copies a projected node's derived container under `targetId` so owned entries are cloned and
+   * external references stay references.
    */
   #ownDerivedContainer(host: NodeId, container: Projected, targetId: NodeId): void {
     const resolved = this.resolve(container);
@@ -302,12 +342,7 @@ export class Copier {
     if (!this.#reserved.has(base)) {
       this.#reserved.set(base, targetId);
     }
-    this.#boundDepth++;
-    try {
-      this.#visit(resolved, { parent: host, listed: false });
-    } finally {
-      this.#boundDepth--;
-    }
+    this.#visit(resolved, { parent: host, listed: false });
   }
 
   /**

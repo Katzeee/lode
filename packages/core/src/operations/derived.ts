@@ -12,14 +12,19 @@ import type { Writer } from "./writer.ts";
  * earlier creation was undone, restores ownership under `owner` and removes any lingering Trash
  * occurrence that command history recorded for the undone allocation.
  */
-export function ensureDerivedContainer(writer: Writer, owner: NodeId, container: NodeId): NodeId {
+export function ensureDerivedContainer(
+  writer: Writer,
+  owner: NodeId,
+  container: NodeId,
+  options?: { readonly bindToOwner?: boolean },
+): NodeId {
   const { graph } = writer;
   if (!graph.store.has(container)) {
     writer.create([
       {
         id: container,
         parent: owner,
-        boundOwner: writer.isCreated(owner) ? owner : undefined,
+        boundOwner: options?.bindToOwner ? owner : undefined,
         listed: false,
         kind: "group",
       },

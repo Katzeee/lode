@@ -2,7 +2,8 @@
 
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "../graph/graph.ts";
-import { addressKey, isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
+import { isInRetiredSearchExpression } from "../graph/search-expression.ts";
+import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { resolveAddress, resolveThrough } from "../projection/resolve.ts";
 import { materialize } from "../operations/materialize/materialize.ts";
@@ -32,7 +33,10 @@ export function lineIndex(graph: Graph, parent: NodeAddress, node: NodeAddress):
  */
 export function nodeForWrite(writer: Writer, address: NodeAddress): NodeId | undefined {
   const resolved = addressForWrite(writer, address);
-  return isProjected(resolved) ? materialize(writer, resolved) : resolved;
+  if (!isProjected(resolved)) {
+    return resolved;
+  }
+  return isInRetiredSearchExpression(writer.graph, storedNode(resolved)) ? undefined : materialize(writer, resolved);
 }
 
 /**

@@ -30,8 +30,6 @@ export type Writer = {
    * rest of the command, current or not (`resolveThrough`). Kept for the command only.
    */
   readonly written: Map<NodeId, NodeId>;
-  /** True when `id` was allocated by this command. */
-  isCreated(this: void, id: NodeId): boolean;
   touch(this: void, id: NodeId): void;
   create(this: void, nodes: readonly Allocation[], relations?: readonly AllocatedRelation[]): void;
   establish(this: void, facts: readonly LaterFact[]): void;
@@ -79,10 +77,6 @@ export function createWriter(
     },
     command,
     written: new Map(),
-    isCreated(id) {
-      requireActive();
-      return created.includes(id);
-    },
     touch(id) {
       requireActive();
       if (!isPresent(graph, id)) {

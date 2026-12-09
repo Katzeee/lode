@@ -3,8 +3,7 @@
 import { syncDoneState } from "../done/sync.ts";
 import type { Graph } from "../graph/graph.ts";
 import { entryIndexForInsert } from "../graph/occurrences.ts";
-import { isPresent } from "../graph/presence.ts";
-import { isRetiredSearchExpressionContainer } from "../graph/search-expression.ts";
+import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { canMove, endOf, listedAt, shownUnder } from "../operations/command-guards.ts";
 import { canList } from "../operations/guards.ts";
@@ -44,7 +43,10 @@ export type OutlineMoveResult = Readonly<{
 export function create(writer: Writer, parent: NodeAddress, position?: number): NodeId | undefined {
   const { graph } = writer;
   const resolved = resolveAddress(graph, parent);
-  if (isRetiredSearchExpressionContainer(graph, storedNode(resolved)) || !canList(graph, endOf(resolved))) {
+  if (!isProjected(resolved) && (!isPresent(graph, resolved) || isInTrash(graph, resolved))) {
+    return undefined;
+  }
+  if (!canList(graph, endOf(resolved))) {
     return undefined;
   }
   const owner = nodeForWrite(writer, resolved);
