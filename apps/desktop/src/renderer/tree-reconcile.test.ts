@@ -1,4 +1,4 @@
-// Purpose: Guards reconcileTreeRows structural reuse, collapsed tuple value invalidation, watched-ID collection, and single-pass LiveSearch metadata reuse.
+// Purpose: Guards pure structural TreeRow sharing, unchanged expanded branch reuse, embedded static table reuse, and single-pass LiveSearch metadata.
 
 import { strictEqual } from "node:assert/strict";
 import { test } from "node:test";
@@ -6,17 +6,15 @@ import {
   Workspace,
   addTag,
   becomeTuple,
-  configureField,
   convertToSearch,
   convertToSupertag,
   create,
   editLineText,
   editText,
-  replaceFieldValue,
-  type NodeId,
+  setViewType,
 } from "@lode/core";
 import { collectCandidateFields } from "./node-view-helpers.ts";
-import { collectTreeWatchedIds, reconcileTreeRows } from "./tree-reconcile.ts";
+import { reconcileTreeRows } from "./tree-reconcile.ts";
 import { buildOutlineTree } from "./workspace-helpers.ts";
 
 test("reconcileTreeRows reuses unchanged row instances across single-node text edits", () => {
@@ -32,14 +30,10 @@ test("reconcileTreeRows reuses unchanged row instances across single-node text e
     const before = buildOutlineTree(workspace, workspace.system.home, new Map());
     const prevByPath = new Map(before.visible.map((row) => [row.pathKey, row]));
 
-    let changedIds = new Set<NodeId>();
-    workspace.subscribeChanges((changes) => {
-      changedIds = new Set(changes.keys());
-    });
     workspace.execute(editLineText, before.roots[0]!.line, [{ retain: 5 }, { insert: "!" }]);
 
     const after = buildOutlineTree(workspace, workspace.system.home, new Map());
-    const reconciled = reconcileTreeRows(workspace, prevByPath, after.roots, changedIds);
+    const reconciled = reconcileTreeRows(prevByPath, after.roots);
 
     strictEqual(reconciled.roots[0] === before.roots[0], false);
     strictEqual(reconciled.roots[0]!.line.name[0]?.text, "Alpha!");
@@ -50,7 +44,7 @@ test("reconcileTreeRows reuses unchanged row instances across single-node text e
   }
 });
 
-test("reconcileTreeRows reuses all leaves inside unchanged expanded subtrees", () => {
+test("reconcileTreeRows reuses all leaves inside unchanged expanded subtrees and unchanged embedded tables", () => {
   const workspace = Workspace.create(1n, { name: "ExpandedReuseTest" });
   try {
     const edited = workspace.execute(create, workspace.system.home)!;
@@ -61,66 +55,32 @@ test("reconcileTreeRows reuses all leaves inside unchanged expanded subtrees", (
       const leaf = workspace.execute(create, branch)!;
       workspace.execute(editText, leaf, [{ insert: `Leaf ${String(i)}` }]);
     }
+    const tableHost = workspace.execute(create, workspace.system.home)!;
+    workspace.execute(editText, tableHost, [{ insert: "Table" }]);
+    const tableRow = workspace.execute(create, tableHost)!;
+    workspace.execute(editText, tableRow, [{ insert: "Row 1" }]);
+    workspace.execute(setViewType, tableHost, "table");
 
     const initial = buildOutlineTree(workspace, workspace.system.home, new Map());
-    const expanded = new Map([[initial.roots[1]!.pathKey, true]]);
+    const expanded = new Map([
+      [initial.roots[1]!.pathKey, true],
+      [initial.roots[2]!.pathKey, true],
+    ]);
     const before = buildOutlineTree(workspace, workspace.system.home, expanded);
     strictEqual(before.roots[1]!.children.length, 20);
+    strictEqual(before.roots[2]!.viewItems?.items.length, 1);
     const prevByPath = new Map(before.visible.map((row) => [row.pathKey, row]));
 
-    let changedIds = new Set<NodeId>();
-    workspace.subscribeChanges((changes) => {
-      changedIds = new Set(changes.keys());
-    });
     workspace.execute(editLineText, before.roots[0]!.line, [{ retain: 6 }, { insert: "!" }]);
 
     const after = buildOutlineTree(workspace, workspace.system.home, expanded);
-    const reconciled = reconcileTreeRows(workspace, prevByPath, after.roots, changedIds);
+    const reconciled = reconcileTreeRows(prevByPath, after.roots);
 
     strictEqual(reconciled.roots[0] === before.roots[0], false);
     strictEqual(reconciled.roots[1] === before.roots[1], true);
+    strictEqual(reconciled.roots[2] === before.roots[2], true);
     const reusedLeaves = reconciled.roots[1]!.children.filter((row, index) => row === before.roots[1]!.children[index]);
     strictEqual(reusedLeaves.length, 20);
-  } finally {
-    workspace.close();
-  }
-});
-
-test("reconcileTreeRows invalidates a collapsed field tuple when its referenced value node changes", () => {
-  const workspace = Workspace.create(1n, { name: "FieldRefValidationTest" });
-  try {
-    const numTuple = workspace.execute(create, workspace.system.home)!;
-    workspace.execute(becomeTuple, { parent: workspace.system.home, node: numTuple }, { name: "Count" });
-    const numDef = workspace.readOutline(workspace.system.home).rows[0]!.definition!;
-    workspace.execute(configureField, numDef, { dataType: "number" });
-
-    const sibling = workspace.execute(create, workspace.system.home)!;
-    workspace.execute(editText, sibling, [{ insert: "abc" }]);
-    workspace.execute(replaceFieldValue, numTuple, sibling);
-
-    const other = workspace.execute(create, workspace.system.home)!;
-    workspace.execute(editText, other, [{ insert: "Other" }]);
-
-    const before = buildOutlineTree(workspace, workspace.system.home, new Map());
-    strictEqual(before.roots[0]!.line.kind, "tuple");
-    strictEqual(before.roots[0]!.children.length, 0);
-    strictEqual(workspace.validateFieldValue(numTuple)?.code, "invalid-number");
-    strictEqual(collectTreeWatchedIds(workspace, workspace.system.home, before.visible).has(sibling), true);
-
-    const prevByPath = new Map(before.visible.map((row) => [row.pathKey, row]));
-    let changedIds = new Set<NodeId>();
-    workspace.subscribeChanges((changes) => {
-      changedIds = new Set(changes.keys());
-    });
-    workspace.execute(editText, sibling, [{ delete: 3 }, { insert: "123" }]);
-
-    const after = buildOutlineTree(workspace, workspace.system.home, new Map());
-    const reconciled = reconcileTreeRows(workspace, prevByPath, after.roots, changedIds);
-
-    strictEqual(reconciled.roots[0] === before.roots[0], false);
-    strictEqual(reconciled.roots[1] === before.roots[1], false);
-    strictEqual(reconciled.roots[2] === before.roots[2], true);
-    strictEqual(workspace.validateFieldValue(numTuple), undefined);
   } finally {
     workspace.close();
   }

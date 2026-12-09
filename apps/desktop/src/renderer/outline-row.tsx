@@ -2,6 +2,7 @@
 
 import { memo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import {
+  addressKey,
   deleteText,
   editLineText,
   editText,
@@ -31,6 +32,7 @@ import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RowInteractionHandlers = Readonly<{
@@ -73,12 +75,47 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const { replica, closing, isTrashRoot, focusController, needsCaretX } = pane;
   const { line, path, key, pathKey, depth, canExpand, expanded } = row;
   const isTuple = line.kind === "tuple";
-  const isVerticalTuple = isTuple && replica.isTupleVertical(line.node);
-  const isHorizontalTuple = isTuple && !isVerticalTuple;
   const fieldDefForIcon = isTuple ? line.definition : line.isFieldDefinition ? line.node : undefined;
-  const fieldDataType = fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType;
+  const lineNodeKey = addressKey(line.node);
+  const fieldDefKey = fieldDefForIcon === undefined ? "" : addressKey(fieldDefForIcon);
+  const {
+    isVerticalTuple,
+    fieldDataType,
+    journalDate,
+    canInlineTag,
+    doneState,
+    availableOptional,
+    hasCustomChildView,
+  } = useWorkspaceRead(
+    replica,
+    () => ({
+      isVerticalTuple: isTuple && replica.isTupleVertical(line.node),
+      fieldDataType: fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType,
+      journalDate: line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined,
+      canInlineTag: !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node),
+      doneState: !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined,
+      availableOptional: expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [],
+      hasCustomChildView:
+        !isTrashRoot &&
+        !isTuple &&
+        (row.nodeView !== undefined
+          ? row.nodeView.config.viewType !== "outline"
+          : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline"),
+    }),
+    [
+      lineNodeKey,
+      isTuple,
+      line.kind,
+      line.hasAlias,
+      fieldDefKey,
+      closing,
+      isTrashRoot,
+      expanded,
+      row.nodeView?.config.viewType,
+    ],
+  );
+  const isHorizontalTuple = isTuple && !isVerticalTuple;
   const insideSearch = inSearchExpression;
-  const journalDate = line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined;
   const rawName = plainText(line.name);
   const isUnnamed = journalDate === undefined && rawName.trim() === "";
   const isEmptyRow = isUnnamed && !line.hasChildren && !isTuple && line.tags.length === 0 && !line.isSupertag;
@@ -88,7 +125,6 @@ export const OutlineRow = memo(function OutlineRowImpl({
       : undefined;
   const rowRuns = formattedDate === undefined ? line.name : [{ text: formattedDate }];
   const isTopTrashItem = isTrashRoot && depth === 0;
-  const canInlineTag = !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node);
   const selected = isRowEffectivelySelected(selection, pathKey);
   const anySelected = hasSelection(selection);
   const bulletHues = resolveRowBulletHues(line.node, line);
@@ -129,8 +165,6 @@ export const OutlineRow = memo(function OutlineRowImpl({
   };
 
   const canCopy = !isProjected(line.node) && !sameAddress(line.node, replica.system.trash);
-  const doneState = !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined;
-  const availableOptional = expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [];
   const leadingCheckbox = doneState?.showCheckbox ? (
     <Checkbox
       aria-label={t("done.checkboxLabel", rawName.trim() || t("nav.untitled"))}
@@ -195,12 +229,6 @@ export const OutlineRow = memo(function OutlineRowImpl({
     />
   );
 
-  const hasCustomChildView =
-    !isTrashRoot &&
-    !isTuple &&
-    (row.nodeView !== undefined
-      ? row.nodeView.config.viewType !== "outline"
-      : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline");
   const isSearchRow = line.kind === "search" && !isTrashRoot;
   const searchQueryButton = isSearchRow ? (
     <SearchRowQueryButton

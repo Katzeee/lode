@@ -1,5 +1,6 @@
 // Purpose: Renders the registered "outline" NodeView backed by the pane's shared NodeTreeContext, multi-selection, hidden-field strip, and drag-box selection.
 
+import { addressKey } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { partitionHiddenFields } from "./field-helpers.ts";
@@ -8,6 +9,7 @@ import { useNodeTreePane } from "./node-tree-context.tsx";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import { OutlineRow } from "./outline-row.tsx";
 import { useOutlineTree } from "./use-outline-tree.tsx";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 
 export function NodeOutlineView({
   node,
@@ -35,9 +37,20 @@ export function NodeOutlineView({
     inTableCell,
   });
 
-  const effectiveSearchExpression = inSearchExpression || replica.isInsideSearchExpression(node);
-  const effectiveTemplateOrConfig =
-    isTemplateOrConfig || effectiveSearchExpression || replica.readNodeHeader(node).isSupertag;
+  const { effectiveSearchExpression, effectiveTemplateOrConfig } = useWorkspaceRead(
+    replica,
+    () => {
+      const inSearch = inSearchExpression || replica.isInsideSearchExpression(node);
+      return {
+        effectiveSearchExpression: inSearch,
+        effectiveTemplateOrConfig: isTemplateOrConfig || inSearch || replica.readNodeHeader(node).isSupertag,
+      };
+    },
+    [addressKey(node), inSearchExpression, isTemplateOrConfig],
+    (a, b) =>
+      a.effectiveSearchExpression === b.effectiveSearchExpression &&
+      a.effectiveTemplateOrConfig === b.effectiveTemplateOrConfig,
+  );
   const { visible: visibleRoots, hidden: hiddenRoots } = partitionHiddenFields(
     replica,
     tree.roots,

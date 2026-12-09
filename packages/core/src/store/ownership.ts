@@ -27,6 +27,7 @@ export class Ownership {
   }
 
   ids(): IterableIterator<NodeId> {
+    this.#reads.recordUniverse();
     return this.#locator.ids();
   }
 

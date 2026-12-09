@@ -1,11 +1,12 @@
 // Purpose: Renders the controlled Filter popover (text, done status, supertag, and clear) inside NodeViewToolbar.
 
 import { useEffect, useRef } from "react";
-import { setViewFilters, type NodeAddress, type NodeId, type ViewFilter, type Workspace } from "@lode/core";
+import { addressKey, setViewFilters, type NodeAddress, type NodeId, type ViewFilter, type Workspace } from "@lode/core";
 import { Badge, Button, DropdownMenu, Flex, Icon, Popover, SegmentedControl, Text, TextField } from "@cairn/ui";
 import { Filter, Hash, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type ViewFilterPopoverProps = Readonly<{
@@ -31,11 +32,18 @@ export function ViewFilterPopover({ replica, address, filters, open, closing, on
   const activeDoneFilter = filters.find((f): f is Extract<ViewFilter, { type: "done" }> => f.type === "done");
   const activeTagFilter = filters.find((f): f is Extract<ViewFilter, { type: "supertag" }> => f.type === "supertag");
   const doneValue = activeDoneFilter === undefined ? "all" : activeDoneFilter.done ? "completed" : "open";
-  const publishedTags = replica.readPublishedSupertags();
-  const activeTagLabel =
-    activeTagFilter === undefined
-      ? t("view.filterSupertagAll")
-      : plainText(replica.readNodeHeader(activeTagFilter.tag).name).trim() || t("nav.untitled");
+  const activeTagKey = activeTagFilter === undefined ? "" : addressKey(activeTagFilter.tag);
+  const { publishedTags, activeTagLabel } = useWorkspaceRead(
+    replica,
+    () => ({
+      publishedTags: open ? replica.readPublishedSupertags() : [],
+      activeTagLabel:
+        activeTagFilter === undefined
+          ? t("view.filterSupertagAll")
+          : plainText(replica.readNodeHeader(activeTagFilter.tag).name).trim() || t("nav.untitled"),
+    }),
+    [open, activeTagKey, t],
+  );
   const updateFilters = (next: readonly ViewFilter[]) =>
     replica.execute(setViewFilters, address, next, viewAccountFor(replica));
   const setTextQuery = (query: string) =>

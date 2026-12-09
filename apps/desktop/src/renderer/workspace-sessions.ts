@@ -1,21 +1,11 @@
-// Purpose: Owns the independent workspace sessions a desktop window mounts into one node space, publishing graph versions and save-status updates through separate external stores.
+// Purpose: Owns the independent workspace sessions a desktop window mounts into one node space, publishing mount and save-status updates.
 
-import {
-  NodeSpace,
-  type DocId,
-  type NodeAddress,
-  type NodeChanges,
-  type SearchEntry,
-  type Workspace,
-} from "@lode/core";
+import { NodeSpace, type DocId, type NodeAddress, type SearchEntry } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
 import type { Desktop } from "../bridge.ts";
-import { GraphVersionStore, type GraphVersion } from "./graph-version-context.ts";
 import { sameSaveStatus, WorkspaceSession, type SaveStatus } from "./session.ts";
 import type { SearchHit, SearchTarget } from "./session-search.ts";
 import { INITIAL_SAVE_STATUS } from "./session-status.ts";
-
-export type { GraphVersion };
 
 export type WindowSearch = {
   entries: (SearchEntry & SearchHit)[];
@@ -40,36 +30,21 @@ function aggregateStatus(statuses: Iterable<SaveStatus>): SaveStatus {
   };
 }
 
-function isBroadStructuralChange(workspace: Workspace, changes: NodeChanges): boolean {
-  for (const [nodeId, channels] of changes) {
-    if (channels.has("children") || channels.has("owner")) {
-      return true;
-    }
-    const header = workspace.readNodeHeader(nodeId);
-    // Supertags, field definitions, and alias holders (`associatedData`) can affect rows across the page.
-    if (header.isSupertag || header.isFieldDefinition || header.kind === "associatedData") {
-      return true;
-    }
-  }
-  return false;
-}
-
 export class WorkspaceSessions {
   readonly space: NodeSpace;
-  readonly graphVersion = new GraphVersionStore();
   readonly #desktop: Desktop;
   readonly #status = new Map<DocId, SaveStatus>();
   readonly #statusListeners = new Set<() => void>();
+  readonly #spaceListeners = new Set<() => void>();
   readonly #sessions = new Map<DocId, Promise<WorkspaceSession>>();
-  readonly #subscriptions: (() => void)[] = [];
   #aggregateStatus: SaveStatus = INITIAL_SAVE_STATUS;
+  #spaceRevision = 0;
   #finalized = false;
 
   private constructor(desktop: Desktop, root: WorkspaceSession) {
     this.#desktop = desktop;
     this.space = new NodeSpace(root.replica);
     this.#sessions.set(root.replica.id, Promise.resolve(root));
-    this.#watch(root);
   }
 
   static async open(desktop: Desktop, id: DocId): Promise<WorkspaceSessions> {
@@ -96,6 +71,15 @@ export class WorkspaceSessions {
     this.#statusListeners.add(listener);
     return () => {
       this.#statusListeners.delete(listener);
+    };
+  };
+
+  getSpaceRevision = (): number => this.#spaceRevision;
+
+  subscribeSpace = (listener: () => void): (() => void) => {
+    this.#spaceListeners.add(listener);
+    return () => {
+      this.#spaceListeners.delete(listener);
     };
   };
 
@@ -180,10 +164,7 @@ export class WorkspaceSessions {
     }
     this.#finalized = true;
     this.#statusListeners.clear();
-    this.graphVersion.clear();
-    for (const unsubscribe of this.#subscriptions) {
-      unsubscribe();
-    }
+    this.#spaceListeners.clear();
     for (const pending of this.#sessions.values()) {
       void pending.then((session) => session.finalizeClose()).catch(() => {});
     }
@@ -194,8 +175,10 @@ export class WorkspaceSessions {
       const session = await WorkspaceSession.open(await this.#desktop.workspace(id), (next) => this.#observe(id, next));
       if (!this.#finalized) {
         this.space.mount(session.replica);
-        this.#watch(session);
-        this.graphVersion.notify(true, new Set());
+        this.#spaceRevision += 1;
+        for (const listener of this.#spaceListeners) {
+          listener();
+        }
       }
       return session;
     } catch (error) {
@@ -204,14 +187,6 @@ export class WorkspaceSessions {
       this.#syncAggregateStatus();
       throw error;
     }
-  }
-
-  #watch(session: WorkspaceSession): void {
-    this.#subscriptions.push(
-      session.replica.subscribeChanges((changes) =>
-        this.graphVersion.notify(isBroadStructuralChange(session.replica, changes), new Set(changes.keys())),
-      ),
-    );
   }
 
   #observe(id: DocId, next: SaveStatus): void {

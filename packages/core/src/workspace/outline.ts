@@ -33,6 +33,12 @@ export type NodeHeader = {
   offersChildInput: boolean;
 };
 
+export type OutlineChildSummary = Readonly<{
+  node: NodeAddress;
+  isTuple: boolean;
+  definition: NodeAddress | undefined;
+}>;
+
 export type OutlineRow = OutlineLine &
   NodeHeader & {
     definition: NodeAddress | undefined;
@@ -126,6 +132,19 @@ function offersChildInput(graph: Graph, node: NodeAddress): boolean {
   return isProjected(node)
     ? !isRetiredProjection(graph, node) && canList(graph, endOf(node))
     : node !== graph.system.trash && isPresent(graph, node) && canList(graph, endOf(node));
+}
+
+/** Lightweight child list (address, tuple flag, field definition) without computing child headers or guards. */
+export function readChildStructure(graph: Graph, address: NodeAddress): OutlineChildSummary[] {
+  const node = resolveAddress(graph, address);
+  return outlineLines(graph, node).map((line) => {
+    const target = resolveAddress(graph, line.node);
+    return {
+      node: line.node,
+      isTuple: kindAt(graph, target) === "tuple",
+      definition: definitionAt(graph, target),
+    };
+  });
 }
 
 export function readSidebarRows(graph: Graph, address: NodeAddress): OutlineRow[] {

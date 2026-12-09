@@ -15,7 +15,7 @@ export type {
   EffectiveDoneMapping,
   EffectiveDoneState,
 } from "./done/types.ts";
-export type { ChangeListener } from "./events/notifications.ts";
+export type { ChangeListener, TrackedRead } from "./events/notifications.ts";
 export {
   DEFAULT_FIELD_CONFIG,
   FIELD_AUTO_INITS,
@@ -73,7 +73,7 @@ export type { PeerHistories, PeerHistory } from "./workspace/peer-history.ts";
 export type { PeerLease, PeerLeaseAuthority, PeerRecord } from "./workspace/peers.ts";
 export type { NodeReference } from "./store/reference.ts";
 export type { SearchEntry, SearchIndexRecord } from "./workspace/search.ts";
-export type { NodeHeader, Outline, OutlineRow } from "./workspace/outline.ts";
+export type { NodeHeader, Outline, OutlineChildSummary, OutlineRow } from "./workspace/outline.ts";
 export {
   coversVersion,
   type WorkspaceSnapshot,

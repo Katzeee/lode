@@ -157,18 +157,24 @@ export function buildOutlineTree(
         (nodeView !== undefined &&
           (isCustomView || nodeView.config.filters.length > 0 || nodeView.config.sort.length > 0));
       const excludeAtDepth = depth === 0 ? excludeFieldDefinitions : undefined;
-      const filteredDirectChildren =
+      const filtersColumns =
         !isSearchLine &&
         !isHorizontalTuple &&
         line.hasChildren &&
         excludeAtDepth !== undefined &&
-        excludeAtDepth.size > 0
-          ? filterDisplayedColumnTuples(replica.readOutline(line.node).rows, excludeAtDepth)
-          : undefined;
+        excludeAtDepth.size > 0;
       const hasVisibleChildren = isHorizontalTuple
         ? false
-        : filteredDirectChildren !== undefined
-          ? filteredDirectChildren.length > 0
+        : filtersColumns
+          ? replica
+              .readChildStructure(line.node)
+              .some(
+                (child) =>
+                  !child.isTuple ||
+                  child.definition === undefined ||
+                  isProjected(child.definition) ||
+                  !excludeAtDepth.has(child.definition),
+              )
           : line.hasChildren;
       const collapseByDefault = defaultCollapseTopLevel && depth === 0;
       // Nested live searches stay collapsed by default so mutually-matching searches only evaluate on explicit user expand.
@@ -222,8 +228,14 @@ export function buildOutlineTree(
           row.children = visit(line.node, rowPath, filteredViewRows, depth + 1, parent);
           continue;
         }
-        if (filteredDirectChildren !== undefined) {
-          row.children = visit(line.node, rowPath, filteredDirectChildren, depth + 1, parent);
+        if (filtersColumns) {
+          row.children = visit(
+            line.node,
+            rowPath,
+            filterDisplayedColumnTuples(replica.readOutline(line.node).rows, excludeAtDepth),
+            depth + 1,
+            parent,
+          );
         } else if (line.hasChildren) {
           row.children = visit(line.node, rowPath, replica.readOutline(line.node).rows, depth + 1, parent);
         }

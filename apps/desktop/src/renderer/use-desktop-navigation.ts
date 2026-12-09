@@ -1,7 +1,15 @@
 // Purpose: Manages active workspace view, browsing history, fallback on deletion, and mouse back/forward navigation.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { isProjected, sameAddress, type DocId, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
+import {
+  addressKey,
+  isProjected,
+  sameAddress,
+  type DocId,
+  type NodeAddress,
+  type NodeId,
+  type Workspace,
+} from "@lode/core";
 import {
   findBackIndex,
   findForwardIndex,
@@ -13,12 +21,32 @@ import {
   type NavigationHistoryState,
   type PageMode,
 } from "./navigation-history.ts";
+import { useSpaceRead } from "./use-workspace-read.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type ActiveView = Readonly<{ workspace: Workspace; node: NodeAddress; mode?: PageMode }>;
 type CachedPath = Readonly<{ workspace: DocId; node: NodeAddress; ancestors: readonly NodeId[]; wasInTrash: boolean }>;
+type ViewValidity = Readonly<{
+  hasArea: boolean;
+  canNavigate: boolean;
+  inTrash: boolean;
+  ancestors: readonly NodeId[];
+}>;
 
-export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, revision: number) {
+function sameViewValidity(a: ViewValidity | undefined, b: ViewValidity | undefined): boolean {
+  return (
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      a.hasArea === b.hasArea &&
+      a.canNavigate === b.canNavigate &&
+      a.inTrash === b.inTrash &&
+      a.ancestors.length === b.ancestors.length &&
+      a.ancestors.every((id, i) => id === b.ancestors[i]))
+  );
+}
+
+export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, spaceRevision: number) {
   const [view, setView] = useState<ActiveView>();
   const [historyState, setHistoryState] = useState<NavigationHistoryState>();
   const lastPath = useRef<CachedPath | undefined>(undefined);
@@ -93,12 +121,37 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, re
     };
   }, [sessions, stepNav]);
 
+  const viewKey = view === undefined ? "" : `${view.workspace.id}:${addressKey(view.node)}`;
+  const viewValidity = useSpaceRead<ViewValidity | undefined>(
+    sessions?.space,
+    spaceRevision,
+    () => {
+      if (sessions === undefined || view === undefined) {
+        return undefined;
+      }
+      const hasArea = sessions.space.root
+        .readNavigation("sidebarAreas")
+        .some((ref) => ref.workspace === view.workspace.id);
+      if (!hasArea || isProjected(view.node) || sameAddress(view.node, view.workspace.system.trash)) {
+        return { hasArea, canNavigate: true, inTrash: false, ancestors: [] };
+      }
+      const ancestors = view.workspace.readAncestors(view.node);
+      return {
+        hasArea,
+        canNavigate: view.workspace.canNavigateTo(view.node),
+        inTrash: ancestors.some((ancestor) => sameAddress(ancestor, view.workspace.system.trash)),
+        ancestors,
+      };
+    },
+    [viewKey],
+    sameViewValidity,
+  );
+
   useEffect(() => {
-    if (sessions === undefined || view === undefined) {
+    if (sessions === undefined || view === undefined || viewValidity === undefined) {
       return;
     }
-    const areaSet = new Set(sessions.space.root.readNavigation("sidebarAreas").map((ref) => ref.workspace));
-    if (!areaSet.has(view.workspace.id)) {
+    if (!viewValidity.hasArea) {
       const fallbackHome = sessions.space.root.system.home;
       setView({ workspace: sessions.space.root, node: fallbackHome });
       setHistoryState((current) =>
@@ -109,9 +162,8 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, re
     if (isProjected(view.node) || sameAddress(view.node, view.workspace.system.trash)) {
       return;
     }
-    const ancestors = view.workspace.readAncestors(view.node);
-    const inTrash = ancestors.some((ancestor) => sameAddress(ancestor, view.workspace.system.trash));
-    if (view.workspace.canNavigateTo(view.node)) {
+    const { ancestors, inTrash, canNavigate } = viewValidity;
+    if (canNavigate) {
       lastPath.current = { workspace: view.workspace.id, node: view.node, ancestors, wasInTrash: false };
       return;
     }
@@ -127,7 +179,7 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, re
       : view.workspace.system.home;
     setView({ workspace: view.workspace, node: fallback });
     setHistoryState((current) => replaceCurrentHistory(current, { workspaceId: view.workspace.id, node: fallback }));
-  }, [sessions, view, revision]);
+  }, [sessions, view, viewValidity]);
 
   return {
     view,

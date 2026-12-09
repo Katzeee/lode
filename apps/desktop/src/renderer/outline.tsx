@@ -1,31 +1,30 @@
 // Purpose: Presents any workspace node (Supertag Homepages, 2nd-level Configure pages, generic NodeViews, Schema, and Trash) inside one Pane-scoped NodeTreeProvider wired to CommandHost.
 
 import "./register-node-views.ts";
-import { useMemo, useRef, useSyncExternalStore } from "react";
-import { move, sameAddress, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
+import { useMemo, useSyncExternalStore } from "react";
+import { addressKey, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
 import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
 import { SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
 import { FieldConfigPage } from "./field-configure.tsx";
-import { anyChanged, collectAddressIds, useScopedGraphVersion } from "./graph-version-context.ts";
-import { nodeDisplayLabel } from "./journal-format.ts";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import type { PageMode } from "./navigation-history.ts";
 import { NodeTreeProvider, useNodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
+import { collectCandidateFields } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
-import { buildPageBanner, buildPageBreadcrumbs, JournalNavigator } from "./outline-strips.tsx";
+import { buildPageBanner, JournalNavigator, readOutlinePageSnapshot } from "./outline-strips.tsx";
 import { EmptyTrashView } from "./recovery-views.tsx";
 import { JournalDefaultsSection } from "./schema-panel.tsx";
 import { seedExpandedOverrides } from "./seed-outline.ts";
 import { SupertagConfigurePage } from "./supertag-configure.tsx";
 import { SupertagPage } from "./supertag-page.tsx";
 import { usePageCommandContext } from "./use-page-command-context.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { extendPath, pathKeyOf, stableAddressKey } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -89,49 +88,34 @@ function OutlinePageBody({
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
-  const watchRef = useRef<{ always: boolean; ids: ReadonlySet<NodeId> }>({ always: true, ids: new Set() });
-  useScopedGraphVersion((version) => watchRef.current.always || anyChanged(watchRef.current.ids, version.changedIds));
   useSyncExternalStore(sessions.subscribeStatus, () =>
     sessions.status.failed ? "failed" : !sessions.status.connected ? "disconnected" : "ok",
   );
   const status = sessions.status;
-
-  const title = nodeDisplayLabel(replica, root, locale, t);
-  const ancestors = [...replica.readAncestors(root)].reverse();
   const isSchemaRoot = pane.isSchemaRoot;
   const isTrashRoot = pane.isTrashRoot;
-  const trashAncestorIndex = ancestors.findIndex((ancestor) => sameAddress(ancestor, replica.system.trash));
-  const isInsideTrash = !isTrashRoot && trashAncestorIndex >= 0;
-  const topTrashedNode = isInsideTrash ? (ancestors[trashAncestorIndex + 1] ?? root) : undefined;
-  const trashHasRows = isTrashRoot && replica.readOutline(root).rows.length > 0;
-  const rootKey = stableAddressKey(replica, root);
+  const rootAddrKey = addressKey(root);
+  const {
+    title,
+    rootKey,
+    breadcrumbItems,
+    isInsideTrash,
+    topTrashedNode,
+    trashHasRows,
+    viewAccount,
+    rootHeader,
+    homepage,
+    isFieldConfigPage,
+    isSearchPage,
+    supportsNodeView,
+    rootNodeView,
+    viewItems,
+  } = useWorkspaceRead(
+    replica,
+    () => readOutlinePageSnapshot(replica, root, mode, isSchemaRoot, isTrashRoot, locale, t, onOpenNode),
+    [rootAddrKey, mode, isSchemaRoot, isTrashRoot, locale, t, onOpenNode],
+  );
   const rootPath = useMemo(() => [rootKey], [rootKey]);
-
-  const breadcrumbItems = buildPageBreadcrumbs(replica, ancestors, isSchemaRoot, isTrashRoot, locale, t, onOpenNode);
-
-  const viewAccount = viewAccountFor(replica);
-  const rootHeader = replica.readNodeHeader(root);
-  const activeNodePage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
-  const homepage = activeNodePage ? replica.readSupertagHomepage(root, viewAccount) : undefined;
-  const isFieldConfigPage =
-    mode === "configure" && homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
-  const isSearchPage = activeNodePage && homepage === undefined && rootHeader.kind === "search";
-  const supportsNodeView = activeNodePage && homepage === undefined && !isFieldConfigPage;
-  const rootNodeView = supportsNodeView ? replica.readNodeView(root, viewAccount) : undefined;
-  const needsPageViewItems =
-    rootNodeView !== undefined &&
-    (isSearchPage ||
-      rootNodeView.config.viewType !== "outline" ||
-      rootNodeView.config.filters.length > 0 ||
-      rootNodeView.config.sort.length > 0);
-  const hasDynamicPageView =
-    isSearchPage ||
-    (rootNodeView !== undefined && (rootNodeView.config.filters.length > 0 || rootNodeView.config.sort.length > 0));
-  const watchedPageIds = new Set<NodeId>(ancestors);
-  collectAddressIds(root, watchedPageIds);
-  rootHeader.tags.forEach((tag) => collectAddressIds(tag.node, watchedPageIds));
-  watchRef.current = { always: homepage !== undefined || isFieldConfigPage || hasDynamicPageView, ids: watchedPageIds };
-  const viewItems = needsPageViewItems ? replica.readViewItems(root, viewAccount) : undefined;
   const resolveCandidateFields = () =>
     collectCandidateFields(replica, root, viewItems ?? replica.readViewItems(root, viewAccount));
 

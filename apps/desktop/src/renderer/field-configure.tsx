@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import {
+  addressKey,
   configureField,
   deleteFromOwner,
   FIELD_DATA_TYPES,
@@ -38,6 +39,7 @@ import { fieldDataTypeLabel, fieldHideRuleLabel } from "./field-helpers.ts";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { usePageCommandContext } from "./use-page-command-context.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type FieldConfigPageProps = Readonly<{
@@ -66,10 +68,16 @@ export function FieldConfigPage({
   onBack,
 }: FieldConfigPageProps) {
   const { t } = useI18n();
-  const header = replica.readNodeHeader(field);
+  const { header, config, usage } = useWorkspaceRead(
+    replica,
+    () => ({
+      header: replica.readNodeHeader(field),
+      config: replica.readFieldConfig(field),
+      usage: replica.readFieldUsage(field),
+    }),
+    [addressKey(field)],
+  );
   const fieldName = plainText(header.name).trim() || t("nav.untitled");
-  const config = replica.readFieldConfig(field);
-  const usage = replica.readFieldUsage(field);
 
   const headerTarget: PageHeaderTarget = {
     kind: "page-header",

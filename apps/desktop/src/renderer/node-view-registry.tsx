@@ -1,10 +1,11 @@
 // Purpose: Declares the single NodeView registry and dispatcher (outline, table, and future views) used uniformly by pages, tabs, expanded rows, and table cells.
 
 import type { ComponentType, ReactNode } from "react";
-import type { NodeAddress, NodeId, NodeViewItems, ViewType } from "@lode/core";
+import { addressKey, type NodeAddress, type NodeId, type NodeViewItems, type ViewType } from "@lode/core";
 import type { OutlineInset } from "@cairn/ui";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import type { NodePath } from "./workspace-helpers.ts";
 
 export type NodeViewProps = Readonly<{
@@ -38,10 +39,12 @@ export function registerNodeView(viewType: ViewType, component: NodeViewComponen
  */
 export function NodeView(props: NodeViewProps): ReactNode {
   const { replica } = useNodeTreePane();
-  const effectiveViewType: ViewType =
-    props.forceViewType ??
-    props.viewItems?.view.config.viewType ??
-    replica.readNodeView(props.node, viewAccountFor(replica)).config.viewType;
+  const explicitViewType = props.forceViewType ?? props.viewItems?.view.config.viewType;
+  const effectiveViewType = useWorkspaceRead<ViewType>(
+    replica,
+    () => explicitViewType ?? replica.readNodeView(props.node, viewAccountFor(replica)).config.viewType,
+    [explicitViewType, addressKey(props.node)],
+  );
   const ViewComponent = registry.get(effectiveViewType) ?? registry.get("outline");
   return ViewComponent === undefined ? null : <ViewComponent {...props} />;
 }

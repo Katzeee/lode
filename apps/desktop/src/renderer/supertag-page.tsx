@@ -21,6 +21,7 @@ import { OutlinePageBar } from "./outline-header.tsx";
 import { SupertagTabBody } from "./supertag-tab-body.tsx";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
 import { usePageCommandContext } from "./use-page-command-context.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagPageProps = Readonly<{
@@ -64,8 +65,11 @@ export function SupertagPage({
   const activeIndex = activeEntry === undefined ? -1 : homepage.entries.indexOf(activeEntry);
   const activeTabValue = activeEntry?.node ?? "";
   const existingTabIds = new Set(homepage.entries.map((entry) => entry.node));
-  const viewAccount = viewAccountFor(replica);
-  const activeViewItems = activeEntry === undefined ? undefined : replica.readViewItems(activeEntry.node, viewAccount);
+  const activeViewItems = useWorkspaceRead(
+    replica,
+    () => (activeEntry === undefined ? undefined : replica.readViewItems(activeEntry.node, viewAccountFor(replica))),
+    [activeTabValue],
+  );
   const isTable = activeViewItems?.view.config.viewType === "table";
   const tabViewKey = activeEntry === undefined ? undefined : `tab:${stableAddressKey(replica, activeEntry.node)}`;
 

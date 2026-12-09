@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  addressKey,
   addFieldOption,
   addFieldOptionSource,
   configureField,
@@ -19,6 +20,7 @@ import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { fieldAutoInitLabel } from "./field-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 const NONE_SENTINEL = "__none__";
@@ -34,32 +36,39 @@ export function FieldConfigureTypeOptions({ replica, field, config, closing }: F
   const { t } = useI18n();
   const [newOptionName, setNewOptionName] = useState("");
 
-  const publishedTags = replica.readPublishedSupertags();
-  const optionsContainer = replica.readFieldOptionsContainer(field);
-  const optionSourcesContainer = replica.readFieldOptionSourcesContainer(field);
-  const autoCollectedCount = config.dataType === "options" ? replica.readAutoCollectedFieldValues(field).length : 0;
-
-  const existingSourceIds = new Set(
-    optionSourcesContainer === undefined
-      ? []
-      : replica
-          .readOutline(optionSourcesContainer)
-          .rows.filter((row) => !isProjected(row.node))
-          .map((row) => row.node as NodeId),
-  );
-  const eligibleSources: readonly Readonly<{ id: NodeId; label: string }>[] = replica
-    .readOutline(replica.system.home)
-    .rows.filter(
-      (row) =>
-        !isProjected(row.node) &&
-        row.kind !== "tuple" &&
-        !sameAddress(row.node, field) &&
-        !existingSourceIds.has(row.node),
-    )
-    .map((row) => ({
-      id: row.node as NodeId,
-      label: plainText(row.name).trim() || t("nav.untitled"),
-    }));
+  const { publishedTags, optionsContainer, optionSourcesContainer, autoCollectedCount, eligibleSources } =
+    useWorkspaceRead(replica, () => {
+      const nextPublished = replica.readPublishedSupertags();
+      const nextOptions = replica.readFieldOptionsContainer(field);
+      const nextSources = replica.readFieldOptionSourcesContainer(field);
+      const existingSourceIds = new Set(
+        nextSources === undefined
+          ? []
+          : replica
+              .readOutline(nextSources)
+              .rows.filter((row) => !isProjected(row.node))
+              .map((row) => row.node as NodeId),
+      );
+      return {
+        publishedTags: nextPublished,
+        optionsContainer: nextOptions,
+        optionSourcesContainer: nextSources,
+        autoCollectedCount: config.dataType === "options" ? replica.readAutoCollectedFieldValues(field).length : 0,
+        eligibleSources: replica
+          .readOutline(replica.system.home)
+          .rows.filter(
+            (row) =>
+              !isProjected(row.node) &&
+              row.kind !== "tuple" &&
+              !sameAddress(row.node, field) &&
+              !existingSourceIds.has(row.node),
+          )
+          .map((row) => ({
+            id: row.node as NodeId,
+            label: plainText(row.name).trim() || t("nav.untitled"),
+          })),
+      };
+    }, [addressKey(field), config.dataType, t]);
 
   const handleAddOption = () => {
     const trimmed = newOptionName.trim();

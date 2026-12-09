@@ -21,6 +21,7 @@ import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { TagChips } from "./tag-chips.tsx";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type EditablePageTitleProps = Readonly<{
@@ -176,10 +177,16 @@ export function OutlinePageBar({
 }: OutlinePageBarProps) {
   const { t } = useI18n();
   const commandHost = useCommandHost();
-  const header = replica.readNodeHeader(root);
-  const journalDate = replica.readJournalDate(root);
+  const { header, journalDate, untitled } = useWorkspaceRead(
+    replica,
+    () => ({
+      header: replica.readNodeHeader(root),
+      journalDate: replica.readJournalDate(root),
+      untitled: isUntitledNode(replica, root),
+    }),
+    [addressKey(root)],
+  );
   const hasFormattedDate = journalDate !== undefined && !isCustomJournalName(journalDate, plainText(header.name));
-  const untitled = isUntitledNode(replica, root);
 
   const headerTarget: PageHeaderTarget = {
     kind: "page-header",

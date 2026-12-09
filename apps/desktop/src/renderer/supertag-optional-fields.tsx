@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import {
+  addressKey,
   addOptionalField,
   createOptionalField,
   promoteOptionalFieldToTemplate,
@@ -28,6 +29,7 @@ import { ArrowUpToLine, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectWorkspaceFields } from "./node-view-helpers.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type OptionalFieldsSectionProps = Readonly<{
@@ -41,9 +43,14 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
   const pane = useNodeTreePane();
   const [newOptionalName, setNewOptionalName] = useState("");
 
-  const optionalFields = replica.readSupertagOptionalFields(supertag);
-  const optionalFieldIds = new Set(optionalFields.map((entry) => entry.field));
-  const existingFieldCandidates = collectWorkspaceFields(replica).filter((field) => !optionalFieldIds.has(field));
+  const { optionalFields, existingFieldCandidates } = useWorkspaceRead(replica, () => {
+    const nextOptional = replica.readSupertagOptionalFields(supertag);
+    const optionalFieldIds = new Set(nextOptional.map((entry) => entry.field));
+    return {
+      optionalFields: nextOptional,
+      existingFieldCandidates: collectWorkspaceFields(replica).filter((field) => !optionalFieldIds.has(field)),
+    };
+  }, [addressKey(supertag)]);
 
   const submitNewOptional = () => {
     const trimmed = newOptionalName.trim();

@@ -1,6 +1,7 @@
 // Purpose: Renders the generic LiveSearch Query Builder (vertical AND rail + embedded expression container outline + operator/tag/field quick-insert bar + human-readable summary) mounted on any Search node.
 
 import {
+  addressKey,
   appendSearchClause,
   create,
   ensureSearchExpression,
@@ -14,6 +15,7 @@ import { Hash, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
 
 type LiveSearchQueryEditorProps = Readonly<{
@@ -35,32 +37,38 @@ export function LiveSearchQueryEditor({
 }: LiveSearchQueryEditorProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
-
-  if (!open) {
-    return null;
-  }
-
-  const liveSearch = replica.readLiveSearch(searchNode);
-  if (liveSearch === undefined) {
-    return null;
-  }
-
-  const expressionContainer = liveSearch.expressionContainer;
-  const summary = replica.describeSearchExpression(searchNode);
-  const publishedTags = replica.readPublishedSupertags();
-
-  const fieldMap = new Map<NodeId, string>();
-  for (const entry of replica.readPublishedFields()) {
-    fieldMap.set(entry.node, entry.name.trim() || t("nav.untitled"));
-  }
-  if (liveSearch.primarySupertag !== undefined) {
-    for (const fieldId of replica.readCandidateFields(liveSearch.primarySupertag)) {
-      if (!fieldMap.has(fieldId)) {
-        fieldMap.set(fieldId, plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled"));
+  const queryState = useWorkspaceRead(replica, () => {
+    if (!open) {
+      return undefined;
+    }
+    const liveSearch = replica.readLiveSearch(searchNode);
+    if (liveSearch === undefined) {
+      return undefined;
+    }
+    const fieldMap = new Map<NodeId, string>();
+    for (const entry of replica.readPublishedFields()) {
+      fieldMap.set(entry.node, entry.name.trim() || t("nav.untitled"));
+    }
+    if (liveSearch.primarySupertag !== undefined) {
+      for (const fieldId of replica.readCandidateFields(liveSearch.primarySupertag)) {
+        if (!fieldMap.has(fieldId)) {
+          fieldMap.set(fieldId, plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled"));
+        }
       }
     }
+    return {
+      liveSearch,
+      summary: replica.describeSearchExpression(searchNode),
+      publishedTags: replica.readPublishedSupertags(),
+      availableFields: [...fieldMap.entries()],
+    };
+  }, [open, addressKey(searchNode), t]);
+
+  if (queryState === undefined) {
+    return null;
   }
-  const availableFields = [...fieldMap.entries()];
+  const { liveSearch, summary, publishedTags, availableFields } = queryState;
+  const expressionContainer = liveSearch.expressionContainer;
 
   const expressionPath =
     expressionContainer === undefined

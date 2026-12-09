@@ -34,6 +34,10 @@ export class NodeSpace {
     return this.#workspaces.get(id);
   }
 
+  workspaces(): readonly Workspace[] {
+    return [...this.#workspaces.values()];
+  }
+
   resolve(reference: NodeReference): Workspace | undefined {
     // Intentional deviation: the reference removes pins from the root when an original is deleted
     // in another workspace. Lode hides the pin while that target is in Trash and resolves it again

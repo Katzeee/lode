@@ -1,7 +1,8 @@
-// Purpose: Renders memoized, scoped-subscription table field cells via FieldValueControl and FieldValidationBadge, plus the add-column header control.
+// Purpose: Renders memoized, dependency-tracked table field cells via FieldValueControl and FieldValidationBadge, plus column header controls.
 
-import { memo, useRef, useState } from "react";
+import { memo, useState } from "react";
 import {
+  addressKey,
   editText,
   insertOptionalField,
   sameAddress,
@@ -16,10 +17,10 @@ import { useI18n } from "../i18n/react.tsx";
 import type { PageHeaderTarget } from "./commands/types.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
-import { anyChanged, collectAddressIds, useScopedGraphVersion } from "./graph-version-context.ts";
 import { LineEditor } from "./line-editor.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
 
 type BlankColumnHeaderEditorProps = Readonly<{
@@ -95,29 +96,15 @@ export const TableFieldCell = memo(function TableFieldCellImpl({
 }: TableFieldCellProps) {
   const { t } = useI18n();
   const { replica, closing } = useNodeTreePane();
-  const watchRef = useRef<ReadonlySet<NodeId>>(new Set());
-  useScopedGraphVersion((version) => anyChanged(watchRef.current, version.changedIds));
-
-  const watchedIds = new Set<NodeId>();
-  const resolvedDefinition = tupleDefinition ?? fieldId;
-  if (tupleAddress === undefined) {
-    collectAddressIds(itemAddress, watchedIds);
-  } else {
-    collectAddressIds(tupleAddress, watchedIds);
-    collectAddressIds(resolvedDefinition, watchedIds);
-    for (const valueRow of replica.readOutline(tupleAddress).rows) {
-      collectAddressIds(valueRow.node, watchedIds);
-      for (const run of valueRow.name) {
-        if (run.ref !== undefined) {
-          collectAddressIds(run.ref, watchedIds);
-        }
-      }
-    }
-  }
-  watchRef.current = watchedIds;
+  const canInsertOptional = useWorkspaceRead(
+    replica,
+    () =>
+      tupleAddress === undefined &&
+      replica.readAvailableOptionalFields(itemAddress).some((entry) => entry.field === fieldId),
+    [tupleAddress === undefined, addressKey(itemAddress), fieldId],
+  );
 
   if (tupleAddress === undefined) {
-    const canInsertOptional = replica.readAvailableOptionalFields(itemAddress).some((entry) => entry.field === fieldId);
     if (!canInsertOptional) {
       return (
         <Outline.Root inset="inline">
@@ -144,7 +131,7 @@ export const TableFieldCell = memo(function TableFieldCellImpl({
         <FieldValueControl
           closing={closing}
           context="table"
-          fieldDefinition={resolvedDefinition}
+          fieldDefinition={tupleDefinition ?? fieldId}
           tupleAddress={tupleAddress}
           tuplePath={tuplePath}
         />

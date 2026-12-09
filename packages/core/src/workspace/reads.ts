@@ -44,7 +44,15 @@ import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
 import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
 import { readJournalDefaultTags } from "./journal-defaults.ts";
 import { readNavigation, type NavigationList } from "./navigation.ts";
-import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
+import {
+  readChildStructure,
+  readNodeHeader,
+  readOutline,
+  readSidebarRows,
+  type NodeHeader,
+  type Outline,
+  type OutlineChildSummary,
+} from "./outline.ts";
 import {
   readPublishedFields,
   readPublishedSupertags,
@@ -252,6 +260,10 @@ export abstract class WorkspaceReads {
 
   readOutline(address: NodeAddress): Outline {
     return readOutline(this.committedGraph(), address);
+  }
+
+  readChildStructure(address: NodeAddress): OutlineChildSummary[] {
+    return readChildStructure(this.committedGraph(), address);
   }
 
   readSidebarRows(address: NodeAddress): Outline["rows"] {

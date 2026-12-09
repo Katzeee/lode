@@ -1,20 +1,21 @@
 // Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, and Trash entry.
 
-import { memo, useRef } from "react";
-import type { DocId, NodeAddress, NodeId, NodeSpace, Workspace } from "@lode/core";
+import { memo } from "react";
+import type { DocId, NodeAddress, NodeSpace, Workspace } from "@lode/core";
 import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
-import { formatShortcut } from "./keybindings.ts";
-import { nodeDisplayLabel } from "./journal-format.ts";
 import type { PinFor } from "./commands/pin.ts";
+import { nodeDisplayLabel } from "./journal-format.ts";
+import { formatShortcut } from "./keybindings.ts";
 import { SidebarTreeBranch } from "./sidebar-tree.tsx";
+import { useSpaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
-import { anyChanged, collectAddressIds, useScopedGraphVersion } from "./graph-version-context.ts";
 
 type SidebarProps = Readonly<{
   space: NodeSpace | undefined;
+  spaceRevision: number;
   activeWorkspace: Workspace | undefined;
   choosing: boolean;
   closing: boolean;
@@ -37,6 +38,7 @@ function shortcutMenu(label: string, glyph: IconGlyph, onSelect: () => void) {
 
 export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   space,
+  spaceRevision,
   activeWorkspace,
   choosing,
   closing,
@@ -47,13 +49,26 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onOpenToday,
   onSelectNode,
 }: SidebarProps) {
-  const watchRef = useRef<ReadonlySet<NodeId>>(new Set());
-  useScopedGraphVersion((version) => anyChanged(watchRef.current, version.changedIds));
   const { locale, t } = useI18n();
   const root = space?.root;
   const targetWorkspace = activeWorkspace ?? root;
-  const trashCount =
-    targetWorkspace === undefined ? 0 : targetWorkspace.readOutline(targetWorkspace.system.trash).rows.length;
+  const { trashCount, pinnedEntries, workspaceAreas } = useSpaceRead(
+    space,
+    spaceRevision,
+    () => ({
+      trashCount:
+        targetWorkspace === undefined ? 0 : targetWorkspace.readOutline(targetWorkspace.system.trash).rows.length,
+      pinnedEntries: (space?.readNavigation("pinned") ?? []).flatMap(({ reference, target }) =>
+        target === undefined
+          ? []
+          : [{ reference, target, label: nodeDisplayLabel(target.workspace, reference.node, locale, t, "compact") }],
+      ),
+      workspaceAreas: (space?.readNavigation("sidebarAreas") ?? []).flatMap(({ reference, target }) =>
+        target === undefined ? [] : [{ reference, target, label: plainText(target.header.name) }],
+      ),
+    }),
+    [targetWorkspace, locale, t],
+  );
   const openToday = () => onOpenToday();
   const openSchema = () => {
     if (targetWorkspace !== undefined) {
@@ -65,30 +80,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       onSelectNode(targetWorkspace, targetWorkspace.system.trash);
     }
   };
-  const pinnedEntries = (space?.readNavigation("pinned") ?? []).flatMap(({ reference, target }) =>
-    target === undefined ? [] : [{ reference, target }],
-  );
-  const workspaceAreas = (space?.readNavigation("sidebarAreas") ?? []).flatMap(({ reference, target }) =>
-    target === undefined ? [] : [{ reference, target }],
-  );
-  const watchedIds = new Set<NodeId>();
-  for (const { reference, target } of pinnedEntries) {
-    collectAddressIds(reference.node, watchedIds);
-    for (const run of target.header.name) {
-      if (run.ref !== undefined) {
-        collectAddressIds(run.ref, watchedIds);
-      }
-    }
-  }
-  for (const { reference, target } of workspaceAreas) {
-    collectAddressIds(reference.node, watchedIds);
-    for (const run of target.header.name) {
-      if (run.ref !== undefined) {
-        collectAddressIds(run.ref, watchedIds);
-      }
-    }
-  }
-  watchRef.current = watchedIds;
   const workspaceMenu = (
     <DropdownMenu.Root>
       <DropdownMenu.Trigger>
@@ -151,13 +142,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             </Text>
           </Box>
         ) : (
-          pinnedEntries.map(({ reference, target }) => (
+          pinnedEntries.map(({ reference, target, label }) => (
             <SidebarTreeBranch
               address={reference.node}
               closing={closing}
               depth={0}
               key={`${reference.workspace}:${reference.node}`}
-              label={nodeDisplayLabel(target.workspace, reference.node, locale, t, "compact")}
+              label={label}
               onOpenToday={() => onOpenToday(target.workspace)}
               onSelectNode={(node) => onSelectNode(target.workspace, node)}
               pinFor={pinFor}
@@ -168,14 +159,14 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       </AppShell.NavGroup>
 
       <AppShell.NavGroup action={workspaceMenu} collapsible label={t("nav.workspaces")}>
-        {workspaceAreas.map(({ reference, target }) => (
+        {workspaceAreas.map(({ reference, target, label }) => (
           <SidebarTreeBranch
             address={reference.node}
             closing={closing}
             defaultExpanded
             depth={0}
             key={reference.workspace}
-            label={plainText(target.header.name)}
+            label={label}
             onOpenToday={() => onOpenToday(target.workspace)}
             onRemoveWorkspace={
               root !== undefined && reference.workspace !== root.id

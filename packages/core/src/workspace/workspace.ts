@@ -1,7 +1,7 @@
 // Purpose: Composes the editor's workspace commands, history, notifications, and replica lifecycle.
 
 import type { ImportStatus, UndoManager } from "loro-crdt";
-import { Notifications, type ChangeListener } from "../events/notifications.ts";
+import { Notifications, type ChangeListener, type TrackedRead } from "../events/notifications.ts";
 import type { Graph } from "../graph/graph.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
@@ -99,6 +99,18 @@ export class Workspace extends WorkspaceReads {
   subscribeOutline(address: NodeAddress, listener: (outline: Outline) => void): () => void {
     this.#requireCommitted();
     return this.#notifications.subscribeRead(() => this.readOutline(address), listener);
+  }
+
+  /** Captures exact store dependencies for `read` and notifies `listener` only when a committed change affects them. */
+  subscribeRead<T>(read: () => T, listener: (value: T) => void): () => void {
+    this.#requireCommitted();
+    return this.#notifications.subscribeRead(read, listener);
+  }
+
+  /** Creates a cached, lazy dependency-tracked read handle compatible with external-store subscriptions. */
+  trackRead<T>(read: () => T, equals?: (previous: T, next: T) => boolean): TrackedRead<T> {
+    this.#requireCommitted();
+    return this.#notifications.trackRead(read, equals);
   }
 
   /** Reports the union of changed node channels after an operation, even if a projection reads the same result. */

@@ -2,6 +2,7 @@
 
 import type { ReactNode } from "react";
 import {
+  addressKey,
   findOrCreateAdjacentJournalPart,
   sameAddress,
   type NodeAddress,
@@ -13,8 +14,61 @@ import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { Locale, Translator } from "../i18n/types.ts";
 import { journalNavigationLabels, nodeDisplayLabel } from "./journal-format.ts";
+import type { PageMode } from "./navigation-history.ts";
+import { viewAccountFor } from "./node-view-helpers.ts";
 import { SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
 import type { SaveStatus } from "./session.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
+import { stableAddressKey } from "./workspace-helpers.ts";
+
+export function readOutlinePageSnapshot(
+  replica: Workspace,
+  root: NodeAddress,
+  mode: PageMode | undefined,
+  isSchemaRoot: boolean,
+  isTrashRoot: boolean,
+  locale: Locale,
+  t: Translator,
+  onOpenNode: (node: NodeAddress) => void,
+) {
+  const title = nodeDisplayLabel(replica, root, locale, t);
+  const ancestors = [...replica.readAncestors(root)].reverse();
+  const trashAncestorIndex = ancestors.findIndex((ancestor) => sameAddress(ancestor, replica.system.trash));
+  const isInsideTrash = !isTrashRoot && trashAncestorIndex >= 0;
+  const topTrashedNode = isInsideTrash ? (ancestors[trashAncestorIndex + 1] ?? root) : undefined;
+  const trashHasRows = isTrashRoot && replica.readOutline(root).rows.length > 0;
+  const viewAccount = viewAccountFor(replica);
+  const rootHeader = replica.readNodeHeader(root);
+  const activeNodePage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
+  const homepage = activeNodePage ? replica.readSupertagHomepage(root, viewAccount) : undefined;
+  const isFieldConfigPage =
+    mode === "configure" && homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
+  const isSearchPage = activeNodePage && homepage === undefined && rootHeader.kind === "search";
+  const supportsNodeView = activeNodePage && homepage === undefined && !isFieldConfigPage;
+  const rootNodeView = supportsNodeView ? replica.readNodeView(root, viewAccount) : undefined;
+  const needsItems =
+    rootNodeView !== undefined &&
+    (isSearchPage ||
+      rootNodeView.config.viewType !== "outline" ||
+      rootNodeView.config.filters.length > 0 ||
+      rootNodeView.config.sort.length > 0);
+  return {
+    title,
+    rootKey: stableAddressKey(replica, root),
+    breadcrumbItems: buildPageBreadcrumbs(replica, ancestors, isSchemaRoot, isTrashRoot, locale, t, onOpenNode),
+    isInsideTrash,
+    topTrashedNode,
+    trashHasRows,
+    viewAccount,
+    rootHeader,
+    homepage,
+    isFieldConfigPage,
+    isSearchPage,
+    supportsNodeView,
+    rootNodeView,
+    viewItems: needsItems ? replica.readViewItems(root, viewAccount) : undefined,
+  };
+}
 
 export function buildPageBreadcrumbs(
   replica: Workspace,
@@ -98,7 +152,7 @@ type JournalNavigatorProps = Readonly<{
 
 export function JournalNavigator({ replica, root, closing, onOpenNode, onOpenToday }: JournalNavigatorProps) {
   const { t } = useI18n();
-  const journalDate = replica.readJournalDate(root);
+  const journalDate = useWorkspaceRead(replica, () => replica.readJournalDate(root), [addressKey(root)]);
   if (journalDate === undefined) {
     return null;
   }

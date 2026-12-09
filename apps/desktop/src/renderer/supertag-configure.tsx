@@ -36,6 +36,7 @@ import { supertagHue } from "./supertag-hue.ts";
 import { SupertagOptionalFieldsSection } from "./supertag-optional-fields.tsx";
 import { SupertagShortcutsSection } from "./supertag-shortcuts.tsx";
 import { usePageCommandContext } from "./use-page-command-context.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagConfigurePageProps = Readonly<{
@@ -64,18 +65,24 @@ export function SupertagConfigurePage({
   onBack,
 }: SupertagConfigurePageProps) {
   const { t } = useI18n();
-  const header = replica.readNodeHeader(supertag);
+  const { header, publishedTags, doneState, doneMapping, candidateFields } = useWorkspaceRead(
+    replica,
+    () => ({
+      header: replica.readNodeHeader(supertag),
+      publishedTags: replica.readPublishedSupertags(),
+      doneState: replica.readDoneState(supertag),
+      doneMapping: replica.readDoneStateMapping(supertag),
+      candidateFields: replica.readCandidateFields(supertag),
+    }),
+    [addressKey(supertag)],
+  );
   const supertagName = plainText(header.name).trim() || t("nav.untitled");
-  const publishedTags = replica.readPublishedSupertags();
   const appliedTags = header.tags;
   const availableParentTags = publishedTags.filter(
     (entry) => !sameAddress(entry.node, supertag) && !appliedTags.some((tag) => sameAddress(tag.node, entry.node)),
   );
-  const doneState = replica.readDoneState(supertag);
-  const doneMapping = replica.readDoneStateMapping(supertag);
   const hasStoredMapping = doneMapping.checked.length > 0 || doneMapping.unchecked.length > 0;
   const [mappingOpen, setMappingOpen] = useState(hasStoredMapping);
-  const candidateFields = replica.readCandidateFields(supertag);
 
   useEffect(() => {
     setMappingOpen(hasStoredMapping);

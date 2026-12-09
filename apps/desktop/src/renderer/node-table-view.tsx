@@ -2,19 +2,19 @@
 
 import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import {
+  addressKey,
   addTag,
   create,
   isProjected,
+  sameAddress,
   setViewColumns,
   type NodeAddress,
   type NodeId,
-  type OutlineRow as CoreOutlineRow,
   type Workspace,
 } from "@lode/core";
 import { Flex, Icon, Outline, Table, Text } from "@cairn/ui";
 import { Hash } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { anyChanged, collectAddressIds, useScopedGraphVersion } from "./graph-version-context.ts";
 import { BlankColumnHeaderEditor, TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
@@ -23,14 +23,36 @@ import type { ActionContext } from "./outline-actions.ts";
 import { OutlineRow, type RowInteractionHandlers } from "./outline-row.tsx";
 import type { OutlineSelection } from "./outline-selection.ts";
 import { useOutlineTree } from "./use-outline-tree.tsx";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
+
+type RowCellTuple = Readonly<{
+  fieldId: NodeId;
+  address: NodeAddress | undefined;
+  definition: NodeAddress | undefined;
+}>;
+
+function sameRowCellTuples(a: readonly RowCellTuple[], b: readonly RowCellTuple[]): boolean {
+  return (
+    a.length === b.length &&
+    a.every(
+      (entry, i) =>
+        entry.fieldId === b[i]!.fieldId &&
+        (entry.address === undefined || b[i]!.address === undefined
+          ? entry.address === b[i]!.address
+          : sameAddress(entry.address, b[i]!.address)) &&
+        (entry.definition === undefined || b[i]!.definition === undefined
+          ? entry.definition === b[i]!.definition
+          : sameAddress(entry.definition, b[i]!.definition)),
+    )
+  );
+}
 
 type NodeTableRowProps = Readonly<{
   replica: Workspace;
   row: TreeRow;
   columns: readonly NodeId[];
   closing: boolean;
-  structural: number;
   selection: OutlineSelection;
   actionContextRef: RefObject<ActionContext>;
   interactions: RowInteractionHandlers;
@@ -43,26 +65,39 @@ const NodeTableRow = memo(function NodeTableRowImpl({
   row,
   columns,
   closing,
-  structural: _structural,
   selection,
   actionContextRef,
   interactions,
   renderPlaceholder,
   onRowFocus,
 }: NodeTableRowProps) {
-  const tuplesByField = new Map<NodeId, CoreOutlineRow>();
-  if (columns.length > 0) {
-    for (const child of replica.readOutline(row.line.node).rows) {
-      if (
-        child.kind === "tuple" &&
-        child.definition !== undefined &&
-        !isProjected(child.definition) &&
-        !tuplesByField.has(child.definition)
-      ) {
-        tuplesByField.set(child.definition, child);
+  const columnsKey = columns.join(",");
+  const rowNodeKey = addressKey(row.line.node);
+  const cells = useWorkspaceRead(
+    replica,
+    (): readonly RowCellTuple[] => {
+      if (columns.length === 0) {
+        return [];
       }
-    }
-  }
+      const tuplesByField = new Map<NodeId, Readonly<{ address: NodeAddress; definition: NodeAddress }>>();
+      for (const child of replica.readChildStructure(row.line.node)) {
+        if (
+          child.isTuple &&
+          child.definition !== undefined &&
+          !isProjected(child.definition) &&
+          !tuplesByField.has(child.definition)
+        ) {
+          tuplesByField.set(child.definition, { address: child.node, definition: child.definition });
+        }
+      }
+      return columns.map((fieldId) => {
+        const tuple = tuplesByField.get(fieldId);
+        return { fieldId, address: tuple?.address, definition: tuple?.definition };
+      });
+    },
+    [rowNodeKey, columnsKey],
+    sameRowCellTuples,
+  );
   return (
     <Table.Row interactive onFocusCapture={() => onRowFocus(row)}>
       <Table.Cell minWidth="lg">
@@ -77,20 +112,17 @@ const NodeTableRow = memo(function NodeTableRowImpl({
           />
         </Outline.Root>
       </Table.Cell>
-      {columns.map((fieldId) => {
-        const tupleRow = tuplesByField.get(fieldId);
-        return (
-          <Table.Cell key={fieldId} minWidth="sm">
-            <TableFieldCell
-              fieldId={fieldId}
-              itemAddress={row.line.node}
-              rowPath={row.path}
-              tupleAddress={tupleRow?.node}
-              tupleDefinition={tupleRow?.definition}
-            />
-          </Table.Cell>
-        );
-      })}
+      {cells.map((cell) => (
+        <Table.Cell key={cell.fieldId} minWidth="sm">
+          <TableFieldCell
+            fieldId={cell.fieldId}
+            itemAddress={row.line.node}
+            rowPath={row.path}
+            tupleAddress={cell.address}
+            tupleDefinition={cell.definition}
+          />
+        </Table.Cell>
+      ))}
       <Table.Cell />
     </Table.Row>
   );
@@ -106,34 +138,30 @@ export function NodeTableView({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
-  const watchRef = useRef<{ always: boolean; ids: ReadonlySet<NodeId> }>({ always: true, ids: new Set() });
-  const graphVersion = useScopedGraphVersion(
-    (version) => watchRef.current.always || anyChanged(watchRef.current.ids, version.changedIds),
-  );
-  const viewAccount = viewAccountFor(replica);
-  const viewItems = providedViewItems ?? replica.readViewItems(node, viewAccount);
+  const nodeKey = addressKey(node);
+  const { viewAccount, viewItems, columnHeaders, queryTag, queryTagName, resolvedTitle } =
+    useWorkspaceRead(replica, () => {
+      const account = viewAccountFor(replica);
+      const items = providedViewItems ?? replica.readViewItems(node, account);
+      const cols = items.view.config.columns ?? [];
+      const tag = items.primarySupertag;
+      return {
+        viewAccount: account,
+        viewItems: items,
+        columnHeaders: cols.map((fieldId) => ({ fieldId, header: replica.readNodeHeader(fieldId) })),
+        queryTag: tag,
+        queryTagName:
+          tag === undefined ? undefined : plainText(replica.readNodeHeader(tag).name).trim() || t("nav.untitled"),
+        resolvedTitle: title ?? (plainText(replica.readNodeHeader(node).name).trim() || t("nav.untitled")),
+      };
+    }, [nodeKey, providedViewItems, title, t]);
   const { view } = viewItems;
   const rawColumns = view.config.columns ?? [];
   const columnsKey = rawColumns.join(",");
   const columns = useMemo(() => rawColumns, [columnsKey]);
   const columnSet = useMemo(() => new Set(columns), [columns]);
-  const isSearch = viewItems.isSearch === true;
-  const queryTag = viewItems.primarySupertag;
-  const isDynamicTable = isSearch || view.config.filters.length > 0 || view.config.sort.length > 0;
-  const watchedIds = new Set<NodeId>();
-  collectAddressIds(node, watchedIds);
-  for (const fieldId of columns) {
-    watchedIds.add(fieldId);
-  }
-  if (queryTag !== undefined) {
-    watchedIds.add(queryTag);
-  }
-  watchRef.current = { always: providedViewItems === undefined && isDynamicTable, ids: watchedIds };
-  const queryTagName =
-    queryTag === undefined ? undefined : plainText(replica.readNodeHeader(queryTag).name).trim() || t("nav.untitled");
-  const canAddRow = !isSearch || queryTag !== undefined;
+  const canAddRow = viewItems.isSearch !== true || queryTag !== undefined;
   const resolveCandidateFields = () => collectCandidateFields(replica, node, viewItems, queryTag);
-  const resolvedTitle = title ?? (plainText(replica.readNodeHeader(node).name).trim() || t("nav.untitled"));
 
   const tree = useOutlineTree({
     root: node,
@@ -193,8 +221,7 @@ export function NodeTableView({
                 t("view.tableNameColumn")
               )}
             </Table.Head>
-            {columns.map((fieldId) => {
-              const fieldHeader = replica.readNodeHeader(fieldId);
+            {columnHeaders.map(({ fieldId, header: fieldHeader }) => {
               const fieldName = plainText(fieldHeader.name).trim();
               const sortField = { type: "field", field: fieldId } as const;
               return (
@@ -250,7 +277,6 @@ export function NodeTableView({
                 replica={replica}
                 row={row}
                 selection={tree.selection}
-                structural={graphVersion.structural}
               />
             ))
           )}

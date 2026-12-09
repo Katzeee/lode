@@ -1,6 +1,7 @@
 // Purpose: Renders the active tab of a Supertag Homepage as a real node header (NodeBullet, editable LineEditor, registry context menu, synced view actions) above the unified <NodeView>.
 
 import {
+  addressKey,
   editText,
   setViewType,
   type NodeAddress,
@@ -23,6 +24,7 @@ import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagTabBodyProps = Readonly<{
@@ -57,8 +59,10 @@ export function SupertagTabBody({
   const { t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
-  const viewAccount = viewAccountFor(replica);
-  const viewItems = replica.readViewItems(entry.node, viewAccount);
+  const { viewAccount, viewItems } = useWorkspaceRead(replica, () => {
+    const account = viewAccountFor(replica);
+    return { viewAccount: account, viewItems: replica.readViewItems(entry.node, account) };
+  }, [addressKey(entry.node)]);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
   const resolveCandidateFields = () => collectCandidateFields(replica, entry.node, viewItems, supertagId);
   const isSearchTab = entry.kind === "search" || entry.header.kind === "search";

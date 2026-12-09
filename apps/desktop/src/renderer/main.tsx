@@ -1,6 +1,6 @@
 // Purpose: Coordinates workspace lifecycle, session mounting, unified Command Host, emergency snapshot export, and desktop shell rendering.
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { addWorkspaceArea, findOrCreateJournalPart, removeWorkspaceArea, type DocId, type Workspace } from "@lode/core";
 import { electronDragRegion } from "@cairn/host-electron";
@@ -14,17 +14,19 @@ import { I18nProvider, useI18n } from "../i18n/react.tsx";
 import { CommandHostProvider } from "./command-host-context.tsx";
 import { createPinFor } from "./commands/pin.ts";
 import { exportWorkspaceEmergencySnapshot } from "./emergency-snapshot.ts";
-import { GraphVersionStore, GraphVersionStoreContext, useScopedGraphVersion } from "./graph-version-context.ts";
 import { todayIsoDate } from "./journal-format.ts";
 import { OutlinePage } from "./outline.tsx";
 import { CloseTimeoutDialog, CorruptedWorkspaceView, WorkspaceChooserView } from "./recovery-views.tsx";
 import { SearchDialog } from "./search-dialog.tsx";
 import { WorkspaceSidebar } from "./sidebar.tsx";
 import { useDesktopNavigation } from "./use-desktop-navigation.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 import { WorkspaceSessions } from "./workspace-sessions.ts";
 
 const CLOSE_FLUSH_TIMEOUT_MS = 2500;
+const NOOP_SUBSCRIBE = () => () => {};
+const ZERO_REVISION = () => 0;
 
 function DesktopShell() {
   const { t, cairnMessages } = useI18n();
@@ -36,24 +38,22 @@ function DesktopShell() {
   const [error, setError] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const fallbackGraphStore = useMemo(() => new GraphVersionStore(), []);
-  const graphStore = sessions?.graphVersion ?? fallbackGraphStore;
   const sessionsRef = useRef<WorkspaceSessions | undefined>(undefined);
   const startupPromiseRef = useRef<Promise<WorkspaceSessions | undefined> | undefined>(undefined);
   const closeAttemptRef = useRef(0);
   const desktop = window.lode;
 
   sessionsRef.current = sessions;
-  const shellGraphVersion = useScopedGraphVersion((version) => {
-    const home = sessionsRef.current?.space.root.system.home;
-    return home !== undefined && version.changedIds.has(home);
-  }, graphStore);
+  const spaceRevision = useSyncExternalStore(
+    sessions?.subscribeSpace ?? NOOP_SUBSCRIBE,
+    sessions?.getSpaceRevision ?? ZERO_REVISION,
+  );
   const problem = useCallback((reason: unknown) => {
     setError(reason instanceof Error ? reason.message : String(reason));
   }, []);
   const toggleSearch = useCallback(() => setSearchOpen((open) => !open), []);
   const { view, canGoBack, canGoForward, initializeView, selectNode, goBack, goForward, zoomOutOrBack } =
-    useDesktopNavigation(sessions, shellGraphVersion.structural);
+    useDesktopNavigation(sessions, spaceRevision);
 
   const attemptWindowClose = useCallback(async () => {
     const attempt = ++closeAttemptRef.current;
@@ -107,17 +107,26 @@ function DesktopShell() {
   }, [attemptWindowClose, desktop, initializeView, problem]);
 
   const root = sessions?.space.root;
-  const rootName = root === undefined ? undefined : plainText(root.readNodeHeader(root.system.home).name);
+  const rootName = useWorkspaceRead(
+    root,
+    () => (root === undefined ? undefined : plainText(root.readNodeHeader(root.system.home).name)),
+    [root],
+  );
+  const areaIds = useWorkspaceRead(
+    root,
+    () =>
+      root
+        ?.readNavigation("sidebarAreas")
+        .map((ref) => ref.workspace)
+        .join(","),
+    [root],
+  );
   useEffect(() => {
     if (rootName !== undefined) {
       desktop.setTitle(rootName);
     }
   }, [desktop, rootName]);
 
-  const areaIds = root
-    ?.readNavigation("sidebarAreas")
-    .map((reference) => reference.workspace)
-    .join(",");
   useEffect(() => {
     if (sessions !== undefined && areaIds !== undefined) {
       const wanted = new Set(areaIds.split(","));
@@ -201,101 +210,100 @@ function DesktopShell() {
             report={report}
           />
         ) : (
-          <GraphVersionStoreContext.Provider value={graphStore}>
-            <CommandHostProvider
-              activeWorkspace={activeWorkspace}
-              canGoBack={canGoBack}
-              canGoForward={canGoForward}
-              closing={closing}
-              onGoBack={zoomOutOrBack}
-              onGoForward={goForward}
-              onOpenConfigure={(node) => activeWorkspace && selectNode(activeWorkspace, node, "configure")}
-              onOpenNode={(node) => activeWorkspace && selectNode(activeWorkspace, node)}
-              onOpenSearch={toggleSearch}
-              onOpenToday={() => openToday()}
-              pinFor={pinFor}
-              sessions={sessions}
-            >
-              <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
-                <AppShell.History
-                  backLabel={t("nav.back")}
-                  canBack={canGoBack}
-                  canForward={canGoForward}
-                  disabled={closing}
-                  forwardLabel={t("nav.forward")}
-                  onBack={goBack}
-                  onForward={goForward}
-                />
-                <WorkspaceSidebar
-                  activeWorkspace={view?.workspace}
-                  choosing={choosing}
-                  closing={closing}
-                  onChooseWorkspace={handleChooseWorkspace}
-                  onOpenSearch={openSearch}
-                  onOpenToday={openToday}
-                  onRemoveWorkspace={handleRemoveWorkspace}
-                  onSelectNode={selectNode}
-                  pinFor={pinFor}
-                  space={sessions?.space}
-                />
-                <AppShell.Main>
-                  {error !== undefined && <Box p="5">{report}</Box>}
-                  {sessions !== undefined && view !== undefined ? (
-                    <OutlinePage
-                      closing={closing}
-                      key={view.workspace.id}
-                      mode={view.mode}
-                      onExportSnapshot={() => void exportEmergencySnapshot()}
-                      onOpenConfigure={(node) => selectNode(view.workspace, node, "configure")}
-                      onOpenNode={(node) => selectNode(view.workspace, node)}
-                      onOpenToday={() => openToday(view.workspace)}
-                      onRetrySync={() => sessions.retryAll()}
-                      onZoomOut={zoomOutOrBack}
-                      replica={view.workspace}
-                      root={view.node}
-                      sessions={sessions}
-                    />
-                  ) : (
-                    error === undefined && (
-                      <Box p="5" role="status">
-                        <Text tone="muted">{t("status.openingWorkspace")}</Text>
-                      </Box>
-                    )
-                  )}
-                </AppShell.Main>
-                {sessions !== undefined && (
-                  <SearchDialog
-                    onOpenChange={setSearchOpen}
-                    onSelectNode={selectNode}
-                    open={searchOpen}
+          <CommandHostProvider
+            activeWorkspace={activeWorkspace}
+            canGoBack={canGoBack}
+            canGoForward={canGoForward}
+            closing={closing}
+            onGoBack={zoomOutOrBack}
+            onGoForward={goForward}
+            onOpenConfigure={(node) => activeWorkspace && selectNode(activeWorkspace, node, "configure")}
+            onOpenNode={(node) => activeWorkspace && selectNode(activeWorkspace, node)}
+            onOpenSearch={toggleSearch}
+            onOpenToday={() => openToday()}
+            pinFor={pinFor}
+            sessions={sessions}
+          >
+            <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
+              <AppShell.History
+                backLabel={t("nav.back")}
+                canBack={canGoBack}
+                canForward={canGoForward}
+                disabled={closing}
+                forwardLabel={t("nav.forward")}
+                onBack={goBack}
+                onForward={goForward}
+              />
+              <WorkspaceSidebar
+                activeWorkspace={view?.workspace}
+                choosing={choosing}
+                closing={closing}
+                onChooseWorkspace={handleChooseWorkspace}
+                onOpenSearch={openSearch}
+                onOpenToday={openToday}
+                onRemoveWorkspace={handleRemoveWorkspace}
+                onSelectNode={selectNode}
+                pinFor={pinFor}
+                space={sessions?.space}
+                spaceRevision={spaceRevision}
+              />
+              <AppShell.Main>
+                {error !== undefined && <Box p="5">{report}</Box>}
+                {sessions !== undefined && view !== undefined ? (
+                  <OutlinePage
+                    closing={closing}
+                    key={view.workspace.id}
+                    mode={view.mode}
+                    onExportSnapshot={() => void exportEmergencySnapshot()}
+                    onOpenConfigure={(node) => selectNode(view.workspace, node, "configure")}
+                    onOpenNode={(node) => selectNode(view.workspace, node)}
+                    onOpenToday={() => openToday(view.workspace)}
+                    onRetrySync={() => sessions.retryAll()}
+                    onZoomOut={zoomOutOrBack}
+                    replica={view.workspace}
+                    root={view.node}
                     sessions={sessions}
                   />
+                ) : (
+                  error === undefined && (
+                    <Box p="5" role="status">
+                      <Text tone="muted">{t("status.openingWorkspace")}</Text>
+                    </Box>
+                  )
                 )}
-                <CloseTimeoutDialog
-                  onCancel={() => {
-                    closeAttemptRef.current += 1;
-                    setCloseTimeoutOpen(false);
-                    setCloseRetrying(false);
-                    setClosing(false);
-                    desktop.cancelClose();
-                  }}
-                  onExportSnapshot={() => void exportEmergencySnapshot()}
-                  onForceQuit={() => {
-                    closeAttemptRef.current += 1;
-                    setCloseTimeoutOpen(false);
-                    sessionsRef.current?.forceClose();
-                    desktop.finishClose();
-                  }}
-                  onRetry={() => {
-                    setCloseRetrying(true);
-                    void attemptWindowClose();
-                  }}
-                  open={closeTimeoutOpen}
-                  retrying={closeRetrying}
+              </AppShell.Main>
+              {sessions !== undefined && (
+                <SearchDialog
+                  onOpenChange={setSearchOpen}
+                  onSelectNode={selectNode}
+                  open={searchOpen}
+                  sessions={sessions}
                 />
-              </AppShell.Root>
-            </CommandHostProvider>
-          </GraphVersionStoreContext.Provider>
+              )}
+              <CloseTimeoutDialog
+                onCancel={() => {
+                  closeAttemptRef.current += 1;
+                  setCloseTimeoutOpen(false);
+                  setCloseRetrying(false);
+                  setClosing(false);
+                  desktop.cancelClose();
+                }}
+                onExportSnapshot={() => void exportEmergencySnapshot()}
+                onForceQuit={() => {
+                  closeAttemptRef.current += 1;
+                  setCloseTimeoutOpen(false);
+                  sessionsRef.current?.forceClose();
+                  desktop.finishClose();
+                }}
+                onRetry={() => {
+                  setCloseRetrying(true);
+                  void attemptWindowClose();
+                }}
+                open={closeTimeoutOpen}
+                retrying={closeRetrying}
+              />
+            </AppShell.Root>
+          </CommandHostProvider>
         )}
       </ToastProvider>
     </CairnTheme>

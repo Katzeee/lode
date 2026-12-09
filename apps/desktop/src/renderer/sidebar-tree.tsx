@@ -1,7 +1,7 @@
 // Purpose: Renders lazily-expanded memoized sidebar rows with navigation and menus sourced from the unified Command Registry.
 
 import { memo, useRef, useState, type ReactNode } from "react";
-import { addressKey, sameAddress, type NodeAddress, type NodeId, type OutlineRow, type Workspace } from "@lode/core";
+import { addressKey, sameAddress, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
 import { AppShell, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
 import { Ellipsis } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -9,8 +9,8 @@ import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { PinFor } from "./commands/pin.ts";
 import type { SidebarNodeTarget } from "./commands/types.ts";
-import { anyChanged, collectAddressIds, useScopedGraphVersion } from "./graph-version-context.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 const maxTreeDepth = 4;
@@ -67,29 +67,29 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
   const [expanded, setExpanded] = useState(defaultExpanded ?? false);
-  const watchRef = useRef<ReadonlySet<NodeId>>(new Set());
-  useScopedGraphVersion((version) => anyChanged(watchRef.current, version.changedIds));
   const callbacksRef = useRef({ onSelectNode, onOpenToday, onRemoveWorkspace });
   callbacksRef.current = { onSelectNode, onOpenToday, onRemoveWorkspace };
   const key = addressKey(address);
   const nextPath = new Set(path);
   nextPath.add(key);
   const shouldLoadChildren = depth < maxTreeDepth && (expanded || row === undefined);
-  const rawChildren = shouldLoadChildren ? replica.readSidebarRows(address) : [];
-  const children = rawChildren.filter((child) => !nextPath.has(addressKey(child.node)) && !isEmptySidebarNode(child));
-  const watchedIds = new Set<NodeId>();
-  collectAddressIds(address, watchedIds);
-  for (const child of rawChildren) {
-    collectAddressIds(child.node, watchedIds);
-    for (const run of child.name) {
-      if (run.ref !== undefined) {
-        collectAddressIds(run.ref, watchedIds);
-      }
-    }
-  }
-  watchRef.current = watchedIds;
+  const { children, untitled } = useWorkspaceRead(
+    replica,
+    () => ({
+      children: shouldLoadChildren
+        ? replica
+            .readSidebarRows(address)
+            .filter((child) => !nextPath.has(addressKey(child.node)) && !isEmptySidebarNode(child))
+            .map((child) => ({
+              row: child,
+              label: nodeDisplayLabel(replica, child.node, locale, t, "compact"),
+            }))
+        : [],
+      untitled: isUntitledNode(replica, address) || label.trim() === "",
+    }),
+    [key, shouldLoadChildren, label, locale, t],
+  );
   const hasChildren = shouldLoadChildren ? children.length > 0 : depth < maxTreeDepth && row?.hasChildren === true;
-  const untitled = isUntitledNode(replica, address) || label.trim() === "";
   const displayLabel = untitled ? <Text tone="subtle">{t("nav.untitled")}</Text> : label;
   const select = () =>
     row?.kind === "journal" && callbacksRef.current.onOpenToday !== undefined
@@ -134,13 +134,13 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
       onSelect={select}
     >
       {expanded && children.length > 0
-        ? children.map((child) => (
+        ? children.map(({ row: child, label: childLabel }) => (
             <SidebarTreeBranch
               address={child.node}
               closing={closing}
               depth={depth + 1}
               key={`${addressKey(child.node)}-${String(depth + 1)}`}
-              label={nodeDisplayLabel(replica, child.node, locale, t, "compact")}
+              label={childLabel}
               onOpenToday={onOpenToday}
               onSelectNode={onSelectNode}
               path={nextPath}

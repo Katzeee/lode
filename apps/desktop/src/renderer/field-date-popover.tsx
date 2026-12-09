@@ -1,12 +1,13 @@
 // Purpose: Renders the interactive date-picker popover used by date-typed field value controls.
 
 import { useState } from "react";
-import { create, setDateValue, type NodeAddress, type Workspace } from "@lode/core";
+import { addressKey, create, setDateValue, type NodeAddress, type Workspace } from "@lode/core";
 import { Button, Flex, Icon, IconButton, Popover, Text, TextField } from "@cairn/ui";
 import { Calendar } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { extractTupleDateIso } from "./field-helpers.ts";
 import { todayIsoDate } from "./journal-format.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 
 type FieldDatePopoverProps = Readonly<{
   replica: Workspace;
@@ -19,7 +20,10 @@ type FieldDatePopoverProps = Readonly<{
 export function FieldDatePopover({ replica, tupleAddress, hasValues, placeholder, closing }: FieldDatePopoverProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const currentIso = extractTupleDateIso(replica, tupleAddress);
+  const currentIso = useWorkspaceRead(replica, () => (open ? extractTupleDateIso(replica, tupleAddress) : ""), [
+    open,
+    addressKey(tupleAddress),
+  ]);
 
   const applyDate = (nextIso: string) => {
     const firstRow = replica.readOutline(tupleAddress).rows[0];

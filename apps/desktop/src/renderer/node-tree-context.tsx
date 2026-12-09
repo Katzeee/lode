@@ -32,7 +32,6 @@ import {
 } from "./workspace-helpers.ts";
 
 export { draftFocusKey } from "./focus-controller.ts";
-export { useGraphVersion, useScopedGraphVersion } from "./graph-version-context.ts";
 
 export type NodeTreePane = Readonly<{
   replica: Workspace;

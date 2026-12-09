@@ -9,12 +9,14 @@ import type { NodeId } from "./node-id.ts";
 import type { Store } from "./store.ts";
 import { nameHost } from "./text.ts";
 
-export function collectChanges(store: Store, events: readonly LoroEvent[], changes: ChangeSet): void {
+export function collectChanges(store: Store, events: readonly LoroEvent[], changes: ChangeSet): boolean {
+  let universeChanged = false;
   for (const event of events) {
     const { path, diff } = event;
     const root = path[0];
     const position = identityPosition(event);
     if (position !== undefined) {
+      universeChanged = true;
       recordOwnership(store, position, undefined, changes);
     }
     if (typeof root !== "string" || path.length !== 1) {
@@ -22,6 +24,9 @@ export function collectChanges(store: Store, events: readonly LoroEvent[], chang
     }
     if (diff.type === "tree" && root === NODE_TREE) {
       for (const item of diff.diff) {
+        if (item.action !== "move") {
+          universeChanged = true;
+        }
         recordOwnership(store, item.target, item.action === "create" ? undefined : item.oldParent, changes);
       }
     } else if (diff.type === "map") {
@@ -41,6 +46,7 @@ export function collectChanges(store: Store, events: readonly LoroEvent[], chang
       }
     }
   }
+  return universeChanged;
 }
 
 function recordOwnership(store: Store, position: TreeID, oldParent: TreeID | undefined, changes: ChangeSet): void {

@@ -1,13 +1,14 @@
 // Purpose: Renders the Advanced options → Shortcuts section inside Configure Supertag for managing homepage note/reference entries.
 
 import { useState } from "react";
-import { removeSupertagTab, type NodeAddress, type Workspace } from "@lode/core";
+import { addressKey, removeSupertagTab, type NodeAddress, type Workspace } from "@lode/core";
 import { Button, Card, Flex, Heading, Icon, IconButton, Separator, Text, Tooltip } from "@cairn/ui";
 import { FileText, Link2, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { NodeBullet } from "./node-line.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type SupertagShortcutsSectionProps = Readonly<{
@@ -27,7 +28,9 @@ export function SupertagShortcutsSection({
 }: SupertagShortcutsSectionProps) {
   const { t } = useI18n();
   const [dialogMode, setDialogMode] = useState<HomepageDialogMode>();
-  const homepage = replica.readSupertagHomepage(supertag, viewAccountFor(replica));
+  const homepage = useWorkspaceRead(replica, () => replica.readSupertagHomepage(supertag, viewAccountFor(replica)), [
+    addressKey(supertag),
+  ]);
   if (homepage === undefined) {
     return null;
   }

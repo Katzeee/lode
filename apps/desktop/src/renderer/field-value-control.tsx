@@ -25,6 +25,7 @@ import {
 } from "./field-helpers.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
 
 type FieldValueControlProps = Readonly<{
@@ -47,10 +48,52 @@ export function FieldValueControl({
   const { replica } = pane;
   const [optionsOpen, setOptionsOpen] = useState(false);
 
-  const config = fieldDefinition === undefined ? DEFAULT_FIELD_CONFIG : replica.readFieldConfig(fieldDefinition);
+  const tupleKey = addressKey(tupleAddress);
+  const fieldDefKey = fieldDefinition === undefined ? "" : addressKey(fieldDefinition);
+  const { config, valueNodes, checkboxLabel, checkboxChecked, openableUrl, optionItems } = useWorkspaceRead(
+    replica,
+    () => {
+      const nextConfig =
+        fieldDefinition === undefined ? DEFAULT_FIELD_CONFIG : replica.readFieldConfig(fieldDefinition);
+      const nextValues = replica.readOutline(tupleAddress).rows.map((row) => row.node);
+      const isCheckbox = nextConfig.dataType === "checkbox" && context !== "search";
+      const nextOptionItems =
+        optionsOpen && fieldDefinition !== undefined
+          ? replica.readFieldOptions(fieldDefinition).map((optionId) => ({
+              id: optionId,
+              label: plainText(replica.readNodeHeader(optionId).name).trim() || t("nav.untitled"),
+            }))
+          : [];
+      return {
+        config: nextConfig,
+        valueNodes: nextValues,
+        checkboxLabel: isCheckbox
+          ? fieldDefinition === undefined
+            ? t("field.typeCheckbox")
+            : plainText(replica.readNodeHeader(fieldDefinition).name).trim() || t("field.typeCheckbox")
+          : "",
+        checkboxChecked: isCheckbox ? isCheckboxTupleChecked(replica, tupleAddress) : false,
+        openableUrl:
+          nextConfig.dataType === "url" && nextValues.length > 0
+            ? extractTupleHttpUrl(replica, tupleAddress)
+            : undefined,
+        optionItems: nextOptionItems,
+      };
+    },
+    [tupleKey, fieldDefKey, context, optionsOpen, t],
+    (a, b) =>
+      a.config.dataType === b.config.dataType &&
+      a.config.cardinality === b.config.cardinality &&
+      a.checkboxLabel === b.checkboxLabel &&
+      a.checkboxChecked === b.checkboxChecked &&
+      a.openableUrl === b.openableUrl &&
+      a.valueNodes.length === b.valueNodes.length &&
+      a.valueNodes.every((node, i) => sameAddress(node, b.valueNodes[i])) &&
+      a.optionItems.length === b.optionItems.length &&
+      a.optionItems.every((item, i) => item.id === b.optionItems[i]!.id && item.label === b.optionItems[i]!.label),
+  );
   const placeholder = fieldPlaceholderText(config, context, t);
-  const values = replica.readOutline(tupleAddress).rows;
-  const hasValues = values.length > 0;
+  const hasValues = valueNodes.length > 0;
 
   const addEmptyValue = () => {
     const created = replica.execute(create, tupleAddress);
@@ -63,15 +106,11 @@ export function FieldValueControl({
   // Matches the reference `d0 -> sdt`: Checkbox renders an interactive checkbox outside search expressions,
   // and falls back to the options picker (Yes / No / SET / NOT SET / DEFINED / NOT DEFINED) inside search queries.
   if (config.dataType === "checkbox" && context !== "search") {
-    const label =
-      fieldDefinition === undefined
-        ? t("field.typeCheckbox")
-        : plainText(replica.readNodeHeader(fieldDefinition).name).trim() || t("field.typeCheckbox");
     return (
       <Flex align="center">
         <Checkbox
-          aria-label={label}
-          checked={isCheckboxTupleChecked(replica, tupleAddress)}
+          aria-label={checkboxLabel}
+          checked={checkboxChecked}
           disabled={closing}
           onCheckedChange={() => void replica.execute(toggleCheckboxField, tupleAddress)}
           size="sm"
@@ -104,7 +143,7 @@ export function FieldValueControl({
   if (isOptionsPicker) {
     const applyPickedOption = (optionId: NodeId) => {
       if (config.cardinality === "list" && hasValues && context !== "search") {
-        if (!values.some((row) => sameAddress(row.node, optionId))) {
+        if (!valueNodes.some((node) => sameAddress(node, optionId))) {
           replica.execute(
             insertReference,
             { workspace: replica.id, node: optionId },
@@ -116,8 +155,6 @@ export function FieldValueControl({
       replica.execute(replaceFieldValue, tupleAddress, optionId);
     };
 
-    // Lazily read candidate options only while the picker menu is open so closed tuple rows and table cells never trigger workspace scans on render.
-    const optionIds = optionsOpen && fieldDefinition !== undefined ? replica.readFieldOptions(fieldDefinition) : [];
     const searchPredicates: readonly Readonly<{ id: NodeId; label: string }>[] =
       optionsOpen && context === "search"
         ? [
@@ -135,17 +172,17 @@ export function FieldValueControl({
             {item.label}
           </DropdownMenu.Item>
         ))}
-        {searchPredicates.length > 0 && optionIds.length > 0 && <DropdownMenu.Separator />}
-        {optionIds.length === 0 && searchPredicates.length === 0 ? (
+        {searchPredicates.length > 0 && optionItems.length > 0 && <DropdownMenu.Separator />}
+        {optionItems.length === 0 && searchPredicates.length === 0 ? (
           <DropdownMenu.Item disabled>
             <Text size="label" tone="muted">
               {t("field.noOptions")}
             </Text>
           </DropdownMenu.Item>
         ) : (
-          optionIds.map((optionId) => (
-            <DropdownMenu.Item key={addressKey(optionId)} onSelect={() => applyPickedOption(optionId)}>
-              {plainText(replica.readNodeHeader(optionId).name).trim() || t("nav.untitled")}
+          optionItems.map((option) => (
+            <DropdownMenu.Item key={addressKey(option.id)} onSelect={() => applyPickedOption(option.id)}>
+              {option.label}
             </DropdownMenu.Item>
           ))
         )}
@@ -220,7 +257,6 @@ export function FieldValueControl({
     );
   }
 
-  const openableUrl = config.dataType === "url" ? extractTupleHttpUrl(replica, tupleAddress) : undefined;
   const canAddExtraValue =
     config.cardinality === "list" && context !== "search" && !closing && !isProjected(tupleAddress);
 

@@ -1,10 +1,9 @@
 // Purpose: Connects a NodeView (outline or table) to the pane's NodeTreeContext, memoized outline tree, occurrence-path selection, draft creation, and active Command Host surface registration.
 
 import { useCallback, useEffect, useId, useMemo, useRef } from "react";
-import type { NodeAddress, NodeId, NodeViewItems } from "@lode/core";
+import { addressKey, type NodeAddress, type NodeId, type NodeViewItems } from "@lode/core";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { OutlineRowsTarget, RegistryCommandId } from "./commands/types.ts";
-import { anyChanged, useScopedGraphVersion } from "./graph-version-context.ts";
 import type { LineRange } from "./line-editor.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
@@ -12,9 +11,10 @@ import type { ActionContext } from "./outline-actions.ts";
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
 import { isRowEffectivelySelected } from "./outline-selection.ts";
 import type { RowInteractionHandlers } from "./outline-row.tsx";
-import { applyTreeReconcile, collectTreeWatchedIds, type ReconcileCache } from "./tree-reconcile.ts";
+import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import { useOutlineDraft } from "./use-outline-draft.tsx";
 import { useOutlineSelection } from "./use-outline-selection.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { buildOutlineTree, pathKeyOf, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
@@ -38,10 +38,6 @@ export function useOutlineTree({
 }: Options) {
   const host = useCommandHost();
   const pane = useNodeTreePane();
-  const watchRef = useRef<{ dynamic: boolean; ids: ReadonlySet<NodeId> }>({ dynamic: true, ids: new Set() });
-  const graphVersion = useScopedGraphVersion(
-    (version) => watchRef.current.dynamic || anyChanged(watchRef.current.ids, version.changedIds),
-  );
   const {
     replica,
     isTrashRoot,
@@ -62,9 +58,10 @@ export function useOutlineTree({
 
   useEffect(() => () => clearActiveSurface(surfaceId), [clearActiveSurface, surfaceId]);
 
+  const rootAddrKey = addressKey(root);
   const rootPathKey = pathKeyOf(rootPath);
   const stableRootPath = useMemo(() => rootPath, [rootPathKey]);
-  const { roots, visible, offersChildInput } = useMemo(() => {
+  const { roots, visible, offersChildInput } = useWorkspaceRead(replica, () => {
     const built = buildOutlineTree(replica, root, expandedByPath, {
       rootPath: stableRootPath,
       viewItems,
@@ -73,19 +70,10 @@ export function useOutlineTree({
       defaultCollapseTopLevel,
       excludeFieldDefinitions,
     });
-    const result = applyTreeReconcile(prevTreeRef, replica, graphVersion, built);
-    const dynamic =
-      viewItems !== undefined &&
-      (viewItems.isSearch === true ||
-        viewItems.view.config.filters.length > 0 ||
-        viewItems.view.config.sort.length > 0);
-    watchRef.current = { dynamic, ids: collectTreeWatchedIds(replica, root, result.visible) };
-    return result;
+    return applyTreeReconcile(prevTreeRef, replica, built);
   }, [
-    replica,
-    graphVersion,
-    root,
-    stableRootPath,
+    rootAddrKey,
+    rootPathKey,
     expandedByPath,
     viewItems,
     isTrashRoot,

@@ -1,4 +1,4 @@
-// Purpose: Records which nodes and channels a synchronous graph read depends on.
+// Purpose: Records which nodes, channels, and workspace-wide scans a synchronous graph read depends on.
 
 import type { NodeId } from "./node-id.ts";
 
@@ -6,6 +6,15 @@ import type { NodeId } from "./node-id.ts";
 export type ChangeChannel = "body" | "node" | "support" | "owner" | "children";
 export type NodeChanges = ReadonlyMap<NodeId, ReadonlySet<ChangeChannel>>;
 export type ChangeSet = Map<NodeId, Set<ChangeChannel>>;
+
+export type CapturedDependencies = {
+  readonly dependencies: NodeChanges;
+  readonly universe: boolean;
+};
+
+export type CapturedRead<T> = CapturedDependencies & {
+  readonly value: T;
+};
 
 export function recordChange(changes: ChangeSet, node: NodeId, channel: ChangeChannel): void {
   let channels = changes.get(node);
@@ -16,23 +25,68 @@ export function recordChange(changes: ChangeSet, node: NodeId, channel: ChangeCh
   channels.add(channel);
 }
 
+/** True when a committed batch affects any captured node channel or a workspace-wide node scan. */
+export function affectsCaptured(
+  changes: NodeChanges,
+  universeChanged: boolean,
+  captured: CapturedDependencies,
+): boolean {
+  if (captured.universe && universeChanged) {
+    return true;
+  }
+  for (const [node, channels] of changes) {
+    const observed = captured.dependencies.get(node);
+    if (observed !== undefined) {
+      for (const channel of channels) {
+        if (observed.has(channel)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+type ActiveCapture = {
+  readonly nodes: ChangeSet;
+  universe: boolean;
+};
+
 export class ReadDependencies {
-  #active: ChangeSet | undefined;
+  #active: ActiveCapture | undefined;
 
   record(node: NodeId, channel: ChangeChannel): void {
     if (this.#active !== undefined) {
-      recordChange(this.#active, node, channel);
+      recordChange(this.#active.nodes, node, channel);
     }
   }
 
-  capture<T>(read: () => T): { value: T; dependencies: NodeChanges } {
+  /** Marks that the active read enumerated the workspace's node set (e.g. a live search scan). */
+  recordUniverse(): void {
+    if (this.#active !== undefined) {
+      this.#active.universe = true;
+    }
+  }
+
+  capture<T>(read: () => T): CapturedRead<T> {
     const outer = this.#active;
-    const dependencies: ChangeSet = new Map();
-    this.#active = dependencies;
+    const inner: ActiveCapture = { nodes: new Map(), universe: false };
+    this.#active = inner;
     try {
-      return { value: read(), dependencies };
+      const value = read();
+      return { value, dependencies: inner.nodes, universe: inner.universe };
     } finally {
       this.#active = outer;
+      if (outer !== undefined) {
+        if (inner.universe) {
+          outer.universe = true;
+        }
+        for (const [node, channels] of inner.nodes) {
+          for (const channel of channels) {
+            recordChange(outer.nodes, node, channel);
+          }
+        }
+      }
     }
   }
 }

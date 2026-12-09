@@ -15,6 +15,7 @@ import { Hash, Plus, Sparkles } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { MessageKey } from "../i18n/types.ts";
 import { supertagHue } from "./supertag-hue.ts";
+import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 const GRANULARITIES: readonly Readonly<{ key: JournalGranularity; labelKey: MessageKey; defaultTagName: string }>[] = [
@@ -97,8 +98,27 @@ type JournalDefaultsSectionProps = Readonly<{
 
 export function JournalDefaultsSection({ replica, closing, onOpenNode }: JournalDefaultsSectionProps) {
   const { t } = useI18n();
-  const published = replica.readPublishedSupertags();
-  const needsPreset = GRANULARITIES.some(({ key }) => replica.readJournalDefaultTags(key).length === 0);
+  const { published, rows, needsPreset } = useWorkspaceRead(replica, () => {
+    const nextPublished = replica.readPublishedSupertags();
+    const nextRows = GRANULARITIES.map(({ key, labelKey }) => {
+      const configured = replica.readJournalDefaultTags(key);
+      const configuredSet = new Set(configured);
+      return {
+        key,
+        labelKey,
+        configured: configured.map((tagId) => ({
+          tagId,
+          tagName: plainText(replica.readNodeHeader(tagId).name).trim() || t("nav.untitled"),
+        })),
+        available: nextPublished.filter((entry) => !configuredSet.has(entry.node)),
+      };
+    });
+    return {
+      published: nextPublished,
+      rows: nextRows,
+      needsPreset: nextRows.some((row) => row.configured.length === 0),
+    };
+  }, [t]);
 
   const setupDefaults = () => {
     const byName = new Map(published.map((entry) => [entry.name.trim().toLowerCase(), entry.node]));
@@ -118,67 +138,58 @@ export function JournalDefaultsSection({ replica, closing, onOpenNode }: Journal
   return (
     <Flex direction="column" gap="2">
       <List.Section description={t("schema.journalDefaultsDescription")} title={t("schema.journalDefaultsTitle")}>
-        {GRANULARITIES.map(({ key, labelKey }) => {
-          const configured = replica.readJournalDefaultTags(key);
-          const configuredSet = new Set(configured);
-          const available = published.filter((entry) => !configuredSet.has(entry.node));
-          return (
-            <List.Item
-              key={key}
-              trailing={
-                <Flex align="center" gap="1" wrap="wrap">
-                  {configured.map((tagId) => {
-                    const header = replica.readNodeHeader(tagId);
-                    const tagName = plainText(header.name).trim() || t("nav.untitled");
-                    return (
-                      <Chip
-                        disabled={closing}
-                        hue={supertagHue(tagId, tagName)}
-                        inline
-                        key={tagId}
-                        onRemove={closing ? undefined : () => void replica.execute(removeJournalDefaultTag, key, tagId)}
-                        onSelect={() => onOpenNode(tagId)}
-                        prefix="#"
-                        removeLabel={t("tag.remove", tagName)}
-                      >
-                        {tagName}
-                      </Chip>
-                    );
-                  })}
-                  <DropdownMenu.Root>
-                    <DropdownMenu.Trigger>
-                      <Button disabled={closing} size="sm" variant="ghost">
-                        <Icon glyph={Plus} size="xs" />
-                        {t("schema.addDefaultTag")}
-                      </Button>
-                    </DropdownMenu.Trigger>
-                    <DropdownMenu.Content align="end">
-                      {available.length === 0 ? (
-                        <DropdownMenu.Item disabled>
-                          <Text size="label" tone="muted">
-                            {t("schema.noAvailableTags")}
-                          </Text>
+        {rows.map(({ key, labelKey, configured, available }) => (
+          <List.Item
+            key={key}
+            trailing={
+              <Flex align="center" gap="1" wrap="wrap">
+                {configured.map(({ tagId, tagName }) => (
+                  <Chip
+                    disabled={closing}
+                    hue={supertagHue(tagId, tagName)}
+                    inline
+                    key={tagId}
+                    onRemove={closing ? undefined : () => void replica.execute(removeJournalDefaultTag, key, tagId)}
+                    onSelect={() => onOpenNode(tagId)}
+                    prefix="#"
+                    removeLabel={t("tag.remove", tagName)}
+                  >
+                    {tagName}
+                  </Chip>
+                ))}
+                <DropdownMenu.Root>
+                  <DropdownMenu.Trigger>
+                    <Button disabled={closing} size="sm" variant="ghost">
+                      <Icon glyph={Plus} size="xs" />
+                      {t("schema.addDefaultTag")}
+                    </Button>
+                  </DropdownMenu.Trigger>
+                  <DropdownMenu.Content align="end">
+                    {available.length === 0 ? (
+                      <DropdownMenu.Item disabled>
+                        <Text size="label" tone="muted">
+                          {t("schema.noAvailableTags")}
+                        </Text>
+                      </DropdownMenu.Item>
+                    ) : (
+                      available.map((entry) => (
+                        <DropdownMenu.Item
+                          key={entry.node}
+                          onSelect={() => void replica.execute(addJournalDefaultTag, key, entry.node)}
+                        >
+                          <Icon glyph={Hash} size="sm" />
+                          {t("outline.tag", entry.name)}
                         </DropdownMenu.Item>
-                      ) : (
-                        available.map((entry) => (
-                          <DropdownMenu.Item
-                            key={entry.node}
-                            onSelect={() => void replica.execute(addJournalDefaultTag, key, entry.node)}
-                          >
-                            <Icon glyph={Hash} size="sm" />
-                            {t("outline.tag", entry.name)}
-                          </DropdownMenu.Item>
-                        ))
-                      )}
-                    </DropdownMenu.Content>
-                  </DropdownMenu.Root>
-                </Flex>
-              }
-            >
-              {t(labelKey as "schema.journalDay")}
-            </List.Item>
-          );
-        })}
+                      ))
+                    )}
+                  </DropdownMenu.Content>
+                </DropdownMenu.Root>
+              </Flex>
+            }
+          >
+            {t(labelKey as "schema.journalDay")}
+          </List.Item>
+        ))}
       </List.Section>
       {needsPreset && (
         <Flex justify="start">
