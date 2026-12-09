@@ -11,7 +11,7 @@ import { todayIsoDate } from "./journal-format.ts";
 import type { Focus } from "./line-editor.tsx";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import type { NodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields } from "./node-view-helpers.ts";
+import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import {
@@ -166,15 +166,22 @@ export function OutlineRowChildren({
   const { line, path, pathKey, expanded, children } = row;
   const isTuple = line.kind === "tuple";
   const inlineView = expanded && !isTrashRoot && !isTuple ? row.viewItems : undefined;
+  const rowView = expanded && !isTrashRoot && !isTuple ? (row.viewItems?.view ?? row.nodeView) : undefined;
   const inlineToolbar =
-    inlineView === undefined ? undefined : (
+    rowView === undefined ? undefined : (
       <NodeViewToolbar
         address={line.node}
-        candidateFields={collectCandidateFields(replica, line.node, inlineView)}
+        candidateFields={() =>
+          collectCandidateFields(
+            replica,
+            line.node,
+            inlineView ?? replica.readViewItems(line.node, viewAccountFor(replica)),
+          )
+        }
         closing={closing}
         inline
         replica={replica}
-        view={inlineView.view}
+        view={rowView}
         viewKey={pathKey}
       />
     );

@@ -4,14 +4,15 @@ import type { Graph } from "../graph/graph.ts";
 import { lists } from "../graph/occurrences.ts";
 import { descriptionRead, isPresent, ownerOf } from "../graph/presence.ts";
 import { isInputPosition, valueSlots } from "../graph/tuples.ts";
-import { offersRemoveAlias, offersSetAlias } from "../operations/alias-guards.ts";
+import { canAssociate } from "../operations/alias-guards.ts";
 import { canDeleteOutlineLine, canOwn, endOf } from "../operations/command-guards.ts";
 import { canEditName, canList } from "../operations/guards.ts";
 import { canTag, offersConvertToSupertag, offersTagging } from "../operations/tag-guards.ts";
-import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
+import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
+import { namedAssociationAt } from "../projection/holders.ts";
 import { lineTextTarget, outlineName, type OutlineNameRun } from "../projection/line-text.ts";
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
-import { childrenOf, definitionAt, kindAt, ownerAt } from "../projection/readers.ts";
+import { childrenOf, definitionAt, inlineAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { isRetiredProjection, resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt, tagBadgesAt } from "../projection/tag-reads.ts";
 import type { Kind } from "../store/kinds.ts";
@@ -29,6 +30,7 @@ export type NodeHeader = {
   canConvertToSupertag: boolean;
   canPublish: boolean;
   canMakeDiscoverable: boolean;
+  offersChildInput: boolean;
 };
 
 export type OutlineRow = OutlineLine &
@@ -75,16 +77,27 @@ function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHe
     canConvertToSupertag: offersConvertToSupertag(graph, [node]),
     canPublish: supertag && canMoveToSchema,
     canMakeDiscoverable: fieldDefinition && canMoveToSchema,
+    offersChildInput: offersChildInput(graph, node),
   };
 }
 
 export function readOutline(graph: Graph, address: NodeAddress): Outline {
   const node = resolveAddress(graph, address);
+  const hostCanAssociate = canAssociate(graph, endOf(node));
+  const aliasEligibleKeys = hostCanAssociate
+    ? new Set<string>([
+        ...childrenOf(graph, node)
+          .filter((child) => child.link === "reference")
+          .map((child) => addressKey(child.node)),
+        ...inlineAt(graph, node).map(addressKey),
+      ])
+    : undefined;
   const rows = outlineLines(graph, node).map((line): OutlineRow => {
     const target = resolveAddress(graph, line.node);
     const definition = definitionAt(graph, target);
     const label = lineTextTarget(graph, node, target).address;
     const owner = ownerAt(graph, target);
+    const canSetAlias = aliasEligibleKeys !== undefined && aliasEligibleKeys.has(addressKey(target));
     return {
       ...line,
       ...readHeader(graph, target, label),
@@ -97,8 +110,8 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
         owner !== graph.system.root &&
         !sameAddress(owner, node) &&
         canOwn(graph, target, node),
-      canSetAlias: offersSetAlias(graph, node, target),
-      hasAlias: offersRemoveAlias(graph, node, target),
+      canSetAlias,
+      hasAlias: canSetAlias && namedAssociationAt(graph, node, target) !== undefined,
     };
   });
   return {

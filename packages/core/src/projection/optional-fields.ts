@@ -59,6 +59,10 @@ export function readAvailableOptionalFields(graph: Graph, address: NodeAddress):
   if (!isPresent(graph, host) || isInTrash(graph, host)) {
     return [];
   }
+  const candidates = readSupertagOptionalFields(graph, resolved);
+  if (candidates.length === 0) {
+    return [];
+  }
   const existing = new Set<NodeId>();
   for (const line of outlineLines(graph, resolved)) {
     const entry = resolveAddress(graph, line.node);
@@ -70,7 +74,7 @@ export function readAvailableOptionalFields(graph: Graph, address: NodeAddress):
       existing.add(storedNode(def));
     }
   }
-  return readSupertagOptionalFields(graph, resolved).filter((entry) => !existing.has(entry.field));
+  return candidates.filter((entry) => !existing.has(entry.field));
 }
 
 /**

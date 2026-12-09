@@ -1,5 +1,6 @@
 // Purpose: Renders the unified field value control shared by Outline horizontal tuples, Table cells, templates, and Search expressions.
 
+import { useState } from "react";
 import {
   addressKey,
   create,
@@ -44,6 +45,7 @@ export function FieldValueControl({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica } = pane;
+  const [optionsOpen, setOptionsOpen] = useState(false);
 
   const config = fieldDefinition === undefined ? DEFAULT_FIELD_CONFIG : replica.readFieldConfig(fieldDefinition);
   const placeholder = fieldPlaceholderText(config, context, t);
@@ -114,9 +116,10 @@ export function FieldValueControl({
       replica.execute(replaceFieldValue, tupleAddress, optionId);
     };
 
-    const optionIds = fieldDefinition === undefined ? [] : replica.readFieldOptions(fieldDefinition);
+    // Lazily read candidate options only while the picker menu is open so closed tuple rows and table cells never trigger workspace scans on render.
+    const optionIds = optionsOpen && fieldDefinition !== undefined ? replica.readFieldOptions(fieldDefinition) : [];
     const searchPredicates: readonly Readonly<{ id: NodeId; label: string }>[] =
-      context === "search"
+      optionsOpen && context === "search"
         ? [
             { id: replica.system.searchSet, label: t("liveSearch.predicateSet") },
             { id: replica.system.searchNotSet, label: t("liveSearch.predicateNotSet") },
@@ -125,7 +128,7 @@ export function FieldValueControl({
           ]
         : [];
 
-    const menuItems = (
+    const menuItems = !optionsOpen ? null : (
       <>
         {searchPredicates.map((item) => (
           <DropdownMenu.Item key={item.id} onSelect={() => applyPickedOption(item.id)}>
@@ -160,7 +163,7 @@ export function FieldValueControl({
 
     if (!hasValues) {
       return (
-        <DropdownMenu.Root>
+        <DropdownMenu.Root onOpenChange={setOptionsOpen} open={optionsOpen}>
           <DropdownMenu.Trigger>
             <Button disabled={closing} size="sm" variant="ghost">
               <Text size="label" tone="subtle">
@@ -177,7 +180,7 @@ export function FieldValueControl({
     return (
       <Flex align="start" gap="1">
         {inlineValueList}
-        <DropdownMenu.Root>
+        <DropdownMenu.Root onOpenChange={setOptionsOpen} open={optionsOpen}>
           <DropdownMenu.Trigger>
             <IconButton aria-label={t("view.tablePickOption")} disabled={closing} size="sm" variant="ghost">
               <Icon glyph={ChevronDown} size="xs" />

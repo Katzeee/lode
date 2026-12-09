@@ -82,7 +82,7 @@ export function OutlineRow({
   const isHorizontalTuple = isTuple && !isVerticalTuple;
   const fieldDefForIcon = isTuple ? line.definition : line.isFieldDefinition ? line.node : undefined;
   const fieldDataType = fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType;
-  const insideSearch = inSearchExpression || replica.isInsideSearchExpression(line.node);
+  const insideSearch = inSearchExpression;
   const journalDate = line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined;
   const rawName = plainText(line.name);
   const isUnnamed = journalDate === undefined && rawName.trim() === "";
@@ -200,8 +200,8 @@ export function OutlineRow({
   const hasCustomChildView =
     !isTrashRoot &&
     !isTuple &&
-    (expanded && row.viewItems !== undefined
-      ? row.viewItems.view.config.viewType !== "outline"
+    (row.nodeView !== undefined
+      ? row.nodeView.config.viewType !== "outline"
       : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline");
   const isSearchRow = line.kind === "search" && !isTrashRoot;
   const searchQueryButton = isSearchRow ? (

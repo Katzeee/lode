@@ -26,7 +26,7 @@ type NodeViewToolbarProps = Readonly<{
   address: NodeAddress;
   viewKey: string;
   view: EffectiveNodeView;
-  candidateFields: readonly NodeId[];
+  candidateFields: readonly NodeId[] | (() => readonly NodeId[]);
   closing: boolean;
   inline?: boolean;
 }>;
@@ -53,13 +53,14 @@ export function NodeViewToolbar({
     return null;
   }
 
+  const resolvedCandidateFields = typeof candidateFields === "function" ? candidateFields() : candidateFields;
   const { config } = view;
   const viewMode = config.viewType === "table" ? "table" : "outline";
   const fieldLabel = (fieldId: NodeId): string =>
     plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled");
   const columns = config.columns ?? [];
   const columnSet = new Set(columns);
-  const allColumnOptions = [...columns, ...candidateFields.filter((field) => !columnSet.has(field))];
+  const allColumnOptions = [...columns, ...resolvedCandidateFields.filter((field) => !columnSet.has(field))];
   const toggleColumn = (field: NodeId, checked: boolean) => {
     const next = checked
       ? columnSet.has(field)

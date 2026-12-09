@@ -2,6 +2,7 @@
 
 import type { LoroMap } from "loro-crdt";
 import type { CommandId } from "./command-id.ts";
+import type { ReadableFacts } from "./facts-cache.ts";
 import type { NodeId } from "./node-id.ts";
 import type { Store } from "./store.ts";
 import { compareOrderedEntry } from "./tag-entries.ts";
@@ -41,14 +42,14 @@ export function writeTableFieldDefaultBaseEntries(
 
 /** Reads all active entries (creation base + undoable adds minus per-command tombstones) in deterministic order. */
 export function activeTableFieldDefaultEntries(
-  facts: LoroMap | undefined,
+  facts: ReadableFacts | undefined,
   includeBase: boolean,
   prefixes: FieldSetPrefixes = DEFAULT_PREFIXES,
 ): TableFieldDefaultRecord[] {
   if (facts === undefined) {
     return [];
   }
-  const keys = facts.keys() as string[];
+  const keys = facts.keys();
   const tombstoned = new Set<string>();
   for (const key of keys) {
     if (key.startsWith(prefixes.del)) {
@@ -86,7 +87,7 @@ export function activeTableFieldDefaultEntries(
 
 /** Reads deduplicated active field definition IDs in deterministic order (first occurrence wins). */
 export function activeTableFieldDefaults(
-  facts: LoroMap | undefined,
+  facts: ReadableFacts | undefined,
   includeBase: boolean,
   prefixes: FieldSetPrefixes = DEFAULT_PREFIXES,
 ): NodeId[] {
@@ -153,7 +154,7 @@ export function removeTableFieldDefaultEntries(
 
 /** Facts-map callbacks supplied by `store/facts.ts` so it remains the sole owner of facts-map access. */
 export type FieldSetStorage = {
-  readMap(store: Store, host: NodeId): LoroMap | undefined;
+  readMap(store: Store, host: NodeId): ReadableFacts | undefined;
   writeMap(store: Store, host: NodeId): LoroMap;
   includeBase(store: Store, host: NodeId): boolean;
 };

@@ -3,6 +3,7 @@
 import type { LoroMap } from "loro-crdt";
 import { compareCommands } from "./causal-register.ts";
 import { parseCommandId, type CommandId } from "./command-id.ts";
+import type { ReadableFacts } from "./facts-cache.ts";
 import type { NodeId } from "./node-id.ts";
 
 const TAG_BASE = "tagBase|";
@@ -34,11 +35,11 @@ export function writeTagBaseEntries(facts: LoroMap, entries: readonly TagEntryRe
 }
 
 /** Reads all active tag entries (creation-fact entries + undoable adds minus per-command tombstones) in deterministic order. */
-export function activeTagEntries(facts: LoroMap | undefined, includeBase: boolean): TagEntryRecord[] {
+export function activeTagEntries(facts: ReadableFacts | undefined, includeBase: boolean): TagEntryRecord[] {
   if (facts === undefined) {
     return [];
   }
-  const keys = facts.keys() as string[];
+  const keys = facts.keys();
   const tombstoned = new Set<string>();
   for (const key of keys) {
     if (key.startsWith(TAG_DEL)) {

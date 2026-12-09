@@ -1,7 +1,6 @@
 // Purpose: Presents any workspace node (Supertag Homepages, 2nd-level Configure pages, generic NodeViews, Schema, and Trash) inside one Pane-scoped NodeTreeProvider wired to CommandHost.
 
 import "./register-node-views.ts";
-import type { ReactNode } from "react";
 import { move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
 import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
 import { SlidersHorizontal } from "lucide-react";
@@ -18,8 +17,8 @@ import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
-import { JournalNavigator } from "./outline-strips.tsx";
-import { EmptyTrashView, SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
+import { buildPageBanner, buildPageBreadcrumbs, JournalNavigator } from "./outline-strips.tsx";
+import { EmptyTrashView } from "./recovery-views.tsx";
 import { JournalDefaultsSection } from "./schema-panel.tsx";
 import { seedExpandedOverrides } from "./seed-outline.ts";
 import type { SaveStatus } from "./session.ts";
@@ -96,28 +95,11 @@ function OutlinePageBody({
   const trashAncestorIndex = ancestors.findIndex((ancestor) => sameAddress(ancestor, replica.system.trash));
   const isInsideTrash = !isTrashRoot && trashAncestorIndex >= 0;
   const topTrashedNode = isInsideTrash ? (ancestors[trashAncestorIndex + 1] ?? root) : undefined;
-  const rootOutline = replica.readOutline(root);
+  const trashHasRows = isTrashRoot && replica.readOutline(root).rows.length > 0;
   const rootKey = stableAddressKey(replica, root);
   const rootPath = [rootKey];
 
-  const homeTitle = nodeDisplayLabel(replica, replica.system.home, locale, t, "compact");
-  const homeCrumb = { label: homeTitle, onSelect: () => onOpenNode(replica.system.home), current: false };
-  const needsHomePrefix =
-    ancestors.length > 0 &&
-    (sameAddress(ancestors[0], replica.system.schema) || sameAddress(ancestors[0], replica.system.trash));
-  const breadcrumbItems =
-    ancestors.length > 0
-      ? [
-          ...(needsHomePrefix ? [homeCrumb] : []),
-          ...ancestors.map((ancestor) => ({
-            label: nodeDisplayLabel(replica, ancestor, locale, t, "compact"),
-            onSelect: () => onOpenNode(ancestor),
-            current: false,
-          })),
-        ]
-      : isSchemaRoot || isTrashRoot
-        ? [homeCrumb]
-        : [];
+  const breadcrumbItems = buildPageBreadcrumbs(replica, ancestors, isSchemaRoot, isTrashRoot, locale, t, onOpenNode);
 
   const viewAccount = viewAccountFor(replica);
   const rootHeader = replica.readNodeHeader(root);
@@ -127,21 +109,36 @@ function OutlinePageBody({
     mode === "configure" && homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
   const isSearchPage = activeNodePage && homepage === undefined && rootHeader.kind === "search";
   const supportsNodeView = activeNodePage && homepage === undefined && !isFieldConfigPage;
-  const viewItems = supportsNodeView ? replica.readViewItems(root, viewAccount) : undefined;
-  const candidateFields = viewItems === undefined ? [] : collectCandidateFields(replica, root, viewItems);
+  const rootNodeView = supportsNodeView ? replica.readNodeView(root, viewAccount) : undefined;
+  const needsPageViewItems =
+    rootNodeView !== undefined &&
+    (isSearchPage ||
+      rootNodeView.config.viewType !== "outline" ||
+      rootNodeView.config.filters.length > 0 ||
+      rootNodeView.config.sort.length > 0);
+  const viewItems = needsPageViewItems ? replica.readViewItems(root, viewAccount) : undefined;
+  const resolveCandidateFields = () =>
+    collectCandidateFields(replica, root, viewItems ?? replica.readViewItems(root, viewAccount));
 
   const pageViewKey = `page:${rootKey}`;
   const pageQueryKey = `query:${rootKey}`;
   const queryEditorOpen = isSearchPage && pane.openQueryEditors.has(pageQueryKey);
   const viewContext: CommandViewContext | undefined =
-    viewItems === undefined
+    rootNodeView === undefined
       ? undefined
-      : { address: root, viewKey: pageViewKey, view: viewItems.view, candidateFields };
+      : {
+          address: root,
+          viewKey: pageViewKey,
+          view: viewItems?.view ?? rootNodeView,
+          get candidateFields() {
+            return resolveCandidateFields();
+          },
+        };
   const pageHeaderTarget: PageHeaderTarget = {
     kind: "page-header",
     node: root,
     title,
-    offersChildInput: rootOutline.offersChildInput,
+    offersChildInput: rootHeader.offersChildInput,
     isSchemaRoot,
     onToggleQueryEditor: isSearchPage ? () => pane.toggleQueryEditor(pageQueryKey) : undefined,
     onPasteInRoot: () => pane.pasteInParent(root, rootPath),
@@ -160,30 +157,16 @@ function OutlinePageBody({
       : undefined,
   );
 
-  const pageBanners: ReactNode[] = [
-    ...(status.failed || !status.connected
-      ? [
-          <SyncRecoveryBanner
-            key="sync"
-            onExportSnapshot={onExportSnapshot}
-            onRetrySync={onRetrySync}
-            status={status}
-          />,
-        ]
-      : []),
-    ...(isTrashRoot && rootOutline.rows.length > 0 ? [<TrashRootBanner key="trash-root" />] : []),
-    ...(isInsideTrash && topTrashedNode !== undefined
-      ? [<TrashedItemBanner closing={closing} key="trash-item" onRestore={() => onRestoreFromTrash(topTrashedNode)} />]
-      : []),
-  ];
-  const pageBanner =
-    pageBanners.length <= 1 ? (
-      pageBanners[0]
-    ) : (
-      <Flex direction="column" gap="2">
-        {pageBanners}
-      </Flex>
-    );
+  const pageBanner = buildPageBanner({
+    status,
+    trashHasRows,
+    isInsideTrash,
+    topTrashedNode,
+    closing,
+    onExportSnapshot,
+    onRetrySync,
+    onRestore: onRestoreFromTrash,
+  });
 
   const sharedPageProps = {
     banner: pageBanner,
@@ -212,7 +195,7 @@ function OutlinePageBody({
     return <FieldConfigPage {...sharedPageProps} field={root} onBack={() => onOpenNode(root)} />;
   }
 
-  const isTableMode = viewItems !== undefined && viewItems.view.config.viewType === "table";
+  const isTableMode = rootNodeView !== undefined && rootNodeView.config.viewType === "table";
 
   return (
     <Page.Root width={isTableMode ? "wide" : "standard"}>
@@ -221,7 +204,7 @@ function OutlinePageBody({
         breadcrumbs={breadcrumbItems}
         closing={closing}
         isSchemaRoot={isSchemaRoot}
-        offersChildInput={rootOutline.offersChildInput}
+        offersChildInput={rootHeader.offersChildInput}
         onHistory={pane.history}
         onOpenCreateSupertag={isSchemaRoot ? commandHost.ui.openCreateSupertag : undefined}
         onOpenNode={onOpenNode}
@@ -248,13 +231,13 @@ function OutlinePageBody({
                 {queryEditorOpen ? t("liveSearch.hideQuery") : t("liveSearch.editQuery")}
               </Button>
             )}
-            {viewItems !== undefined && (
+            {rootNodeView !== undefined && (
               <NodeViewMenu
                 address={root}
-                candidateFields={candidateFields}
+                candidateFields={resolveCandidateFields}
                 closing={closing}
                 replica={replica}
-                view={viewItems.view}
+                view={viewItems?.view ?? rootNodeView}
                 viewKey={pageViewKey}
               />
             )}
@@ -280,19 +263,19 @@ function OutlinePageBody({
             searchPath={rootPath}
           />
         )}
-        {viewItems !== undefined && (
+        {rootNodeView !== undefined && (
           <Box pb="2">
             <NodeViewToolbar
               address={root}
-              candidateFields={candidateFields}
+              candidateFields={resolveCandidateFields}
               closing={closing}
               replica={replica}
-              view={viewItems.view}
+              view={viewItems?.view ?? rootNodeView}
               viewKey={pageViewKey}
             />
           </Box>
         )}
-        {isTrashRoot && rootOutline.rows.length === 0 ? (
+        {isTrashRoot && !trashHasRows ? (
           <EmptyTrashView />
         ) : (
           <NodeView

@@ -1,6 +1,6 @@
 // Purpose: Provides the compact overflow view options menu (View as, Show view toolbar, Filter, Sort, Columns, and personal view actions).
 
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   discardPersonalView,
   savePersonalViewAsDefault,
@@ -41,7 +41,7 @@ type NodeViewMenuProps = Readonly<{
   address: NodeAddress;
   viewKey: string;
   view: EffectiveNodeView;
-  candidateFields: readonly NodeId[];
+  candidateFields: readonly NodeId[] | (() => readonly NodeId[]);
   closing: boolean;
   extraItems?: ReactNode;
 }>;
@@ -57,6 +57,7 @@ export function NodeViewMenu({
 }: NodeViewMenuProps) {
   const { t } = useI18n();
   const toolbar = useViewToolbar();
+  const [open, setOpen] = useState(false);
   const key = viewToolbarKey(replica, viewKey);
   const defaultVisible = defaultViewToolbarVisible(replica, address, view);
   const showToolbar = toolbar.isVisible(key, defaultVisible);
@@ -70,7 +71,12 @@ export function NodeViewMenu({
   const doneValue = activeDoneFilter === undefined ? "all" : activeDoneFilter.done ? "completed" : "open";
   const columns = config.columns ?? [];
   const columnSet = new Set(columns);
-  const allColumnOptions = [...columns, ...candidateFields.filter((field) => !columnSet.has(field))];
+  const resolvedCandidateFields = open
+    ? typeof candidateFields === "function"
+      ? candidateFields()
+      : candidateFields
+    : [];
+  const allColumnOptions = [...columns, ...resolvedCandidateFields.filter((field) => !columnSet.has(field))];
 
   const fieldLabel = (fieldId: NodeId): string =>
     plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled");
@@ -100,7 +106,7 @@ export function NodeViewMenu({
   };
 
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root onOpenChange={setOpen} open={open}>
       <DropdownMenu.Trigger>
         <IconButton aria-label={t("view.options")} disabled={closing} size="sm" variant="ghost">
           <Icon glyph={Ellipsis} size="sm" />

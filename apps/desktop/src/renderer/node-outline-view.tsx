@@ -35,7 +35,9 @@ export function NodeOutlineView({
     inTableCell,
   });
 
-  const effectiveTemplateOrConfig = isTemplateOrConfig || inSearchExpression || replica.readNodeHeader(node).isSupertag;
+  const effectiveSearchExpression = inSearchExpression || replica.isInsideSearchExpression(node);
+  const effectiveTemplateOrConfig =
+    isTemplateOrConfig || effectiveSearchExpression || replica.readNodeHeader(node).isSupertag;
   const { visible: visibleRoots, hidden: hiddenRoots } = partitionHiddenFields(
     replica,
     tree.roots,
@@ -54,7 +56,7 @@ export function NodeOutlineView({
       {visibleRoots.map((row) => (
         <OutlineRow
           actionContext={tree.actionContext}
-          inSearchExpression={inSearchExpression}
+          inSearchExpression={effectiveSearchExpression}
           inTableCell={inTableCell}
           interactions={tree.rowInteractions}
           isTemplateOrConfig={effectiveTemplateOrConfig}

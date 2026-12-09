@@ -2,6 +2,7 @@
 
 import type { LoroMap } from "loro-crdt";
 import { peerOf, type CommandId } from "./command-id.ts";
+import type { ReadableFacts } from "./facts-cache.ts";
 
 export type CommandRecord<R> = R & { key: string; command: CommandId };
 
@@ -12,8 +13,8 @@ export type RecordCodec<R> = {
   same(a: R, b: R): boolean;
 };
 
-export function readCommandRecords<R>(facts: LoroMap | undefined, codec: RecordCodec<R>): CommandRecord<R>[] {
-  return ((facts?.keys() ?? []) as string[]).flatMap((key) => codec.parse(key) ?? []);
+export function readCommandRecords<R>(facts: ReadableFacts | undefined, codec: RecordCodec<R>): CommandRecord<R>[] {
+  return (facts?.keys() ?? []).flatMap((key) => codec.parse(key) ?? []);
 }
 
 export function writeCommandRecord<R>(facts: LoroMap, codec: RecordCodec<R>, record: R, command: CommandId): void {

@@ -1,6 +1,7 @@
 // Purpose: Renders node-centric table field cells via the unified FieldValueControl and FieldValidationBadge, plus the add-column header control.
 
-import { insertOptionalField, sameAddress, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
+import { useState } from "react";
+import { insertOptionalField, type NodeAddress, type NodeId, type OutlineRow, type Workspace } from "@lode/core";
 import { Box, Button, DropdownMenu, Flex, Icon, Outline, Table, Text } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -13,15 +14,12 @@ type TableFieldCellProps = Readonly<{
   itemAddress: NodeAddress;
   rowPath: NodePath;
   fieldId: NodeId;
+  tupleRow: OutlineRow | undefined;
 }>;
 
-export function TableFieldCell({ itemAddress, rowPath, fieldId }: TableFieldCellProps) {
+export function TableFieldCell({ itemAddress, rowPath, fieldId, tupleRow }: TableFieldCellProps) {
   const { t } = useI18n();
   const { replica, closing } = useNodeTreePane();
-  const rows = replica.readOutline(itemAddress).rows;
-  const tupleRow = rows.find(
-    (row) => row.kind === "tuple" && row.definition !== undefined && sameAddress(row.definition, fieldId),
-  );
 
   if (tupleRow === undefined) {
     const canInsertOptional = replica.readAvailableOptionalFields(itemAddress).some((entry) => entry.field === fieldId);
@@ -63,7 +61,7 @@ export function TableFieldCell({ itemAddress, rowPath, fieldId }: TableFieldCell
 
 type TableAddColumnHeadProps = Readonly<{
   replica: Workspace;
-  candidateFields: readonly NodeId[];
+  candidateFields: readonly NodeId[] | (() => readonly NodeId[]);
   columnSet: ReadonlySet<NodeId>;
   closing: boolean;
   onToggleColumn: (fieldId: NodeId, checked: boolean) => void;
@@ -77,9 +75,11 @@ export function TableAddColumnHead({
   onToggleColumn,
 }: TableAddColumnHeadProps) {
   const { t } = useI18n();
+  const [open, setOpen] = useState(false);
+  const resolvedCandidates = open ? (typeof candidateFields === "function" ? candidateFields() : candidateFields) : [];
   return (
     <Table.Head align="end">
-      <DropdownMenu.Root>
+      <DropdownMenu.Root onOpenChange={setOpen} open={open}>
         <DropdownMenu.Trigger>
           <Button disabled={closing} size="sm" variant="ghost">
             <Icon glyph={Plus} size="xs" />
@@ -87,14 +87,14 @@ export function TableAddColumnHead({
           </Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end">
-          {candidateFields.length === 0 ? (
+          {resolvedCandidates.length === 0 ? (
             <DropdownMenu.Item disabled>
               <Text size="label" tone="muted">
                 {t("view.columnsEmpty")}
               </Text>
             </DropdownMenu.Item>
           ) : (
-            candidateFields.map((fieldId) => (
+            resolvedCandidates.map((fieldId) => (
               <DropdownMenu.CheckboxItem
                 checked={columnSet.has(fieldId)}
                 key={fieldId}

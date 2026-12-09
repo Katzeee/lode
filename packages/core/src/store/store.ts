@@ -3,6 +3,8 @@
 import { LoroDoc } from "loro-crdt";
 import type { CommandId } from "./command-id.ts";
 import { ReadDependencies } from "./dependencies.ts";
+import { factsHost } from "./facts.ts";
+import { FactsCache } from "./facts-cache.ts";
 import { HolderIndex } from "./holder-index.ts";
 import { Locator, NODE_TREE } from "./locator.ts";
 import type { NodeId } from "./node-id.ts";
@@ -18,6 +20,7 @@ import { configureText } from "./text.ts";
 export class Store {
   readonly doc: LoroDoc;
   readonly reads = new ReadDependencies();
+  readonly facts = new FactsCache();
   readonly ownership: Ownership;
   readonly holders: HolderIndex;
   readonly #unsubscribe: () => void;
@@ -30,6 +33,7 @@ export class Store {
     this.ownership = new Ownership(tree, locator, this.reads);
     this.holders = new HolderIndex(this);
     this.#unsubscribe = doc.subscribe(({ events }) => {
+      this.facts.applyEvents(events, factsHost);
       locator.applyEvents(events);
       this.holders.applyEvents(events);
     });

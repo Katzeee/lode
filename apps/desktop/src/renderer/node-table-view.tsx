@@ -1,7 +1,17 @@
 // Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow (with selection and Command Registry menus) and field cells delegate to <NodeView>.
 
 import { useEffect, useRef } from "react";
-import { addTag, create, editText, setViewColumns, type NodeId, type OutlineNameRun, type Workspace } from "@lode/core";
+import {
+  addTag,
+  create,
+  editText,
+  isProjected,
+  setViewColumns,
+  type NodeId,
+  type OutlineNameRun,
+  type OutlineRow as CoreOutlineRow,
+  type Workspace,
+} from "@lode/core";
 import { Flex, Icon, Outline, Table, Text } from "@cairn/ui";
 import { Hash } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -78,7 +88,7 @@ export function NodeTableView({
   const queryTagName =
     queryTag === undefined ? undefined : plainText(replica.readNodeHeader(queryTag).name).trim() || t("nav.untitled");
   const canAddRow = liveSearch === undefined || queryTag !== undefined;
-  const candidateFields = collectCandidateFields(replica, node, viewItems, queryTag);
+  const resolveCandidateFields = () => collectCandidateFields(replica, node, viewItems, queryTag);
   const resolvedTitle = title ?? (plainText(replica.readNodeHeader(node).name).trim() || t("nav.untitled"));
 
   const tree = useOutlineTree({
@@ -166,7 +176,7 @@ export function NodeTableView({
               );
             })}
             <TableAddColumnHead
-              candidateFields={candidateFields}
+              candidateFields={resolveCandidateFields}
               closing={closing}
               columnSet={columnSet}
               onToggleColumn={toggleColumn}
@@ -184,28 +194,48 @@ export function NodeTableView({
               </Table.Cell>
             </Table.Row>
           ) : (
-            tree.roots.map((row) => (
-              <Table.Row interactive key={row.pathKey} onFocusCapture={() => tree.onRowFocus(row)}>
-                <Table.Cell minWidth="lg">
-                  <Outline.Root busy={closing} inset="inline">
-                    <OutlineRow
-                      actionContext={tree.actionContext}
-                      inTable
-                      interactions={tree.rowInteractions}
-                      renderPlaceholder={tree.renderPlaceholder}
-                      row={row}
-                      selection={tree.selection}
-                    />
-                  </Outline.Root>
-                </Table.Cell>
-                {columns.map((fieldId) => (
-                  <Table.Cell key={fieldId} minWidth="sm">
-                    <TableFieldCell fieldId={fieldId} itemAddress={row.line.node} rowPath={row.path} />
+            tree.roots.map((row) => {
+              const tuplesByField = new Map<NodeId, CoreOutlineRow>();
+              if (columns.length > 0) {
+                for (const child of replica.readOutline(row.line.node).rows) {
+                  if (
+                    child.kind === "tuple" &&
+                    child.definition !== undefined &&
+                    !isProjected(child.definition) &&
+                    !tuplesByField.has(child.definition)
+                  ) {
+                    tuplesByField.set(child.definition, child);
+                  }
+                }
+              }
+              return (
+                <Table.Row interactive key={row.pathKey} onFocusCapture={() => tree.onRowFocus(row)}>
+                  <Table.Cell minWidth="lg">
+                    <Outline.Root busy={closing} inset="inline">
+                      <OutlineRow
+                        actionContext={tree.actionContext}
+                        inTable
+                        interactions={tree.rowInteractions}
+                        renderPlaceholder={tree.renderPlaceholder}
+                        row={row}
+                        selection={tree.selection}
+                      />
+                    </Outline.Root>
                   </Table.Cell>
-                ))}
-                <Table.Cell />
-              </Table.Row>
-            ))
+                  {columns.map((fieldId) => (
+                    <Table.Cell key={fieldId} minWidth="sm">
+                      <TableFieldCell
+                        fieldId={fieldId}
+                        itemAddress={row.line.node}
+                        rowPath={row.path}
+                        tupleRow={tuplesByField.get(fieldId)}
+                      />
+                    </Table.Cell>
+                  ))}
+                  <Table.Cell />
+                </Table.Row>
+              );
+            })
           )}
           {canAddRow && (
             <Table.Row>

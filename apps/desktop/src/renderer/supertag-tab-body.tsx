@@ -60,19 +60,18 @@ export function SupertagTabBody({
   const viewAccount = viewAccountFor(replica);
   const viewItems = replica.readViewItems(entry.node, viewAccount);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
-  const candidateFields = collectCandidateFields(replica, entry.node, viewItems, supertagId);
+  const resolveCandidateFields = () => collectCandidateFields(replica, entry.node, viewItems, supertagId);
   const isSearchTab = entry.kind === "search" || entry.header.kind === "search";
   const isTable = viewItems.view.config.viewType === "table";
   const tabPath = [stableAddressKey(replica, root), stableAddressKey(replica, entry.node)];
   const tabQueryKey = `query:${tabPath.join("/")}`;
   const queryEditorOpen = isSearchTab && pane.openQueryEditors.has(tabQueryKey);
-  const entryOutline = replica.readOutline(entry.node);
 
   const tabHeaderTarget: PageHeaderTarget = {
     kind: "page-header",
     node: entry.node,
     title: tabTitle,
-    offersChildInput: !isSearchTab && entryOutline.offersChildInput,
+    offersChildInput: !isSearchTab && entry.header.offersChildInput,
     isSchemaRoot: false,
     onToggleQueryEditor: isSearchTab ? () => pane.toggleQueryEditor(tabQueryKey) : undefined,
     onPasteInRoot: () => pane.pasteInParent(entry.node, tabPath),
@@ -82,7 +81,9 @@ export function SupertagTabBody({
     address: entry.node,
     viewKey,
     view: viewItems.view,
-    candidateFields,
+    get candidateFields() {
+      return resolveCandidateFields();
+    },
     homepage: {
       supertag: root,
       activeTab: entry.node,
@@ -151,7 +152,7 @@ export function SupertagTabBody({
             )}
             <NodeViewMenu
               address={entry.node}
-              candidateFields={candidateFields}
+              candidateFields={resolveCandidateFields}
               closing={closing}
               extraItems={tabMenuItems}
               replica={replica}
@@ -211,7 +212,7 @@ export function SupertagTabBody({
 
       <NodeViewToolbar
         address={entry.node}
-        candidateFields={candidateFields}
+        candidateFields={resolveCandidateFields}
         closing={closing}
         replica={replica}
         view={viewItems.view}

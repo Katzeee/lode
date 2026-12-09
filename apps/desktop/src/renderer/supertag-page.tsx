@@ -76,7 +76,9 @@ export function SupertagPage({
           address: activeEntry.node,
           viewKey: tabViewKey,
           view: activeViewItems.view,
-          candidateFields: collectCandidateFields(replica, activeEntry.node, activeViewItems, homepage.supertag),
+          get candidateFields() {
+            return collectCandidateFields(replica, activeEntry.node, activeViewItems, homepage.supertag);
+          },
           homepage: {
             supertag: root,
             activeTab: activeEntry.node,

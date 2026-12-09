@@ -4,6 +4,7 @@ import {
   addressKey,
   isProjected,
   sameAddress,
+  type EffectiveNodeView,
   type NodeAddress,
   type NodeId,
   type NodeViewItems,
@@ -49,6 +50,7 @@ export type TreeRow = {
   hasVisibleChildren: boolean;
   canExpand: boolean;
   expanded: boolean;
+  nodeView?: EffectiveNodeView;
   viewItems?: NodeViewItems;
   children: TreeRow[];
 };
@@ -200,28 +202,25 @@ export function buildOutlineTree(
         hasVisibleChildren,
         canExpand,
         expanded,
+        nodeView,
         children: [],
       };
       rows.push(row);
       visible.push(row);
       if (expanded) {
-        if (viewEligible) {
+        if (viewEligible && hasInlineView) {
           const childViewItems = replica.readViewItems(line.node, accountId);
           row.viewItems = childViewItems;
           if (isCustomView) {
             continue;
           }
-          const useChildView =
-            isSearchLine || childViewItems.view.config.filters.length > 0 || childViewItems.view.config.sort.length > 0;
-          if (useChildView) {
-            const viewRows = viewItemRows(replica, line.node, childViewItems);
-            const filteredViewRows =
-              !isSearchLine && excludeAtDepth !== undefined && excludeAtDepth.size > 0
-                ? filterDisplayedColumnTuples(viewRows, excludeAtDepth)
-                : viewRows;
-            row.children = visit(line.node, rowPath, filteredViewRows, depth + 1, parent);
-            continue;
-          }
+          const viewRows = viewItemRows(replica, line.node, childViewItems);
+          const filteredViewRows =
+            !isSearchLine && excludeAtDepth !== undefined && excludeAtDepth.size > 0
+              ? filterDisplayedColumnTuples(viewRows, excludeAtDepth)
+              : viewRows;
+          row.children = visit(line.node, rowPath, filteredViewRows, depth + 1, parent);
+          continue;
         }
         if (filteredDirectChildren !== undefined) {
           row.children = visit(line.node, rowPath, filteredDirectChildren, depth + 1, parent);

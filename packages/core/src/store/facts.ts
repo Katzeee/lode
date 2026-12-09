@@ -9,6 +9,7 @@ import { peerOf, type CommandId } from "./command-id.ts";
 import * as cmdContrib from "./command-contribution.ts";
 import * as causal from "./causal-register.ts";
 import { recordChange, type ChangeSet } from "./dependencies.ts";
+import type { ReadableFacts } from "./facts-cache.ts";
 import type { Kind, KindChange } from "./kinds.ts";
 import type { NodeId } from "./node-id.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
@@ -59,12 +60,13 @@ const WORKSPACE_EDITOR = "editor|";
  * NodeId read one set of facts. Undefined for an id this replica never allocated: reading a root
  * container that was never written would add an empty one to this replica's snapshot.
  */
-function factsOf(store: Store, id: NodeId): LoroMap | undefined {
-  return store.has(id) ? store.doc.getMap(`${FACTS}${id}`) : undefined;
+function factsOf(store: Store, id: NodeId): ReadableFacts | undefined {
+  return store.has(id) ? store.facts.read(id, () => store.doc.getMap(`${FACTS}${id}`)) : undefined;
 }
 
 /** The facts map for a write; writes may precede the commit that indexes a new node. */
 function writableFacts(store: Store, id: NodeId): LoroMap {
+  store.facts.markDirty(id);
   return store.doc.getMap(`${FACTS}${id}`);
 }
 
@@ -223,7 +225,7 @@ function peerContribution<A extends unknown[], V extends Value, R>(
 ): PeerContribution<A, R> {
   function* writers(store: Store, id: NodeId): Generator<[PeerID, V]> {
     const map = factsOf(store, id);
-    for (const key of (map?.keys() ?? []) as string[]) {
+    for (const key of map?.keys() ?? []) {
       if (key.startsWith(prefix)) {
         yield [key.slice(prefix.length) as PeerID, map!.get(key) as V];
       }
