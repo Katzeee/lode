@@ -123,3 +123,58 @@ test("trackRead wakes a 0-match LiveSearch on rename (0->1->0) and new node crea
     w.close();
   }
 });
+
+test("trackRead observes commits between initial read and subscribe, and across unsubscribe/re-subscribe, while preserving cached references when unchanged", () => {
+  const w = Workspace.create(1n, { name: "TrackedLifecycleTest" });
+  try {
+    const a = w.execute(create, w.system.home)!;
+    w.execute(editText, a, [{ insert: "A" }]);
+    const other = w.execute(create, w.system.home)!;
+    w.execute(editText, other, [{ insert: "Other" }]);
+
+    let evals = 0;
+    const tracked = w.trackRead(
+      () => {
+        evals += 1;
+        return { text: w.readNodeHeader(a).name[0]?.text ?? "" };
+      },
+      (prev, next) => prev.text === next.text,
+    );
+
+    // 1. Initial read BEFORE subscribe, then commit on `a`, then subscribe + read.
+    const first = tracked.read();
+    strictEqual(first.text, "A");
+    strictEqual(evals, 1);
+
+    w.execute(editText, a, [{ delete: 1 }, { insert: "new" }]);
+    const stop1 = tracked.subscribe(() => {});
+    const afterMissed = tracked.read();
+    strictEqual(afterMissed.text, "new");
+    strictEqual(evals, 2);
+
+    // 2. Unrelated commit while subscribed keeps exact cached reference with 0 re-evaluations.
+    w.execute(editText, other, [{ retain: 5 }, { insert: "!" }]);
+    strictEqual(tracked.read(), afterMissed);
+    strictEqual(evals, 2);
+
+    // 3. Unsubscribe + re-subscribe with NO intervening commit keeps exact cached reference with 0 re-evaluations.
+    stop1();
+    const stop2 = tracked.subscribe(() => {});
+    strictEqual(tracked.read(), afterMissed);
+    strictEqual(evals, 2);
+    stop2();
+
+    // 4. Unrelated commit while unsubscribed preserves cached reference via `equals`, whereas a real edit updates it.
+    w.execute(editText, other, [{ retain: 6 }, { insert: "?" }]);
+    const stop3 = tracked.subscribe(() => {});
+    strictEqual(tracked.read(), afterMissed);
+    stop3();
+
+    w.execute(editText, a, [{ delete: 3 }, { insert: "final" }]);
+    const stop4 = tracked.subscribe(() => {});
+    strictEqual(tracked.read().text, "final");
+    stop4();
+  } finally {
+    w.close();
+  }
+});

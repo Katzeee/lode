@@ -25,6 +25,7 @@ export class Notifications {
   #pending: ChangeSet | undefined;
   #pendingUniverse = false;
   #publishing = false;
+  #epoch = 0;
 
   constructor(store: Store) {
     this.#store = store;
@@ -50,6 +51,7 @@ export class Notifications {
     } finally {
       try {
         if (changes.size !== 0 || this.#pendingUniverse) {
+          this.#epoch += 1;
           this.#publishing = true;
           this.#publish(changes, this.#pendingUniverse);
         }
@@ -86,9 +88,10 @@ export class Notifications {
    */
   trackRead<T>(read: () => T, equals?: (previous: T, next: T) => boolean): TrackedRead<T> {
     let captured: CapturedRead<T> | undefined;
+    let evaluatedEpoch = -1;
     let dirty = true;
     const evaluate = (): T => {
-      if (!dirty && captured !== undefined) {
+      if (!dirty && captured !== undefined && evaluatedEpoch === this.#epoch) {
         return captured.value;
       }
       const previous = captured;
@@ -97,6 +100,7 @@ export class Notifications {
         previous !== undefined &&
         (Object.is(previous.value, next.value) || (equals !== undefined && equals(previous.value, next.value)));
       captured = unchanged ? { value: previous.value, dependencies: next.dependencies, universe: next.universe } : next;
+      evaluatedEpoch = this.#epoch;
       dirty = false;
       return captured.value;
     };
@@ -108,11 +112,15 @@ export class Notifications {
       subscribe: (listener) => {
         if (captured === undefined) {
           evaluate();
+        } else if (evaluatedEpoch !== this.#epoch) {
+          dirty = true;
         }
         const subscription: InternalChangeListener = (changes, universeChanged) => {
           if (captured === undefined || affectsCaptured(changes, universeChanged, captured)) {
             dirty = true;
             listener();
+          } else if (!dirty) {
+            evaluatedEpoch = this.#epoch;
           }
         };
         this.#listeners.add(subscription);

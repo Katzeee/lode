@@ -11,6 +11,7 @@ import {
   create,
   editLineText,
   editText,
+  moveOccurrencesDown,
   setViewType,
 } from "@lode/core";
 import { collectCandidateFields } from "./node-view-helpers.ts";
@@ -81,6 +82,40 @@ test("reconcileTreeRows reuses all leaves inside unchanged expanded subtrees and
     strictEqual(reconciled.roots[2] === before.roots[2], true);
     const reusedLeaves = reconciled.roots[1]!.children.filter((row, index) => row === before.roots[1]!.children[index]);
     strictEqual(reusedLeaves.length, 20);
+  } finally {
+    workspace.close();
+  }
+});
+
+test("reconcileTreeRows refreshes nextSibling after sibling reorder so subsequent move does not skip a neighbor", () => {
+  const workspace = Workspace.create(1n, { name: "SiblingReorderTest" });
+  try {
+    const a = workspace.execute(create, workspace.system.home)!;
+    const b = workspace.execute(create, workspace.system.home)!;
+    const c = workspace.execute(create, workspace.system.home)!;
+    workspace.execute(editText, a, [{ insert: "A" }]);
+    workspace.execute(editText, b, [{ insert: "B" }]);
+    workspace.execute(editText, c, [{ insert: "C" }]);
+
+    const step1 = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const prev1 = new Map(step1.visible.map((row) => [row.pathKey, row]));
+
+    // Move B down: A, B, C -> A, C, B
+    const rowB = step1.roots[1]!;
+    workspace.execute(moveOccurrencesDown, [{ at: rowB.line, neighbor: rowB.nextSibling?.node }]);
+
+    const rawStep2 = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const step2 = reconcileTreeRows(prev1, rawStep2.roots);
+    strictEqual(step2.roots.map((r) => r.line.name[0]?.text).join(","), "A,C,B");
+    // A's nextSibling must now be C (not stale B).
+    strictEqual(step2.roots[0]!.nextSibling?.node, c);
+
+    // Move A down using the reconciled TreeRow: A, C, B -> C, A, B
+    const rowA = step2.roots[0]!;
+    workspace.execute(moveOccurrencesDown, [{ at: rowA.line, neighbor: rowA.nextSibling?.node }]);
+
+    const step3 = buildOutlineTree(workspace, workspace.system.home, new Map());
+    strictEqual(step3.roots.map((r) => r.line.name[0]?.text).join(","), "C,A,B");
   } finally {
     workspace.close();
   }

@@ -1,6 +1,13 @@
 // Purpose: Preserves referential identity of unchanged TreeRow subtrees across re-reads via pure structural comparison.
 
-import { sameAddress, type NodeViewItems, type OutlineRow, type Workspace } from "@lode/core";
+import {
+  sameAddress,
+  type EffectiveNodeView,
+  type NodeAddress,
+  type NodeViewItems,
+  type OutlineRow,
+  type Workspace,
+} from "@lode/core";
 import { sameRuns } from "./line-editor-events.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
 
@@ -44,6 +51,38 @@ function sameLinePresentation(a: OutlineRow, b: OutlineRow): boolean {
   );
 }
 
+function sameOptionalAddress(a: NodeAddress | undefined, b: NodeAddress | undefined): boolean {
+  return a === undefined || b === undefined ? a === b : sameAddress(a, b);
+}
+
+function sameEffectiveNodeView(a: EffectiveNodeView | undefined, b: EffectiveNodeView | undefined): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a === undefined || b === undefined) {
+    return false;
+  }
+  if (
+    a.node !== b.node ||
+    a.source !== b.source ||
+    a.hasPersonalOverride !== b.hasPersonalOverride ||
+    a.hasSharedDefault !== b.hasSharedDefault ||
+    a.config.viewType !== b.config.viewType
+  ) {
+    return false;
+  }
+  const colsA = a.config.columns ?? [];
+  const colsB = b.config.columns ?? [];
+  return (
+    colsA.length === colsB.length &&
+    !colsA.some((col, i) => col !== colsB[i]) &&
+    a.config.filters.length === b.config.filters.length &&
+    a.config.sort.length === b.config.sort.length &&
+    (a.config.filters.length === 0 || JSON.stringify(a.config.filters) === JSON.stringify(b.config.filters)) &&
+    (a.config.sort.length === 0 || JSON.stringify(a.config.sort) === JSON.stringify(b.config.sort))
+  );
+}
+
 function sameViewItems(a: NodeViewItems | undefined, b: NodeViewItems | undefined): boolean {
   if (a === b) {
     return true;
@@ -54,25 +93,8 @@ function sameViewItems(a: NodeViewItems | undefined, b: NodeViewItems | undefine
   if (
     a.isSearch !== b.isSearch ||
     a.primarySupertag !== b.primarySupertag ||
-    a.view.source !== b.view.source ||
-    a.view.hasPersonalOverride !== b.view.hasPersonalOverride ||
-    a.view.hasSharedDefault !== b.view.hasSharedDefault ||
-    a.view.config.viewType !== b.view.config.viewType ||
-    a.items.length !== b.items.length
-  ) {
-    return false;
-  }
-  const colsA = a.view.config.columns ?? [];
-  const colsB = b.view.config.columns ?? [];
-  if (colsA.length !== colsB.length || colsA.some((col, i) => col !== colsB[i])) {
-    return false;
-  }
-  if (
-    a.view.config.filters.length !== b.view.config.filters.length ||
-    a.view.config.sort.length !== b.view.config.sort.length ||
-    (a.view.config.filters.length > 0 &&
-      JSON.stringify(a.view.config.filters) !== JSON.stringify(b.view.config.filters)) ||
-    (a.view.config.sort.length > 0 && JSON.stringify(a.view.config.sort) !== JSON.stringify(b.view.config.sort))
+    a.items.length !== b.items.length ||
+    !sameEffectiveNodeView(a.view, b.view)
   ) {
     return false;
   }
@@ -122,15 +144,19 @@ export function reconcileTreeRows(
       const prev = prevByPathKey.get(candidate.pathKey);
       if (
         prev !== undefined &&
+        prev.key === candidate.key &&
         prev.depth === candidate.depth &&
         prev.siblingIndex === candidate.siblingIndex &&
         prev.siblingCount === candidate.siblingCount &&
+        sameOptionalAddress(prev.grandparent, candidate.grandparent) &&
+        sameOptionalAddress(prev.previousSibling?.node, candidate.previousSibling?.node) &&
+        prev.previousSiblingPathKey === candidate.previousSiblingPathKey &&
+        prev.previousSiblingExpanded === candidate.previousSiblingExpanded &&
+        sameOptionalAddress(prev.nextSibling?.node, candidate.nextSibling?.node) &&
         prev.hasVisibleChildren === candidate.hasVisibleChildren &&
         prev.canExpand === candidate.canExpand &&
         prev.expanded === candidate.expanded &&
-        prev.previousSiblingPathKey === candidate.previousSiblingPathKey &&
-        prev.previousSiblingExpanded === candidate.previousSiblingExpanded &&
-        prev.nodeView?.config.viewType === candidate.nodeView?.config.viewType &&
+        sameEffectiveNodeView(prev.nodeView, candidate.nodeView) &&
         sameViewItems(prev.viewItems, candidate.viewItems) &&
         sameLinePresentation(prev.line, candidate.line) &&
         sameChildren(prev.children, candidate.children)
