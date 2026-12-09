@@ -6,6 +6,7 @@ import { hasName } from "../graph/content.ts";
 import { searchQueryRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
+import { canNavigateTo } from "../graph/navigation.ts";
 import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { lists } from "../graph/occurrences.ts";
 import { isInTrash, ownerOf } from "../graph/presence.ts";
@@ -16,7 +17,6 @@ import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
-import { canNavigateTo } from "../workspace/navigation.ts";
 import type { SearchQuery } from "./query.ts";
 
 export type SearchMatch = { readonly node: NodeId; readonly createdAt: number };

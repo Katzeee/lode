@@ -63,8 +63,8 @@ mechanisms with CRDT-native primitives over one Loro document per workspace:
 
 ## Conceptual layers & lifecycle
 
-`Store (Loro CRDT & indexes)` → `Graph (presence-gated semantic reads)` → `Operations (atomic
-writes, guards & materialization)` → `Projection (virtual template & empty-field reads)` →
+`Store (Loro CRDT & indexes)` → `Graph (presence-gated semantic reads)` → `Projection (virtual
+template & empty-field reads)` → `Operations (atomic writes, guards & materialization)` →
 `Commands (single-step undoable actions)` → `Workspace (genesis, peer leases, replication, reactive
 invalidation, editor API)`
 

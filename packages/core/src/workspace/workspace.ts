@@ -5,17 +5,18 @@ import { readDoneState, readDoneStateMapping } from "../done/reads.ts";
 import type { EffectiveDoneMapping, EffectiveDoneState } from "../done/types.ts";
 import { Notifications, type ChangeListener } from "../events/notifications.ts";
 import type { Graph } from "../graph/graph.ts";
-import {
-  readAvailableOptionalFields,
-  readCandidateFields,
-  readSupertagOptionalFields,
-  type OptionalFieldEntry,
-} from "../graph/optional-fields.ts";
+import { canNavigateTo } from "../graph/navigation.ts";
+import type { OptionalFieldEntry } from "../graph/optional-fields.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
+import {
+  readAvailableOptionalFields,
+  readCandidateFields,
+  readSupertagOptionalFields,
+} from "../projection/optional-fields.ts";
 import { stableNodeId } from "../projection/resolve.ts";
 import { readLiveSearch, type LiveSearch, type SearchOptions } from "../search/reads.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
@@ -30,7 +31,7 @@ import { genesis, readGenesis } from "./genesis.ts";
 import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
 import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
 import { readJournalDefaultTags } from "./journal-defaults.ts";
-import { canNavigateTo, readNavigation, type NavigationList } from "./navigation.ts";
+import { readNavigation, type NavigationList } from "./navigation.ts";
 import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
 import {

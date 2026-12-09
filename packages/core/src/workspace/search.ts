@@ -2,6 +2,7 @@
 
 import { nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
+import { canNavigateTo } from "../graph/navigation.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
@@ -9,7 +10,6 @@ import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { isTypedTagCandidate, textTaggingHost } from "../operations/tag-guards.ts";
 import { tagBadgesAt } from "../projection/tag-reads.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { canNavigateTo } from "./navigation.ts";
 import { isSupertag } from "../tags/roles.ts";
 import type { NodeChanges } from "../store/dependencies.ts";
 

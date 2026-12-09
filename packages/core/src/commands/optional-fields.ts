@@ -9,7 +9,6 @@ import {
   isOptionalFieldsContainer,
   optionalFieldsContainerOf,
   ownOptionalFieldEntries,
-  readAvailableOptionalFields,
 } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
@@ -23,6 +22,7 @@ import { ensureOptionalFieldsContainer, fieldZoneIndex, isFieldUsedElsewhere } f
 import { moveChildTo, setOwner } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { readAvailableOptionalFields } from "../projection/optional-fields.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
 import { project } from "../projection/proxy.ts";
 import { resolveAddress } from "../projection/resolve.ts";

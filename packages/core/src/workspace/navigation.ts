@@ -1,14 +1,11 @@
 // Purpose: Reads and writes the real, ordered reference listings behind Pinned and Workspaces.
 
 import type { Graph } from "../graph/graph.ts";
-import { isHomepageContainer } from "../graph/homepage.ts";
-import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
-import { isInTrash, isPresent } from "../graph/presence.ts";
+import { canNavigateTo } from "../graph/navigation.ts";
 import { systemNodes } from "../graph/system-nodes.ts";
 import type { Writer } from "../operations/writer.ts";
 import { readDocId, type DocId } from "../store/doc-id.ts";
 import { deleteLaterListings, deleteListings, insertListing, listingEntries, moveListing } from "../store/listings.ts";
-import type { NodeId } from "../store/node-id.ts";
 import { readReference, referenceTarget, type NodeReference } from "../store/reference.ts";
 
 export type NavigationList = "pinned" | "sidebarAreas";
@@ -58,17 +55,6 @@ export function reorderNavigation(writer: Writer, list: NavigationList, target: 
   const next = unique[position];
   deleteLaterListings(store, parent, key);
   moveListing(store, parent, entries.indexOf(key), next === undefined ? without.length : without.indexOf(next));
-}
-
-export function canNavigateTo(graph: Graph, node: NodeId): boolean {
-  const { root, pins, pinned, sidebarAreas, trash } = graph.system;
-  return (
-    ![root, pins, pinned, sidebarAreas, trash].includes(node) &&
-    isPresent(graph, node) &&
-    !isInTrash(graph, node) &&
-    !isHomepageContainer(graph, node) &&
-    !isOptionalFieldsContainer(graph, node)
-  );
 }
 
 function add(writer: Writer, list: NavigationList, target: NodeReference, index?: number): void {
