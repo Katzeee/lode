@@ -14,6 +14,8 @@ export type TrackedRead<T> = Readonly<{
   subscribe: (listener: () => void) => () => void;
   /** Marks the cached value stale so the next `read()` re-evaluates and re-captures dependencies. */
   invalidate: () => void;
+  /** True when the cached result is absent, marked dirty, or behind the workspace's latest commit epoch. */
+  isStale: () => boolean;
 }>;
 
 type InternalChangeListener = (changes: NodeChanges, universeChanged: boolean) => void;
@@ -109,6 +111,7 @@ export class Notifications {
       invalidate: () => {
         dirty = true;
       },
+      isStale: () => dirty || captured === undefined || evaluatedEpoch !== this.#epoch,
       subscribe: (listener) => {
         if (captured === undefined) {
           evaluate();

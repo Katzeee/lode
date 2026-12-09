@@ -27,11 +27,13 @@ function createStaticRead<T>(read: () => T): TrackedRead<T> {
     invalidate: () => {
       cached = undefined;
     },
+    isStale: () => cached === undefined,
     subscribe: () => () => {},
   };
 }
 
-function createSpaceTrackedRead<T>(
+/** Composes independent per-workspace TrackedReads into one cached read valid only while every workspace is fresh. */
+export function createSpaceTrackedRead<T>(
   workspaces: readonly Workspace[],
   read: () => T,
   equals?: (previous: T, next: T) => boolean,
@@ -52,15 +54,25 @@ function createSpaceTrackedRead<T>(
     chain.unshift(tracked);
   }
   const outer = chain[0]!;
+  const anyStale = () => chain.some((entry) => entry.isStale());
   const invalidateAll = () => {
     for (const entry of chain) {
       entry.invalidate();
     }
   };
   return {
-    read: () => outer.read(),
+    isStale: anyStale,
+    read: () => {
+      if (anyStale()) {
+        invalidateAll();
+      }
+      return outer.read();
+    },
     invalidate: invalidateAll,
     subscribe: (listener) => {
+      if (anyStale()) {
+        invalidateAll();
+      }
       const notify = () => {
         invalidateAll();
         listener();
