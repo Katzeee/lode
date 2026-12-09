@@ -1,31 +1,33 @@
 // Purpose: Adds, reorders, and removes ordered Supertag homepage entries (owned search tabs, owned note tabs, and external node references).
 
 import { nameString, writableName } from "../graph/content.ts";
+import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { homepageContainerOf, isHomepageContainer } from "../graph/homepage.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { lists } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
+import { isSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { deleteMe } from "../operations/delete.ts";
 import { ensureHomepageContainer } from "../operations/homepage.ts";
 import { listUnder } from "../operations/listing.ts";
 import { moveChildTo } from "../operations/owner.ts";
+import { acceptsSearchClauses, replaceSearchExpressionClauses } from "../operations/search-expression.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isSupertagAt } from "../projection/tag-reads.ts";
-import type { SearchQuery } from "../search/query.ts";
+import type { SearchClauseSpec } from "../search/query.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForSupertag } from "../views/columns.ts";
 import type { NodeViewConfig, ViewSort, ViewType } from "../views/view.ts";
 import { nodeForWrite } from "./address.ts";
-import { acceptsSearchQuery } from "./search.ts";
 
 export type AddSupertagSearchTabOptions = {
   readonly name?: string;
-  readonly query?: SearchQuery;
+  readonly clauses?: readonly SearchClauseSpec[];
   readonly viewType?: ViewType;
 };
 
@@ -58,7 +60,7 @@ export function addSupertagSearchTab(
   options: AddSupertagSearchTabOptions = {},
 ): NodeId | undefined {
   const { graph } = writer;
-  if (options.query !== undefined && !acceptsSearchQuery(graph, options.query)) {
+  if (options.clauses !== undefined && !acceptsSearchClauses(graph, options.clauses)) {
     return undefined;
   }
   const tag = supertagForHomepageWrite(writer, supertag);
@@ -67,7 +69,7 @@ export function addSupertagSearchTab(
   }
   const container = ensureHomepageContainer(writer, tag);
   const viewType = options.viewType ?? "table";
-  const query: SearchQuery = options.query ?? { type: "supertag", tag };
+  const clauses: readonly SearchClauseSpec[] = options.clauses ?? [{ type: "supertag", tag }];
   const sort: readonly ViewSort[] =
     viewType === "table" || viewType === "outline" ? [{ field: { type: "createdAt" }, direction: "desc" }] : [];
   const view: NodeViewConfig = {
@@ -84,10 +86,10 @@ export function addSupertagSearchTab(
       parent: container,
       listed: true,
       kind: "search",
-      searchQuery: query,
       sharedView: view,
     },
   ]);
+  replaceSearchExpressionClauses(writer, tab, clauses, "creation");
   if (label !== "") {
     writableName(graph, tab).insert(0, label);
   }
@@ -123,7 +125,9 @@ export function addSupertagReferenceTab(writer: Writer, supertag: NodeAddress, t
     isSystemNode(graph.system, target) ||
     isNavigationContainer(graph.system, target) ||
     isHomepageContainer(graph, target) ||
-    isOptionalFieldsContainer(graph, target)
+    isOptionalFieldsContainer(graph, target) ||
+    isFieldConfigContainer(graph, target) ||
+    isSearchExpressionContainer(graph, target)
   ) {
     return false;
   }

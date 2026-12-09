@@ -24,7 +24,7 @@ import { setViewType } from "./views.ts";
 import { deleteFromOwner, deleteOccurrence, deleteOccurrences } from "./delete.ts";
 import { convertToSearch } from "./search.ts";
 import { insertReference } from "./reference.ts";
-import { searchQueryAt } from "../search/reads.ts";
+import { isSearchAt } from "../search/reads.ts";
 import { readDocId } from "../store/doc-id.ts";
 import { copyId } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
@@ -213,7 +213,7 @@ test("deleting a live search with owned children clears only its search expressi
     { name: "RefTarget", parent: "home" },
   ]);
   const [S, RefTarget] = [id("S"), id("RefTarget")];
-  strictEqual(exec(r!, convertToSearch, { parent: home, node: S }, { type: "empty" }, "Search"), S);
+  strictEqual(exec(r!, convertToSearch, { parent: home, node: S }, [], "Search"), S);
   const ownChild = exec(r!, create, S)!;
   strictEqual(exec(r!, setShowCheckbox, S, true), true);
   strictEqual(exec(r!, setViewType, S, "table", "local"), true);
@@ -232,7 +232,7 @@ test("deleting a live search with owned children clears only its search expressi
   // and keeps checkbox + personal Table view intact.
   strictEqual(exec(r!, deleteOccurrence, { parent: home, node: S }), true);
   strictEqual(ownerOf(r!, S), home);
-  strictEqual(searchQueryAt(r!, S), undefined);
+  strictEqual(isSearchAt(r!, S), false);
   strictEqual(effectiveShowCheckbox(r!, S), true);
   strictEqual(readNodeView(r!, S, "local").config.viewType, "table");
   deepStrictEqual(listedNodes(r!, S), [ownChild]);
@@ -240,7 +240,7 @@ test("deleting a live search with owned children clears only its search expressi
 
   // Single Undo restores search query and child ref.
   history(r!).undo();
-  strictEqual(searchQueryAt(r!, S)?.type, "empty");
+  strictEqual(isSearchAt(r!, S), true);
   deepStrictEqual(listedNodes(r!, S), [ownChild, RefTarget]);
 });
 
@@ -285,7 +285,7 @@ test("deleteOccurrences plans top-level pruning before first write for projected
   for (const childFirst of [false, true]) {
     const [r] = workspace([{ name: "S", parent: "home" }]);
     const S = id("S");
-    strictEqual(exec(r!, convertToSearch, { parent: home, node: S }, { type: "empty" }, "Search"), S);
+    strictEqual(exec(r!, convertToSearch, { parent: home, node: S }, [], "Search"), S);
     const X = exec(r!, create, S)!;
     const targets = childFirst
       ? [
@@ -298,7 +298,7 @@ test("deleteOccurrences plans top-level pruning before first write for projected
         ];
     strictEqual(exec(r!, deleteOccurrences, targets), true);
     strictEqual(ownerOf(r!, S), home);
-    strictEqual(searchQueryAt(r!, S), undefined);
+    strictEqual(isSearchAt(r!, S), false);
     strictEqual(ownerOf(r!, X), S);
     deepStrictEqual(listedNodes(r!, S), [X]);
     strictEqual(listedNodes(r!, trash).includes(S), false);

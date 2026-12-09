@@ -5,7 +5,6 @@ import {
   type NodeAddress,
   type NodeId,
   type NodeViewItems,
-  type SearchQuery,
   type ViewSort,
   type ViewSortField,
   type Workspace,
@@ -42,21 +41,6 @@ export function toggleViewSort(
   replica.execute(setViewSort, address, [{ field, direction: nextDirection }], viewAccountFor(replica));
 }
 
-export function primarySupertagInQuery(query: SearchQuery): NodeId | undefined {
-  if (query.type === "supertag") {
-    return query.tag;
-  }
-  if (query.type === "and") {
-    for (const clause of query.clauses) {
-      const found = primarySupertagInQuery(clause);
-      if (found !== undefined) {
-        return found;
-      }
-    }
-  }
-  return undefined;
-}
-
 export function collectCandidateFields(
   replica: Workspace,
   address: NodeAddress,
@@ -79,8 +63,7 @@ export function collectCandidateFields(
       push(field);
     }
   }
-  const liveSearch = replica.readLiveSearch(address);
-  const queryTag = liveSearch === undefined ? undefined : primarySupertagInQuery(liveSearch.query);
+  const queryTag = replica.readLiveSearch(address)?.primarySupertag;
   if (queryTag !== undefined) {
     for (const field of replica.readCandidateFields(queryTag)) {
       push(field);

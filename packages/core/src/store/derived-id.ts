@@ -1,5 +1,6 @@
 // Purpose: Derives the NodeIds of nodes that follow from another node, and their generations.
 
+import type { SearchGeneration } from "./kinds.ts";
 import type { NodeId } from "./node-id.ts";
 import type { Store } from "./store.ts";
 
@@ -23,6 +24,21 @@ export function defaultSearchId(tag: NodeId): NodeId {
 /** A supertag definition's ordered optional-fields container, distinct from its template children. */
 export function optionalFieldsId(tag: NodeId): NodeId {
   return `${tag}:optionalFields` as NodeId;
+}
+
+/** A field definition's ordered pre-determined options container, distinct from its own children. */
+export function fieldOptionsId(field: NodeId): NodeId {
+  return `${field}:options` as NodeId;
+}
+
+/** A field definition's ordered dynamic option sources container (references and live searches). */
+export function fieldOptionSourcesId(field: NodeId): NodeId {
+  return `${field}:optionSources` as NodeId;
+}
+
+/** A search node's ordered search expression container, scoped by activation generation. */
+export function searchExpressionId(searchNode: NodeId, generation: SearchGeneration): NodeId {
+  return (generation === "creation" ? `${searchNode}:searchExpr` : `${searchNode}:searchExpr:${generation}`) as NodeId;
 }
 
 /**

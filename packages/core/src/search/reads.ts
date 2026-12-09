@@ -1,56 +1,75 @@
-// Purpose: Evaluates structured search queries against a workspace, returning original node ids.
+// Purpose: Evaluates CRDT-native graph search expressions against a workspace and exposes search candidate and expression reads.
 
-import { isDoneRead } from "../done/reads.ts";
 import { effectivePair } from "../graph/associations.ts";
 import { hasName } from "../graph/content.ts";
-import { searchQueryRead } from "../graph/document-type.ts";
+import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { canNavigateTo } from "../graph/navigation.ts";
-import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { lists } from "../graph/occurrences.ts";
-import { isInTrash, ownerOf } from "../graph/presence.ts";
+import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
+import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
+import { isInsideSearchExpression, isSearchNode, searchExpressionContainerOf } from "../graph/search-expression.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
+import { isTupleType } from "../graph/tuples.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
-import { templates } from "../tags/templates.ts";
-import type { SearchQuery } from "./query.ts";
+import { describeSearchExpression } from "./describe.ts";
+import { liveClausesOf, matchesClause, matchesSupertag } from "./eval.ts";
+
+export { describeSearchExpression, matchesSupertag };
 
 export type SearchMatch = { readonly node: NodeId; readonly createdAt: number };
+
 export type LiveSearch = {
-  readonly query: SearchQuery;
+  readonly expressionContainer: NodeId | undefined;
+  readonly primarySupertag: NodeId | undefined;
   readonly matches: readonly SearchMatch[];
 };
 
 export type SearchOptions = {
-  /** Overrides the evaluation context for `"context"` clauses (defaults to projected instance or search owner). */
+  /** Overrides the evaluation context for `PARENT` / `GRANDPARENT` clauses. */
   readonly context?: NodeId;
+  /** Internal cycle guard when a live search is referenced by a field's dynamic option sources. */
+  readonly visitedSearches?: ReadonlySet<NodeId>;
 };
 
-export function searchQueryAt(graph: Graph, address: NodeAddress): SearchQuery | undefined {
-  address = resolveAddress(graph, address);
-  return searchQueryRead(graph, storedNode(address));
+/** Returns the active derived search-expression container of a search node, if present. */
+export function searchExpressionAt(graph: Graph, address: NodeAddress): NodeId | undefined {
+  return searchExpressionContainerOf(graph, storedNode(resolveAddress(graph, address)));
 }
 
-/** Evaluates a saved search inside a workspace. Matches name their originals without writing listings. */
+/** True when `address` resolves to an active search node. */
+export function isSearchAt(graph: Graph, address: NodeAddress): boolean {
+  return isSearchNode(graph, storedNode(resolveAddress(graph, address)));
+}
+
+/** Evaluates a saved live search inside a workspace. Matches name their originals without writing listings. */
 export function readLiveSearch(graph: Graph, address: NodeAddress, options?: SearchOptions): LiveSearch | undefined {
   const resolved = resolveAddress(graph, address);
-  const query = searchQueryAt(graph, resolved);
-  if (query === undefined) {
+  const searchNode = storedNode(resolved);
+  if (!isSearchNode(graph, searchNode)) {
     return undefined;
   }
-  if (query.type === "empty") {
-    return { query, matches: [] };
-  }
-  const searchNode = storedNode(resolved);
-  const context = options?.context ?? resolveSearchContext(graph, resolved);
+  const expressionContainer = searchExpressionContainerOf(graph, searchNode);
+  const clauses = expressionContainer === undefined ? [] : liveClausesOf(graph, expressionContainer);
+  const primarySupertag = findPrimarySupertag(graph, clauses, new Set());
 
+  if (clauses.length === 0 || options?.visitedSearches?.has(searchNode)) {
+    return { expressionContainer, primarySupertag, matches: [] };
+  }
+
+  const context = options?.context ?? resolveSearchContext(graph, resolved);
   const matches: SearchMatch[] = [];
   for (const node of graph.store.ownership.ids()) {
-    if (node === searchNode || !isSearchCandidate(graph, node) || !matchesQuery(graph, node, query, context)) {
+    if (
+      node === searchNode ||
+      !isSearchCandidate(graph, node) ||
+      !clauses.every((clause) => matchesClause(graph, node, clause, context, new Set()))
+    ) {
       continue;
     }
     const createdAt = graph.store.ownership.createdAt(node);
@@ -59,7 +78,29 @@ export function readLiveSearch(graph: Graph, address: NodeAddress, options?: Sea
     }
   }
   matches.sort((a, b) => compareIds(a.node, b.node));
-  return { query, matches };
+  return { expressionContainer, primarySupertag, matches };
+}
+
+/**
+ * Matches the reference system's local candidate + result gate (`KS` / `Ime` + `JS`): excludes Trash,
+ * system/nav nodes, metanodes, derived internal containers (homepage, optional fields, field config,
+ * search expressions), associated-data holders, supertag definitions, and unnamed nodes.
+ */
+export function isSearchCandidate(graph: Graph, node: NodeId): boolean {
+  const owner = ownerOf(graph, node);
+  return (
+    canNavigateTo(graph, node) &&
+    owner !== undefined &&
+    !isSystemNode(graph.system, node) &&
+    !isHomepageContainer(graph, node) &&
+    !isFieldConfigContainer(graph, node) &&
+    !isInsideOptionalFieldsContainer(graph, node) &&
+    !isInsideSearchExpression(graph, node) &&
+    effectivePair(graph, node) === undefined &&
+    !isSupertag(graph, node) &&
+    !(isFieldDefinition(graph, node) && !lists(graph, owner, node)) &&
+    hasName(graph, node)
+  );
 }
 
 function resolveSearchContext(graph: Graph, resolved: NodeAddress): NodeId | undefined {
@@ -73,65 +114,21 @@ function resolveSearchContext(graph: Graph, resolved: NodeAddress): NodeId | und
   return isHomepageContainer(graph, owner) ? ownerOf(graph, owner) : owner;
 }
 
-/**
- * Matches the reference system's local candidate + result gate (`KS` / `Ime` + `JS`): excludes Trash,
- * system/nav nodes, metanodes, homepage containers, associated-data holders, supertag definitions, and
- * nodes without a display name (`JS` checks `nameOrComputedName`, which reduces to `hasName` until
- * title expressions are implemented).
- */
-function isSearchCandidate(graph: Graph, node: NodeId): boolean {
-  const owner = ownerOf(graph, node);
-  return (
-    canNavigateTo(graph, node) &&
-    owner !== undefined &&
-    !isSystemNode(graph.system, node) &&
-    !isHomepageContainer(graph, node) &&
-    !isInsideOptionalFieldsContainer(graph, node) &&
-    effectivePair(graph, node) === undefined &&
-    !isSupertag(graph, node) &&
-    !(isFieldDefinition(graph, node) && !lists(graph, owner, node)) &&
-    hasName(graph, node)
-  );
-}
-
-function matchesQuery(graph: Graph, node: NodeId, query: SearchQuery, context: NodeId | undefined): boolean {
-  switch (query.type) {
-    case "empty":
-      return false;
-    case "supertag":
-      return matchesSupertag(graph, node, query.tag);
-    case "childOf": {
-      const parent = query.parent === "context" ? context : query.parent;
-      return parent !== undefined && lists(graph, parent, node);
-    }
-    case "ownedBy": {
-      const owner = query.owner === "context" ? context : query.owner;
-      return owner !== undefined && ownerOf(graph, node) === owner;
-    }
-    case "done":
-      return isDoneRead(graph, node) === query.done;
-    case "and":
-      return query.clauses.length > 0 && query.clauses.every((clause) => matchesQuery(graph, node, clause, context));
-  }
-}
-
-export function matchesSupertag(graph: Graph, node: NodeId, target: NodeId): boolean {
-  if (!isSupertag(graph, target) || isInTrash(graph, target)) {
-    return false;
-  }
-  const pending = [...(templates(graph, node) ?? [])];
-  const visited = new Set<NodeId>();
-  for (const tag of pending) {
-    if (tag === target) {
-      return true;
-    }
-    if (visited.has(tag)) {
+function findPrimarySupertag(graph: Graph, clauses: readonly NodeId[], visited: Set<NodeId>): NodeId | undefined {
+  for (const clause of clauses) {
+    if (visited.has(clause) || !isPresent(graph, clause) || isInTrash(graph, clause)) {
       continue;
     }
-    visited.add(tag);
-    if (isSupertag(graph, tag)) {
-      pending.push(...(templates(graph, tag) ?? []));
+    visited.add(clause);
+    if (!isSystemNode(graph.system, clause) && isSupertag(graph, clause)) {
+      return clause;
+    }
+    if (isTupleType(graph, clause) && tupleDefinitionRead(graph, clause) === graph.system.searchAnd) {
+      const found = findPrimarySupertag(graph, liveClausesOf(graph, clause), visited);
+      if (found !== undefined) {
+        return found;
+      }
     }
   }
-  return false;
+  return undefined;
 }

@@ -188,7 +188,7 @@ test("caret-only outdent from a live search inserts a reference in grandparent w
   try {
     const search = workspace.execute(create, workspace.system.home)!;
     workspace.execute(editText, search, [{ insert: "MySearch" }]);
-    workspace.execute(convertToSearch, { parent: workspace.system.home, node: search }, { type: "empty" }, "MySearch");
+    workspace.execute(convertToSearch, { parent: workspace.system.home, node: search }, [], "MySearch");
     const ownChild = workspace.execute(create, search)!;
     workspace.execute(editText, ownChild, [{ insert: "SearchItem" }]);
 

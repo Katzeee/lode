@@ -9,13 +9,7 @@ import type { PageHeaderTarget } from "./commands/types.ts";
 import { LineEditor } from "./line-editor.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import {
-  collectCandidateFields,
-  primarySupertagInQuery,
-  sortDirectionFor,
-  toggleViewSort,
-  viewAccountFor,
-} from "./node-view-helpers.ts";
+import { collectCandidateFields, sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import { OutlineRow } from "./outline-row.tsx";
 import { useOutlineTree } from "./use-outline-tree.tsx";
@@ -80,7 +74,7 @@ export function NodeTableView({
   const columns = view.config.columns ?? [];
   const columnSet = new Set(columns);
   const liveSearch = replica.readLiveSearch(node);
-  const queryTag = liveSearch === undefined ? undefined : primarySupertagInQuery(liveSearch.query);
+  const queryTag = liveSearch?.primarySupertag;
   const queryTagName =
     queryTag === undefined ? undefined : plainText(replica.readNodeHeader(queryTag).name).trim() || t("nav.untitled");
   const canAddRow = liveSearch === undefined || queryTag !== undefined;

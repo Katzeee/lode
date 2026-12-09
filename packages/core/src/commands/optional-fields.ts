@@ -15,6 +15,7 @@ import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { deleteMe } from "../operations/delete.ts";
+import { applyFieldAutoInit } from "../operations/fields.ts";
 import { canList } from "../operations/guards.ts";
 import { listUnder } from "../operations/listing.ts";
 import { Copier } from "../operations/materialize/copier.ts";
@@ -295,6 +296,7 @@ export function insertOptionalField(writer: Writer, instance: NodeAddress, field
   if (listedNodes(graph, copy).length === 0) {
     writer.create([{ id: newNodeId(), parent: copy, listed: true }]);
   }
+  applyFieldAutoInit(writer, copy, field);
   syncDoneState(writer, host);
   return copy;
 }

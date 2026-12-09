@@ -111,6 +111,23 @@ export function mentionInsert(target: NodeId): Delta<string> {
   return { insert: ANCHOR, attributes: { ref: target } };
 }
 
+/** One inline date (`YYYY-MM-DD` or `YYYY-MM-DD/YYYY-MM-DD`), as an insert. */
+export function dateInsert(date: string): Delta<string> {
+  return { insert: ANCHOR, attributes: { date } };
+}
+
+/** Every inline date mark carried by `name`, in text order. */
+export function inlineDates(name: readonly Delta<string>[]): string[] {
+  const dates: string[] = [];
+  for (const delta of name) {
+    const value = delta.attributes?.date;
+    if (typeof value === "string" && value !== "") {
+      dates.push(value);
+    }
+  }
+  return dates;
+}
+
 /** The length of a name in UTF-16 code units, inline anchors included. */
 export function nameLength(name: readonly Delta<string>[]): number {
   return name.reduce((length, delta) => length + (typeof delta.insert === "string" ? delta.insert.length : 0), 0);

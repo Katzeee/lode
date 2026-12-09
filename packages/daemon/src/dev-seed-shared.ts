@@ -43,7 +43,7 @@ export function populateSharedTeamSeed(workspace: Workspace): void {
   assert(
     workspace.execute(addSupertagSearchTab, requirement, {
       name: "需求大纲（共享默认）",
-      query: { type: "supertag", tag: requirement },
+      clauses: [{ type: "supertag", tag: requirement }],
       viewType: "outline",
     }) !== undefined,
     "Could not add shared outline homepage tab",

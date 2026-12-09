@@ -3,21 +3,31 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
+  addFieldOption,
   addTag,
+  appendSearchClause,
+  configureField,
   convertToPlainNode,
   convertToSearch,
   convertToSupertag,
   create,
+  createOptionalField,
   createSupertag,
+  deleteOccurrence,
   editText,
+  insertOptionalField,
   insertReference,
   isProjected,
   removeTag,
-  setSearchQuery,
+  replaceFieldValue,
+  setDateValue,
+  setDone,
+  setSearchExpression,
+  setShowCheckbox,
   setViewType,
   Workspace,
   type NodeId,
-  type SearchQuery,
+  type SearchClauseSpec,
 } from "../index.ts";
 import { newNodeId } from "../store/node-id.ts";
 import { editorCommand } from "../workspace/command-scope.ts";
@@ -37,8 +47,8 @@ function named(workspace: Workspace, name: string, owner = workspace.system.home
   });
 }
 
-function withTag(_workspace: Workspace, tag: NodeId): SearchQuery {
-  return { type: "supertag", tag };
+function withTag(_workspace: Workspace, tag: NodeId): readonly SearchClauseSpec[] {
+  return [{ type: "supertag", tag }];
 }
 
 function exchange(a: Workspace, b: Workspace): void {
@@ -58,7 +68,7 @@ test("conversion keeps identity, title, and references across Undo and Redo", (t
   const query = withTag(w, topic);
   equal(w.execute(convertToSearch, { parent: w.system.home, node }, query, "Search"), node);
   equal(w.readOutline(w.system.home).rows.find((row) => row.node === node)?.kind, "search");
-  deepStrictEqual(w.readLiveSearch(node)?.query, query);
+  equal(w.readLiveSearch(node)?.primarySupertag, topic);
   equal(w.readOutline(folder).rows.find((row) => row.node === node)?.link, "reference");
 
   ok(w.undo());
@@ -68,7 +78,7 @@ test("conversion keeps identity, title, and references across Undo and Redo", (t
 
   ok(w.redo());
   equal(w.readOutline(w.system.home).rows.find((row) => row.node === node)?.kind, "search");
-  deepStrictEqual(w.readLiveSearch(node)?.query, query);
+  equal(w.readLiveSearch(node)?.primarySupertag, topic);
 });
 
 test("inherited template rows do not block conversion, but local children or references do", (t) => {
@@ -119,7 +129,7 @@ test("intentional difference from the reference system: convertToPlainNode clear
 
   ok(w.undo());
   equal(w.readOutline(w.system.home).rows.find((row) => row.node === urlNode)?.kind, "search");
-  deepStrictEqual(w.readLiveSearch(urlNode)?.query, query);
+  equal(w.readLiveSearch(urlNode)?.primarySupertag, topic);
   deepStrictEqual(
     w.readNodeHeader(urlNode).tags.map((tag) => tag.node),
     [topic],
@@ -164,10 +174,10 @@ test("a projected template search evaluates relative to each instance context wi
   const project = w.execute(createSupertag, "Project");
   const task = w.execute(createSupertag, "Task");
   const templateSearch = named(w, "Project tasks", project);
-  const query: SearchQuery = {
-    type: "and",
-    clauses: [withTag(w, task), { type: "ownedBy", owner: "context" }],
-  };
+  const query: readonly SearchClauseSpec[] = [
+    { type: "supertag", tag: task },
+    { type: "ownedBy", owner: "parent" },
+  ];
   equal(w.execute(convertToSearch, { parent: project, node: templateSearch }, query, "Search"), templateSearch);
 
   const alpha = named(w, "Alpha");
@@ -195,7 +205,7 @@ test("a projected template search evaluates relative to each instance context wi
   );
 
   // Editing the projected query forks only Alpha's copy; Beta and template stay unchanged.
-  ok(w.execute(setSearchQuery, alphaProjected, withTag(w, task)));
+  ok(w.execute(setSearchExpression, alphaProjected, withTag(w, task)));
   const alphaCopy = w.readOutline(alpha).rows[0]!.node;
   equal(isProjected(alphaCopy), false);
   equal(w.readLiveSearch(alphaCopy)?.matches.length, 3);
@@ -205,32 +215,42 @@ test("a projected template search evaluates relative to each instance context wi
   );
 });
 
-test("concurrent query edits resolve causally so multiple serial edits do not outrank a concurrent peer", (t) => {
+test("concurrent clause additions to a graph search expression merge per clause and isolate Undo per peer", (t) => {
   const a = open(t, 2n);
   const node = named(a, "Saved search");
   const tag1 = a.execute(createSupertag, "Tag1");
   const tag2 = a.execute(createSupertag, "Tag2");
-  const tag3 = a.execute(createSupertag, "Tag3");
-  equal(a.execute(convertToSearch, { parent: a.system.home, node }, withTag(a, tag1), "Search"), node);
+  const hitBoth = named(a, "Both tags");
+  const hitOnly1 = named(a, "Only 1");
+  const hitOnly2 = named(a, "Only 2");
+  ok(a.execute(addTag, [hitBoth], tag1));
+  ok(a.execute(addTag, [hitBoth], tag2));
+  ok(a.execute(addTag, [hitOnly1], tag1));
+  ok(a.execute(addTag, [hitOnly2], tag2));
+  equal(a.execute(convertToSearch, { parent: a.system.home, node }, [], "Search"), node);
 
   const b = Workspace.open(a.snapshot(), 1n);
   t.after(() => b.close());
 
-  // Peer 2 makes two serial edits; peer 1 makes one concurrent edit.
-  ok(a.execute(setSearchQuery, node, withTag(a, tag2)));
-  ok(a.execute(setSearchQuery, node, withTag(a, tag3)));
-  ok(b.execute(setSearchQuery, node, withTag(b, tag2)));
+  // Peer 2 adds #Tag1 while Peer 1 concurrently adds #Tag2: both clauses survive and combine as AND.
+  ok(a.execute(appendSearchClause, node, { type: "supertag", tag: tag1 }));
+  ok(b.execute(appendSearchClause, node, { type: "supertag", tag: tag2 }));
 
   exchange(a, b);
-  // Smaller peer (1n) wins on the concurrent frontier despite peer 2 having two serial edits.
-  deepStrictEqual(a.readLiveSearch(node)?.query, withTag(a, tag2));
-  deepStrictEqual(b.readLiveSearch(node)?.query, withTag(b, tag2));
+  deepStrictEqual(
+    a.readLiveSearch(node)?.matches.map((m) => m.node),
+    [hitBoth],
+  );
+  deepStrictEqual(
+    b.readLiveSearch(node)?.matches.map((m) => m.node),
+    [hitBoth],
+  );
 
-  // Undoing peer 1 exposes peer 2's surviving edit cleanly.
+  // Undoing peer 1 withdraws only #Tag2, leaving #Tag1 intact on both replicas.
   ok(b.undo());
   exchange(a, b);
-  deepStrictEqual(a.readLiveSearch(node)?.query, withTag(a, tag3));
-  deepStrictEqual(b.readLiveSearch(node)?.query, withTag(b, tag3));
+  deepStrictEqual(new Set(a.readLiveSearch(node)?.matches.map((m) => m.node)), new Set([hitBoth, hitOnly1]));
+  deepStrictEqual(new Set(b.readLiveSearch(node)?.matches.map((m) => m.node)), new Set([hitBoth, hitOnly1]));
 });
 
 test("concurrent Supertag conversion beats search/plain conversions and stays taggable both with and without initial tags", (t) => {
@@ -270,7 +290,7 @@ test("concurrent Supertag conversion beats search/plain conversions and stays ta
           equal(reopened.canTagFromText(host, node), granted);
           equal(reopened.execute(addTag, [host], node), granted);
           deepStrictEqual(reopened.readNodeHeader(node).tags, []);
-          deepStrictEqual(reopened.readLiveSearch(node)?.query, granted ? undefined : query);
+          equal(reopened.readLiveSearch(node)?.primarySupertag, granted ? undefined : topic);
           if (granted) {
             ok(reopened.execute(removeTag, [node], reopened.system.supertag));
             equal(reopened.readNodeHeader(node).isSupertag, false);
@@ -340,7 +360,7 @@ test("concurrent convertToPlainNode keeps old tags cleared when only one replica
   ok(a.undo());
   exchange(a, b);
   for (const w of [a, b]) {
-    deepStrictEqual(w.readLiveSearch(node)?.query, query);
+    equal(w.readLiveSearch(node)?.primarySupertag, topic);
     deepStrictEqual(
       w.readNodeHeader(node).tags.map((tag) => tag.node),
       [topic],
@@ -586,4 +606,132 @@ test("converting an ancestor folder to a Supertag keeps its tagged child in that
     reopened.readLiveSearch(taskDefaultTab)?.matches.map((m) => m.node),
     [child],
   );
+});
+
+test("CRDT-native graph search expressions evaluate field predicates, logical/relational/comparison operators, keywords, regex, and direct outline edits without leaking clauses into search results", (t) => {
+  const w = open(t, 1n);
+  const task = w.execute(createSupertag, "Task");
+  const bug = w.execute(createSupertag, "Bug");
+  ok(w.execute(setShowCheckbox, task, true));
+
+  const priority = w.execute(createOptionalField, task, "Priority");
+  const points = w.execute(createOptionalField, task, "Points");
+  const due = w.execute(createOptionalField, task, "Due");
+  ok(priority && points && due);
+  ok(w.execute(configureField, priority.field, { dataType: "options" }));
+  ok(w.execute(configureField, points.field, { dataType: "integer" }));
+  ok(w.execute(configureField, due.field, { dataType: "date" }));
+
+  const p0 = w.execute(addFieldOption, priority.field, "P0");
+  const p1 = w.execute(addFieldOption, priority.field, "P1");
+  ok(p0 && p1);
+
+  const hub = named(w, "Release Hub");
+  const t1 = named(w, "Release 1", hub);
+  const t2 = named(w, "Release 2", hub);
+  const t3 = named(w, "Backlog item");
+  ok(w.execute(addTag, [t1, t2], task));
+  ok(w.execute(addTag, [t3], bug));
+  ok(w.execute(setDone, t2, true));
+
+  // Populate fields on t1 and t2.
+  const t1Pri = w.execute(insertOptionalField, t1, priority.field)!;
+  ok(w.execute(replaceFieldValue, t1Pri, p0));
+  const t1Pts = w.execute(insertOptionalField, t1, points.field)!;
+  ok(w.execute(editText, w.readOutline(t1Pts).rows[0]!.node, [{ insert: "8" }]));
+  const t1Due = w.execute(insertOptionalField, t1, due.field)!;
+  ok(w.execute(setDateValue, w.readOutline(t1Due).rows[0]!.node, "2026-04-10"));
+
+  const t2Pri = w.execute(insertOptionalField, t2, priority.field)!;
+  ok(w.execute(replaceFieldValue, t2Pri, p1));
+  const t2Pts = w.execute(insertOptionalField, t2, points.field)!;
+  ok(w.execute(editText, w.readOutline(t2Pts).rows[0]!.node, [{ insert: "3" }]));
+  const t2Due = w.execute(insertOptionalField, t2, due.field)!;
+  ok(w.execute(setDateValue, w.readOutline(t2Due).rows[0]!.node, "2026-04-20"));
+
+  // t3 links to hub via reference child.
+  ok(w.execute(insertReference, { workspace: w.id, node: hub }, { kind: "insert", parent: t3 }));
+
+  const search = named(w, "Query");
+  ok(w.execute(convertToSearch, { parent: w.system.home, node: search }, [], "Query"));
+  const exprContainer = w.readSearchExpressionContainer(search);
+  ok(exprContainer !== undefined);
+  equal(w.canNavigateTo(exprContainer), false);
+
+  // 1. Field equals option node + TODO keyword.
+  ok(
+    w.execute(setSearchExpression, search, [
+      { type: "supertag", tag: task },
+      { type: "field", field: priority.field, match: { kind: "equals", value: p0 } },
+      { type: "todo" },
+    ]),
+  );
+  deepStrictEqual(
+    w.readLiveSearch(search)?.matches.map((m) => m.node),
+    [t1],
+  );
+  ok(w.describeSearchExpression(search).includes("#Task"));
+  ok(w.describeSearchExpression(search).includes("Priority = P0"));
+
+  // 2. OR + NOT combination: (#Task OR #Bug) AND NOT DONE.
+  ok(
+    w.execute(setSearchExpression, search, [
+      {
+        type: "or",
+        clauses: [
+          { type: "supertag", tag: task },
+          { type: "supertag", tag: bug },
+        ],
+      },
+      { type: "not", clause: { type: "done", done: true } },
+    ]),
+  );
+  deepStrictEqual(new Set(w.readLiveSearch(search)?.matches.map((m) => m.node)), new Set([t1, t3]));
+
+  // 3. Field set / notSet / notDefined + numeric GT + date LT.
+  ok(
+    w.execute(setSearchExpression, search, [
+      { type: "field", field: priority.field, match: { kind: "set" } },
+      { type: "gt", field: points.field, value: "5" },
+      { type: "lt", field: due.field, value: "2026-04-15" },
+    ]),
+  );
+  deepStrictEqual(
+    w.readLiveSearch(search)?.matches.map((m) => m.node),
+    [t1],
+  );
+
+  // 4. LINKS TO matches both direct reference (t3 -> hub) and field value reference (t1 -> p0).
+  ok(w.execute(setSearchExpression, search, [{ type: "linksTo", target: hub }]));
+  deepStrictEqual(
+    w.readLiveSearch(search)?.matches.map((m) => m.node),
+    [t3],
+  );
+  ok(w.execute(setSearchExpression, search, [{ type: "linksTo", target: p0 }]));
+  deepStrictEqual(
+    w.readLiveSearch(search)?.matches.map((m) => m.node),
+    [t1],
+  );
+
+  // 5. Regex and substring text clauses never match their own query literal nodes (excluded from LiveSearch and global index).
+  ok(w.execute(setSearchExpression, search, [{ type: "text", text: "/^Release\\s+\\d+$/i" }]));
+  deepStrictEqual(new Set(w.readLiveSearch(search)?.matches.map((m) => m.node)), new Set([t1, t2]));
+
+  ok(w.execute(setSearchExpression, search, [{ type: "text", text: "Backlog" }]));
+  deepStrictEqual(
+    w.readLiveSearch(search)?.matches.map((m) => m.node),
+    [t3],
+  );
+  const literalClause = w.readOutline(exprContainer).rows[0]!.node as NodeId;
+  equal(w.readSearchIndexRecord(literalClause).entry, undefined);
+
+  // 6. Direct outline editing on the expression container updates matches immediately and supports Undo.
+  ok(w.execute(deleteOccurrence, { parent: exprContainer, node: literalClause }));
+  ok(w.execute(insertReference, { workspace: w.id, node: bug }, { kind: "insert", parent: exprContainer }));
+  deepStrictEqual(
+    w.readLiveSearch(search)?.matches.map((m) => m.node),
+    [t3],
+  );
+  ok(w.undo());
+  deepStrictEqual(w.readLiveSearch(search)?.matches ?? [], []);
 });

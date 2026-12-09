@@ -1,6 +1,6 @@
 // Purpose: Decides whether a node is present and reads the facts presence gates, such as its owner and kind.
 
-import { creation, real, support } from "../store/facts.ts";
+import { creation, real, support, tupleDefinitionEdits } from "../store/facts.ts";
 import type { JournalDate } from "../journal/date.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "./graph.ts";
@@ -77,7 +77,14 @@ function creationFactsRead(graph: Graph, id: NodeId): boolean {
 }
 
 export function tupleDefinitionRead(graph: Graph, id: NodeId): NodeId | undefined {
-  return creationFactsRead(graph, id) ? creation.tupleDefinitionId.read(graph.store, id) : undefined;
+  if (!isPresent(graph, id)) {
+    return undefined;
+  }
+  const edited = tupleDefinitionEdits.read(graph.store, id);
+  if (edited !== undefined) {
+    return edited ?? undefined;
+  }
+  return real.read(graph.store, id) ? undefined : creation.tupleDefinitionId.read(graph.store, id);
 }
 
 export function descriptionRead(graph: Graph, id: NodeId): string | undefined {

@@ -7,7 +7,7 @@ import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { referrers } from "../graph/referrers.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { inlineMentions, nameLength, runs, type Format } from "../store/text.ts";
+import { dateInsert, inlineDates, inlineMentions, nameLength, runs, type Format } from "../store/text.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { mentionCaption } from "../projection/line-text.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -17,7 +17,7 @@ import { endOf } from "../operations/command-guards.ts";
 import { deleteMe } from "../operations/delete.ts";
 import { canEditName } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
-import { inlineRangeForWrite, type InlineRange } from "./address.ts";
+import { inlineRangeForWrite, nodeForWrite, type InlineRange } from "./address.ts";
 import { applied } from "./text.ts";
 
 const FORMATS: readonly Format[] = ["bold", "italic", "strike", "code"];
@@ -90,6 +90,49 @@ export function unlink(writer: Writer, range: InlineRange): boolean {
     }
   }
   return true;
+}
+
+/**
+ * Replaces a node's name with an inline date mark (`YYYY-MM-DD` or `YYYY-MM-DD/YYYY-MM-DD`), or
+ * clears its name when `dateIso` is empty, running standard inline mention cleanup if the previous
+ * name held mentions. Returns the written node id, or `undefined` when refused or unchanged.
+ */
+export function setDateValue(writer: Writer, address: NodeAddress, dateIso: string): NodeId | undefined {
+  const { graph } = writer;
+  const host = resolveAddress(graph, address);
+  if (!canEditName(graph, endOf(host))) {
+    return undefined;
+  }
+  const stored = storedNode(host);
+  const currentName = nameOf(graph, stored);
+  const currentDates = inlineDates(currentName);
+  const currentLength = nameLength(currentName);
+  if (
+    (dateIso === "" && currentLength === 0) ||
+    (dateIso !== "" && currentLength === 1 && currentDates.length === 1 && currentDates[0] === dateIso)
+  ) {
+    return undefined;
+  }
+  const node = nodeForWrite(writer, host);
+  if (node === undefined) {
+    return undefined;
+  }
+  const priorMentions = new Set(inlineNodes(graph, node));
+  for (const target of priorMentions) {
+    removeAliasAt(writer, node, target);
+    if (ownerOf(graph, target) === node) {
+      deleteMe(writer, target, node);
+    }
+  }
+  writer.touch(node);
+  const text = writableName(graph, node);
+  if (text.length > 0) {
+    text.delete(0, text.length);
+  }
+  if (dateIso !== "") {
+    text.applyDelta([dateInsert(dateIso)]);
+  }
+  return node;
 }
 
 /** The host's stored name, whatever its kind, still mentions the target. */

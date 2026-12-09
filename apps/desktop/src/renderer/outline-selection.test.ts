@@ -246,7 +246,7 @@ test("materialization-invariant copyId pathKey keeps selection and expandedOverr
       workspace.execute(
         convertToSearch,
         { parent: folder, node: s },
-        { type: "childOf", parent: folder },
+        [{ type: "childOf", parent: folder }],
         `S${String(i)}`,
       );
     }

@@ -32,6 +32,25 @@ export const SYSTEM_ROLES = [
   "tags",
   "metaTemplate",
   "emptyValue",
+  "yes",
+  "no",
+  "searchAnd",
+  "searchOr",
+  "searchNot",
+  "searchChildOf",
+  "searchOwnedBy",
+  "searchLinksTo",
+  "searchLt",
+  "searchGt",
+  "searchDefined",
+  "searchNotDefined",
+  "searchSet",
+  "searchNotSet",
+  "searchParent",
+  "searchGrandparent",
+  "searchDone",
+  "searchNotDone",
+  "searchTodo",
 ] as const;
 
 export type SystemRole = (typeof SYSTEM_ROLES)[number];
@@ -56,6 +75,40 @@ export function isNavigationContainer(system: SystemNodes, id: NodeId): boolean 
 export function isJournalRoot(system: SystemNodes, id: NodeId): boolean {
   const base = journalRoot(system);
   return id === base || (id.startsWith(`${base}#`) && !id.slice(base.length + 1).includes(":"));
+}
+
+/** Built-in enum values that user tuples (such as Checkbox fields) may reference as values. */
+export function isSelectableSystemValue(system: SystemNodes, id: NodeId): boolean {
+  return id === system.yes || id === system.no;
+}
+
+/** Built-in search operator field definitions used as tuple endpoints inside search expressions. */
+export function isSearchOperator(system: SystemNodes, id: NodeId): boolean {
+  return (
+    id === system.searchAnd ||
+    id === system.searchOr ||
+    id === system.searchNot ||
+    id === system.searchChildOf ||
+    id === system.searchOwnedBy ||
+    id === system.searchLinksTo ||
+    id === system.searchLt ||
+    id === system.searchGt
+  );
+}
+
+/** Built-in sentinel values and keywords valid inside search expressions. */
+export function isSearchValueSentinel(system: SystemNodes, id: NodeId): boolean {
+  return (
+    id === system.searchDefined ||
+    id === system.searchNotDefined ||
+    id === system.searchSet ||
+    id === system.searchNotSet ||
+    id === system.searchParent ||
+    id === system.searchGrandparent ||
+    id === system.searchDone ||
+    id === system.searchNotDone ||
+    id === system.searchTodo
+  );
 }
 
 /** The workspace's containers: they live in the workspace itself, like any outline node. */

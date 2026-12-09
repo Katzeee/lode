@@ -1,0 +1,383 @@
+// Purpose: Guards CRDT-native field configuration, option resolution, non-blocking validation, hide rules, tuple conversion, checkbox done sync, auto-init, and usage reads.
+
+import { deepStrictEqual, equal, ok } from "node:assert/strict";
+import { test, type TestContext } from "node:test";
+import {
+  addFieldOption,
+  addFieldOptionSource,
+  addTag,
+  becomeTuple,
+  configureField,
+  convertToSearch,
+  create,
+  createOptionalField,
+  createSupertag,
+  deleteOccurrence,
+  editText,
+  findOrCreateJournalPart,
+  insertOptionalField,
+  isProjected,
+  makeFieldDiscoverable,
+  replaceFieldValue,
+  setDateValue,
+  setDone,
+  setDoneStateMapping,
+  setShowCheckbox,
+  setTupleVertical,
+  toggleCheckboxField,
+  Workspace,
+  type NodeId,
+} from "../index.ts";
+
+function open(t: TestContext, peer = 1n): Workspace {
+  const workspace = Workspace.create(peer);
+  t.after(() => workspace.close());
+  return workspace;
+}
+
+function named(workspace: Workspace, name: string, owner = workspace.system.home): NodeId {
+  return workspace.execute((scope) => {
+    const node = create(scope, owner);
+    ok(node);
+    editText(scope, node, [{ insert: name }]);
+    return node;
+  });
+}
+
+function exchange(a: Workspace, b: Workspace): void {
+  const fromA = a.version();
+  const fromB = b.version();
+  a.importUpdates(b.exportUpdates(fromA));
+  b.importUpdates(a.exportUpdates(fromB));
+}
+
+test("field configuration facts merge concurrently across peers, isolate Undo, and persist across snapshot reopen", (t) => {
+  const a = open(t, 1n);
+  const tag = a.execute(createSupertag, "Task");
+  const score = a.execute(createOptionalField, tag, "Score");
+  ok(score);
+
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  // Peer 1 configures dataType + required + minValue; Peer 2 concurrently configures hideField + maxValue.
+  ok(a.execute(configureField, score.field, { dataType: "number", required: true, minValue: 0 }));
+  ok(b.execute(configureField, score.field, { hideField: "when-empty", maxValue: 100 }));
+
+  exchange(a, b);
+  const reopened = Workspace.open(a.snapshot(), 3n);
+  t.after(() => reopened.close());
+
+  for (const w of [a, b, reopened]) {
+    const cfg = w.readFieldConfig(score.field);
+    equal(cfg.dataType, "number");
+    equal(cfg.required, true);
+    equal(cfg.hideField, "when-empty");
+    equal(cfg.minValue, 0);
+    equal(cfg.maxValue, 100);
+  }
+
+  // Idempotent configureField writes nothing and does not advance version.
+  const before = a.version();
+  equal(a.execute(configureField, score.field, { required: true, minValue: 0 }), false);
+  deepStrictEqual(a.version(), before);
+
+  // Undoing Peer 1 withdraws only Peer 1's settings while preserving Peer 2's hideField and maxValue.
+  ok(a.undo());
+  exchange(a, b);
+  for (const w of [a, b]) {
+    const cfg = w.readFieldConfig(score.field);
+    equal(cfg.dataType, "plain");
+    equal(cfg.required, false);
+    equal(cfg.minValue, undefined);
+    equal(cfg.hideField, "when-empty");
+    equal(cfg.maxValue, 100);
+  }
+});
+
+test("field options combine pre-determined options, dynamic node & live-search sources, auto-collected values, checkbox enums, and supertag instances", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const personTag = w.execute(createSupertag, "Person");
+  const engineerTag = w.execute(createSupertag, "Engineer");
+  ok(w.execute(addTag, [engineerTag], personTag));
+
+  const status = w.execute(createOptionalField, taskTag, "Status");
+  const assignee = w.execute(createOptionalField, taskTag, "Assignee");
+  const reviewed = w.execute(createOptionalField, taskTag, "Reviewed");
+  ok(status && assignee && reviewed);
+
+  // 1. Checkbox options return [no, yes].
+  ok(w.execute(configureField, reviewed.field, { dataType: "checkbox" }));
+  deepStrictEqual(w.readFieldOptions(reviewed.field), [w.system.no, w.system.yes]);
+
+  // 2. Options from supertag (instance) returns direct and sub-supertag live instances.
+  const alice = named(w, "Alice");
+  const bob = named(w, "Bob");
+  const trashedPerson = named(w, "Former");
+  ok(w.execute(addTag, [alice], personTag));
+  ok(w.execute(addTag, [bob, trashedPerson], engineerTag));
+  ok(w.execute(deleteOccurrence, { parent: w.system.home, node: trashedPerson }));
+  ok(w.execute(configureField, assignee.field, { dataType: "instance", sourceSupertag: personTag }));
+  deepStrictEqual(new Set(w.readFieldOptions(assignee.field)), new Set([alice, bob]));
+
+  // 3. Options field merges pre-determined + plain list source + live-search source + auto-collected values.
+  ok(w.execute(configureField, status.field, { dataType: "options" }));
+  const optTodo = w.execute(addFieldOption, status.field, "Todo");
+  const optDone = w.execute(addFieldOption, status.field, "Done");
+  ok(optTodo && optDone);
+
+  const externalList = named(w, "Extra Statuses");
+  const optBlocked = named(w, "Blocked", externalList);
+  ok(w.execute(addFieldOptionSource, status.field, externalList));
+
+  const dynamicTag = w.execute(createSupertag, "WorkflowState");
+  const optReview = named(w, "In Review");
+  ok(w.execute(addTag, [optReview], dynamicTag));
+  const searchSource = named(w, "Dynamic States");
+  ok(
+    w.execute(
+      convertToSearch,
+      { parent: w.system.home, node: searchSource },
+      [{ type: "supertag", tag: dynamicTag }],
+      "Dynamic States",
+    ),
+  );
+  ok(w.execute(addFieldOptionSource, status.field, searchSource));
+
+  // Create a task with an ad-hoc auto-collected status value.
+  const t1 = named(w, "Ship Core");
+  ok(w.execute(addTag, [t1], taskTag));
+  const t1Status = w.execute(insertOptionalField, t1, status.field);
+  ok(t1Status);
+  const adhocVal = w.readOutline(t1Status).rows[0]!.node;
+  ok(w.execute(editText, adhocVal, [{ insert: "Deferred" }]));
+
+  deepStrictEqual(
+    new Set(w.readFieldOptions(status.field)),
+    new Set([optTodo, optDone, optBlocked, optReview, adhocVal]),
+  );
+
+  // Turning off autocollect removes only ad-hoc auto-collected values while keeping explicit and source options.
+  ok(w.execute(configureField, status.field, { autocollect: false }));
+  deepStrictEqual(new Set(w.readFieldOptions(status.field)), new Set([optTodo, optDone, optBlocked, optReview]));
+});
+
+test("non-blocking validation checks required, instance, integer, number min/max, url, email, and date/range", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Item");
+  const host = named(w, "Record");
+  ok(w.execute(addTag, [host], tag));
+
+  const makeTupleWithValue = (fieldName: string, text?: string) => {
+    const opt = w.execute(createOptionalField, tag, fieldName);
+    ok(opt);
+    const tuple = w.execute(insertOptionalField, host, opt.field);
+    ok(tuple);
+    const val = w.readOutline(tuple).rows[0]!.node;
+    if (text !== undefined) {
+      ok(w.execute(editText, val, [{ insert: text }]));
+    }
+    return { field: opt.field, tuple, val };
+  };
+
+  // Required warning on empty plain field; skipped for checkbox.
+  const req = makeTupleWithValue("Summary");
+  ok(w.execute(configureField, req.field, { required: true }));
+  equal(w.validateFieldValue(req.tuple)?.code, "required");
+  equal(w.validateFieldValue(req.tuple)?.severity, "warning");
+  ok(w.execute(configureField, req.field, { dataType: "checkbox" }));
+  equal(w.validateFieldValue(req.tuple), undefined);
+
+  // Instance: untagged warning vs tagged valid.
+  const inst = makeTupleWithValue("Owner", "Unclassified");
+  ok(w.execute(configureField, inst.field, { dataType: "instance" }));
+  equal(w.validateFieldValue(inst.tuple)?.code, "invalid-instance");
+  ok(w.execute(addTag, [inst.val], tag));
+  equal(w.validateFieldValue(inst.tuple), undefined);
+
+  // Integer: error on decimal/alpha, warning on min/max, valid in bounds.
+  const intField = makeTupleWithValue("Count", "3.5");
+  ok(w.execute(configureField, intField.field, { dataType: "integer", minValue: 1, maxValue: 10 }));
+  equal(w.validateFieldValue(intField.tuple)?.code, "invalid-integer");
+  equal(w.validateFieldValue(intField.tuple)?.severity, "error");
+  ok(w.execute(editText, intField.val, [{ delete: 3 }, { insert: "0" }]));
+  equal(w.validateFieldValue(intField.tuple)?.code, "below-min");
+  ok(w.execute(editText, intField.val, [{ delete: 1 }, { insert: "12" }]));
+  equal(w.validateFieldValue(intField.tuple)?.code, "above-max");
+  ok(w.execute(editText, intField.val, [{ delete: 2 }, { insert: "5" }]));
+  equal(w.validateFieldValue(intField.tuple), undefined);
+
+  // Number: accepts decimal, rejects letters, validates min/max.
+  const numField = makeTupleWithValue("Weight", "abc");
+  ok(w.execute(configureField, numField.field, { dataType: "number", minValue: 0.5, maxValue: 9.5 }));
+  equal(w.validateFieldValue(numField.tuple)?.code, "invalid-number");
+  equal(w.validateFieldValue(numField.tuple)?.severity, "error");
+  ok(w.execute(editText, numField.val, [{ delete: 3 }, { insert: "4.25" }]));
+  equal(w.validateFieldValue(numField.tuple), undefined);
+
+  // URL & Email.
+  const urlField = makeTupleWithValue("Website", "not a url");
+  ok(w.execute(configureField, urlField.field, { dataType: "url" }));
+  equal(w.validateFieldValue(urlField.tuple)?.code, "invalid-url");
+  ok(w.execute(editText, urlField.val, [{ delete: 9 }, { insert: "https://lode.dev" }]));
+  equal(w.validateFieldValue(urlField.tuple), undefined);
+
+  const emailField = makeTupleWithValue("Email", "bad-email");
+  ok(w.execute(configureField, emailField.field, { dataType: "email" }));
+  equal(w.validateFieldValue(emailField.tuple)?.code, "invalid-email");
+  ok(w.execute(editText, emailField.val, [{ delete: 9 }, { insert: "team@lode.dev" }]));
+  equal(w.validateFieldValue(emailField.tuple), undefined);
+
+  // Date & inverted range + formatted read.
+  const dateField = makeTupleWithValue("Due", "tomorrow");
+  ok(w.execute(configureField, dateField.field, { dataType: "date" }));
+  equal(w.validateFieldValue(dateField.tuple)?.code, "invalid-date");
+  ok(w.execute(setDateValue, dateField.val, "2026-05-10/2026-05-01"));
+  equal(w.validateFieldValue(dateField.tuple)?.code, "invalid-date-range");
+  ok(w.execute(setDateValue, dateField.val, "2026-05-10"));
+  equal(w.validateFieldValue(dateField.tuple), undefined);
+  equal(w.formatFieldValue(dateField.tuple), "2026-05-10");
+});
+
+test("becomeTuple, makeFieldDiscoverable, setTupleVertical, shouldHideField, and readFieldUsage", (t) => {
+  const w = open(t);
+  const host = named(w, "Project Note");
+  const leaf = w.execute(create, host);
+  ok(leaf);
+
+  // 1. Convert empty leaf in-place to a tuple with a new local field definition; Undo restores plain leaf.
+  const tuple = w.execute(becomeTuple, { parent: host, node: leaf }, { name: "Priority" }, "High");
+  equal(tuple, leaf);
+  const row = w.readOutline(host).rows.find((r) => r.node === leaf)!;
+  equal(row.kind, "tuple");
+  ok(row.definition !== undefined);
+  const localFieldDef = row.definition as NodeId;
+  equal(w.formatFieldValue(leaf), "High");
+
+  // Undo restores the empty leaf cleanly; Redo restores the tuple.
+  ok(w.undo());
+  equal(w.readOutline(host).rows.find((r) => r.node === leaf)?.kind, undefined);
+  ok(w.redo());
+  equal(w.readOutline(host).rows.find((r) => r.node === leaf)?.kind, "tuple");
+
+  // Non-empty leaf is refused without advancing version.
+  const namedLeaf = named(w, "Not empty", host);
+  const beforeRefuse = w.version();
+  equal(w.execute(becomeTuple, { parent: host, node: namedLeaf }, { name: "Nope" }), undefined);
+  deepStrictEqual(w.version(), beforeRefuse);
+
+  // 2. Make discoverable moves local field definition to Schema while tuple keeps the same definition.
+  equal(
+    w.readOutline(w.system.schema).rows.some((r) => r.node === localFieldDef),
+    false,
+  );
+  ok(w.execute(makeFieldDiscoverable, localFieldDef));
+  equal(
+    w.readOutline(w.system.schema).rows.some((r) => r.node === localFieldDef),
+    true,
+  );
+  equal(w.readOutline(host).rows.find((r) => r.node === leaf)?.definition, localFieldDef);
+
+  // 3. Reuse the discovered field definition in another becomeTuple and check readFieldUsage ("Used in").
+  const otherHost = named(w, "Second Note");
+  const leaf2 = w.execute(create, otherHost);
+  ok(leaf2);
+  ok(w.execute(becomeTuple, { parent: otherHost, node: leaf2 }, { id: localFieldDef }, "Low"));
+
+  const tag = w.execute(createSupertag, "Ticket");
+  const opt = w.execute(createOptionalField, tag, "Extra");
+  ok(opt);
+  const tagLeaf = w.execute(create, tag);
+  ok(tagLeaf);
+  ok(w.execute(becomeTuple, { parent: tag, node: tagLeaf }, { id: localFieldDef }));
+
+  const usage = w.readFieldUsage(localFieldDef);
+  equal(usage.tupleCount, 2);
+  equal(usage.nodeCount, 2);
+  deepStrictEqual(usage.supertags, [tag]);
+
+  // 4. Horizontal vs vertical tuple layout toggles cleanly with Undo.
+  equal(w.isTupleVertical(leaf), false);
+  ok(w.execute(setTupleVertical, leaf, true));
+  equal(w.isTupleVertical(leaf), true);
+  ok(w.undo());
+  equal(w.isTupleVertical(leaf), false);
+
+  // 5. Hide field rules including template exemption.
+  ok(w.execute(configureField, localFieldDef, { hideField: "when-not-empty" }));
+  equal(w.shouldHideField(leaf), true);
+  equal(w.shouldHideField(leaf, { isTemplateOrConfig: true }), false);
+  ok(w.execute(configureField, localFieldDef, { hideField: "when-empty" }));
+  equal(w.shouldHideField(leaf), false);
+  ok(w.execute(configureField, localFieldDef, { hideField: "always" }));
+  equal(w.shouldHideField(leaf), true);
+  equal(w.shouldHideField(leaf, { isTemplateOrConfig: true }), false);
+  ok(w.execute(configureField, localFieldDef, { hideField: "when-default" }));
+  const taggedInst = named(w, "Ticket 1");
+  ok(w.execute(addTag, [taggedInst], tag));
+  const projectedTuple = w.readOutline(taggedInst).rows[0]!.node;
+  ok(isProjected(projectedTuple));
+  equal(w.shouldHideField(projectedTuple), false); // emptyField projection, not default template value
+});
+
+test("toggleCheckboxField syncs bidirectional Done state via system yes/no nodes, and autoInit fills date marks", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  ok(w.execute(setShowCheckbox, taskTag, true));
+  const completedField = w.execute(createOptionalField, taskTag, "Completed");
+  const createdOnField = w.execute(createOptionalField, taskTag, "Logged Date");
+  ok(completedField && createdOnField);
+
+  ok(w.execute(configureField, completedField.field, { dataType: "checkbox" }));
+  ok(
+    w.execute(setDoneStateMapping, taskTag, {
+      checked: [{ field: completedField.field, action: "setValues", values: [w.system.yes] }],
+      unchecked: [{ field: completedField.field, action: "setValues", values: [w.system.no] }],
+    }),
+  );
+
+  // Create task inside a journal day node to test ancestor-day-date autoInit too.
+  const day = w.execute(findOrCreateJournalPart, "2026-04-18", "day");
+  ok(day);
+  const task = named(w, "Review PR", day);
+  ok(w.execute(addTag, [task], taskTag));
+
+  const checkTuple = w.execute(insertOptionalField, task, completedField.field);
+  ok(checkTuple);
+
+  // Toggling checkbox field sets system.yes and marks host task Done.
+  ok(w.execute(toggleCheckboxField, checkTuple));
+  equal(w.readOutline(checkTuple).rows[0]!.node, w.system.yes);
+  equal(w.readDoneState(task).isDone, true);
+
+  // Toggling again sets system.no and marks host task not Done.
+  ok(w.execute(toggleCheckboxField, checkTuple));
+  equal(w.readOutline(checkTuple).rows[0]!.node, w.system.no);
+  equal(w.readDoneState(task).isDone, false);
+
+  // Marking host task Done updates checkbox tuple back to system.yes.
+  ok(w.execute(setDone, task, true));
+  equal(w.readOutline(checkTuple).rows[0]!.node, w.system.yes);
+
+  // Also works via direct replaceFieldValue with system.no.
+  ok(w.execute(replaceFieldValue, checkTuple, w.system.no));
+  equal(w.readDoneState(task).isDone, false);
+
+  // Auto-init with ancestor-day-date populates 2026-04-18 on insertOptionalField.
+  ok(w.execute(configureField, createdOnField.field, { dataType: "date", autoInit: "ancestor-day-date" }));
+  const dateTuple = w.execute(insertOptionalField, task, createdOnField.field);
+  ok(dateTuple);
+  equal(w.formatFieldValue(dateTuple), "2026-04-18");
+  equal(w.validateFieldValue(dateTuple), undefined);
+
+  // Auto-init with current-date on becomeTuple.
+  const todayField = w.execute(createOptionalField, taskTag, "TodayField");
+  ok(todayField);
+  ok(w.execute(configureField, todayField.field, { dataType: "date", autoInit: "current-date" }));
+  const leaf = w.execute(create, task);
+  ok(leaf);
+  const todayTuple = w.execute(becomeTuple, { parent: task, node: leaf }, { id: todayField.field }, "", "2026-04-20");
+  ok(todayTuple);
+  equal(w.formatFieldValue(todayTuple), "2026-04-20");
+});

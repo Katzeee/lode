@@ -3,12 +3,15 @@
 import type { Delta } from "loro-crdt";
 import { ownClearDoneStateMapping, ownDoneRecord, ownDoneStateMapping, ownShowCheckbox } from "../../done/reads.ts";
 import type { DoneRecord } from "../../done/types.ts";
+import { isTupleVertical, readFieldConfig } from "../../fields/reads.ts";
+import { DEFAULT_FIELD_CONFIG, type FieldConfig } from "../../fields/types.ts";
 import { nameOf } from "../../graph/content.ts";
-import { searchQueryRead } from "../../graph/document-type.ts";
+import { fieldOptionsContainerOf, fieldOptionSourcesContainerOf } from "../../graph/field-containers.ts";
 import type { Graph } from "../../graph/graph.ts";
 import { homepageContainerOf } from "../../graph/homepage.ts";
 import { optionalFieldsContainerOf } from "../../graph/optional-fields.ts";
 import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
+import { searchExpressionContainerOf } from "../../graph/search-expression.ts";
 import type { CreationFacts } from "../../store/facts.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { activeTags } from "../../tags/templates.ts";
@@ -27,13 +30,10 @@ import {
 } from "../../projection/readers.ts";
 import {
   materializeDoneMappingRules,
-  materializeQuery,
   materializeViewConfig,
   projectDoneMappingRules,
-  projectQuery,
   projectViewConfig,
   type ProjectedDoneMappingRule,
-  type ProjectedSearchQuery,
   type ProjectedViewConfig,
 } from "./remap.ts";
 
@@ -64,9 +64,11 @@ export type ProjectionReads = {
   readonly address: Projected;
   readonly owner: NodeAddress | undefined;
   readonly kind: CreationFacts["kind"];
+  readonly tupleVertical: boolean;
+  readonly fieldConfig: FieldConfig;
+  readonly fieldSourceSupertag: NodeAddress | undefined;
   readonly description: string | undefined;
   readonly journalDate: CreationFacts["journalDate"];
-  readonly searchQuery: ProjectedSearchQuery | undefined;
   readonly sharedView: ProjectedViewConfig | undefined;
   readonly doneState: DoneRecord | undefined;
   readonly showCheckbox: boolean | undefined;
@@ -84,6 +86,9 @@ export type ProjectionReads = {
   readonly tags: readonly ProjectedTagEntry[];
   readonly homepage: Projected | undefined;
   readonly optionalFields: Projected | undefined;
+  readonly fieldOptions: Projected | undefined;
+  readonly fieldOptionSources: Projected | undefined;
+  readonly searchExpression: Projected | undefined;
 };
 
 /**
@@ -98,7 +103,8 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const owner = ownerAt(graph, address);
   const kind = kindAt(graph, address);
   const definition = definitionAt(graph, address);
-  const rawQuery = searchQueryRead(graph, stored);
+  const vertical = isTupleVertical(graph, stored);
+  const fieldConfig = readFieldConfig(graph, stored);
   const rawView = sharedViewRead(graph, stored);
   const rawDone = ownDoneRecord(graph, stored);
   const rawShowCheckbox = ownShowCheckbox(graph, stored);
@@ -106,7 +112,13 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const rawClearDoneMapping = ownClearDoneStateMapping(graph, stored);
   const rawFieldDefaults = tableFieldDefaultEntriesRead(graph, stored);
   const remappedTargets: NodeAddress[] = [];
-  const searchQuery = rawQuery === undefined ? undefined : projectQuery(graph, address, rawQuery, remappedTargets);
+  const fieldSourceSupertag =
+    fieldConfig.sourceSupertag === undefined
+      ? undefined
+      : throughBoundary(graph, contextOf(address), fieldConfig.sourceSupertag);
+  if (fieldSourceSupertag !== undefined && isProjected(fieldSourceSupertag)) {
+    remappedTargets.push(fieldSourceSupertag);
+  }
   const sharedView = rawView === undefined ? undefined : projectViewConfig(graph, address, rawView, remappedTargets);
   const doneStateMapping =
     rawDoneMapping === undefined ? undefined : projectDoneMappingRules(graph, address, rawDoneMapping, remappedTargets);
@@ -123,22 +135,24 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   });
   const children = childrenOf(graph, address).map((line) => line.node);
   const tags = projectedTagEntries(graph, address);
-  const homepageContainer = homepageContainerOf(graph, stored);
-  const projectedHomepage =
-    homepageContainer === undefined ? undefined : project(graph, contextOf(address), homepageContainer);
-  const homepage = projectedHomepage !== undefined && isProjected(projectedHomepage) ? projectedHomepage : undefined;
-  const optionalContainer = optionalFieldsContainerOf(graph, stored);
-  const projectedOptional =
-    optionalContainer === undefined ? undefined : project(graph, contextOf(address), optionalContainer);
-  const optionalFields =
-    projectedOptional !== undefined && isProjected(projectedOptional) ? projectedOptional : undefined;
+  const projectContainer = (container: NodeId | undefined): Projected | undefined => {
+    const projected = container === undefined ? undefined : project(graph, contextOf(address), container);
+    return projected !== undefined && isProjected(projected) ? projected : undefined;
+  };
+  const homepage = projectContainer(homepageContainerOf(graph, stored));
+  const optionalFields = projectContainer(optionalFieldsContainerOf(graph, stored));
+  const fieldOptions = projectContainer(fieldOptionsContainerOf(graph, stored));
+  const fieldOptionSources = projectContainer(fieldOptionSourcesContainerOf(graph, stored));
+  const searchExpression = projectContainer(searchExpressionContainerOf(graph, stored));
   return {
     address,
     owner,
     kind,
+    tupleVertical: vertical,
+    fieldConfig,
+    fieldSourceSupertag,
     description: descriptionRead(graph, stored),
     journalDate: journalDateRead(graph, stored),
-    searchQuery,
     sharedView,
     doneState: rawDone.done ? rawDone : undefined,
     showCheckbox: rawShowCheckbox,
@@ -160,6 +174,9 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     tags,
     homepage,
     optionalFields,
+    fieldOptions,
+    fieldOptionSources,
+    searchExpression,
   };
 }
 
@@ -200,13 +217,14 @@ export function creationFacts(
     field: softIdOf(entry.field),
     order: entry.order,
   }));
+  const fc = reads.fieldConfig;
   return {
     id,
     kind: reads.kind,
     tupleDefinitionId: reads.definition === undefined ? undefined : idOf(reads.definition),
+    tupleVertical: reads.tupleVertical ? true : undefined,
     description: reads.description,
     journalDate: reads.journalDate,
-    searchQuery: reads.searchQuery === undefined ? undefined : materializeQuery(reads.searchQuery, softIdOf),
     sharedView: reads.sharedView === undefined ? undefined : materializeViewConfig(reads.sharedView, softIdOf),
     doneState: reads.doneState,
     showCheckbox: reads.showCheckbox,
@@ -216,6 +234,15 @@ export function creationFacts(
       reads.clearDoneStateMapping === undefined
         ? undefined
         : materializeDoneMappingRules(reads.clearDoneStateMapping, softIdOf),
+    fieldDataType: fc.dataType !== DEFAULT_FIELD_CONFIG.dataType ? fc.dataType : undefined,
+    fieldCardinality: fc.cardinality !== DEFAULT_FIELD_CONFIG.cardinality ? fc.cardinality : undefined,
+    fieldRequired: fc.required !== DEFAULT_FIELD_CONFIG.required ? fc.required : undefined,
+    fieldHide: fc.hideField !== DEFAULT_FIELD_CONFIG.hideField ? fc.hideField : undefined,
+    fieldAutocollect: fc.autocollect !== DEFAULT_FIELD_CONFIG.autocollect ? fc.autocollect : undefined,
+    fieldSourceSupertag: reads.fieldSourceSupertag === undefined ? undefined : softIdOf(reads.fieldSourceSupertag),
+    fieldMinValue: fc.minValue,
+    fieldMaxValue: fc.maxValue,
+    fieldAutoInit: fc.autoInit !== DEFAULT_FIELD_CONFIG.autoInit ? fc.autoInit : undefined,
     tableFieldDefaults: tableFieldDefaults.length > 0 ? tableFieldDefaults : undefined,
     tags: tags.length > 0 ? tags : undefined,
     sourceId: reads.sourceId,

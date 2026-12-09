@@ -9,7 +9,7 @@ import {
   sameAddress,
   type NodeAddress,
   type NodeId,
-  type SearchQuery,
+  type SearchClauseSpec,
   type Workspace,
 } from "@lode/core";
 import { Button, Dialog, Flex, Icon, List, SegmentedControl, Text, TextField } from "@cairn/ui";
@@ -56,14 +56,16 @@ export function SupertagTabDialogs({
     if (trimmed === "") {
       return;
     }
-    const base: SearchQuery = { type: "supertag", tag: supertagId };
-    const query: SearchQuery =
+    const clauses: readonly SearchClauseSpec[] =
       doneFilter === "all"
-        ? base
-        : { type: "and", clauses: [base, { type: "done", done: doneFilter === "completed" }] };
+        ? [{ type: "supertag", tag: supertagId }]
+        : [
+            { type: "supertag", tag: supertagId },
+            { type: "done", done: doneFilter === "completed" },
+          ];
     const created = replica.execute(addSupertagSearchTab, supertag, {
       name: trimmed,
-      query,
+      clauses,
       viewType: "table",
     });
     onClose();

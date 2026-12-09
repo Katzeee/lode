@@ -3,7 +3,14 @@
 import { ownerOf } from "../../graph/presence.ts";
 import { lists } from "../../graph/occurrences.ts";
 import type { LaterFact } from "../../store/allocate.ts";
-import { homepageId, nextDerivedId, optionalFieldsId } from "../../store/derived-id.ts";
+import {
+  fieldOptionsId,
+  fieldOptionSourcesId,
+  homepageId,
+  nextDerivedId,
+  optionalFieldsId,
+  searchExpressionId,
+} from "../../store/derived-id.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { copyId, isProjected, storedNode, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { resolveThrough } from "../../projection/resolve.ts";
@@ -82,6 +89,9 @@ export class Copier {
       ...reads.tags.map((tag) => tag.tag),
       reads.homepage,
       reads.optionalFields,
+      reads.fieldOptions,
+      reads.fieldOptionSources,
+      reads.searchExpression,
     ]) {
       if (next !== undefined) {
         this.#read(next);
@@ -188,6 +198,15 @@ export class Copier {
     }
     if (reads.optionalFields !== undefined) {
       this.#ownDerivedContainer(id, reads.optionalFields, optionalFieldsId(id));
+    }
+    if (reads.fieldOptions !== undefined) {
+      this.#ownDerivedContainer(id, reads.fieldOptions, fieldOptionsId(id));
+    }
+    if (reads.fieldOptionSources !== undefined) {
+      this.#ownDerivedContainer(id, reads.fieldOptionSources, fieldOptionSourcesId(id));
+    }
+    if (reads.searchExpression !== undefined) {
+      this.#ownDerivedContainer(id, reads.searchExpression, searchExpressionId(id, "creation"));
     }
     return id;
   }

@@ -714,7 +714,7 @@ test("live-search indent/outdent guards: refuses indent into/under search and ou
     { name: "Child", parent: "N" },
   ]);
   const [H, S, N, Child] = [id("home"), id("S"), id("N"), id("Child")];
-  strictEqual(exec(r!, convertToSearch, { parent: H, node: S }, { type: "empty" }, "Search"), S);
+  strictEqual(exec(r!, convertToSearch, { parent: H, node: S }, [], "Search"), S);
   // Add an owned child OwnX under live search S and list N as a child under S to test real grandparent path.
   const OwnX = exec(r!, create, S)!;
   insertListing(r!.store, S, N);

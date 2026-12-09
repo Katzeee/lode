@@ -1,0 +1,234 @@
+// Purpose: Exposes the committed read surface of a Workspace replica over its graph, fields, views, search, and navigation.
+
+import { readDoneState, readDoneStateMapping } from "../done/reads.ts";
+import type { EffectiveDoneMapping, EffectiveDoneState } from "../done/types.ts";
+import {
+  isTupleVertical,
+  readAutoCollectedFieldValues,
+  readFieldConfig,
+  readFieldOptions,
+  readFieldUsage,
+} from "../fields/reads.ts";
+import type { FieldConfig, FieldUsage, FieldValidationResult } from "../fields/types.ts";
+import { formatFieldValue, shouldHideField, validateFieldValue } from "../fields/validate.ts";
+import { fieldOptionsContainerOf, fieldOptionSourcesContainerOf } from "../graph/field-containers.ts";
+import type { Graph } from "../graph/graph.ts";
+import { canNavigateTo } from "../graph/navigation.ts";
+import type { OptionalFieldEntry } from "../graph/optional-fields.ts";
+import type { SystemNodes } from "../graph/system-nodes.ts";
+import type { JournalDate, JournalGranularity } from "../journal/date.ts";
+import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
+import type { NodeAddress } from "../projection/address.ts";
+import {
+  readAvailableOptionalFields,
+  readCandidateFields,
+  readSupertagOptionalFields,
+} from "../projection/optional-fields.ts";
+import { stableNodeId } from "../projection/resolve.ts";
+import {
+  describeSearchExpression,
+  readLiveSearch,
+  searchExpressionAt,
+  type LiveSearch,
+  type SearchOptions,
+} from "../search/reads.ts";
+import { support, workspaceEditors } from "../store/facts.ts";
+import type { NodeId } from "../store/node-id.ts";
+import type { NodeReference } from "../store/reference.ts";
+import { readNodeView, readViewItems, type NodeViewItems } from "../views/reads.ts";
+import type { EffectiveNodeView } from "../views/view.ts";
+import { readAncestors } from "./ancestors.ts";
+import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
+import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
+import { readJournalDefaultTags } from "./journal-defaults.ts";
+import { readNavigation, type NavigationList } from "./navigation.ts";
+import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
+import {
+  readPublishedSupertags,
+  readSearchIndexRecord,
+  readTextTagSuggestions,
+  type SearchEntry,
+  type SearchIndexRecord,
+  type TextTagSuggestions,
+} from "./search.ts";
+
+/** Committed read methods inherited by `Workspace`; subclasses supply the graph and open/committed guard. */
+export abstract class WorkspaceReads {
+  abstract readonly system: SystemNodes;
+  protected abstract committedGraph(): Graph;
+
+  readNodeHeader(address: NodeAddress): NodeHeader {
+    return readNodeHeader(this.committedGraph(), address);
+  }
+
+  /** The exact NodeId this address holds now or will allocate on next materialization (generation-aware). */
+  readStableId(address: NodeAddress): NodeId {
+    return stableNodeId(this.committedGraph(), address);
+  }
+
+  /** Physical owners, nearest first, excluding the subject and stopping at Home, Schema, Trash or root. */
+  readAncestors(address: NodeAddress): NodeId[] {
+    return readAncestors(this.committedGraph(), address);
+  }
+
+  readJournalDate(address: NodeAddress): JournalDate | undefined {
+    return readJournalDate(this.committedGraph(), address);
+  }
+
+  adjacentJournalDate(address: NodeAddress, offset: number): JournalDate | undefined {
+    return adjacentJournalDate(this.committedGraph(), address, offset);
+  }
+
+  findAdjacentJournalPart(address: NodeAddress, offset: number): NodeId | undefined {
+    return findAdjacentJournalPart(this.committedGraph(), address, offset);
+  }
+
+  readJournalDefaultTags(granularity: JournalGranularity): NodeId[] {
+    return readJournalDefaultTags(this.committedGraph(), granularity);
+  }
+
+  findJournalPart(date: string, granularity: JournalGranularity = "day"): NodeId | undefined {
+    return findJournalPart(this.committedGraph(), date, granularity);
+  }
+
+  readNavigation(list: NavigationList): NodeReference[] {
+    return readNavigation(this.committedGraph(), list);
+  }
+
+  canNavigateTo(node: NodeId): boolean {
+    return canNavigateTo(this.committedGraph(), node);
+  }
+
+  readPublishedSupertags(): SearchEntry[] {
+    return readPublishedSupertags(this.committedGraph());
+  }
+
+  readLiveSearch(address: NodeAddress, options?: SearchOptions): LiveSearch | undefined {
+    return readLiveSearch(this.committedGraph(), address, options);
+  }
+
+  readSearchExpressionContainer(address: NodeAddress): NodeId | undefined {
+    return searchExpressionAt(this.committedGraph(), address);
+  }
+
+  describeSearchExpression(address: NodeAddress): string {
+    return describeSearchExpression(this.committedGraph(), address);
+  }
+
+  readFieldConfig(address: NodeAddress): FieldConfig {
+    return readFieldConfig(this.committedGraph(), address);
+  }
+
+  readFieldOptions(fieldAddress: NodeAddress): NodeId[] {
+    return readFieldOptions(this.committedGraph(), fieldAddress);
+  }
+
+  readAutoCollectedFieldValues(fieldAddress: NodeAddress): NodeId[] {
+    return readAutoCollectedFieldValues(this.committedGraph(), fieldAddress);
+  }
+
+  readFieldOptionsContainer(field: NodeId): NodeId | undefined {
+    return fieldOptionsContainerOf(this.committedGraph(), field);
+  }
+
+  readFieldOptionSourcesContainer(field: NodeId): NodeId | undefined {
+    return fieldOptionSourcesContainerOf(this.committedGraph(), field);
+  }
+
+  validateFieldValue(tupleAddress: NodeAddress): FieldValidationResult | undefined {
+    return validateFieldValue(this.committedGraph(), tupleAddress);
+  }
+
+  formatFieldValue(tupleAddress: NodeAddress): string {
+    return formatFieldValue(this.committedGraph(), tupleAddress);
+  }
+
+  shouldHideField(tupleAddress: NodeAddress, options?: { readonly isTemplateOrConfig?: boolean }): boolean {
+    return shouldHideField(this.committedGraph(), tupleAddress, options);
+  }
+
+  isTupleVertical(tupleAddress: NodeAddress): boolean {
+    return isTupleVertical(this.committedGraph(), tupleAddress);
+  }
+
+  readFieldUsage(fieldAddress: NodeAddress): FieldUsage {
+    return readFieldUsage(this.committedGraph(), fieldAddress);
+  }
+
+  readNodeView(address: NodeAddress, accountId?: string): EffectiveNodeView {
+    return readNodeView(this.committedGraph(), address, accountId);
+  }
+
+  /** Registered editor account ids for this workspace, in deterministic sorted order. */
+  readWorkspaceEditors(): string[] {
+    return workspaceEditors.readAll(this.committedGraph().store, this.system.root);
+  }
+
+  /**
+   * Matches the reference system's `shouldCreateUserView()`: personal view overrides apply only when
+   * 2 or more editors collaborate in a workspace; single-user workspaces edit shared defaults directly.
+   */
+  usesPersonalViews(): boolean {
+    return this.readWorkspaceEditors().length >= 2;
+  }
+
+  readViewItems(address: NodeAddress, accountId?: string, options?: SearchOptions): NodeViewItems {
+    return readViewItems(this.committedGraph(), address, accountId, options);
+  }
+
+  readSupertagHomepage(address: NodeAddress, accountId?: string): SupertagHomepage | undefined {
+    return readSupertagHomepage(this.committedGraph(), address, accountId);
+  }
+
+  readSupertagOptionalFields(address: NodeAddress): OptionalFieldEntry[] {
+    return readSupertagOptionalFields(this.committedGraph(), address);
+  }
+
+  readAvailableOptionalFields(address: NodeAddress): OptionalFieldEntry[] {
+    return readAvailableOptionalFields(this.committedGraph(), address);
+  }
+
+  readCandidateFields(address: NodeAddress): NodeId[] {
+    return readCandidateFields(this.committedGraph(), address);
+  }
+
+  readDoneState(address: NodeAddress): EffectiveDoneState {
+    return readDoneState(this.committedGraph(), address);
+  }
+
+  readDoneStateMapping(address: NodeAddress): EffectiveDoneMapping {
+    return readDoneStateMapping(this.committedGraph(), address);
+  }
+
+  /** Whether the text classifier can create a tag here, or offer an existing candidate. */
+  canTagFromText(host: NodeAddress, tag?: NodeId): boolean {
+    const graph = this.committedGraph();
+    return tag === undefined ? offersTextTagging(graph, host) : offersTypedTag(graph, host, tag);
+  }
+
+  /** Filters indexed candidates against one committed outline view before limiting the result. */
+  readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
+    return readTextTagSuggestions(this.committedGraph(), host, matches, limit);
+  }
+
+  searchIndexNodes(): IterableIterator<NodeId> {
+    return this.committedGraph().store.ownership.ids();
+  }
+
+  readSearchIndexRecord(node: NodeId): SearchIndexRecord {
+    return readSearchIndexRecord(this.committedGraph(), node);
+  }
+
+  /** Direct support as observed by index dependencies, independent of the supporting command's identity. */
+  readSearchIndexSupport(node: NodeId): boolean {
+    return support.read(this.committedGraph().store, node);
+  }
+
+  readOutline(address: NodeAddress): Outline {
+    return readOutline(this.committedGraph(), address);
+  }
+
+  readSidebarRows(address: NodeAddress): Outline["rows"] {
+    return readSidebarRows(this.committedGraph(), address);
+  }
+}

@@ -189,7 +189,7 @@ test("readViewItems merges real children under a search node with derived hits, 
   const topic = w.execute(createSupertag, "Topic");
   const search = named(w, "Topic search");
   equal(
-    w.execute(convertToSearch, { parent: w.system.home, node: search }, { type: "supertag", tag: topic }, "Search"),
+    w.execute(convertToSearch, { parent: w.system.home, node: search }, [{ type: "supertag", tag: topic }], "Search"),
     search,
   );
 
@@ -212,7 +212,7 @@ test("readViewItems merges real children under a search node with derived hits, 
 test("convertToPlainNode clears personal view overrides as well as shared default, and Undo restores both", (t) => {
   const w = open(t);
   const search = named(w, "My search");
-  equal(w.execute(convertToSearch, { parent: w.system.home, node: search }, { type: "empty" }, "Search"), search);
+  equal(w.execute(convertToSearch, { parent: w.system.home, node: search }, [], "Search"), search);
   ok(w.execute(setViewType, search, "table"));
   ok(w.execute(setViewType, search, "cards", "alice"));
   equal(w.readNodeView(search, "alice").config.viewType, "cards");
@@ -421,7 +421,7 @@ test("shared unfiltered sort writes back real children order while personal, fil
   const tag = w.execute(createSupertag, "ItemTag");
   const search = named(w, "Search");
   equal(
-    w.execute(convertToSearch, { parent: w.system.home, node: search }, { type: "supertag", tag: tag }, "Search"),
+    w.execute(convertToSearch, { parent: w.system.home, node: search }, [{ type: "supertag", tag: tag }], "Search"),
     search,
   );
   const manualB = named(w, "Z manual", search);

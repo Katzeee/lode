@@ -13,7 +13,7 @@ import type { Writer } from "../operations/writer.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { searchQueryAt } from "../search/reads.ts";
+import { isSearchAt } from "../search/reads.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { addressForWrite, occurrenceForWrite, type OccurrenceAddress } from "./address.ts";
 
@@ -22,7 +22,7 @@ function isSearchNodeWithOwnNodes(graph: Graph, address: NodeAddress): boolean {
   const resolved = resolveAddress(graph, address);
   return (
     !isProjected(resolved) &&
-    searchQueryAt(graph, resolved) !== undefined &&
+    isSearchAt(graph, resolved) &&
     listedNodes(graph, resolved).some((child) => ownerOf(graph, child) === resolved)
   );
 }

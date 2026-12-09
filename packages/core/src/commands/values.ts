@@ -3,8 +3,9 @@
 import { syncDoneState } from "../done/sync.ts";
 import { lists, listedNodes } from "../graph/occurrences.ts";
 import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
-import { sameAddress, type NodeAddress } from "../projection/address.ts";
+import { isInsideSearchExpression } from "../graph/search-expression.ts";
+import { isSearchValueSentinel, isSelectableSystemValue, isSystemNode } from "../graph/system-nodes.ts";
+import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { childrenOf, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -62,12 +63,16 @@ export function enterReference(writer: Writer, at: OccurrenceAddress, target: No
 export function replaceFieldValue(writer: Writer, tupleAddress: NodeAddress, target: NodeId): boolean {
   const { graph } = writer;
   const field = resolveAddress(graph, tupleAddress);
+  const targetAllowed =
+    !isSystemNode(graph.system, target) ||
+    isSelectableSystemValue(graph.system, target) ||
+    (!isProjected(field) && isInsideSearchExpression(graph, field) && isSearchValueSentinel(graph.system, target));
   if (
     kindAt(graph, field) !== "tuple" ||
     !canList(graph, endOf(field)) ||
     !graph.store.has(target) ||
     !isPresent(graph, target) ||
-    isSystemNode(graph.system, target) ||
+    !targetAllowed ||
     sameAddress(target, field)
   ) {
     return false;

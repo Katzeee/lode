@@ -3,6 +3,7 @@
 import * as alias from "../commands/alias.ts";
 import * as deletion from "../commands/delete.ts";
 import * as done from "../commands/done.ts";
+import * as fields from "../commands/fields.ts";
 import * as homepage from "../commands/homepage.ts";
 import * as inline from "../commands/inline.ts";
 import * as merge from "../commands/merge.ts";
@@ -17,6 +18,7 @@ import * as search from "../commands/search.ts";
 import * as split from "../commands/split.ts";
 import * as tags from "../commands/tags.ts";
 import * as text from "../commands/text.ts";
+import * as tuples from "../commands/tuples.ts";
 import * as values from "../commands/values.ts";
 import * as views from "../commands/views.ts";
 import { editorCommand } from "./command-scope.ts";
@@ -36,7 +38,17 @@ export const reorderNavigation = editorCommand(navigation.reorderNavigation);
 
 export const convertToSearch = editorCommand(search.convertToSearch);
 export const convertToPlainNode = editorCommand(search.convertToPlainNode);
-export const setSearchQuery = editorCommand(search.setSearchQuery);
+export const ensureSearchExpression = editorCommand(search.ensureSearchExpression);
+export const setSearchExpression = editorCommand(search.setSearchExpression);
+export const appendSearchClause = editorCommand(search.appendSearchClause);
+
+export const configureField = editorCommand(fields.configureField);
+export const addFieldOption = editorCommand(fields.addFieldOption);
+export const addFieldOptionSource = editorCommand(fields.addFieldOptionSource);
+export const makeFieldDiscoverable = editorCommand(fields.makeFieldDiscoverable);
+export const setTupleVertical = editorCommand(tuples.setTupleVertical);
+export const toggleCheckboxField = editorCommand(tuples.toggleCheckboxField);
+export const becomeTuple = editorCommand(tuples.becomeTuple);
 
 export const setNodeView = editorCommand(views.setNodeView);
 export const setViewType = editorCommand(views.setViewType);
@@ -75,6 +87,7 @@ export const deleteFromOwner = editorCommand(deletion.deleteFromOwner);
 export const deleteOccurrence = editorCommand(deletion.deleteOccurrence);
 export const deleteOccurrences = editorCommand(deletion.deleteOccurrences);
 export const deleteText = editorCommand(inline.deleteText);
+export const setDateValue = editorCommand(inline.setDateValue);
 export const unlink = editorCommand(inline.unlink);
 export const mergeBackward = editorCommand(merge.mergeBackward);
 export const mergeForward = editorCommand(merge.mergeForward);

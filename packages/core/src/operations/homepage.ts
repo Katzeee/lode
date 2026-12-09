@@ -3,10 +3,10 @@
 import { nameString } from "../graph/content.ts";
 import { homepageEntries } from "../graph/homepage.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
-import type { SearchQuery } from "../search/query.ts";
-import { defaultSearchId, homepageId, nextDerivedId } from "../store/derived-id.ts";
+import { defaultSearchId, homepageId, nextDerivedId, searchExpressionId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { DEFAULT_SUPERTAG_SEARCH_VIEW } from "../views/view.ts";
+import { listUnder } from "./listing.ts";
 import { setOwner } from "./owner.ts";
 import type { Writer } from "./writer.ts";
 
@@ -36,19 +36,25 @@ export function ensureDefaultSupertagSearch(writer: Writer, tag: NodeId): NodeId
     return homepageEntries(graph, tag)[0]!.node;
   }
   const search = nextDerivedId(graph.store, defaultSearchId(tag));
+  const exprContainer = searchExpressionId(search, "creation");
   const tagName = nameString(graph, tag);
   const title = tagName !== "" ? `Everything tagged #${tagName}` : "Everything tagged";
-  const query: SearchQuery = { type: "supertag", tag };
   writer.create([
     {
       id: search,
       parent: container,
       listed: true,
       kind: "search",
-      searchQuery: query,
       sharedView: DEFAULT_SUPERTAG_SEARCH_VIEW,
       nameBase: [{ insert: title }],
     },
+    {
+      id: exprContainer,
+      parent: search,
+      listed: false,
+      kind: "group",
+    },
   ]);
+  listUnder(writer, tag, exprContainer);
   return search;
 }

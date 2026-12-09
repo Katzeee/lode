@@ -6,7 +6,7 @@ import { addressKey, sameAddress, type NodeAddress } from "../projection/address
 import { outlineLines } from "../projection/outline.ts";
 import { ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { readLiveSearch, searchQueryAt } from "../search/reads.ts";
+import { isSearchAt, readLiveSearch } from "../search/reads.ts";
 import { addressForWrite, lineIndex, type OccurrenceAddress } from "./address.ts";
 import { indentInto, outdentInto, type IndentOptions } from "./outline.ts";
 
@@ -113,7 +113,7 @@ export function indentOccurrences(
       }
       const parent = addressForWrite(writer, item.parent);
       const node = addressForWrite(writer, item.node);
-      if (searchQueryAt(graph, parent) !== undefined) {
+      if (isSearchAt(graph, parent)) {
         continue;
       }
       const lines = outlineLines(graph, parent);
@@ -181,7 +181,7 @@ export function outdentOccurrences(writer: Writer, targets: readonly OutdentTarg
       continue;
     }
     let order = lineIndex(graph, parent, node);
-    if (order < 0 && searchQueryAt(graph, parent) !== undefined) {
+    if (order < 0 && isSearchAt(graph, parent)) {
       const matches = readLiveSearch(graph, parent)?.matches ?? [];
       order = matches.findIndex((match) => sameAddress(match.node, node));
     }

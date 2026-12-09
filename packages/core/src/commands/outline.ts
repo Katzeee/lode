@@ -14,7 +14,7 @@ import { outlineLines } from "../projection/outline.ts";
 import { ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
-import { readLiveSearch, searchQueryAt } from "../search/reads.ts";
+import { isSearchAt, readLiveSearch } from "../search/reads.ts";
 import { readDocId } from "../store/doc-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { lineIndex, nodeForWrite, occurrenceForWrite, type OccurrenceAddress } from "./address.ts";
@@ -133,7 +133,7 @@ export function indentInto(
   const { graph } = writer;
   const parent = resolveAddress(graph, at.parent);
   const node = resolveAddress(graph, at.node);
-  if (searchQueryAt(graph, parent) !== undefined || options?.above === null) {
+  if (isSearchAt(graph, parent) || options?.above === null) {
     return undefined;
   }
   const lines = outlineLines(graph, parent);
@@ -152,7 +152,7 @@ export function indentInto(
   } else {
     above = lines[index - 1]!.node;
   }
-  if (isSupertagAt(graph, above) || isFieldDefinitionAt(graph, above) || searchQueryAt(graph, above) !== undefined) {
+  if (isSupertagAt(graph, above) || isFieldDefinitionAt(graph, above) || isSearchAt(graph, above)) {
     return undefined;
   }
   const isCollapsedRef = options?.aboveExpanded === false && !sameAddress(ownerAt(graph, above), parent);
@@ -202,7 +202,7 @@ export function outdentInto(
   grandparent: NodeAddress,
 ): OutlineMoveResult | undefined {
   const { graph } = writer;
-  if (searchQueryAt(graph, grandparent) !== undefined) {
+  if (isSearchAt(graph, grandparent)) {
     return undefined;
   }
   const parent = resolveAddress(graph, at.parent);
@@ -212,7 +212,7 @@ export function outdentInto(
   if (above < 0) {
     return undefined;
   }
-  if (searchQueryAt(graph, parent) !== undefined) {
+  if (isSearchAt(graph, parent)) {
     const shownAsChild = lineIndex(graph, parent, node) >= 0;
     const targetId = storedNode(node);
     const shownAsMatch =

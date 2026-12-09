@@ -1,6 +1,7 @@
 // Purpose: Exposes the workspace and editor commands through the core package entry point.
 
 export type { InlineRange, OccurrenceAddress } from "./commands/address.ts";
+export type { BecomeTupleField } from "./commands/tuples.ts";
 export type { AddSupertagSearchTabOptions } from "./commands/homepage.ts";
 export type { CreatedOptionalField } from "./commands/optional-fields.ts";
 export type { IndentOptions, OutlineMoveResult } from "./commands/outline.ts";
@@ -15,6 +16,23 @@ export type {
   EffectiveDoneState,
 } from "./done/types.ts";
 export type { ChangeListener } from "./events/notifications.ts";
+export {
+  DEFAULT_FIELD_CONFIG,
+  FIELD_AUTO_INITS,
+  FIELD_CARDINALITIES,
+  FIELD_DATA_TYPES,
+  FIELD_HIDE_RULES,
+  type FieldAutoInit,
+  type FieldCardinality,
+  type FieldConfig,
+  type FieldConfigPatch,
+  type FieldDataType,
+  type FieldHideRule,
+  type FieldUsage,
+  type FieldValidationCode,
+  type FieldValidationResult,
+  type FieldValidationSeverity,
+} from "./fields/types.ts";
 export type { OptionalFieldEntry } from "./graph/optional-fields.ts";
 export type { SystemNodes } from "./graph/system-nodes.ts";
 export {
@@ -26,8 +44,9 @@ export {
   type Projected,
 } from "./projection/address.ts";
 export type { OutlineNameRun } from "./projection/line-text.ts";
-export type { SearchQuery } from "./search/query.ts";
+export type { SearchClauseSpec, SearchFieldMatchSpec, SearchTargetSpec } from "./search/query.ts";
 export type { LiveSearch, SearchMatch, SearchOptions } from "./search/reads.ts";
+export { dateInsert, inlineDates } from "./store/text.ts";
 export type { ChangeChannel, NodeChanges } from "./store/dependencies.ts";
 export { newDocId, type DocId } from "./store/doc-id.ts";
 export type { NodeId } from "./store/node-id.ts";

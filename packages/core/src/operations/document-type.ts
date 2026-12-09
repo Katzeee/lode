@@ -1,28 +1,28 @@
 // Purpose: Records pure document-type transitions (search, plain, and role kind assignment) cleanly in one place.
 
 import { kindRead } from "../graph/document-type.ts";
-import type { SearchQuery } from "../search/query.ts";
+import type { SearchClauseSpec } from "../search/query.ts";
 import {
   clearDoneStateMapping,
   doneStateMapping,
   kindEdits,
   personalView,
-  searchEdits,
   sharedView,
   showCheckbox,
   tableFieldDefaults,
   tagEntries,
 } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
+import { replaceSearchExpressionClauses } from "./search-expression.ts";
 import { addsTemplate } from "./tag-guards.ts";
 import { addTemplate } from "./tags.ts";
 import type { Writer } from "./writer.ts";
 
-export function activateSearch(writer: Writer, node: NodeId, query: SearchQuery): void {
+export function activateSearch(writer: Writer, node: NodeId, clauses: readonly SearchClauseSpec[] = []): void {
   const { command, graph } = writer;
   writer.touch(node);
   kindEdits.write(graph.store, node, command, { type: "search", generation: command });
-  searchEdits.write(graph.store, node, command, command, query);
+  replaceSearchExpressionClauses(writer, node, clauses, command);
 }
 
 /**

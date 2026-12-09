@@ -1,11 +1,13 @@
 // Purpose: Reads effective checkbox visibility, completion state, and inherited done-state field mappings.
 
+import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent, tupleDefinitionRead } from "../graph/presence.ts";
-import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
+import { isInsideSearchExpression } from "../graph/search-expression.ts";
+import { isNavigationContainer, isSelectableSystemValue, isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -47,9 +49,11 @@ export function isUsableDoneMappingValue(graph: Graph, value: NodeId): boolean {
     graph.store.has(value) &&
     isPresent(graph, value) &&
     !isInTrash(graph, value) &&
-    !isSystemNode(graph.system, value) &&
+    (!isSystemNode(graph.system, value) || isSelectableSystemValue(graph.system, value)) &&
     !isNavigationContainer(graph.system, value) &&
     !isHomepageContainer(graph, value) &&
+    !isFieldConfigContainer(graph, value) &&
+    !isInsideSearchExpression(graph, value) &&
     (!isInsideOptionalFieldsContainer(graph, value) || materializeAsSelf(graph, value))
   );
 }

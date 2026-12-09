@@ -15,7 +15,7 @@ import {
   removeSupertagTab,
   removeTag,
   reorderSupertagTab,
-  setSearchQuery,
+  setSearchExpression,
   setViewColumns,
   setViewFilters,
   setViewSort,
@@ -480,10 +480,13 @@ test("search tabs and view configs reject foreign or unresolvable node IDs witho
 
   const aDefaultTab = a.readSupertagHomepage(aTag)!.entries[0]!.node;
 
-  // Reject foreign tag queries in both addSupertagSearchTab and setSearchQuery.
-  equal(a.execute(addSupertagSearchTab, aTag, { name: "Bad Tab", query: { type: "supertag", tag: bTag } }), undefined);
+  // Reject foreign tag queries in both addSupertagSearchTab and setSearchExpression.
+  equal(
+    a.execute(addSupertagSearchTab, aTag, { name: "Bad Tab", clauses: [{ type: "supertag", tag: bTag }] }),
+    undefined,
+  );
   equal(a.readSupertagHomepage(aTag)!.entries.length, 1);
-  equal(a.execute(setSearchQuery, aDefaultTab, { type: "supertag", tag: bTag }), false);
+  equal(a.execute(setSearchExpression, aDefaultTab, [{ type: "supertag", tag: bTag }]), false);
 
   // Reject foreign/trashed fields and foreign supertags in view columns, filters, and sorts.
   equal(a.execute(setViewColumns, aContainer, [bField]), false);

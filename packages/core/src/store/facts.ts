@@ -2,47 +2,19 @@
 
 import type { Delta, LoroMap, PeerID, Value } from "loro-crdt";
 import type { DoneMappingRule, DoneRecord } from "../done/types.ts";
+import type { FieldAutoInit, FieldCardinality, FieldDataType, FieldHideRule } from "../fields/types.ts";
 import type { JournalDate } from "../journal/date.ts";
-import type { SearchQuery } from "../search/query.ts";
 import type { NodeViewConfig } from "../views/view.ts";
 import { peerOf, type CommandId } from "./command-id.ts";
-import {
-  readCommandRecords,
-  removeCommandRecords,
-  writeCommandRecord,
-  type CommandRecord,
-  type RecordCodec,
-} from "./command-contribution.ts";
-import {
-  compareCommands,
-  keysWithPrefix,
-  readAllCausalScopeEntries,
-  readAllCausalScopes,
-  readCausalValue,
-  writeAllCausalScopes,
-  writeCausalEntry,
-  type CausalEntry,
-} from "./causal-register.ts";
+import * as cmdContrib from "./command-contribution.ts";
+import * as causal from "./causal-register.ts";
 import { recordChange, type ChangeSet } from "./dependencies.ts";
-import type { Kind, KindChange, SearchGeneration } from "./kinds.ts";
+import type { Kind, KindChange } from "./kinds.ts";
 import type { NodeId } from "./node-id.ts";
 import { parseRelationKey, relationKey, sameRelation, type Relation } from "./relations.ts";
 import type { Store } from "./store.ts";
-import {
-  activeTableFieldDefaultEntries,
-  activeTableFieldDefaults,
-  addTableFieldDefaultEntry,
-  removeTableFieldDefaultEntries,
-  writeTableFieldDefaultBaseEntries,
-  type TableFieldDefaultRecord,
-} from "./table-field-defaults.ts";
-import {
-  activeTagEntries,
-  addTagEntry,
-  removeTagEntries,
-  writeTagBaseEntries,
-  type TagEntryRecord,
-} from "./tag-entries.ts";
+import * as tableDefaults from "./table-field-defaults.ts";
+import * as tagEntryStore from "./tag-entries.ts";
 
 /*
  * Choosing a fact's shape. A map key holds one value, the last writer's, and Undo puts back the value
@@ -152,15 +124,24 @@ function creationFact<T>(key: string, stores: (value: T) => boolean = () => true
 export const creation = {
   kind: creationFact<Kind>("kind"),
   tupleDefinitionId: creationFact<NodeId>("tupleDefinitionId"),
+  tupleVertical: creationFact<boolean>("tupleVertical"),
   description: creationFact<string>(DESCRIPTION, (value) => value !== ""),
   journalDate: creationFact<JournalDate>(JOURNAL_DATE),
   sourceId: creationFact<NodeId>("sourceId"),
-  searchQuery: creationFact<SearchQuery>("searchQuery"),
   sharedView: creationFact<NodeViewConfig>("sharedView"),
   doneState: creationFact<DoneRecord>("doneState"),
   showCheckbox: creationFact<boolean>("showCheckbox"),
   doneStateMapping: creationFact<readonly DoneMappingRule[]>("doneStateMapping"),
   clearDoneStateMapping: creationFact<readonly DoneMappingRule[]>("clearDoneStateMapping"),
+  fieldDataType: creationFact<FieldDataType>("fieldDataType"),
+  fieldCardinality: creationFact<FieldCardinality>("fieldCardinality"),
+  fieldRequired: creationFact<boolean>("fieldRequired"),
+  fieldHide: creationFact<FieldHideRule>("fieldHide"),
+  fieldAutocollect: creationFact<boolean>("fieldAutocollect"),
+  fieldSourceSupertag: creationFact<NodeId>("fieldSourceSupertag"),
+  fieldMinValue: creationFact<number>("fieldMinValue"),
+  fieldMaxValue: creationFact<number>("fieldMaxValue"),
+  fieldAutoInit: creationFact<FieldAutoInit>("fieldAutoInit"),
   /** The copied name a derived copy reads until its text is first written, marks included. */
   nameBase: creationFact<Delta<string>[]>(NAME_BASE),
 };
@@ -170,8 +151,8 @@ type ValueOf<F> = F extends CreationFact<infer T> ? T : never;
 /** The facts a node is created with, including per-entry creation tags and table field defaults gated by `!real`. */
 export type CreationFacts = {
   id: NodeId;
-  tags?: readonly TagEntryRecord[];
-  tableFieldDefaults?: readonly TableFieldDefaultRecord[];
+  tags?: readonly tagEntryStore.TagEntryRecord[];
+  tableFieldDefaults?: readonly tableDefaults.TableFieldDefaultRecord[];
 } & {
   [K in keyof typeof creation]?: ValueOf<(typeof creation)[K]>;
 };
@@ -189,10 +170,10 @@ export function writeCreationFacts(store: Store, facts: CreationFacts): void {
     }
   }
   if (facts.tags !== undefined && facts.tags.length > 0) {
-    writeTagBaseEntries(map, facts.tags);
+    tagEntryStore.writeTagBaseEntries(map, facts.tags);
   }
   if (facts.tableFieldDefaults !== undefined && facts.tableFieldDefaults.length > 0) {
-    writeTableFieldDefaultBaseEntries(map, facts.tableFieldDefaults);
+    tableDefaults.writeTableFieldDefaultBaseEntries(map, facts.tableFieldDefaults);
   }
 }
 
@@ -283,11 +264,11 @@ type CausalRegister<V> = {
  */
 function causalRegister<V>(
   prefix: string,
-  compare?: (a: CausalEntry<V>, b: CausalEntry<V>) => number,
+  compare?: (a: causal.CausalEntry<V>, b: causal.CausalEntry<V>) => number,
 ): CausalRegister<V> {
   return {
-    read: (store, id) => readCausalValue<V>(factsOf(store, id), prefix, compare),
-    write: (store, id, command, value) => writeCausalEntry(writableFacts(store, id), prefix, command, value),
+    read: (store, id) => causal.readCausalValue<V>(factsOf(store, id), prefix, compare),
+    write: (store, id, command, value) => causal.writeCausalEntry(writableFacts(store, id), prefix, command, value),
   };
 }
 
@@ -298,20 +279,45 @@ function causalRegister<V>(
  */
 export const kindEdits = causalRegister<KindChange>(
   "kind|",
-  (a, b) => Number(b.value.type === "kind") - Number(a.value.type === "kind") || compareCommands(a.command, b.command),
+  (a, b) =>
+    Number(b.value.type === "kind") - Number(a.value.type === "kind") || causal.compareCommands(a.command, b.command),
 );
 
 /**
- * Search query edits scoped to one search activation (`generation`). Causal frontier resolution means
- * sequential edits on one peer never arbitrarily outrank a concurrent edit on another, and Undo
- * withdraws only the undone edit.
+ * Mutable tuple field-definition endpoint for in-place `becomeTuple` conversions (`null` clears).
+ * Reverts cleanly on Undo without mutating creation facts.
  */
-export const searchEdits = {
-  read: (store: Store, id: NodeId, generation: SearchGeneration): SearchQuery | undefined =>
-    readCausalValue<SearchQuery>(factsOf(store, id), `search|${generation}|`),
-  write: (store: Store, id: NodeId, generation: SearchGeneration, command: CommandId, value: SearchQuery): void =>
-    writeCausalEntry(writableFacts(store, id), `search|${generation}|`, command, value),
-};
+export const tupleDefinitionEdits = causalRegister<NodeId | null>("tupleDef|");
+
+/** Tuple presentation layout: `true` renders as a vertical outline tree, `false` (default) as a horizontal row. */
+export const tupleVertical = causalRegister<boolean>("tupleVertical|");
+
+/** Field definition data type (`plain` by default). */
+export const fieldDataType = causalRegister<FieldDataType>("fieldType|");
+
+/** Field definition cardinality (`single` by default). */
+export const fieldCardinality = causalRegister<FieldCardinality>("fieldCard|");
+
+/** Whether missing field values show a non-blocking required warning (`false` by default). */
+export const fieldRequired = causalRegister<boolean>("fieldReq|");
+
+/** Visibility condition for field tuples in normal instance outlines (`never` by default). */
+export const fieldHide = causalRegister<FieldHideRule>("fieldHide|");
+
+/** Whether an `options` field automatically collects values used in tuples (`true` by default). */
+export const fieldAutocollect = causalRegister<boolean>("fieldAutoCol|");
+
+/** Source supertag for `instance` ("Options from supertag") fields (`null` clears). */
+export const fieldSourceSupertag = causalRegister<NodeId | null>("fieldSrcTag|");
+
+/** Minimum numeric constraint for `number`/`integer` fields (`null` clears). */
+export const fieldMinValue = causalRegister<number | null>("fieldMin|");
+
+/** Maximum numeric constraint for `number`/`integer` fields (`null` clears). */
+export const fieldMaxValue = causalRegister<number | null>("fieldMax|");
+
+/** Auto-initialization rule executed when creating/initializing a field (`none` by default). */
+export const fieldAutoInit = causalRegister<FieldAutoInit>("fieldAutoInit|");
 
 /** Shared default view configuration attached to any node (`null` explicitly clears to implicit Outline). */
 export const sharedView = causalRegister<NodeViewConfig | null>("view|shared|");
@@ -334,20 +340,21 @@ export const clearDoneStateMapping = causalRegister<readonly DoneMappingRule[] |
  * and pruning/clearing tombstones only observed entries.
  */
 export const tableFieldDefaults = {
-  readEntries: (store: Store, host: NodeId): TableFieldDefaultRecord[] =>
-    activeTableFieldDefaultEntries(factsOf(store, host), !real.read(store, host)),
+  readEntries: (store: Store, host: NodeId): tableDefaults.TableFieldDefaultRecord[] =>
+    tableDefaults.activeTableFieldDefaultEntries(factsOf(store, host), !real.read(store, host)),
   read: (store: Store, host: NodeId): NodeId[] =>
-    activeTableFieldDefaults(factsOf(store, host), !real.read(store, host)),
+    tableDefaults.activeTableFieldDefaults(factsOf(store, host), !real.read(store, host)),
   add: (store: Store, host: NodeId, field: NodeId, command: CommandId): string | undefined =>
-    addTableFieldDefaultEntry(writableFacts(store, host), !real.read(store, host), field, command, () =>
+    tableDefaults.addTableFieldDefaultEntry(writableFacts(store, host), !real.read(store, host), field, command, () =>
       store.nextCommandSequence(command),
     ),
   removeEntries: (
     store: Store,
     host: NodeId,
-    entries: readonly TableFieldDefaultRecord[],
+    entries: readonly tableDefaults.TableFieldDefaultRecord[],
     command: CommandId,
-  ): boolean => entries.length > 0 && removeTableFieldDefaultEntries(writableFacts(store, host), entries, command),
+  ): boolean =>
+    entries.length > 0 && tableDefaults.removeTableFieldDefaultEntries(writableFacts(store, host), entries, command),
   clearObserved: (store: Store, host: NodeId, command: CommandId): boolean =>
     tableFieldDefaults.removeEntries(store, host, tableFieldDefaults.readEntries(store, host), command),
 };
@@ -357,14 +364,15 @@ const workspaceEditorPrefix = (accountId: string): string => `${WORKSPACE_EDITOR
 /** Per-account workspace editor membership on the workspace root; drives multi-editor personal view policy. */
 export const workspaceEditors = {
   read: (store: Store, root: NodeId, accountId: string): boolean =>
-    readCausalValue<boolean>(factsOf(store, root), workspaceEditorPrefix(accountId)) === true,
+    causal.readCausalValue<boolean>(factsOf(store, root), workspaceEditorPrefix(accountId)) === true,
   readAll: (store: Store, root: NodeId): string[] =>
-    readAllCausalScopeEntries<boolean>(factsOf(store, root), WORKSPACE_EDITOR)
+    causal
+      .readAllCausalScopeEntries<boolean>(factsOf(store, root), WORKSPACE_EDITOR)
       .filter(([, active]) => active)
       .map(([scope]) => decodeURIComponent(scope))
       .sort(),
   write: (store: Store, root: NodeId, accountId: string, command: CommandId, active: boolean): void =>
-    writeCausalEntry(writableFacts(store, root), workspaceEditorPrefix(accountId), command, active),
+    causal.writeCausalEntry(writableFacts(store, root), workspaceEditorPrefix(accountId), command, active),
 };
 
 const personalViewPrefix = (accountId: string): string => `${PERSONAL_VIEW}${encodeURIComponent(accountId)}|`;
@@ -372,17 +380,17 @@ const personalViewPrefix = (accountId: string): string => `${PERSONAL_VIEW}${enc
 /** Per-account personal view override attached to any node; independent of other accounts and shared default. */
 export const personalView = {
   read: (store: Store, id: NodeId, accountId: string): NodeViewConfig | null | undefined =>
-    readCausalValue<NodeViewConfig | null>(factsOf(store, id), personalViewPrefix(accountId)),
+    causal.readCausalValue<NodeViewConfig | null>(factsOf(store, id), personalViewPrefix(accountId)),
   readAll: (store: Store, id: NodeId): NodeViewConfig[] =>
-    readAllCausalScopes<NodeViewConfig | null>(factsOf(store, id), PERSONAL_VIEW).filter(
-      (value): value is NodeViewConfig => value !== null,
-    ),
+    causal
+      .readAllCausalScopes<NodeViewConfig | null>(factsOf(store, id), PERSONAL_VIEW)
+      .filter((value): value is NodeViewConfig => value !== null),
   write: (store: Store, id: NodeId, accountId: string, command: CommandId, value: NodeViewConfig | null): void =>
-    writeCausalEntry(writableFacts(store, id), personalViewPrefix(accountId), command, value),
+    causal.writeCausalEntry(writableFacts(store, id), personalViewPrefix(accountId), command, value),
   clearAll(store: Store, id: NodeId, command: CommandId): void {
     const facts = factsOf(store, id);
-    if (facts && keysWithPrefix(facts, PERSONAL_VIEW).length > 0) {
-      writeAllCausalScopes<NodeViewConfig | null>(writableFacts(store, id), PERSONAL_VIEW, command, null);
+    if (facts && causal.keysWithPrefix(facts, PERSONAL_VIEW).length > 0) {
+      causal.writeAllCausalScopes<NodeViewConfig | null>(writableFacts(store, id), PERSONAL_VIEW, command, null);
     }
   },
 };
@@ -393,17 +401,17 @@ export const personalView = {
  * command, so concurrent adds survive removals and concurrent removals stay independently undoable.
  */
 export const tagEntries = {
-  read: (store: Store, host: NodeId): TagEntryRecord[] =>
-    activeTagEntries(factsOf(store, host), !real.read(store, host)),
+  read: (store: Store, host: NodeId): tagEntryStore.TagEntryRecord[] =>
+    tagEntryStore.activeTagEntries(factsOf(store, host), !real.read(store, host)),
   add: (store: Store, host: NodeId, tag: NodeId, command: CommandId): string =>
-    addTagEntry(writableFacts(store, host), tag, command, () => store.nextCommandSequence(command)),
+    tagEntryStore.addTagEntry(writableFacts(store, host), tag, command, () => store.nextCommandSequence(command)),
   removeTarget: (store: Store, host: NodeId, tag: NodeId, command: CommandId): boolean => {
     const observed = tagEntries.read(store, host).filter((entry) => entry.tag === tag);
-    return observed.length > 0 && removeTagEntries(writableFacts(store, host), observed, command);
+    return observed.length > 0 && tagEntryStore.removeTagEntries(writableFacts(store, host), observed, command);
   },
   clearObserved: (store: Store, host: NodeId, command: CommandId): boolean => {
     const observed = tagEntries.read(store, host);
-    return observed.length > 0 && removeTagEntries(writableFacts(store, host), observed, command);
+    return observed.length > 0 && tagEntryStore.removeTagEntries(writableFacts(store, host), observed, command);
   },
 };
 
@@ -412,29 +420,29 @@ export const entity = peerContribution("entity|", () => true, anyWriter);
 
 type CommandContribution<R> = {
   /** Every record the host stores, whoever wrote it. */
-  read(store: Store, host: NodeId): CommandRecord<R>[];
+  read(store: Store, host: NodeId): cmdContrib.CommandRecord<R>[];
   /**
    * Asserts `record` for `command`: deletes the keys of the same record this peer wrote earlier, so
    * sequential commands leave one key per peer, then writes the command's own key.
    */
   write(store: Store, host: NodeId, record: R, command: CommandId): void;
   /** Removes the records the caller observed; a record written concurrently elsewhere survives. */
-  remove(store: Store, host: NodeId, observed: readonly CommandRecord<R>[]): void;
+  remove(store: Store, host: NodeId, observed: readonly cmdContrib.CommandRecord<R>[]): void;
 };
 
 /** A fresh key per asserting command; `changed` updates what is derived from the host's records. */
 function commandContribution<R>(
-  codec: RecordCodec<R>,
+  codec: cmdContrib.RecordCodec<R>,
   changed: (store: Store, host: NodeId) => void,
 ): CommandContribution<R> {
   return {
-    read: (store, host) => readCommandRecords(factsOf(store, host), codec),
+    read: (store, host) => cmdContrib.readCommandRecords(factsOf(store, host), codec),
     write(store, host, record, command) {
-      writeCommandRecord(writableFacts(store, host), codec, record, command);
+      cmdContrib.writeCommandRecord(writableFacts(store, host), codec, record, command);
       changed(store, host);
     },
     remove(store, host, observed) {
-      removeCommandRecords(writableFacts(store, host), observed);
+      cmdContrib.removeCommandRecords(writableFacts(store, host), observed);
       changed(store, host);
     },
   };

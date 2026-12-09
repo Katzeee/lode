@@ -1,6 +1,7 @@
 // Purpose: Decides which template nodes projection and materialization share instead of copying.
 
 import type { NodeId } from "../store/node-id.ts";
+import { isFieldOptionsContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
@@ -17,7 +18,14 @@ export function materializeAsSelf(graph: Graph, node: NodeId): boolean {
   if (isFieldDefinition(graph, node)) {
     return true;
   }
-  const optionsTuple = ownerOf(graph, node);
+  const parent = ownerOf(graph, node);
+  if (parent !== undefined && isFieldOptionsContainer(graph, parent)) {
+    const field = ownerOf(graph, parent);
+    if (field !== undefined && isFieldDefinition(graph, field)) {
+      return true;
+    }
+  }
+  const optionsTuple = parent;
   if (
     optionsTuple === undefined ||
     !isTuple(graph, optionsTuple) ||

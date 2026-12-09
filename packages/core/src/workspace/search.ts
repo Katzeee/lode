@@ -4,6 +4,7 @@ import { nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { canNavigateTo } from "../graph/navigation.ts";
 import { ownerOf } from "../graph/presence.ts";
+import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
@@ -52,7 +53,10 @@ export function readTextTagSuggestions(
 
 export function readSearchIndexRecord(graph: Graph, node: NodeId): SearchIndexRecord {
   const { value, dependencies } = graph.store.reads.capture(() => {
-    return isSystemNode(graph.system, node) || node === graph.system.schema || !canNavigateTo(graph, node)
+    return isSystemNode(graph.system, node) ||
+      node === graph.system.schema ||
+      isInsideSearchExpression(graph, node) ||
+      !canNavigateTo(graph, node)
       ? undefined
       : readEntry(graph, node);
   });

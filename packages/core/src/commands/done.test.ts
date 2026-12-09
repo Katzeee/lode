@@ -392,18 +392,15 @@ test("SearchQuery and ViewFilter/ViewSort support filtering and sorting by done 
   w.execute(addTag, [t1, t2, t3], taskTag);
   ok(w.execute(setDone, t2, true));
 
-  // SearchQuery: #Task AND done === false
+  // Search expression: #Task AND NOT DONE
   const searchNode = named(w, "Open tasks");
   const search = w.execute(
     convertToSearch,
     { parent: w.system.home, node: searchNode },
-    {
-      type: "and",
-      clauses: [
-        { type: "supertag", tag: taskTag },
-        { type: "done", done: false },
-      ],
-    },
+    [
+      { type: "supertag", tag: taskTag },
+      { type: "done", done: false },
+    ],
     "Open tasks",
   );
   ok(search);
@@ -577,7 +574,7 @@ test("convertToPlainNode clears own checkbox and done mappings while preserving 
   const search = w.execute(
     convertToSearch,
     { parent: w.system.home, node: host },
-    { type: "supertag", tag: taskTag },
+    [{ type: "supertag", tag: taskTag }],
     "Query node",
   );
   ok(search);
@@ -658,13 +655,10 @@ test("concurrent policy (Category C): concurrent check vs mapped-field deletion 
   const doneSearch = a.execute(
     convertToSearch,
     { parent: a.system.home, node: doneSearchNode },
-    {
-      type: "and",
-      clauses: [
-        { type: "supertag", tag: taskTag },
-        { type: "done", done: true },
-      ],
-    },
+    [
+      { type: "supertag", tag: taskTag },
+      { type: "done", done: true },
+    ],
     "Completed tasks",
   );
   ok(doneSearch);
@@ -861,7 +855,7 @@ test("keyboard merge (Backspace/Delete) and split unwrap on mapped field values 
   const doneSearch = w.execute(
     convertToSearch,
     { parent: w.system.home, node: doneSearchHost },
-    { type: "done", done: true },
+    [{ type: "done", done: true }],
     "Done tasks",
   );
   ok(doneSearch);

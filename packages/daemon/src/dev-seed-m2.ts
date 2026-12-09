@@ -69,20 +69,17 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
 
   const openTasksTab = workspace.execute(addSupertagSearchTab, task, {
     name: "未完成任务",
-    query: {
-      type: "and",
-      clauses: [
-        { type: "supertag", tag: task },
-        { type: "done", done: false },
-      ],
-    },
+    clauses: [
+      { type: "supertag", tag: task },
+      { type: "done", done: false },
+    ],
     viewType: "table",
   });
   assert(openTasksTab !== undefined, "Could not add open-tasks homepage tab");
   assert(
     workspace.execute(addSupertagSearchTab, task, {
       name: "任务大纲",
-      query: { type: "supertag", tag: task },
+      clauses: [{ type: "supertag", tag: task }],
       viewType: "outline",
     }) !== undefined,
     "Could not add task outline homepage tab",
@@ -177,7 +174,7 @@ function populateShowcase(
   assert(
     workspace.execute(addSupertagSearchTab, person, {
       name: "人物大纲",
-      query: { type: "supertag", tag: person },
+      clauses: [{ type: "supertag", tag: person }],
       viewType: "outline",
     }) !== undefined,
     "Could not add person outline homepage tab",
@@ -250,13 +247,10 @@ function populateShowcase(
     workspace.execute(
       convertToSearch,
       { parent: showcase, node: inlineSearch },
-      {
-        type: "and",
-        clauses: [
-          { type: "supertag", tag: taskMeta.task },
-          { type: "done", done: false },
-        ],
-      },
+      [
+        { type: "supertag", tag: taskMeta.task },
+        { type: "done", done: false },
+      ],
       "未完成 #任务（内联搜索）",
     ) !== undefined,
     "Could not convert showcase node to inline search",

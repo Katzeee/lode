@@ -1,39 +1,21 @@
-// Purpose: Composes the editor's workspace reads, commands, history, notifications and replica lifecycle.
+// Purpose: Composes the editor's workspace commands, history, notifications, and replica lifecycle.
 
 import type { ImportStatus, UndoManager } from "loro-crdt";
-import { readDoneState, readDoneStateMapping } from "../done/reads.ts";
-import type { EffectiveDoneMapping, EffectiveDoneState } from "../done/types.ts";
 import { Notifications, type ChangeListener } from "../events/notifications.ts";
 import type { Graph } from "../graph/graph.ts";
-import { canNavigateTo } from "../graph/navigation.ts";
-import type { OptionalFieldEntry } from "../graph/optional-fields.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import { History } from "../history/history.ts";
-import type { JournalDate, JournalGranularity } from "../journal/date.ts";
-import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import type { NodeAddress } from "../projection/address.ts";
-import {
-  readAvailableOptionalFields,
-  readCandidateFields,
-  readSupertagOptionalFields,
-} from "../projection/optional-fields.ts";
-import { stableNodeId } from "../projection/resolve.ts";
-import { readLiveSearch, type LiveSearch, type SearchOptions } from "../search/reads.ts";
+import type { NodeChanges } from "../store/dependencies.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
-import { support, workspaceEditors } from "../store/facts.ts";
+import { indexChanges } from "../store/index-changes.ts";
 import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
-import { readNodeView, readViewItems, type NodeViewItems } from "../views/reads.ts";
-import type { EffectiveNodeView } from "../views/view.ts";
-import { readAncestors } from "./ancestors.ts";
 import { withCommandScope, type Command } from "./command-scope.ts";
 import { genesis, readGenesis } from "./genesis.ts";
-import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
-import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
-import { readJournalDefaultTags } from "./journal-defaults.ts";
-import { readNavigation, type NavigationList } from "./navigation.ts";
-import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
+import type { Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
+import { WorkspaceReads } from "./reads.ts";
 import {
   coversVersion,
   Replication,
@@ -41,23 +23,11 @@ import {
   type WorkspaceUpdate,
   type WorkspaceVersion,
 } from "./replication.ts";
-import type { NodeReference } from "../store/reference.ts";
-import {
-  readPublishedSupertags,
-  readSearchIndexRecord,
-  readTextTagSuggestions,
-  type SearchEntry,
-  type SearchIndexRecord,
-  type TextTagSuggestions,
-} from "./search.ts";
-import { indexChanges } from "../store/index-changes.ts";
-import type { NodeChanges } from "../store/dependencies.ts";
-import type { NodeId } from "../store/node-id.ts";
 
 type WorkspaceCreation = { name?: string; authority?: PeerLeaseAuthority };
 
 /** One editable replica. Public writes complete atomically for subscribers, including Undo/Redo. */
-export class Workspace {
+export class Workspace extends WorkspaceReads {
   readonly id: DocId;
   readonly system: SystemNodes;
   readonly #graph: Graph;
@@ -68,6 +38,7 @@ export class Workspace {
   #closed = false;
 
   private constructor(store: Store, peer: bigint, authority: PeerLeaseAuthority, snapshot?: WorkspaceSnapshot) {
+    super();
     const { id, system } = readGenesis(store.doc);
     this.id = id;
     this.system = system;
@@ -114,167 +85,14 @@ export class Workspace {
     }
   }
 
-  readNodeHeader(address: NodeAddress): NodeHeader {
+  protected override committedGraph(): Graph {
     this.#requireCommitted();
-    return readNodeHeader(this.#graph, address);
-  }
-
-  /** The exact NodeId this address holds now or will allocate on next materialization (generation-aware). */
-  readStableId(address: NodeAddress): NodeId {
-    this.#requireCommitted();
-    return stableNodeId(this.#graph, address);
-  }
-
-  /**
-   * Physical owners, nearest first, excluding the subject and stopping at Home, Schema, Trash or
-   * the workspace root. After deletion this can lead to Trash. Keep the last path for former owners.
-   */
-  readAncestors(address: NodeAddress): NodeId[] {
-    this.#requireCommitted();
-    return readAncestors(this.#graph, address);
-  }
-
-  readJournalDate(address: NodeAddress): JournalDate | undefined {
-    this.#requireCommitted();
-    return readJournalDate(this.#graph, address);
-  }
-
-  adjacentJournalDate(address: NodeAddress, offset: number): JournalDate | undefined {
-    this.#requireCommitted();
-    return adjacentJournalDate(this.#graph, address, offset);
-  }
-
-  findAdjacentJournalPart(address: NodeAddress, offset: number): NodeId | undefined {
-    this.#requireCommitted();
-    return findAdjacentJournalPart(this.#graph, address, offset);
-  }
-
-  /** Configured refs in application order, including refs whose target no longer holds the role. */
-  readJournalDefaultTags(granularity: JournalGranularity): NodeId[] {
-    this.#requireCommitted();
-    return readJournalDefaultTags(this.#graph, granularity);
-  }
-
-  findJournalPart(date: string, granularity?: JournalGranularity): NodeId | undefined {
-    this.#requireCommitted();
-    return findJournalPart(this.#graph, date, granularity);
-  }
-
-  readNavigation(list: NavigationList): NodeReference[] {
-    this.#requireCommitted();
-    return readNavigation(this.#graph, list);
-  }
-
-  canNavigateTo(node: NodeId): boolean {
-    this.#requireCommitted();
-    return canNavigateTo(this.#graph, node);
-  }
-
-  readPublishedSupertags(): SearchEntry[] {
-    this.#requireCommitted();
-    return readPublishedSupertags(this.#graph);
-  }
-
-  readLiveSearch(address: NodeAddress, options?: SearchOptions): LiveSearch | undefined {
-    this.#requireCommitted();
-    return readLiveSearch(this.#graph, address, options);
-  }
-
-  readNodeView(address: NodeAddress, accountId?: string): EffectiveNodeView {
-    this.#requireCommitted();
-    return readNodeView(this.#graph, address, accountId);
-  }
-
-  /** Registered editor account ids for this workspace, in deterministic sorted order. */
-  readWorkspaceEditors(): string[] {
-    this.#requireCommitted();
-    return workspaceEditors.readAll(this.#graph.store, this.system.root);
-  }
-
-  /**
-   * Matches the reference system's `shouldCreateUserView()`: personal view overrides apply only when
-   * 2 or more editors collaborate in a workspace; single-user workspaces edit shared defaults directly.
-   */
-  usesPersonalViews(): boolean {
-    return this.readWorkspaceEditors().length >= 2;
-  }
-
-  readViewItems(address: NodeAddress, accountId?: string, options?: SearchOptions): NodeViewItems {
-    this.#requireCommitted();
-    return readViewItems(this.#graph, address, accountId, options);
-  }
-
-  readSupertagHomepage(address: NodeAddress, accountId?: string): SupertagHomepage | undefined {
-    this.#requireCommitted();
-    return readSupertagHomepage(this.#graph, address, accountId);
-  }
-
-  readSupertagOptionalFields(address: NodeAddress): OptionalFieldEntry[] {
-    this.#requireCommitted();
-    return readSupertagOptionalFields(this.#graph, address);
-  }
-
-  readAvailableOptionalFields(address: NodeAddress): OptionalFieldEntry[] {
-    this.#requireCommitted();
-    return readAvailableOptionalFields(this.#graph, address);
-  }
-
-  readCandidateFields(address: NodeAddress): NodeId[] {
-    this.#requireCommitted();
-    return readCandidateFields(this.#graph, address);
-  }
-
-  readDoneState(address: NodeAddress): EffectiveDoneState {
-    this.#requireCommitted();
-    return readDoneState(this.#graph, address);
-  }
-
-  readDoneStateMapping(address: NodeAddress): EffectiveDoneMapping {
-    this.#requireCommitted();
-    return readDoneStateMapping(this.#graph, address);
-  }
-
-  /** Whether the text classifier can create a tag here, or offer an existing candidate. */
-  canTagFromText(host: NodeAddress, tag?: NodeId): boolean {
-    this.#requireCommitted();
-    return tag === undefined ? offersTextTagging(this.#graph, host) : offersTypedTag(this.#graph, host, tag);
-  }
-
-  /** Filters indexed candidates against one committed outline view before limiting the result. */
-  readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
-    this.#requireCommitted();
-    return readTextTagSuggestions(this.#graph, host, matches, limit);
-  }
-
-  searchIndexNodes(): IterableIterator<NodeId> {
-    this.#requireCommitted();
-    return this.#graph.store.ownership.ids();
-  }
-
-  readSearchIndexRecord(node: NodeId): SearchIndexRecord {
-    this.#requireCommitted();
-    return readSearchIndexRecord(this.#graph, node);
-  }
-
-  /** Direct support as observed by index dependencies, independent of the supporting command's identity. */
-  readSearchIndexSupport(node: NodeId): boolean {
-    this.#requireCommitted();
-    return support.read(this.#graph.store, node);
+    return this.#graph;
   }
 
   changedSearchIndexNodes(since: WorkspaceVersion): NodeChanges | undefined {
     this.#requireCommitted();
     return coversVersion(this.version(), since) ? indexChanges(this.#graph.store, since.version) : undefined;
-  }
-
-  readOutline(address: NodeAddress): Outline {
-    this.#requireCommitted();
-    return readOutline(this.#graph, address);
-  }
-
-  readSidebarRows(address: NodeAddress): Outline["rows"] {
-    this.#requireCommitted();
-    return readSidebarRows(this.#graph, address);
   }
 
   /** Reads dependencies now, and calls the listener on subsequent changes that affect that read. */
