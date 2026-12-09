@@ -1,18 +1,21 @@
-// Purpose: Owns the independent workspace sessions a desktop window mounts into one node space, separating graph changes from save-status updates.
+// Purpose: Owns the independent workspace sessions a desktop window mounts into one node space, publishing graph versions and save-status updates through separate external stores.
 
 import {
   NodeSpace,
   type DocId,
   type NodeAddress,
   type NodeChanges,
-  type NodeId,
   type SearchEntry,
   type Workspace,
 } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
 import type { Desktop } from "../bridge.ts";
+import { GraphVersionStore, type GraphVersion } from "./graph-version-context.ts";
 import { sameSaveStatus, WorkspaceSession, type SaveStatus } from "./session.ts";
 import type { SearchHit, SearchTarget } from "./session-search.ts";
+import { INITIAL_SAVE_STATUS } from "./session-status.ts";
+
+export type { GraphVersion };
 
 export type WindowSearch = {
   entries: (SearchEntry & SearchHit)[];
@@ -20,19 +23,10 @@ export type WindowSearch = {
   unavailable: boolean;
 };
 
-const INITIAL_STATUS: SaveStatus = {
-  connected: true,
-  saving: false,
-  pendingChanges: false,
-  consecutiveFailures: 0,
-  failed: false,
-  lastError: undefined,
-};
-
 function aggregateStatus(statuses: Iterable<SaveStatus>): SaveStatus {
   const values = [...statuses];
   if (values.length === 0) {
-    return INITIAL_STATUS;
+    return INITIAL_SAVE_STATUS;
   }
   const consecutiveFailures = values.reduce((max, item) => Math.max(max, item.consecutiveFailures), 0);
   const lastError = values.find((item) => item.lastError !== undefined)?.lastError;
@@ -46,19 +40,14 @@ function aggregateStatus(statuses: Iterable<SaveStatus>): SaveStatus {
   };
 }
 
-export type GraphVersion = Readonly<{
-  revision: number;
-  structural: number;
-  changedIds: ReadonlySet<NodeId>;
-}>;
-
 function isBroadStructuralChange(workspace: Workspace, changes: NodeChanges): boolean {
   for (const [nodeId, channels] of changes) {
     if (channels.has("children") || channels.has("owner")) {
       return true;
     }
     const header = workspace.readNodeHeader(nodeId);
-    if (header.isSupertag || header.isFieldDefinition) {
+    // Supertags, field definitions, and alias holders (`associatedData`) can affect rows across the page.
+    if (header.isSupertag || header.isFieldDefinition || header.kind === "associatedData") {
       return true;
     }
   }
@@ -67,32 +56,23 @@ function isBroadStructuralChange(workspace: Workspace, changes: NodeChanges): bo
 
 export class WorkspaceSessions {
   readonly space: NodeSpace;
+  readonly graphVersion = new GraphVersionStore();
   readonly #desktop: Desktop;
-  readonly #onGraphChange: (structural: boolean, changedIds: ReadonlySet<NodeId>) => void;
   readonly #status = new Map<DocId, SaveStatus>();
   readonly #statusListeners = new Set<() => void>();
   readonly #sessions = new Map<DocId, Promise<WorkspaceSession>>();
   readonly #subscriptions: (() => void)[] = [];
-  #aggregateStatus: SaveStatus = INITIAL_STATUS;
+  #aggregateStatus: SaveStatus = INITIAL_SAVE_STATUS;
   #finalized = false;
 
-  private constructor(
-    desktop: Desktop,
-    root: WorkspaceSession,
-    onGraphChange: (structural: boolean, changedIds: ReadonlySet<NodeId>) => void,
-  ) {
+  private constructor(desktop: Desktop, root: WorkspaceSession) {
     this.#desktop = desktop;
-    this.#onGraphChange = onGraphChange;
     this.space = new NodeSpace(root.replica);
     this.#sessions.set(root.replica.id, Promise.resolve(root));
     this.#watch(root);
   }
 
-  static async open(
-    desktop: Desktop,
-    id: DocId,
-    onGraphChange: (structural: boolean, changedIds: ReadonlySet<NodeId>) => void,
-  ): Promise<WorkspaceSessions> {
+  static async open(desktop: Desktop, id: DocId): Promise<WorkspaceSessions> {
     let status: SaveStatus | undefined;
     let observe: (next: SaveStatus) => void = (next) => {
       status = next;
@@ -100,7 +80,7 @@ export class WorkspaceSessions {
     const root = await WorkspaceSession.open(await desktop.workspace(id), (next) => {
       observe(next);
     });
-    const sessions = new WorkspaceSessions(desktop, root, onGraphChange);
+    const sessions = new WorkspaceSessions(desktop, root);
     observe = (next) => sessions.#observe(id, next);
     if (status !== undefined) {
       sessions.#observe(id, status);
@@ -200,6 +180,7 @@ export class WorkspaceSessions {
     }
     this.#finalized = true;
     this.#statusListeners.clear();
+    this.graphVersion.clear();
     for (const unsubscribe of this.#subscriptions) {
       unsubscribe();
     }
@@ -214,7 +195,7 @@ export class WorkspaceSessions {
       if (!this.#finalized) {
         this.space.mount(session.replica);
         this.#watch(session);
-        this.#onGraphChange(true, new Set());
+        this.graphVersion.notify(true, new Set());
       }
       return session;
     } catch (error) {
@@ -228,7 +209,7 @@ export class WorkspaceSessions {
   #watch(session: WorkspaceSession): void {
     this.#subscriptions.push(
       session.replica.subscribeChanges((changes) =>
-        this.#onGraphChange(isBroadStructuralChange(session.replica, changes), new Set(changes.keys())),
+        this.graphVersion.notify(isBroadStructuralChange(session.replica, changes), new Set(changes.keys())),
       ),
     );
   }

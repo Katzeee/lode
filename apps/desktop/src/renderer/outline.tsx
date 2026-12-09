@@ -1,14 +1,15 @@
 // Purpose: Presents any workspace node (Supertag Homepages, 2nd-level Configure pages, generic NodeViews, Schema, and Trash) inside one Pane-scoped NodeTreeProvider wired to CommandHost.
 
 import "./register-node-views.ts";
-import { useMemo, useSyncExternalStore } from "react";
-import { move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
+import { useMemo, useRef, useSyncExternalStore } from "react";
+import { move, sameAddress, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
 import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
 import { SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
 import { FieldConfigPage } from "./field-configure.tsx";
+import { anyChanged, collectAddressIds, useScopedGraphVersion } from "./graph-version-context.ts";
 import { nodeDisplayLabel } from "./journal-format.ts";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import type { PageMode } from "./navigation-history.ts";
@@ -26,11 +27,10 @@ import { SupertagConfigurePage } from "./supertag-configure.tsx";
 import { SupertagPage } from "./supertag-page.tsx";
 import { usePageCommandContext } from "./use-page-command-context.ts";
 import { extendPath, pathKeyOf, stableAddressKey } from "./workspace-helpers.ts";
-import type { GraphVersion, WorkspaceSessions } from "./workspace-sessions.ts";
+import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type OutlinePageProps = Readonly<{
   replica: Workspace;
-  graphVersion: GraphVersion;
   root: NodeAddress;
   mode?: PageMode;
   sessions: WorkspaceSessions;
@@ -45,7 +45,7 @@ type OutlinePageProps = Readonly<{
 
 export function OutlinePage(props: OutlinePageProps) {
   const { t } = useI18n();
-  const { replica, graphVersion, root, closing, onOpenNode, onZoomOut } = props;
+  const { replica, root, closing, onOpenNode, onZoomOut } = props;
   const isSchemaRoot = sameAddress(root, replica.system.schema);
   const isTrashRoot = sameAddress(root, replica.system.trash);
 
@@ -58,7 +58,6 @@ export function OutlinePage(props: OutlinePageProps) {
   return (
     <NodeTreeProvider
       closing={closing}
-      graphVersion={graphVersion}
       initialExpanded={() => seedExpandedOverrides(replica.id)}
       isSchemaRoot={isSchemaRoot}
       isTrashRoot={isTrashRoot}
@@ -90,10 +89,11 @@ function OutlinePageBody({
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
-  const syncBannerState = useSyncExternalStore(sessions.subscribeStatus, () =>
+  const watchRef = useRef<{ always: boolean; ids: ReadonlySet<NodeId> }>({ always: true, ids: new Set() });
+  useScopedGraphVersion((version) => watchRef.current.always || anyChanged(watchRef.current.ids, version.changedIds));
+  useSyncExternalStore(sessions.subscribeStatus, () =>
     sessions.status.failed ? "failed" : !sessions.status.connected ? "disconnected" : "ok",
   );
-  void syncBannerState;
   const status = sessions.status;
 
   const title = nodeDisplayLabel(replica, root, locale, t);
@@ -124,6 +124,13 @@ function OutlinePageBody({
       rootNodeView.config.viewType !== "outline" ||
       rootNodeView.config.filters.length > 0 ||
       rootNodeView.config.sort.length > 0);
+  const hasDynamicPageView =
+    isSearchPage ||
+    (rootNodeView !== undefined && (rootNodeView.config.filters.length > 0 || rootNodeView.config.sort.length > 0));
+  const watchedPageIds = new Set<NodeId>(ancestors);
+  collectAddressIds(root, watchedPageIds);
+  rootHeader.tags.forEach((tag) => collectAddressIds(tag.node, watchedPageIds));
+  watchRef.current = { always: homepage !== undefined || isFieldConfigPage || hasDynamicPageView, ids: watchedPageIds };
   const viewItems = needsPageViewItems ? replica.readViewItems(root, viewAccount) : undefined;
   const resolveCandidateFields = () =>
     collectCandidateFields(replica, root, viewItems ?? replica.readViewItems(root, viewAccount));

@@ -1,72 +1,100 @@
 // Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow (with selection and Command Registry menus) and field cells delegate to <NodeView>.
 
-import { useEffect, useRef } from "react";
+import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
 import {
   addTag,
   create,
-  editText,
   isProjected,
   setViewColumns,
+  type NodeAddress,
   type NodeId,
-  type OutlineNameRun,
   type OutlineRow as CoreOutlineRow,
   type Workspace,
 } from "@lode/core";
 import { Flex, Icon, Outline, Table, Text } from "@cairn/ui";
 import { Hash } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { PageHeaderTarget } from "./commands/types.ts";
-import { LineEditor } from "./line-editor.tsx";
-import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
+import { anyChanged, collectAddressIds, useScopedGraphVersion } from "./graph-version-context.ts";
+import { BlankColumnHeaderEditor, TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
-import { OutlineRow } from "./outline-row.tsx";
+import type { ActionContext } from "./outline-actions.ts";
+import { OutlineRow, type RowInteractionHandlers } from "./outline-row.tsx";
+import type { OutlineSelection } from "./outline-selection.ts";
 import { useOutlineTree } from "./use-outline-tree.tsx";
-import { useHeaderCommandSurface } from "./use-page-command-context.ts";
-import { pathKeyOf, plainText } from "./workspace-helpers.ts";
+import { pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
-type BlankColumnHeaderEditorProps = Readonly<{
+type NodeTableRowProps = Readonly<{
   replica: Workspace;
-  fieldId: NodeId;
-  runs: readonly OutlineNameRun[];
-  writable: boolean;
+  row: TreeRow;
+  columns: readonly NodeId[];
+  closing: boolean;
+  structural: number;
+  selection: OutlineSelection;
+  actionContextRef: RefObject<ActionContext>;
+  interactions: RowInteractionHandlers;
+  renderPlaceholder: (parent: NodeAddress, parentPath: NodePath, label?: string) => ReactNode;
+  onRowFocus: (row: TreeRow) => void;
 }>;
 
-function BlankColumnHeaderEditor({ replica, fieldId, runs, writable }: BlankColumnHeaderEditorProps) {
-  const { t } = useI18n();
-  const fieldTarget: PageHeaderTarget = {
-    kind: "page-header",
-    node: fieldId,
-    title: plainText(runs).trim() || t("nav.untitled"),
-    offersChildInput: false,
-    isSchemaRoot: false,
-  };
-  const activateFieldSurface = useHeaderCommandSurface(fieldTarget);
-
+const NodeTableRow = memo(function NodeTableRowImpl({
+  replica,
+  row,
+  columns,
+  closing,
+  structural: _structural,
+  selection,
+  actionContextRef,
+  interactions,
+  renderPlaceholder,
+  onRowFocus,
+}: NodeTableRowProps) {
+  const tuplesByField = new Map<NodeId, CoreOutlineRow>();
+  if (columns.length > 0) {
+    for (const child of replica.readOutline(row.line.node).rows) {
+      if (
+        child.kind === "tuple" &&
+        child.definition !== undefined &&
+        !isProjected(child.definition) &&
+        !tuplesByField.has(child.definition)
+      ) {
+        tuplesByField.set(child.definition, child);
+      }
+    }
+  }
   return (
-    <LineEditor
-      act={(action) => {
-        if (action === "outline.undo") {
-          replica.undo();
-          return true;
-        }
-        if (action === "outline.redo") {
-          replica.redo();
-          return true;
-        }
-        return false;
-      }}
-      edit={(delta) => replica.execute(editText, fieldId, delta)}
-      focus={undefined}
-      immediatePlaceholder
-      onFocus={activateFieldSurface}
-      placeholder={t("outline.emptyHint")}
-      runs={runs}
-      writable={writable}
-    />
+    <Table.Row interactive onFocusCapture={() => onRowFocus(row)}>
+      <Table.Cell minWidth="lg">
+        <Outline.Root busy={closing} inset="inline">
+          <OutlineRow
+            actionContextRef={actionContextRef}
+            inTable
+            interactions={interactions}
+            renderPlaceholder={renderPlaceholder}
+            row={row}
+            selection={selection}
+          />
+        </Outline.Root>
+      </Table.Cell>
+      {columns.map((fieldId) => {
+        const tupleRow = tuplesByField.get(fieldId);
+        return (
+          <Table.Cell key={fieldId} minWidth="sm">
+            <TableFieldCell
+              fieldId={fieldId}
+              itemAddress={row.line.node}
+              rowPath={row.path}
+              tupleAddress={tupleRow?.node}
+              tupleDefinition={tupleRow?.definition}
+            />
+          </Table.Cell>
+        );
+      })}
+      <Table.Cell />
+    </Table.Row>
   );
-}
+});
 
 export function NodeTableView({
   node,
@@ -78,16 +106,32 @@ export function NodeTableView({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
+  const watchRef = useRef<{ always: boolean; ids: ReadonlySet<NodeId> }>({ always: true, ids: new Set() });
+  const graphVersion = useScopedGraphVersion(
+    (version) => watchRef.current.always || anyChanged(watchRef.current.ids, version.changedIds),
+  );
   const viewAccount = viewAccountFor(replica);
   const viewItems = providedViewItems ?? replica.readViewItems(node, viewAccount);
   const { view } = viewItems;
-  const columns = view.config.columns ?? [];
-  const columnSet = new Set(columns);
-  const liveSearch = replica.readLiveSearch(node);
-  const queryTag = liveSearch?.primarySupertag;
+  const rawColumns = view.config.columns ?? [];
+  const columnsKey = rawColumns.join(",");
+  const columns = useMemo(() => rawColumns, [columnsKey]);
+  const columnSet = useMemo(() => new Set(columns), [columns]);
+  const isSearch = viewItems.isSearch === true;
+  const queryTag = viewItems.primarySupertag;
+  const isDynamicTable = isSearch || view.config.filters.length > 0 || view.config.sort.length > 0;
+  const watchedIds = new Set<NodeId>();
+  collectAddressIds(node, watchedIds);
+  for (const fieldId of columns) {
+    watchedIds.add(fieldId);
+  }
+  if (queryTag !== undefined) {
+    watchedIds.add(queryTag);
+  }
+  watchRef.current = { always: providedViewItems === undefined && isDynamicTable, ids: watchedIds };
   const queryTagName =
     queryTag === undefined ? undefined : plainText(replica.readNodeHeader(queryTag).name).trim() || t("nav.untitled");
-  const canAddRow = liveSearch === undefined || queryTag !== undefined;
+  const canAddRow = !isSearch || queryTag !== undefined;
   const resolveCandidateFields = () => collectCandidateFields(replica, node, viewItems, queryTag);
   const resolvedTitle = title ?? (plainText(replica.readNodeHeader(node).name).trim() || t("nav.untitled"));
 
@@ -194,48 +238,21 @@ export function NodeTableView({
               </Table.Cell>
             </Table.Row>
           ) : (
-            tree.roots.map((row) => {
-              const tuplesByField = new Map<NodeId, CoreOutlineRow>();
-              if (columns.length > 0) {
-                for (const child of replica.readOutline(row.line.node).rows) {
-                  if (
-                    child.kind === "tuple" &&
-                    child.definition !== undefined &&
-                    !isProjected(child.definition) &&
-                    !tuplesByField.has(child.definition)
-                  ) {
-                    tuplesByField.set(child.definition, child);
-                  }
-                }
-              }
-              return (
-                <Table.Row interactive key={row.pathKey} onFocusCapture={() => tree.onRowFocus(row)}>
-                  <Table.Cell minWidth="lg">
-                    <Outline.Root busy={closing} inset="inline">
-                      <OutlineRow
-                        actionContextRef={tree.actionContextRef}
-                        inTable
-                        interactions={tree.rowInteractions}
-                        renderPlaceholder={tree.renderPlaceholder}
-                        row={row}
-                        selection={tree.selection}
-                      />
-                    </Outline.Root>
-                  </Table.Cell>
-                  {columns.map((fieldId) => (
-                    <Table.Cell key={fieldId} minWidth="sm">
-                      <TableFieldCell
-                        fieldId={fieldId}
-                        itemAddress={row.line.node}
-                        rowPath={row.path}
-                        tupleRow={tuplesByField.get(fieldId)}
-                      />
-                    </Table.Cell>
-                  ))}
-                  <Table.Cell />
-                </Table.Row>
-              );
-            })
+            tree.roots.map((row) => (
+              <NodeTableRow
+                actionContextRef={tree.actionContextRef}
+                closing={closing}
+                columns={columns}
+                interactions={tree.rowInteractions}
+                key={row.pathKey}
+                onRowFocus={tree.onRowFocus}
+                renderPlaceholder={tree.renderPlaceholder}
+                replica={replica}
+                row={row}
+                selection={tree.selection}
+                structural={graphVersion.structural}
+              />
+            ))
           )}
           {canAddRow && (
             <Table.Row>

@@ -57,6 +57,8 @@ export function writableName(graph: Graph, id: NodeId): LoroText {
     text.applyDelta(base);
     nameSeeded.write(store, id);
     store.doc.commit({ origin: NAME_SEED });
+    // Restore dirty state because NAME_SEED committed early while the caller still holds `text` to write.
+    store.names.markDirty(id);
   }
   return text;
 }

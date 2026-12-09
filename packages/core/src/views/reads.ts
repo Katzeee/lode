@@ -34,6 +34,8 @@ export type ViewItem = {
 export type NodeViewItems = {
   readonly view: EffectiveNodeView;
   readonly items: readonly ViewItem[];
+  readonly isSearch?: boolean;
+  readonly primarySupertag?: NodeId;
 };
 
 /** The shared default view stored on `node`, if any. */
@@ -136,9 +138,13 @@ export function readViewItems(
   });
 
   const rawItems: ViewItem[] = [...childItems];
-  if (kindAt(graph, resolved) === "search") {
+  const isSearch = kindAt(graph, resolved) === "search";
+  let primarySupertag: NodeId | undefined;
+  if (isSearch) {
+    const search = readLiveSearch(graph, resolved, options);
+    primarySupertag = search?.primarySupertag;
     const seen = new Set(childItems.map((item) => item.node));
-    for (const match of readLiveSearch(graph, resolved, options)?.matches ?? []) {
+    for (const match of search?.matches ?? []) {
       if (seen.has(match.node)) {
         continue;
       }
@@ -165,7 +171,7 @@ export function readViewItems(
       ? filtered
       : [...filtered].sort((a, b) => compareItems(graph, a, b, view.config.sort));
 
-  return { view, items: sorted };
+  return isSearch ? { view, items: sorted, isSearch: true, primarySupertag } : { view, items: sorted };
 }
 
 /**

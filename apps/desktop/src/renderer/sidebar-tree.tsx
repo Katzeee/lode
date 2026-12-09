@@ -1,7 +1,7 @@
 // Purpose: Renders lazily-expanded memoized sidebar rows with navigation and menus sourced from the unified Command Registry.
 
 import { memo, useRef, useState, type ReactNode } from "react";
-import { addressKey, sameAddress, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
+import { addressKey, sameAddress, type NodeAddress, type NodeId, type OutlineRow, type Workspace } from "@lode/core";
 import { AppShell, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
 import { Ellipsis } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -9,9 +9,9 @@ import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { PinFor } from "./commands/pin.ts";
 import type { SidebarNodeTarget } from "./commands/types.ts";
+import { anyChanged, collectAddressIds, useScopedGraphVersion } from "./graph-version-context.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
 import { plainText } from "./workspace-helpers.ts";
-import type { GraphVersion } from "./workspace-sessions.ts";
 
 const maxTreeDepth = 4;
 
@@ -25,7 +25,6 @@ type TreeBranchProps = Readonly<{
   label: string;
   depth: number;
   closing: boolean;
-  graphVersion: GraphVersion;
   pinFor: PinFor;
   path?: ReadonlySet<string>;
   defaultExpanded?: boolean;
@@ -36,26 +35,19 @@ type TreeBranchProps = Readonly<{
 }>;
 
 function areBranchPropsEqual(prev: TreeBranchProps, next: TreeBranchProps): boolean {
-  if (
-    prev.replica !== next.replica ||
-    !sameAddress(prev.address, next.address) ||
-    prev.label !== next.label ||
-    prev.depth !== next.depth ||
-    prev.closing !== next.closing ||
-    prev.pinFor !== next.pinFor ||
-    prev.defaultExpanded !== next.defaultExpanded ||
-    (prev.onRemoveWorkspace === undefined) !== (next.onRemoveWorkspace === undefined) ||
-    prev.graphVersion.structural !== next.graphVersion.structural ||
-    prev.row?.hasChildren !== next.row?.hasChildren ||
-    prev.row?.canDelete !== next.row?.canDelete ||
-    prev.row?.kind !== next.row?.kind
-  ) {
-    return false;
-  }
-  // Depth-0 roots and branches with children must see body-only edits so child labels stay current.
-  return next.depth === 0 || next.row === undefined || next.row.hasChildren
-    ? prev.graphVersion.revision === next.graphVersion.revision
-    : true;
+  return (
+    prev.replica === next.replica &&
+    sameAddress(prev.address, next.address) &&
+    prev.label === next.label &&
+    prev.depth === next.depth &&
+    prev.closing === next.closing &&
+    prev.pinFor === next.pinFor &&
+    prev.defaultExpanded === next.defaultExpanded &&
+    (prev.onRemoveWorkspace === undefined) === (next.onRemoveWorkspace === undefined) &&
+    prev.row?.hasChildren === next.row?.hasChildren &&
+    prev.row?.canDelete === next.row?.canDelete &&
+    prev.row?.kind === next.row?.kind
+  );
 }
 
 export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
@@ -64,7 +56,6 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
   label,
   depth,
   closing,
-  graphVersion,
   pinFor,
   path,
   defaultExpanded,
@@ -76,17 +67,27 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
   const [expanded, setExpanded] = useState(defaultExpanded ?? false);
+  const watchRef = useRef<ReadonlySet<NodeId>>(new Set());
+  useScopedGraphVersion((version) => anyChanged(watchRef.current, version.changedIds));
   const callbacksRef = useRef({ onSelectNode, onOpenToday, onRemoveWorkspace });
   callbacksRef.current = { onSelectNode, onOpenToday, onRemoveWorkspace };
   const key = addressKey(address);
   const nextPath = new Set(path);
   nextPath.add(key);
   const shouldLoadChildren = depth < maxTreeDepth && (expanded || row === undefined);
-  const children = shouldLoadChildren
-    ? replica
-        .readSidebarRows(address)
-        .filter((child) => !nextPath.has(addressKey(child.node)) && !isEmptySidebarNode(child))
-    : [];
+  const rawChildren = shouldLoadChildren ? replica.readSidebarRows(address) : [];
+  const children = rawChildren.filter((child) => !nextPath.has(addressKey(child.node)) && !isEmptySidebarNode(child));
+  const watchedIds = new Set<NodeId>();
+  collectAddressIds(address, watchedIds);
+  for (const child of rawChildren) {
+    collectAddressIds(child.node, watchedIds);
+    for (const run of child.name) {
+      if (run.ref !== undefined) {
+        collectAddressIds(run.ref, watchedIds);
+      }
+    }
+  }
+  watchRef.current = watchedIds;
   const hasChildren = shouldLoadChildren ? children.length > 0 : depth < maxTreeDepth && row?.hasChildren === true;
   const untitled = isUntitledNode(replica, address) || label.trim() === "";
   const displayLabel = untitled ? <Text tone="subtle">{t("nav.untitled")}</Text> : label;
@@ -138,7 +139,6 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
               address={child.node}
               closing={closing}
               depth={depth + 1}
-              graphVersion={graphVersion}
               key={`${addressKey(child.node)}-${String(depth + 1)}`}
               label={nodeDisplayLabel(replica, child.node, locale, t, "compact")}
               onOpenToday={onOpenToday}

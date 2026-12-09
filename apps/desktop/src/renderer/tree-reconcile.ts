@@ -1,9 +1,9 @@
-// Purpose: Preserves referential identity of unchanged TreeRow subtrees across body-only edits so memoized OutlineRow instances skip reconciliation.
+// Purpose: Preserves referential identity of unchanged TreeRow subtrees across body-only edits and collects per-tree watched NodeIds for scoped subscriptions.
 
 import { isProjected, sameAddress, type NodeAddress, type NodeId, type OutlineRow, type Workspace } from "@lode/core";
+import { collectAddressIds, type GraphVersion } from "./graph-version-context.ts";
 import { sameRuns } from "./line-editor-events.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
-import type { GraphVersion } from "./workspace-sessions.ts";
 
 export type ReconcileCache = {
   replica: Workspace;
@@ -16,6 +16,28 @@ function addressTouched(address: NodeAddress, changedIds: ReadonlySet<NodeId>): 
   return isProjected(address)
     ? addressTouched(address.source, changedIds) || addressTouched(address.instance, changedIds)
     : changedIds.has(address);
+}
+
+function tupleValuesTouched(replica: Workspace, tupleAddress: NodeAddress, changedIds: ReadonlySet<NodeId>): boolean {
+  for (const valueRow of replica.readOutline(tupleAddress).rows) {
+    if (addressTouched(valueRow.node, changedIds)) {
+      return true;
+    }
+    for (const run of valueRow.name) {
+      if (run.ref !== undefined && addressTouched(run.ref, changedIds)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function isStaticViewItems(row: TreeRow): boolean {
+  const items = row.viewItems;
+  return (
+    items === undefined ||
+    (items.isSearch !== true && items.view.config.filters.length === 0 && items.view.config.sort.length === 0)
+  );
 }
 
 function sameTags(a: OutlineRow["tags"], b: OutlineRow["tags"]): boolean {
@@ -66,10 +88,11 @@ function sameChildren(a: readonly TreeRow[], b: readonly TreeRow[]): boolean {
 }
 
 /**
- * Reuses previous `TreeRow` object references whenever a non-structural (body/support-only) edit
- * left the row's visible presentation and reconciled children identical.
+ * Reuses previous `TreeRow` object references whenever a non-structural edit left the row's visible
+ * presentation, tuple value dependencies, and reconciled children identical.
  */
 export function reconcileTreeRows(
+  replica: Workspace,
   prevByPathKey: ReadonlyMap<string, TreeRow>,
   roots: TreeRow[],
   changedIds: ReadonlySet<NodeId>,
@@ -78,8 +101,7 @@ export function reconcileTreeRows(
   const byPathKey = new Map<string, TreeRow>();
 
   function visit(list: TreeRow[]): TreeRow[] {
-    let changed = false;
-    const out = list.map((next) => {
+    return list.map((next) => {
       const reconciledChildren = next.children.length > 0 ? visit(next.children) : next.children;
       const candidate = reconciledChildren === next.children ? next : { ...next, children: reconciledChildren };
       const prev = prevByPathKey.get(candidate.pathKey);
@@ -87,6 +109,9 @@ export function reconcileTreeRows(
         prev !== undefined &&
         !addressTouched(candidate.line.node, changedIds) &&
         (candidate.line.definition === undefined || !addressTouched(candidate.line.definition, changedIds)) &&
+        (candidate.line.kind !== "tuple" ||
+          candidate.children.length > 0 ||
+          !tupleValuesTouched(replica, candidate.line.node, changedIds)) &&
         prev.depth === candidate.depth &&
         prev.siblingIndex === candidate.siblingIndex &&
         prev.siblingCount === candidate.siblingCount &&
@@ -96,19 +121,17 @@ export function reconcileTreeRows(
         prev.previousSiblingPathKey === candidate.previousSiblingPathKey &&
         prev.previousSiblingExpanded === candidate.previousSiblingExpanded &&
         prev.nodeView?.config.viewType === candidate.nodeView?.config.viewType &&
-        candidate.viewItems === undefined &&
-        prev.viewItems === undefined &&
+        (prev.viewItems === undefined) === (candidate.viewItems === undefined) &&
+        isStaticViewItems(candidate) &&
         sameLinePresentation(prev.line, candidate.line) &&
         sameChildren(prev.children, candidate.children)
       ) {
         byPathKey.set(prev.pathKey, prev);
         return prev;
       }
-      changed = true;
       byPathKey.set(candidate.pathKey, candidate);
       return candidate;
     });
-    return changed ? out : list;
   }
 
   function flatten(list: readonly TreeRow[]): void {
@@ -125,6 +148,37 @@ export function reconcileTreeRows(
   return { roots: nextRoots, visible, byPathKey };
 }
 
+/** Collects every NodeId whose body edit can affect an outline tree's displayed labels, mentions, tags, or tuple values/validation. */
+export function collectTreeWatchedIds(replica: Workspace, root: NodeAddress, visible: readonly TreeRow[]): Set<NodeId> {
+  const watched = new Set<NodeId>();
+  collectAddressIds(root, watched);
+  for (const row of visible) {
+    collectAddressIds(row.line.node, watched);
+    if (row.line.definition !== undefined) {
+      collectAddressIds(row.line.definition, watched);
+    }
+    for (const tag of row.line.tags) {
+      collectAddressIds(tag.node, watched);
+    }
+    for (const run of row.line.name) {
+      if (run.ref !== undefined) {
+        collectAddressIds(run.ref, watched);
+      }
+    }
+    if (row.line.kind === "tuple" && row.children.length === 0) {
+      for (const valueRow of replica.readOutline(row.line.node).rows) {
+        collectAddressIds(valueRow.node, watched);
+        for (const run of valueRow.name) {
+          if (run.ref !== undefined) {
+            collectAddressIds(run.ref, watched);
+          }
+        }
+      }
+    }
+  }
+  return watched;
+}
+
 /** Reconciles `built` against the previous snapshot when only a single non-structural revision elapsed. */
 export function applyTreeReconcile(
   cacheRef: { current: ReconcileCache | undefined },
@@ -139,7 +193,7 @@ export function applyTreeReconcile(
     prev.structural === graphVersion.structural &&
     prev.revision + 1 === graphVersion.revision
   ) {
-    const reconciled = reconcileTreeRows(prev.byPathKey, built.roots, graphVersion.changedIds);
+    const reconciled = reconcileTreeRows(replica, prev.byPathKey, built.roots, graphVersion.changedIds);
     cacheRef.current = {
       replica,
       revision: graphVersion.revision,

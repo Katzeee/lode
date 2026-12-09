@@ -63,7 +63,7 @@ export function collectCandidateFields(
       push(field);
     }
   }
-  const queryTag = replica.readLiveSearch(address)?.primarySupertag;
+  const queryTag = viewItems.primarySupertag;
   if (queryTag !== undefined) {
     for (const field of replica.readCandidateFields(queryTag)) {
       push(field);

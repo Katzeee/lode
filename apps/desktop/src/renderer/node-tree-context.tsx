@@ -17,7 +17,6 @@ import { useI18n } from "../i18n/react.tsx";
 import { readReferenceClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
-import { GraphVersionContext } from "./graph-version-context.tsx";
 import type { CopyReferencePayload, LineRange } from "./line-editor.tsx";
 import { pasteReference } from "./reference-dialogs.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
@@ -31,10 +30,9 @@ import {
   type NodePath,
   type TreeRow,
 } from "./workspace-helpers.ts";
-import type { GraphVersion } from "./workspace-sessions.ts";
 
 export { draftFocusKey } from "./focus-controller.ts";
-export { useGraphVersion } from "./graph-version-context.tsx";
+export { useGraphVersion, useScopedGraphVersion } from "./graph-version-context.ts";
 
 export type NodeTreePane = Readonly<{
   replica: Workspace;
@@ -83,7 +81,6 @@ export function useNodeTreePane(): NodeTreePane {
 
 type NodeTreeProviderProps = Readonly<{
   replica: Workspace;
-  graphVersion: GraphVersion;
   paneRoot: NodeAddress;
   closing: boolean;
   isTrashRoot?: boolean;
@@ -98,7 +95,6 @@ type NodeTreeProviderProps = Readonly<{
 
 export function NodeTreeProvider({
   replica,
-  graphVersion,
   paneRoot,
   closing,
   isTrashRoot = false,
@@ -113,6 +109,7 @@ export function NodeTreeProvider({
   const { t } = useI18n();
   const host = useCommandHost();
   const [draftPathKey, setDraftPathKey] = useState<string>();
+  const [focusFlushTick, setFocusFlushTick] = useState(0);
   const ephemeral = usePaneEphemeralState(replica, paneRoot, initialExpanded);
   const focusController = useMemo(() => new FocusController(), [replica, paneRoot]);
   const paneRef = useRef<HTMLDivElement>(null);
@@ -141,7 +138,7 @@ export function NodeTreeProvider({
   useLayoutEffect(() => {
     pendingCommitRef.current = false;
     focusController.flushPending();
-  }, [graphVersion.revision, draftPathKey, ephemeral.expandedByPath, focusController]);
+  }, [focusFlushTick, draftPathKey, ephemeral.expandedByPath, focusController]);
 
   const setExpanded = useCallback(
     (pathKey: string, open: boolean) => {
@@ -157,10 +154,11 @@ export function NodeTreeProvider({
     (node: NodeAddress, offset: number, end?: number, pathKey?: string) => {
       goalColumn.current = undefined;
       const key = stableAddressKey(replica, node);
-      focusController.focusAfterCommit(
-        { key, pathKey, offset, end, sequence: ++focusSequence.current },
-        pendingCommitRef.current,
-      );
+      const waitForCommit = pendingCommitRef.current;
+      focusController.focusAfterCommit({ key, pathKey, offset, end, sequence: ++focusSequence.current }, waitForCommit);
+      if (waitForCommit) {
+        setFocusFlushTick((tick) => tick + 1);
+      }
     },
     [focusController, replica],
   );
@@ -306,12 +304,10 @@ export function NodeTreeProvider({
   );
 
   return (
-    <GraphVersionContext.Provider value={graphVersion}>
-      <NodeTreePaneContext.Provider value={value}>
-        <div className="lode-pane-root" ref={paneRef}>
-          {children}
-        </div>
-      </NodeTreePaneContext.Provider>
-    </GraphVersionContext.Provider>
+    <NodeTreePaneContext.Provider value={value}>
+      <div className="lode-pane-root" ref={paneRef}>
+        {children}
+      </div>
+    </NodeTreePaneContext.Provider>
   );
 }
