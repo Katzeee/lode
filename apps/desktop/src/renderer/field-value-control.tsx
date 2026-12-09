@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import {
+  addFieldValue,
   addressKey,
   create,
   DEFAULT_FIELD_CONFIG,
-  insertReference,
   isProjected,
   replaceFieldValue,
   sameAddress,
@@ -142,14 +142,8 @@ export function FieldValueControl({
 
   if (isOptionsPicker) {
     const applyPickedOption = (optionId: NodeId) => {
-      if (config.cardinality === "list" && hasValues && context !== "search") {
-        if (!valueNodes.some((node) => sameAddress(node, optionId))) {
-          replica.execute(
-            insertReference,
-            { workspace: replica.id, node: optionId },
-            { kind: "insert", parent: tupleAddress },
-          );
-        }
+      if (config.cardinality === "list" && context !== "search") {
+        replica.execute(addFieldValue, tupleAddress, optionId);
         return;
       }
       replica.execute(replaceFieldValue, tupleAddress, optionId);

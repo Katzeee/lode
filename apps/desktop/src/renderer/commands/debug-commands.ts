@@ -1,6 +1,6 @@
 // Purpose: Declares reference-aligned Debug commands (Debug node/field/supertag/tuple and Copy node ID) in Command Line without polluting page routing.
 
-import { addressKey } from "@lode/core";
+import { storedNode } from "@lode/core";
 import { toast } from "@cairn/ui";
 import { Bug, ClipboardCopy } from "lucide-react";
 import { singleOutlineRow, singleTargetNode, type CommandContext, type CommandDefinition } from "./types.ts";
@@ -79,7 +79,7 @@ export const DEBUG_COMMANDS: readonly CommandDefinition[] = [
       if (node === undefined) {
         return;
       }
-      const id = addressKey(node);
+      const id = storedNode(node);
       void navigator.clipboard?.writeText(id);
       toast({ title: ctx.t("debug.copyNodeIdToast", id) });
     },

@@ -13,7 +13,7 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import { readAvailableOptionalFields } from "../projection/optional-fields.ts";
 import { outlineLines, showsProjectedRow } from "../projection/outline.ts";
 import { project } from "../projection/proxy.ts";
-import { definitionAt, isTupleAt } from "../projection/readers.ts";
+import { definitionAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isUsableNewLocalField } from "../views/validate.ts";
@@ -35,7 +35,7 @@ export function readTableCellTuple(graph: Graph, row: NodeAddress, fieldId: Node
   const rowId = storedNode(resolved);
   for (const line of outlineLines(graph, resolved)) {
     const target = resolveAddress(graph, line.node);
-    if (!isTupleAt(graph, target)) {
+    if (kindAt(graph, target) !== "tuple") {
       continue;
     }
     const def = definitionAt(graph, target);

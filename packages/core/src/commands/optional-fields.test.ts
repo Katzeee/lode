@@ -27,6 +27,7 @@ import { writableName } from "../graph/content.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { addChild, unlistFrom } from "../operations/listing.ts";
+import { addTemplate } from "../operations/tags.ts";
 import { createOptionalField as createOptionalFieldCmd } from "./optional-fields.ts";
 import { editorCommand } from "../workspace/command-scope.ts";
 import { newNodeId } from "../store/node-id.ts";
@@ -44,6 +45,16 @@ function named(workspace: Workspace, name: string, owner = workspace.system.home
     editText(scope, node, [{ insert: name }]);
     return node;
   });
+}
+
+const markFieldDef = editorCommand((writer, id: NodeId) => {
+  addTemplate(writer, id, writer.graph.system.fieldDefinition);
+});
+
+function createSchemaField(workspace: Workspace, name: string): NodeId {
+  const field = named(workspace, name, workspace.system.schema);
+  workspace.execute(markFieldDef, field);
+  return field;
 }
 
 function buildFieldTuple(
@@ -266,7 +277,7 @@ test("optional fields inherit child-before-parent across extended supertags and 
   const childTag = w.execute(createSupertag, "Bug");
   w.execute(addTag, [childTag], baseTag);
 
-  const sharedField = named(w, "Component", w.system.schema);
+  const sharedField = createSchemaField(w, "Component");
   const baseOnly = w.execute(createOptionalField, baseTag, "Estimate");
   ok(baseOnly);
   const baseShared = w.execute(addOptionalField, baseTag, sharedField);
@@ -320,7 +331,7 @@ test("removeOptionalField preserves a tuple-owned field definition in Schema whe
 test("concurrent optional field additions converge on one deduplicated entry and removeOptionalField clears shadowed duplicates", (t) => {
   const a = open(t, 1n);
   const tag = a.execute(createSupertag, "Task");
-  const field = named(a, "Reviewer", a.system.schema);
+  const field = createSchemaField(a, "Reviewer");
   const b = Workspace.open(a.snapshot(), 2n);
   t.after(() => b.close());
 

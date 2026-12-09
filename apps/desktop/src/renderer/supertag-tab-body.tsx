@@ -225,6 +225,7 @@ export function SupertagTabBody({
 
       <NodeView
         createRowSignal={createRowSignal}
+        homepageSupertag={supertagId}
         node={entry.node}
         nodePath={tabPath}
         title={tabTitle}

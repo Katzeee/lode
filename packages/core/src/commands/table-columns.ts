@@ -1,10 +1,17 @@
 // Purpose: Allocates blank editable Table columns for ordinary node tables and template field tuples for Supertag homepage tables.
 
+import { isFieldConfigContainer } from "../graph/field-containers.ts";
+import type { Graph } from "../graph/graph.ts";
+import { isHomepageContainer } from "../graph/homepage.ts";
 import { listedNodes } from "../graph/occurrences.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
+import { isSearchExpressionContainer } from "../graph/search-expression.ts";
+import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
+import { createBlankTableColumn } from "../operations/fields.ts";
+import { canList } from "../operations/guards.ts";
 import { fieldZoneIndex } from "../operations/optional-fields.ts";
 import { moveChildTo } from "../operations/owner.ts";
-import { addTemplate } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import type { NodeAddress } from "../projection/address.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
@@ -14,12 +21,19 @@ import { normalizeNodeViewConfig } from "../views/view.ts";
 import { nodeForWrite } from "./address.ts";
 import { canEditViewAt, setNodeView } from "./views.ts";
 
-/** Allocates one blank editable field definition owned unlisted by `host` for a new Table column. */
-export function createBlankTableColumn(writer: Writer, host: NodeId): NodeId {
-  const column = newNodeId();
-  writer.create([{ id: column, parent: host, listed: false }]);
-  addTemplate(writer, column, writer.graph.system.fieldDefinition);
-  return column;
+function canAddFieldToSupertag(graph: Graph, supertag: NodeId): boolean {
+  return (
+    isPresent(graph, supertag) &&
+    !isInTrash(graph, supertag) &&
+    !isSystemNode(graph.system, supertag) &&
+    !isNavigationContainer(graph.system, supertag) &&
+    !isHomepageContainer(graph, supertag) &&
+    !isOptionalFieldsContainer(graph, supertag) &&
+    !isFieldConfigContainer(graph, supertag) &&
+    !isSearchExpressionContainer(graph, supertag) &&
+    isSupertag(graph, supertag) &&
+    canList(graph, supertag)
+  );
 }
 
 /**
@@ -41,17 +55,15 @@ export function addBlankTableColumn(
   if (current.config.viewType !== "table") {
     return undefined;
   }
+  if (supertag !== undefined && !canAddFieldToSupertag(graph, supertag)) {
+    return undefined;
+  }
   const host = nodeForWrite(writer, address);
   if (host === undefined) {
     return undefined;
   }
   let column: NodeId;
-  if (
-    supertag !== undefined &&
-    isPresent(graph, supertag) &&
-    !isInTrash(graph, supertag) &&
-    isSupertag(graph, supertag)
-  ) {
+  if (supertag !== undefined) {
     const tuple = newNodeId();
     const field = newNodeId();
     const emptyValue = newNodeId();

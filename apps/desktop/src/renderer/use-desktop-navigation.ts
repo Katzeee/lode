@@ -21,6 +21,7 @@ import {
   type NavigationHistoryState,
   type PageMode,
 } from "./navigation-history.ts";
+import { isFieldWrapperAncestor } from "./page-breadcrumbs.ts";
 import { useSpaceRead } from "./use-workspace-read.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -98,7 +99,11 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
         selectNode(view.workspace, view.node);
         return;
       }
-      const parent = view.workspace.readAncestors(view.node)[0];
+      const ancestors = view.workspace.readAncestors(view.node);
+      const header = view.workspace.readNodeHeader(view.node);
+      const parent = isFieldWrapperAncestor(view.workspace, view.node, header, ancestors[0])
+        ? ancestors[1]
+        : ancestors[0];
       if (parent !== undefined) {
         selectNode(view.workspace, parent);
       }

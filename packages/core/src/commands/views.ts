@@ -7,6 +7,7 @@ import { listedNodes } from "../graph/occurrences.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
+import { createBlankTableColumn } from "../operations/fields.ts";
 import { moveChildTo } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
@@ -33,7 +34,6 @@ import {
   type ViewType,
 } from "../views/view.ts";
 import { nodeForWrite } from "./address.ts";
-import { createBlankTableColumn } from "./table-columns.ts";
 
 export function canEditViewAt(graph: Graph, address: NodeAddress): boolean {
   const resolved = resolveAddress(graph, address);

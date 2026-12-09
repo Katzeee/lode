@@ -8,7 +8,8 @@ import type { Graph } from "../graph/graph.ts";
 import { inlineNodes } from "../graph/inline.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { kindRead } from "../graph/document-type.ts";
-import { ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
+import { isInTrash, isPresent, ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
+import { isSystemNode } from "../graph/system-nodes.ts";
 import { isTuple } from "../graph/tuples.ts";
 import { isFieldDefinition } from "../tags/roles.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "./address.ts";
@@ -100,14 +101,18 @@ export function sourceAt(graph: Graph, address: NodeAddress): NodeAddress | unde
   return isProjected(address) ? address.source : sourceRead(graph, address);
 }
 
-/** True when a projected `emptyField` root stands directly for a bare field definition rather than a stored tuple. */
+/** True when a projected `emptyField` root stands directly for a live bare field definition rather than a stored tuple. */
 export function isFieldSlotProjection(graph: Graph, address: NodeAddress): boolean {
+  if (!isProjected(address) || address.mode !== "emptyField" || !sameAddress(address.source, address.root)) {
+    return false;
+  }
+  const stored = storedNode(address);
   return (
-    isProjected(address) &&
-    address.mode === "emptyField" &&
-    sameAddress(address.source, address.root) &&
-    kindRead(graph, storedNode(address)) !== "tuple" &&
-    isFieldDefinition(graph, storedNode(address))
+    kindRead(graph, stored) !== "tuple" &&
+    isPresent(graph, stored) &&
+    !isInTrash(graph, stored) &&
+    !isSystemNode(graph.system, stored) &&
+    isFieldDefinition(graph, stored)
   );
 }
 

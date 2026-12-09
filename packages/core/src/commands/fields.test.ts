@@ -6,6 +6,7 @@ import {
   addBlankTableColumn,
   addFieldOption,
   addFieldOptionSource,
+  addFieldValue,
   addSupertagNoteTab,
   addTag,
   becomeTuple,
@@ -15,6 +16,7 @@ import {
   create,
   createOptionalField,
   createSupertag,
+  deleteFromOwner,
   deleteOccurrence,
   editText,
   findOrCreateJournalPart,
@@ -27,11 +29,14 @@ import {
   setDoneStateMapping,
   setShowCheckbox,
   setTupleVertical,
+  setViewColumns,
   setViewType,
   toggleCheckboxField,
   Workspace,
   type NodeId,
 } from "../index.ts";
+import { removeTemplate } from "../operations/tags.ts";
+import { editorCommand } from "../workspace/command-scope.ts";
 
 function open(t: TestContext, peer = 1n): Workspace {
   const workspace = Workspace.create(peer);
@@ -642,13 +647,133 @@ test("ordinary and supertag Table empty cells project emptyField tuples and mate
     true,
   );
 
-  // readNodeDebugSnapshot surfaces physical owner, typed field config, containers, and raw children.
+  // readNodeDebugSnapshot surfaces raw physical owner chain (including hidden containers), projection descriptor, and typed facts.
   const debugSnap = w.readNodeDebugSnapshot(checkCol);
   equal(debugSnap.storedId, checkCol);
   equal(debugSnap.physicalOwner, tableHost);
   equal(debugSnap.isFieldDefinition, true);
   equal(debugSnap.fieldConfig?.dataType, "checkbox");
+  const searchTabSnap = w.readNodeDebugSnapshot(searchTab);
+  ok(searchTabSnap.physicalOwner !== undefined);
+  equal(searchTabSnap.ancestors[0], searchTabSnap.physicalOwner);
+  equal(searchTabSnap.ancestors[1], bugTag);
+  const projectedSnap = w.readNodeDebugSnapshot(inheritedCell.tuple);
+  equal(projectedSnap.isProjected, true);
+  equal(projectedSnap.projectedAddress?.mode, "emptyField");
   const hostSnap = w.readNodeDebugSnapshot(tableHost);
   equal(hostSnap.sharedView?.viewType, "table");
   ok(hostSnap.children.some((child) => child.id === rowA));
+});
+
+test("addBlankTableColumn refuses protected system supertags, list options pick and undo step-by-step, and stale/zero-value/invalid table cells never create duplicate or non-tuple nodes", (t) => {
+  const w = open(t, 1n);
+  const tableHost = named(w, "Board");
+  const row = named(w, "Card 1", tableHost);
+  ok(w.execute(setViewType, tableHost, "table"));
+
+  // P1: Protected system supertag cannot receive a template field tuple via addBlankTableColumn.
+  const beforeSys = w.readOutline(w.system.supertag).rows.length;
+  equal(w.execute(addBlankTableColumn, tableHost, undefined, w.system.supertag), undefined);
+  equal(w.readOutline(w.system.supertag).rows.length, beforeSys);
+
+  // P1: Standalone live search in Home switched to Table adds a local column without mutating the searched supertag.
+  const taskTag = w.execute(createSupertag, "Task");
+  const taskSearch = named(w, "All Tasks");
+  ok(w.execute(convertToSearch, { parent: w.system.home, node: taskSearch }, [{ type: "supertag", tag: taskTag }]));
+  ok(w.execute(setViewType, taskSearch, "table"));
+  const localSearchCol = w.execute(addBlankTableColumn, taskSearch);
+  ok(localSearchCol !== undefined);
+  equal(w.readOutline(taskTag).rows.length, 0);
+
+  // P1: Multi-value (cardinality: "list") options column: first pick replaces empty slot, second appends, Undo steps back cleanly.
+  const optCol = w.execute(addBlankTableColumn, tableHost);
+  ok(optCol !== undefined);
+  ok(w.execute(configureField, optCol, { dataType: "options", cardinality: "list" }));
+  const blue = w.execute(addFieldOption, optCol, "ChooseBlue")!;
+  const green = w.execute(addFieldOption, optCol, "ChooseGreen")!;
+  const projectedOpt = w.readTableCellTuple(row, optCol);
+  ok(projectedOpt !== undefined && isProjected(projectedOpt.tuple));
+  ok(w.execute(addFieldValue, projectedOpt.tuple, blue));
+  const afterFirst = w.readTableCellTuple(row, optCol);
+  ok(afterFirst !== undefined && !isProjected(afterFirst.tuple));
+  deepStrictEqual(
+    w.readOutline(afterFirst.tuple).rows.map((r) => r.node),
+    [blue],
+  );
+  equal(w.execute(addFieldValue, afterFirst.tuple, blue), false);
+  ok(w.execute(addFieldValue, afterFirst.tuple, green));
+  deepStrictEqual(
+    w.readOutline(afterFirst.tuple).rows.map((r) => r.node),
+    [blue, green],
+  );
+  ok(w.undo());
+  deepStrictEqual(
+    w.readOutline(afterFirst.tuple).rows.map((r) => r.node),
+    [blue],
+  );
+  ok(w.undo());
+  equal(w.readOutline(row).rows.length, 0);
+
+  // P1: Stale emptyField address captured before an outline tuple is created is refused with zero writes (no duplicate tuple).
+  const notesCol = w.execute(addBlankTableColumn, tableHost)!;
+  const staleSlot = w.readTableCellTuple(row, notesCol)!;
+  const staleValue = w.readOutline(staleSlot.tuple).rows[0]!.node;
+  const outlineLeaf = w.execute(create, row)!;
+  const existingTuple = w.execute(becomeTuple, { parent: row, node: outlineLeaf }, { id: notesCol }, "existing")!;
+  equal(w.readNodeHeader(existingTuple).definition, notesCol);
+  const versionBeforeStale = w.version();
+  equal(w.execute(editText, staleValue, [{ insert: "new input" }]), undefined);
+  deepStrictEqual(w.version(), versionBeforeStale);
+  equal(w.readOutline(row).rows.length, 1);
+  equal(w.formatFieldValue(existingTuple), "existing");
+
+  // P1: Concurrent deletion of a tuple's last two values yields a zero-value tuple that readTableCellTuple still reuses.
+  const peerA = open(t, 2n);
+  const aTable = named(peerA, "SyncTable");
+  const aRow = named(peerA, "SyncRow", aTable);
+  ok(peerA.execute(setViewType, aTable, "table"));
+  const aCol = peerA.execute(addBlankTableColumn, aTable)!;
+  const aLeaf = peerA.execute(create, aRow)!;
+  const aTuple = peerA.execute(becomeTuple, { parent: aRow, node: aLeaf }, { id: aCol }, "v1")!;
+  const aVal1 = peerA.readOutline(aTuple).rows[0]!.node;
+  const aVal2 = peerA.execute(create, aTuple)!;
+  ok(peerA.execute(editText, aVal2, [{ insert: "v2" }]));
+  const peerB = Workspace.open(peerA.snapshot(), 3n);
+  t.after(() => peerB.close());
+  ok(peerA.execute(deleteOccurrence, { parent: aTuple, node: aVal1 }));
+  ok(peerB.execute(deleteOccurrence, { parent: aTuple, node: aVal2 }));
+  peerA.importUpdates(peerB.exportUpdates(peerA.version()));
+  equal(peerA.readOutline(aTuple).rows.length, 0);
+  ok(peerA.readOutline(aTuple).input !== undefined);
+  const zeroCell = peerA.readTableCellTuple(aRow, aCol);
+  ok(zeroCell !== undefined && !isProjected(zeroCell.tuple));
+  equal(zeroCell.tuple, aTuple);
+  const addedOnZero = peerA.execute(create, zeroCell.tuple)!;
+  ok(peerA.execute(editText, addedOnZero, [{ insert: "recovered" }]));
+  equal(peerA.readOutline(aRow).rows.length, 1);
+  equal(peerA.formatFieldValue(aTuple), "recovered");
+
+  // P2: setViewColumns rejects non-field ordinary nodes, and fields that are trashed or lose fieldDefinition refuse stale slot writes.
+  const ordinary = named(w, "NotAField");
+  equal(w.execute(setViewColumns, tableHost, [ordinary]), false);
+  const trashedCol = w.execute(addBlankTableColumn, tableHost)!;
+  const capturedTrashed = w.readTableCellTuple(row, trashedCol)!;
+  const capturedTrashedValue = w.readOutline(capturedTrashed.tuple).rows[0]!.node;
+  ok(w.execute(deleteFromOwner, trashedCol));
+  equal(w.readTableCellTuple(row, trashedCol), undefined);
+  const countBeforeTrashedWrite = w.readOutline(row).rows.length;
+  equal(w.execute(editText, capturedTrashedValue, [{ insert: "should fail" }]), undefined);
+  equal(w.readOutline(row).rows.length, countBeforeTrashedWrite);
+
+  const expiringCol = w.execute(addBlankTableColumn, tableHost)!;
+  const capturedExpiring = w.readTableCellTuple(row, expiringCol)!;
+  const capturedExpiringValue = w.readOutline(capturedExpiring.tuple).rows[0]!.node;
+  const stripFieldRole = editorCommand((writer, id: NodeId) => {
+    removeTemplate(writer, id, writer.graph.system.fieldDefinition);
+  });
+  w.execute(stripFieldRole, expiringCol);
+  equal(w.readTableCellTuple(row, expiringCol), undefined);
+  const countBeforeExpiredWrite = w.readOutline(row).rows.length;
+  equal(w.execute(editText, capturedExpiringValue, [{ insert: "should fail" }]), undefined);
+  equal(w.readOutline(row).rows.length, countBeforeExpiredWrite);
 });

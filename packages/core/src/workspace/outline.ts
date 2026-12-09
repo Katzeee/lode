@@ -20,6 +20,7 @@ import type { Kind } from "../store/kinds.ts";
 export type NodeHeader = {
   name: OutlineNameRun[];
   kind: Kind | undefined;
+  definition: NodeAddress | undefined;
   canEditName: boolean;
   description: string | undefined;
   tags: { node: NodeAddress; name: OutlineNameRun[] }[];
@@ -41,7 +42,6 @@ export type OutlineChildSummary = Readonly<{
 
 export type OutlineRow = OutlineLine &
   NodeHeader & {
-    definition: NodeAddress | undefined;
     hasChildren: boolean;
     offersChildInput: boolean;
     canDelete: boolean;
@@ -60,11 +60,17 @@ export type Outline = {
 
 export function readNodeHeader(graph: Graph, address: NodeAddress): NodeHeader {
   const node = resolveAddress(graph, address);
-  const label = kindAt(graph, node) === "tuple" ? (definitionAt(graph, node) ?? node) : node;
-  return readHeader(graph, node, label);
+  const definition = kindAt(graph, node) === "tuple" ? definitionAt(graph, node) : undefined;
+  const label = definition ?? node;
+  return readHeader(graph, node, label, definition);
 }
 
-function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHeader {
+function readHeader(
+  graph: Graph,
+  node: NodeAddress,
+  label: NodeAddress,
+  definition: NodeAddress | undefined,
+): NodeHeader {
   const supertag = isSupertagAt(graph, node);
   const fieldDefinition = isFieldDefinitionAt(graph, node);
   const { schema } = graph.system;
@@ -74,6 +80,7 @@ function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHe
   return {
     name: outlineName(graph, label),
     kind: kindAt(graph, node),
+    definition,
     canEditName: canEditName(graph, endOf(resolveAddress(graph, label))),
     description: descriptionRead(graph, storedNode(node)),
     tags: tagBadgesAt(graph, node).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
@@ -107,8 +114,7 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
     const canSetAlias = aliasEligibleKeys !== undefined && aliasEligibleKeys.has(addressKey(target));
     return {
       ...line,
-      ...readHeader(graph, target, label),
-      definition,
+      ...readHeader(graph, target, label, definition),
       hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
       offersChildInput: offersChildInput(graph, target),
       canDelete: canDeleteOutlineLine(graph, target, node),

@@ -141,7 +141,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
         return false;
       }
       const row = singleOutlineRow(ctx);
-      return row !== undefined && canTriggerBecomeTuple(row, false, ctx.target.isTrashRoot);
+      return row !== undefined && canTriggerBecomeTuple(row, ctx.target.inTableCell === true, ctx.target.isTrashRoot);
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {

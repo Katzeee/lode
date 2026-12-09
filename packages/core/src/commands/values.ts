@@ -6,6 +6,7 @@ import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import { isSearchValueSentinel, isSelectableSystemValue, isSystemNode } from "../graph/system-nodes.ts";
 import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
+import { isEmptyByValueAt } from "../projection/emptiness.ts";
 import { childrenOf, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -54,6 +55,21 @@ export function enterReference(writer: Writer, at: OccurrenceAddress, target: No
   return lists(graph, tuple, target) && !lists(graph, tuple, value);
 }
 
+function canWriteFieldTarget(graph: Writer["graph"], field: NodeAddress, target: NodeId): boolean {
+  const targetAllowed =
+    !isSystemNode(graph.system, target) ||
+    isSelectableSystemValue(graph.system, target) ||
+    (!isProjected(field) && isInsideSearchExpression(graph, field) && isSearchValueSentinel(graph.system, target));
+  return (
+    kindAt(graph, field) === "tuple" &&
+    canList(graph, endOf(field)) &&
+    graph.store.has(target) &&
+    isPresent(graph, target) &&
+    targetAllowed &&
+    !sameAddress(target, field)
+  );
+}
+
 /**
  * Replaces the primary (first) value of a field tuple with a reference to `target` in one atomic
  * command, preserving any additional sibling values and their subtrees. Materializes a projected
@@ -63,18 +79,7 @@ export function enterReference(writer: Writer, at: OccurrenceAddress, target: No
 export function replaceFieldValue(writer: Writer, tupleAddress: NodeAddress, target: NodeId): boolean {
   const { graph } = writer;
   const field = resolveAddress(graph, tupleAddress);
-  const targetAllowed =
-    !isSystemNode(graph.system, target) ||
-    isSelectableSystemValue(graph.system, target) ||
-    (!isProjected(field) && isInsideSearchExpression(graph, field) && isSearchValueSentinel(graph.system, target));
-  if (
-    kindAt(graph, field) !== "tuple" ||
-    !canList(graph, endOf(field)) ||
-    !graph.store.has(target) ||
-    !isPresent(graph, target) ||
-    !targetAllowed ||
-    sameAddress(target, field)
-  ) {
+  if (!canWriteFieldTarget(graph, field, target)) {
     return false;
   }
   const currentPrimary = childrenOf(graph, field)[0];
@@ -107,6 +112,44 @@ export function replaceFieldValue(writer: Writer, tupleAddress: NodeAddress, tar
   }
   syncDoneState(writer, tuple);
   return listedNodes(graph, tuple)[0] === target;
+}
+
+/**
+ * Adds a reference to `target` onto a multi-value (`list`) field tuple in one atomic command:
+ * materializes a projected tuple first, replaces a lone empty placeholder slot on the first pick,
+ * or appends `target` after existing values without duplicates, syncing done state atomically.
+ */
+export function addFieldValue(writer: Writer, tupleAddress: NodeAddress, target: NodeId): boolean {
+  const { graph } = writer;
+  const field = resolveAddress(graph, tupleAddress);
+  if (!canWriteFieldTarget(graph, field, target)) {
+    return false;
+  }
+  if (childrenOf(graph, field).some((child) => sameAddress(child.node, target))) {
+    return false;
+  }
+  const tuple = nodeForWrite(writer, field);
+  if (tuple === undefined) {
+    return false;
+  }
+  const listed = listedNodes(graph, tuple);
+  if (listed.includes(target)) {
+    return false;
+  }
+  const only = listed.length === 1 ? listed[0]! : undefined;
+  const replaceEmptySlot =
+    only !== undefined &&
+    (only === graph.system.emptyValue || (ownerOf(graph, only) === tuple && isEmptyByValueAt(graph, only)));
+  if (replaceEmptySlot) {
+    replaceValue(writer, tuple, only, target);
+    restoreFromTrash(writer, target, tuple);
+  } else {
+    writer.touch(tuple);
+    addChild(writer, tuple, target);
+    restoreFromTrash(writer, target, tuple);
+  }
+  syncDoneState(writer, tuple);
+  return lists(graph, tuple, target);
 }
 
 function restoreFromTrash(writer: Writer, target: NodeId, tuple: NodeId): void {

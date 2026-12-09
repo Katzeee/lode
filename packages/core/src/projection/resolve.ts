@@ -1,16 +1,19 @@
 // Purpose: Resolves a projected address to the current copy materialized for it, or to the projection itself.
 
-import { searchGenerationRead } from "../graph/document-type.ts";
+import { kindRead, searchGenerationRead } from "../graph/document-type.ts";
 import { isFieldOptionsContainer, isFieldOptionSourcesContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
+import { listedNodes } from "../graph/occurrences.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
-import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
+import { isInTrash, isPresent, ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
 import {
   isInRetiredSearchExpression,
   isSearchExpressionContainer,
   searchExpressionContainerOf,
 } from "../graph/search-expression.ts";
+import { isSystemNode } from "../graph/system-nodes.ts";
+import { isFieldDefinition } from "../tags/roles.ts";
 import {
   allocatedGenerations,
   fieldOptionsId,
@@ -169,15 +172,51 @@ export function stableNodeId(graph: Graph, address: NodeAddress): NodeId {
   return nextDerivedId(graph.store, copyId(materialized));
 }
 
+/** True when `instance` already lists any live tuple (including zero-value state) for `fieldId`. */
+function hasListedTupleForField(graph: Graph, instance: NodeId, fieldId: NodeId): boolean {
+  return listedNodes(graph, instance).some(
+    (child) =>
+      isPresent(graph, child) &&
+      !isInTrash(graph, child) &&
+      kindRead(graph, child) === "tuple" &&
+      tupleDefinitionRead(graph, child) === fieldId,
+  );
+}
+
 /**
- * True when a still-projected address no longer represents a live template projection: either its
- * source sits inside a retired search expression on the template, or its projection root has
- * already materialized into an independent copy on the instance (shadowing the template) without
- * resolving this address to a current copy inside it.
+ * True when a still-projected address no longer represents a live projection: its source sits inside
+ * a retired search expression, its root already materialized without binding it, its bare field-slot
+ * definition is no longer a live field definition, or its instance already lists a live tuple for
+ * that same field definition (preventing duplicate tuples on stale slot writes).
  */
 export function isRetiredProjection(graph: Graph, address: Projected): boolean {
   if (isInRetiredSearchExpression(graph, storedNode(address))) {
     return true;
+  }
+  const rootStored = storedNode(address.root);
+  if (address.mode === "emptyField" && kindRead(graph, rootStored) !== "tuple") {
+    if (
+      !isPresent(graph, rootStored) ||
+      isInTrash(graph, rootStored) ||
+      isSystemNode(graph.system, rootStored) ||
+      !isFieldDefinition(graph, rootStored)
+    ) {
+      return true;
+    }
+    if (!isProjected(address.instance) && hasListedTupleForField(graph, address.instance, rootStored)) {
+      return true;
+    }
+  } else if (address.mode === "template" && !isProjected(address.instance) && kindRead(graph, rootStored) === "tuple") {
+    const rootOwner = ownerOf(graph, rootStored);
+    const rootDef = tupleDefinitionRead(graph, rootStored);
+    if (
+      rootOwner !== undefined &&
+      isOptionalFieldsContainer(graph, rootOwner) &&
+      rootDef !== undefined &&
+      hasListedTupleForField(graph, address.instance, rootDef)
+    ) {
+      return true;
+    }
   }
   if (!sameAddress(address.source, address.root)) {
     const rootResolved = resolveAddress(graph, {

@@ -6,10 +6,19 @@ import { listedNodes } from "../graph/occurrences.ts";
 import { journalDateRead, ownerOf } from "../graph/presence.ts";
 import { readFieldConfig } from "../fields/reads.ts";
 import { fieldOptionsId, fieldOptionSourcesId } from "../store/derived-id.ts";
-import type { NodeId } from "../store/node-id.ts";
+import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { dateInsert } from "../store/text.ts";
 import { ensureDerivedContainer } from "./derived.ts";
+import { addTemplate } from "./tags.ts";
 import type { Writer } from "./writer.ts";
+
+/** Allocates one blank editable field definition owned unlisted by `host` for a new Table column. */
+export function createBlankTableColumn(writer: Writer, host: NodeId): NodeId {
+  const column = newNodeId();
+  writer.create([{ id: column, parent: host, listed: false }]);
+  addTemplate(writer, column, writer.graph.system.fieldDefinition);
+  return column;
+}
 
 /** Ensures `field` has its derived, unlisted pre-determined options container. */
 export function ensureFieldOptionsContainer(writer: Writer, field: NodeId): NodeId {

@@ -4,6 +4,7 @@ import type { NodeId } from "../../store/node-id.ts";
 import { isProjected, type NodeAddress, type Projected } from "../../projection/address.ts";
 import { contextOf } from "../../projection/proxy.ts";
 import { throughBoundary } from "../../projection/readers.ts";
+import { isRetiredProjection } from "../../projection/resolve.ts";
 import type { Writer } from "../writer.ts";
 import { Copier } from "./copier.ts";
 
@@ -42,7 +43,7 @@ function copyFor(copier: Copier, writer: Writer, target: Projected): NodeId | un
       continue;
     }
     const { instance } = resolved;
-    if (isProjected(instance)) {
+    if (isProjected(instance) || isRetiredProjection(writer.graph, resolved)) {
       return undefined;
     }
     if (level === target) {

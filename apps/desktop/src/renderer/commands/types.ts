@@ -117,6 +117,7 @@ export type OutlineRowsTarget = Readonly<{
   /** Ancestor-pruned top-level selected rows (used by structural tree commands like Indent/Outdent/Move/Delete). */
   selectedTopLevelRows?: readonly TreeRow[];
   isTrashRoot: boolean;
+  inTableCell?: boolean;
   onToggleExpand?: (pathKey: string, open: boolean) => void;
   onToggleQueryEditor?: (pathKey: string) => void;
   onOpenQueryEditor?: (pathKey: string) => void;

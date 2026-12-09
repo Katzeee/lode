@@ -190,6 +190,7 @@ export function useOutlineTree({
         selectedTopLevelRows:
           overrideSelectedTopLevel ?? (overrideSelected === undefined ? sel.selectedTopLevel : overrideSelected),
         isTrashRoot,
+        inTableCell,
         onToggleExpand: setExpanded,
         onToggleQueryEditor: toggleQueryEditor,
         onOpenQueryEditor: (pathKey) => setQueryEditorOpen(pathKey, true),
@@ -209,6 +210,7 @@ export function useOutlineTree({
     [
       actionContext,
       directFocus,
+      inTableCell,
       isTrashRoot,
       pane.onRestoreFromTrash,
       pane.onZoomOut,

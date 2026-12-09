@@ -13,6 +13,7 @@ export type NodeViewProps = Readonly<{
   nodePath: NodePath;
   title?: string;
   viewItems?: NodeViewItems;
+  homepageSupertag?: NodeId;
   forceViewType?: ViewType;
   inset?: OutlineInset;
   defaultCollapseTopLevel?: boolean;

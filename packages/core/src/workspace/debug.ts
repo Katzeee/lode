@@ -13,7 +13,14 @@ import { descriptionRead, isInTrash, isPresent, ownerOf, tupleDefinitionRead } f
 import { referrers } from "../graph/referrers.ts";
 import { searchExpressionContainerOf } from "../graph/search-expression.ts";
 import type { JournalDate } from "../journal/date.ts";
-import { addressKey, isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import {
+  addressKey,
+  isProjected,
+  storedNode,
+  type NodeAddress,
+  type Projected,
+  type ProjectionMode,
+} from "../projection/address.ts";
 import { definitionAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt, templatesAt } from "../projection/tag-reads.ts";
@@ -21,9 +28,15 @@ import type { Kind } from "../store/kinds.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { personalViewRead, sharedViewRead, tableFieldDefaultsRead } from "../views/reads.ts";
 import type { NodeViewConfig } from "../views/view.ts";
-import { readAncestors } from "./ancestors.ts";
 import { readJournalDate } from "./journal.ts";
 import { readNodeHeader } from "./outline.ts";
+
+export type NodeDebugProjection = Readonly<{
+  instance: NodeId;
+  root: NodeId;
+  source: NodeId;
+  mode: ProjectionMode;
+}>;
 
 export type NodeDebugChild = Readonly<{
   id: NodeId;
@@ -43,6 +56,7 @@ export type NodeDebugSnapshot = Readonly<{
   addressKey: string;
   storedId: NodeId;
   isProjected: boolean;
+  projectedAddress: NodeDebugProjection | undefined;
   present: boolean;
   inTrash: boolean;
   kind: Kind | undefined;
@@ -67,6 +81,34 @@ export type NodeDebugSnapshot = Readonly<{
   nameRuns: ReturnType<typeof readNodeHeader>["name"];
 }>;
 
+function readRawPhysicalAncestors(graph: Graph, start: NodeId): NodeId[] {
+  const { ownership } = graph.store;
+  const { home, schema, trash, root } = graph.system;
+  const boundaries = new Set([home, schema, trash, root]);
+  const visited = new Set([start]);
+  const ancestors: NodeId[] = [];
+  let child = start;
+  while (!boundaries.has(child)) {
+    const owner = ownership.physicalOwner(child);
+    if (owner === undefined || visited.has(owner) || !ownership.has(owner)) {
+      break;
+    }
+    ancestors.push(owner);
+    visited.add(owner);
+    child = owner;
+  }
+  return ancestors;
+}
+
+function describeProjection(address: Projected): NodeDebugProjection {
+  return {
+    instance: storedNode(address.instance),
+    root: storedNode(address.root),
+    source: storedNode(address.source),
+    mode: address.mode,
+  };
+}
+
 export function readNodeDebugSnapshot(graph: Graph, address: NodeAddress, accountId?: string): NodeDebugSnapshot {
   const resolved = resolveAddress(graph, address);
   const stored = storedNode(resolved);
@@ -77,15 +119,17 @@ export function readNodeDebugSnapshot(graph: Graph, address: NodeAddress, accoun
     rawDef !== undefined ? storedNode(rawDef) : projected ? undefined : tupleDefinitionRead(graph, stored);
   const isFieldDef = isFieldDefinitionAt(graph, resolved);
   const tags = (templatesAt(graph, resolved) ?? []).map(storedNode);
+  const ancestors = projected ? [] : readRawPhysicalAncestors(graph, stored);
   return {
     addressKey: addressKey(resolved),
     storedId: stored,
     isProjected: projected,
+    projectedAddress: projected ? describeProjection(resolved) : undefined,
     present: isPresent(graph, stored),
     inTrash: isInTrash(graph, stored),
     kind: kindAt(graph, resolved),
     physicalOwner: ownerOf(graph, stored),
-    ancestors: readAncestors(graph, resolved),
+    ancestors,
     tupleDefinitionId,
     tupleVertical: isTupleVertical(graph, resolved),
     isSupertag: isSupertagAt(graph, resolved),

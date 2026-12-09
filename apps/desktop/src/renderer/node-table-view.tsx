@@ -121,6 +121,7 @@ export function NodeTableView({
   nodePath,
   title,
   viewItems: providedViewItems,
+  homepageSupertag,
   createRowSignal = 0,
 }: NodeViewProps) {
   const { t } = useI18n();
@@ -191,7 +192,7 @@ export function NodeTableView({
   };
 
   const addBlankColumn = () => {
-    const created = replica.execute(addBlankTableColumn, node, viewAccount, queryTag);
+    const created = replica.execute(addBlankTableColumn, node, viewAccount, homepageSupertag);
     if (created !== undefined) {
       setFocusColumnId(created);
     }
@@ -230,7 +231,7 @@ export function NodeTableView({
               candidateFields={resolveCandidateFields}
               closing={closing}
               columnSet={columnSet}
-              isSupertagTable={queryTag !== undefined}
+              isSupertagTable={homepageSupertag !== undefined}
               onAddBlankColumn={addBlankColumn}
               onToggleColumn={toggleColumn}
               replica={replica}

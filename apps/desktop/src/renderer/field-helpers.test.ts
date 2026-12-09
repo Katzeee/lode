@@ -280,6 +280,21 @@ test("field and search Command Registry commands configure fields, toggle layout
       },
     });
     ok(resolveCommandLineItems(emptyCtx, "create field").some((item) => item.id === "field.convertToField"));
+    const inTableCellCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: replica.system.home,
+        focusedRow: emptyRow,
+        selectedRows: [],
+        isTrashRoot: false,
+        inTableCell: true,
+      },
+    });
+    strictEqual(
+      resolveCommandLineItems(inTableCellCtx, "create field").some((item) => item.id === "field.convertToField"),
+      false,
+    );
+    strictEqual(executeRegistryCommand("field.convertToField", inTableCellCtx), false);
     ok(executeRegistryCommand("field.convertToField", emptyCtx));
     strictEqual(replica.readNodeHeader(emptyForField).kind, "tuple");
     ok(replica.undo());

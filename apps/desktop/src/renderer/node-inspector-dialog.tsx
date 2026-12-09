@@ -60,10 +60,12 @@ export function NodeInspectorDialog({ replica, node, onSelectInspectNode, onClos
     (entry): entry is [string, NodeId] => entry[1] !== undefined,
   );
   const facts: Record<string, unknown> = {
+    storedId: snapshot.storedId,
     kind: snapshot.kind ?? "plain",
     present: snapshot.present,
     inTrash: snapshot.inTrash,
     isProjected: snapshot.isProjected,
+    ...(snapshot.projectedAddress !== undefined ? { projectedAddress: snapshot.projectedAddress } : {}),
     ...(snapshot.tupleDefinitionId !== undefined ? { tupleDefinitionId: snapshot.tupleDefinitionId } : {}),
     ...(snapshot.tupleVertical ? { tupleVertical: true } : {}),
     ...(snapshot.description !== undefined ? { description: snapshot.description } : {}),
@@ -117,8 +119,8 @@ export function NodeInspectorDialog({ replica, node, onSelectInspectNode, onClos
               </Flex>
               <Button
                 onClick={() => {
-                  void navigator.clipboard?.writeText(snapshot.addressKey);
-                  toast({ title: t("debug.copyNodeIdToast", snapshot.addressKey) });
+                  void navigator.clipboard?.writeText(snapshot.storedId);
+                  toast({ title: t("debug.copyNodeIdToast", snapshot.storedId) });
                 }}
                 size="sm"
                 variant="secondary"
