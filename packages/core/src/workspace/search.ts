@@ -11,7 +11,7 @@ import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { isTypedTagCandidate, textTaggingHost } from "../operations/tag-guards.ts";
 import { tagBadgesAt } from "../projection/tag-reads.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isSupertag } from "../tags/roles.ts";
+import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import type { NodeChanges } from "../store/dependencies.ts";
 
 export type SearchEntry = Readonly<{ node: NodeId; name: string; tags: string[]; isSupertag: boolean }>;
@@ -22,6 +22,13 @@ export function readPublishedSupertags(graph: Graph): SearchEntry[] {
   const { schema } = graph.system;
   return occurrences(graph, schema)
     .filter(({ node }) => ownerOf(graph, node) === schema && isSupertag(graph, node))
+    .map(({ node }) => readEntry(graph, node));
+}
+
+export function readPublishedFields(graph: Graph): SearchEntry[] {
+  const { schema } = graph.system;
+  return occurrences(graph, schema)
+    .filter(({ node }) => ownerOf(graph, node) === schema && isFieldDefinition(graph, node))
     .map(({ node }) => readEntry(graph, node));
 }
 

@@ -12,6 +12,7 @@ import {
 import type { FieldConfig, FieldUsage, FieldValidationResult } from "../fields/types.ts";
 import { formatFieldValue, shouldHideField, validateFieldValue } from "../fields/validate.ts";
 import { fieldOptionsContainerOf, fieldOptionSourcesContainerOf } from "../graph/field-containers.ts";
+import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import type { Graph } from "../graph/graph.ts";
 import { canNavigateTo } from "../graph/navigation.ts";
 import type { OptionalFieldEntry } from "../graph/optional-fields.ts";
@@ -45,6 +46,7 @@ import { readJournalDefaultTags } from "./journal-defaults.ts";
 import { readNavigation, type NavigationList } from "./navigation.ts";
 import { readNodeHeader, readOutline, readSidebarRows, type NodeHeader, type Outline } from "./outline.ts";
 import {
+  readPublishedFields,
   readPublishedSupertags,
   readSearchIndexRecord,
   readTextTagSuggestions,
@@ -102,6 +104,15 @@ export abstract class WorkspaceReads {
 
   readPublishedSupertags(): SearchEntry[] {
     return readPublishedSupertags(this.committedGraph());
+  }
+
+  readPublishedFields(): SearchEntry[] {
+    return readPublishedFields(this.committedGraph());
+  }
+
+  isInsideSearchExpression(address: NodeAddress): boolean {
+    const graph = this.committedGraph();
+    return isInsideSearchExpression(graph, storedNode(resolveAddress(graph, address)));
   }
 
   readLiveSearch(address: NodeAddress, options?: SearchOptions): LiveSearch | undefined {

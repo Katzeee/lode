@@ -13,7 +13,7 @@ import { lineTextTarget, outlineName, type OutlineNameRun } from "../projection/
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
 import { childrenOf, definitionAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { isRetiredProjection, resolveAddress } from "../projection/resolve.ts";
-import { isSupertagAt, tagBadgesAt } from "../projection/tag-reads.ts";
+import { isFieldDefinitionAt, isSupertagAt, tagBadgesAt } from "../projection/tag-reads.ts";
 import type { Kind } from "../store/kinds.ts";
 
 export type NodeHeader = {
@@ -23,10 +23,12 @@ export type NodeHeader = {
   description: string | undefined;
   tags: { node: NodeAddress; name: OutlineNameRun[] }[];
   isSupertag: boolean;
+  isFieldDefinition: boolean;
   canTag: boolean;
   canRemoveTags: boolean;
   canConvertToSupertag: boolean;
   canPublish: boolean;
+  canMakeDiscoverable: boolean;
 };
 
 export type OutlineRow = OutlineLine &
@@ -55,8 +57,11 @@ export function readNodeHeader(graph: Graph, address: NodeAddress): NodeHeader {
 
 function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHeader {
   const supertag = isSupertagAt(graph, node);
+  const fieldDefinition = isFieldDefinitionAt(graph, node);
   const { schema } = graph.system;
   const alreadyPublished = !isProjected(node) && ownerOf(graph, node) === schema && lists(graph, schema, node);
+  const canMoveToSchema =
+    !alreadyPublished && (sameAddress(ownerAt(graph, node), schema) || canOwn(graph, node, schema));
   return {
     name: outlineName(graph, label),
     kind: kindAt(graph, node),
@@ -64,11 +69,12 @@ function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHe
     description: descriptionRead(graph, storedNode(node)),
     tags: tagBadgesAt(graph, node).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
     isSupertag: supertag,
+    isFieldDefinition: fieldDefinition,
     canTag: offersTagging(graph, node),
     canRemoveTags: canTag(graph, endOf(node)),
     canConvertToSupertag: offersConvertToSupertag(graph, [node]),
-    canPublish:
-      supertag && !alreadyPublished && (sameAddress(ownerAt(graph, node), schema) || canOwn(graph, node, schema)),
+    canPublish: supertag && canMoveToSchema,
+    canMakeDiscoverable: fieldDefinition && canMoveToSchema,
   };
 }
 
