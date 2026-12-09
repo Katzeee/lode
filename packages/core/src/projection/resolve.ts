@@ -21,7 +21,7 @@ import {
   searchExpressionId,
 } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { copyId, isProjected, sameAddress, type NodeAddress, type Projected } from "./address.ts";
+import { copyId, isProjected, sameAddress, storedNode, type NodeAddress, type Projected } from "./address.ts";
 
 /**
  * What an address reads now. A NodeId is itself, even once its node has retired from a role: a
@@ -167,6 +167,30 @@ export function stableNodeId(graph: Graph, address: NodeAddress): NodeId {
     mode: resolved.mode,
   };
   return nextDerivedId(graph.store, copyId(materialized));
+}
+
+/**
+ * True when a still-projected address no longer represents a live template projection: either its
+ * source sits inside a retired search expression on the template, or its projection root has
+ * already materialized into an independent copy on the instance (shadowing the template) without
+ * resolving this address to a current copy inside it.
+ */
+export function isRetiredProjection(graph: Graph, address: Projected): boolean {
+  if (isInRetiredSearchExpression(graph, storedNode(address))) {
+    return true;
+  }
+  if (!sameAddress(address.source, address.root)) {
+    const rootResolved = resolveAddress(graph, {
+      instance: address.instance,
+      root: address.root,
+      source: address.root,
+      mode: address.mode,
+    });
+    if (!isProjected(rootResolved)) {
+      return true;
+    }
+  }
+  return isProjected(address.instance) && isRetiredProjection(graph, address.instance);
 }
 
 /**

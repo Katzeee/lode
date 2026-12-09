@@ -802,19 +802,28 @@ test("projected search expression preserves instance context on direct clause ed
   );
 
   // Converting A's materialized search to plain and back to search with "NEW" retires the old creation
-  // generation: old pre-materialization `exprA` must NOT read "NEW" or write into the new generation.
+  // generation: even if the template is later edited to "template-only", the stale pre-materialization
+  // `exprA` must NOT fall back to template rows or offer editable input, and writes must leave version unchanged.
   const copyA = w.readOutline(instA).rows[0]!.node as NodeId;
   ok(w.execute(convertToPlainNode, copyA));
   ok(w.execute(convertToSearch, { parent: instA, node: copyA }, [{ type: "text", text: "NEW" }], "Items"));
+  ok(w.execute(setSearchExpression, templateSearch, [{ type: "text", text: "template-only" }]));
   const newExprA = w.readSearchExpressionContainer(copyA);
   ok(newExprA !== undefined && !isProjected(newExprA));
-  deepStrictEqual(
-    w.readOutline(newExprA).rows.map((r) => r.name.map((run) => run.text).join("")),
-    ["NEW"],
-  );
-  ok(!w.readOutline(exprA).rows.some((r) => r.name.map((run) => run.text).join("") === "NEW"));
+  const reopenedA = Workspace.open(w.snapshot(), 9n);
+  t.after(() => reopenedA.close());
+  for (const replica of [w, reopenedA]) {
+    deepStrictEqual(
+      replica.readOutline(newExprA).rows.map((r) => r.name.map((run) => run.text).join("")),
+      ["NEW"],
+    );
+    const staleOutline = replica.readOutline(exprA);
+    deepStrictEqual(staleOutline.rows, []);
+    equal(staleOutline.offersChildInput, false);
+  }
   const beforeStaleWrite = w.version();
   equal(w.execute(create, exprA), undefined);
+  equal(w.execute(editText, clauseFooA, [{ insert: "!" }]), undefined);
   deepStrictEqual(w.version(), beforeStaleWrite);
   equal(w.readOutline(newExprA).rows.length, 1);
 

@@ -12,7 +12,7 @@ import { ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
 import { isTuple } from "../graph/tuples.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "./address.ts";
 import { contextOf, project, type ProjectionContext } from "./proxy.ts";
-import { resolveAddress } from "./resolve.ts";
+import { isRetiredProjection, resolveAddress } from "./resolve.ts";
 
 /** One child shown under a parent; its link comes from ownership, as for stored occurrences. */
 export type Line = { parent: NodeAddress; node: NodeAddress; link: "original" | "reference" };
@@ -32,6 +32,9 @@ export function childrenOf(graph: Graph, address: NodeAddress): Line[] {
   address = resolveAddress(graph, address);
   if (!isProjected(address)) {
     return occurrences(graph, address).map(({ node, link }) => ({ parent: address, node, link }));
+  }
+  if (isRetiredProjection(graph, address)) {
+    return [];
   }
   if (address.mode === "emptyField" && sameAddress(address.source, address.root)) {
     const empty = resolveAddress(graph, { ...address, source: graph.system.emptyValue });

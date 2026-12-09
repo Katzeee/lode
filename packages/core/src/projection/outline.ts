@@ -6,7 +6,7 @@ import { isPresent } from "../graph/presence.ts";
 import { mergedList, type MergedEntry } from "./merged.ts";
 import { childrenOf, ownerAt, type Line } from "./readers.ts";
 import { hasValidTemplateAt, templateSourcesAt } from "./tag-reads.ts";
-import { resolveAddress } from "./resolve.ts";
+import { isRetiredProjection, resolveAddress } from "./resolve.ts";
 
 /** An outline line, with the template child it stands for when it comes from the merged list. */
 export type OutlineLine = Line & { template?: NodeAddress };
@@ -18,6 +18,9 @@ export type OutlineLine = Line & { template?: NodeAddress };
  */
 export function outlineLines(graph: Graph, node: NodeAddress): OutlineLine[] {
   node = resolveAddress(graph, node);
+  if (isProjected(node) && isRetiredProjection(graph, node)) {
+    return [];
+  }
   const own = childrenOf(graph, node);
   if (!hasValidTemplateAt(graph, node)) {
     return own;

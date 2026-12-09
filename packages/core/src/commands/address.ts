@@ -2,10 +2,9 @@
 
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "../graph/graph.ts";
-import { isInRetiredSearchExpression } from "../graph/search-expression.ts";
-import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
+import { addressKey, isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
-import { resolveAddress, resolveThrough } from "../projection/resolve.ts";
+import { isRetiredProjection, resolveAddress, resolveThrough } from "../projection/resolve.ts";
 import { materialize } from "../operations/materialize/materialize.ts";
 import type { Writer } from "../operations/writer.ts";
 
@@ -36,7 +35,7 @@ export function nodeForWrite(writer: Writer, address: NodeAddress): NodeId | und
   if (!isProjected(resolved)) {
     return resolved;
   }
-  return isInRetiredSearchExpression(writer.graph, storedNode(resolved)) ? undefined : materialize(writer, resolved);
+  return isRetiredProjection(writer.graph, resolved) ? undefined : materialize(writer, resolved);
 }
 
 /**

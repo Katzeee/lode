@@ -2,7 +2,7 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { lists } from "../graph/occurrences.ts";
-import { descriptionRead, ownerOf } from "../graph/presence.ts";
+import { descriptionRead, isPresent, ownerOf } from "../graph/presence.ts";
 import { isInputPosition, valueSlots } from "../graph/tuples.ts";
 import { offersRemoveAlias, offersSetAlias } from "../operations/alias-guards.ts";
 import { canDeleteOutlineLine, canOwn, endOf } from "../operations/command-guards.ts";
@@ -12,7 +12,7 @@ import { isProjected, sameAddress, storedNode, type NodeAddress } from "../proje
 import { lineTextTarget, outlineName, type OutlineNameRun } from "../projection/line-text.ts";
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
 import { childrenOf, definitionAt, kindAt, ownerAt } from "../projection/readers.ts";
-import { resolveAddress } from "../projection/resolve.ts";
+import { isRetiredProjection, resolveAddress } from "../projection/resolve.ts";
 import { isSupertagAt, tagBadgesAt } from "../projection/tag-reads.ts";
 import type { Kind } from "../store/kinds.ts";
 
@@ -104,7 +104,9 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
 }
 
 function offersChildInput(graph: Graph, node: NodeAddress): boolean {
-  return !sameAddress(node, graph.system.trash) && canList(graph, endOf(node));
+  return isProjected(node)
+    ? !isRetiredProjection(graph, node) && canList(graph, endOf(node))
+    : node !== graph.system.trash && isPresent(graph, node) && canList(graph, endOf(node));
 }
 
 export function readSidebarRows(graph: Graph, address: NodeAddress): OutlineRow[] {
@@ -115,6 +117,9 @@ export function readSidebarRows(graph: Graph, address: NodeAddress): OutlineRow[
 
 function hasValueInput(graph: Graph, node: NodeAddress): boolean {
   return isProjected(node)
-    ? kindAt(graph, node) === "tuple" && definitionAt(graph, node) !== undefined && childrenOf(graph, node).length === 0
+    ? !isRetiredProjection(graph, node) &&
+        kindAt(graph, node) === "tuple" &&
+        definitionAt(graph, node) !== undefined &&
+        childrenOf(graph, node).length === 0
     : (valueSlots(graph, node)?.some(isInputPosition) ?? false);
 }
