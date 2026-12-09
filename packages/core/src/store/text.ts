@@ -56,7 +56,14 @@ export type Run = {
  */
 export function nameText(store: Store, id: NodeId): LoroText {
   store.reads.record(id, "body");
+  store.names.markDirty(id);
   return store.doc.getText(`${NAME}${id}`);
+}
+
+/** Reads a node's committed name deltas through the store cache, bypassing WASM for unchanged nodes. */
+export function readNameDelta(store: Store, id: NodeId): Delta<string>[] {
+  store.reads.record(id, "body");
+  return store.names.read(id, () => store.doc.getText(`${NAME}${id}`).toDelta());
 }
 
 export function runs(name: readonly Delta<string>[]): Run[] {

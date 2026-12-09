@@ -1,11 +1,13 @@
-// Purpose: Runs a single ProseMirror row with IME-buffered CRDT commits, inline formatting, goal-column positioning, and outline key routing.
+// Purpose: Runs a single ProseMirror row with IME-buffered CRDT commits, inline formatting, imperative goal-column focus, and outline key routing.
 
 import { useLayoutEffect, useRef } from "react";
+import type { OutlineNameRun } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { useI18n } from "../i18n/react.tsx";
 import { lineDocument, lineSchema, toggleFormatTransaction } from "./line-document.ts";
 import {
+  applyEditorFocus,
   commitLineChange,
   editorAttributes,
   emitTagTrigger,
@@ -13,6 +15,8 @@ import {
   handleLinePaste,
   handleMentionClick,
   handleReferenceCopy,
+  sameAttributes,
+  sameRuns,
   type CompositionState,
   type LineEditorProps,
 } from "./line-editor-events.ts";
@@ -27,6 +31,8 @@ export function LineEditor(props: LineEditorProps) {
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(null);
   const composition = useRef<CompositionState>({ phase: "idle", baseline: null, timer: undefined });
+  const lastRuns = useRef<readonly OutlineNameRun[] | undefined>(undefined);
+  const lastAttributes = useRef<Record<string, string> | undefined>(undefined);
   const current = useRef({ props, nodeInputLabel });
   current.current = { props, nodeInputLabel };
 
@@ -56,10 +62,16 @@ export function LineEditor(props: LineEditorProps) {
       }, delayMs);
     };
 
-    const initialDoc = lineDocument(current.current.props.runs);
+    const initialRuns = current.current.props.runs;
+    const initialDoc = lineDocument(initialRuns);
+    const initialAttributes = editorAttributes(
+      current.current.nodeInputLabel,
+      current.current.props,
+      initialDoc.content.size <= 2,
+    );
     const view = new EditorView(host.current, {
       state: EditorState.create({ schema: lineSchema, doc: initialDoc }),
-      attributes: editorAttributes(current.current.nodeInputLabel, current.current.props, initialDoc.content.size <= 2),
+      attributes: initialAttributes,
       // Keep the browser's caret and selection on a locked name.
       handleDOMEvents: {
         beforeinput: (_active, event) => {
@@ -161,7 +173,10 @@ export function LineEditor(props: LineEditorProps) {
         }
         const { from, to, head } = active.state.selection;
         let caretX: number | undefined;
-        if (action === "outline.moveUp" || action === "outline.moveDown") {
+        if (
+          (action === "outline.moveUp" || action === "outline.moveDown") &&
+          (current.current.props.needsCaretX?.() ?? true)
+        ) {
           try {
             caretX = active.coordsAtPos(head).left;
           } catch {
@@ -186,6 +201,7 @@ export function LineEditor(props: LineEditorProps) {
           delete view.dom.dataset.empty;
         }
         if (transaction.docChanged) {
+          lastRuns.current = undefined;
           if (view.composing || ime.phase === "composing") {
             ime.baseline ??= before.doc;
             return;
@@ -205,11 +221,15 @@ export function LineEditor(props: LineEditorProps) {
         }
       },
     });
+    lastRuns.current = initialRuns;
+    lastAttributes.current = initialAttributes;
     editor.current = view;
     return () => {
       clearFlushTimer();
       ime.phase = "idle";
       ime.baseline = null;
+      lastRuns.current = undefined;
+      lastAttributes.current = undefined;
       editor.current = null;
       view.destroy();
     };
@@ -221,51 +241,50 @@ export function LineEditor(props: LineEditorProps) {
       return;
     }
     const composing = view.composing || composition.current.phase !== "idle";
-    const next = lineDocument(props.runs);
-    const activeDoc = !composing && !next.eq(view.state.doc) ? next : view.state.doc;
-    view.setProps({
-      attributes: editorAttributes(nodeInputLabel, props, activeDoc.content.size <= 2),
-    });
-    if (!composing && !next.eq(view.state.doc)) {
-      const end = next.content.size - 1;
-      const { anchor, head } = view.state.selection;
-      view.updateState(
-        EditorState.create({
-          doc: next,
-          selection: TextSelection.create(next, Math.min(anchor, end), Math.min(head, end)),
-          storedMarks: view.state.storedMarks,
-        }),
-      );
+    let activeDoc = view.state.doc;
+    if (!composing && !sameRuns(lastRuns.current, props.runs)) {
+      const next = lineDocument(props.runs);
+      lastRuns.current = props.runs;
+      if (!next.eq(view.state.doc)) {
+        activeDoc = next;
+        const end = next.content.size - 1;
+        const { anchor, head } = view.state.selection;
+        view.updateState(
+          EditorState.create({
+            doc: next,
+            selection: TextSelection.create(next, Math.min(anchor, end), Math.min(head, end)),
+            storedMarks: view.state.storedMarks,
+          }),
+        );
+      }
+    }
+    const nextAttributes = editorAttributes(nodeInputLabel, props, activeDoc.content.size <= 2);
+    if (!sameAttributes(lastAttributes.current, nextAttributes)) {
+      lastAttributes.current = nextAttributes;
+      view.setProps({ attributes: nextAttributes });
     }
   }, [props.runs, props.writable, props.placeholder, props.immediatePlaceholder, nodeInputLabel]);
+
+  useLayoutEffect(() => {
+    const controller = props.focusController;
+    const pathKey = props.focusPathKey;
+    if (controller === undefined || pathKey === undefined) {
+      return;
+    }
+    return controller.register(pathKey, props.focusNodeKey, (request) => {
+      const view = editor.current;
+      if (view !== null) {
+        applyEditorFocus(view, request);
+      }
+    });
+  }, [props.focusController, props.focusPathKey, props.focusNodeKey]);
 
   useLayoutEffect(() => {
     const view = editor.current;
     if (view === null || props.focus === undefined) {
       return;
     }
-    view.focus();
-    const maxPos = Math.max(1, view.state.doc.content.size - 1);
-    let anchorPos = Math.min(Math.max(1, props.focus.offset + 1), maxPos);
-    let headPos = props.focus.end === undefined ? anchorPos : Math.min(Math.max(1, props.focus.end + 1), maxPos);
-    if (props.focus.targetX !== undefined && maxPos > 1) {
-      try {
-        const edgePos = props.focus.fromDirection === "up" ? maxPos : 1;
-        const edgeCoords = view.coordsAtPos(edgePos);
-        const targetY = (edgeCoords.top + edgeCoords.bottom) / 2;
-        const resolved = view.posAtCoords({ left: props.focus.targetX, top: targetY });
-        if (resolved !== null) {
-          const clamped = Math.min(Math.max(1, resolved.pos), maxPos);
-          anchorPos = clamped;
-          headPos = clamped;
-        }
-      } catch {
-        // Fall back to character offset when coordinates are unavailable.
-      }
-    }
-    view.dispatch(
-      view.state.tr.setSelection(TextSelection.create(view.state.doc, anchorPos, headPos)).scrollIntoView(),
-    );
+    applyEditorFocus(view, props.focus);
   }, [props.focus]);
 
   return (

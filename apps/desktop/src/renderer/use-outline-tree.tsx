@@ -1,19 +1,20 @@
-// Purpose: Connects a NodeView (outline or table) to the pane's NodeTreeContext, occurrence-path selection, draft creation, and active Command Host surface registration.
+// Purpose: Connects a NodeView (outline or table) to the pane's NodeTreeContext, memoized outline tree, occurrence-path selection, draft creation, and active Command Host surface registration.
 
 import { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import type { NodeAddress, NodeId, NodeViewItems } from "@lode/core";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { OutlineRowsTarget, RegistryCommandId } from "./commands/types.ts";
 import type { LineRange } from "./line-editor.tsx";
-import { useNodeTreePane } from "./node-tree-context.tsx";
+import { useGraphVersion, useNodeTreePane } from "./node-tree-context.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
 import type { ActionContext } from "./outline-actions.ts";
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
 import { isRowEffectivelySelected } from "./outline-selection.ts";
 import type { RowInteractionHandlers } from "./outline-row.tsx";
+import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import { useOutlineDraft } from "./use-outline-draft.tsx";
 import { useOutlineSelection } from "./use-outline-selection.ts";
-import { buildOutlineTree, type NodePath, type TreeRow } from "./workspace-helpers.ts";
+import { buildOutlineTree, pathKeyOf, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
   root: NodeAddress;
@@ -36,9 +37,12 @@ export function useOutlineTree({
 }: Options) {
   const host = useCommandHost();
   const pane = useNodeTreePane();
+  const graphVersion = useGraphVersion();
   const {
     replica,
     isTrashRoot,
+    expandedByPath,
+    focusController,
     directFocus,
     moveFocusVertical,
     moveFocusVerticalPath,
@@ -49,23 +53,47 @@ export function useOutlineTree({
   } = pane;
   const surfaceId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
+  const prevTreeRef = useRef<ReconcileCache | undefined>(undefined);
   const { clearActiveSurface } = host;
 
   useEffect(() => () => clearActiveSurface(surfaceId), [clearActiveSurface, surfaceId]);
 
-  const { roots, visible, offersChildInput } = buildOutlineTree(replica, root, pane.expandedByPath, {
-    rootPath,
+  const rootPathKey = pathKeyOf(rootPath);
+  const stableRootPath = useMemo(() => rootPath, [rootPathKey]);
+  const { roots, visible, offersChildInput } = useMemo(() => {
+    const built = buildOutlineTree(replica, root, expandedByPath, {
+      rootPath: stableRootPath,
+      viewItems,
+      accountId: viewAccountFor(replica),
+      isTrashRoot,
+      defaultCollapseTopLevel,
+      excludeFieldDefinitions,
+    });
+    return applyTreeReconcile(prevTreeRef, replica, graphVersion, built);
+  }, [
+    replica,
+    graphVersion,
+    root,
+    stableRootPath,
+    expandedByPath,
     viewItems,
-    accountId: viewAccountFor(replica),
     isTrashRoot,
     defaultCollapseTopLevel,
     excludeFieldDefinitions,
-  });
+  ]);
   const visibleIndex = useMemo(() => new Map(visible.map((row, index) => [row.pathKey, index])), [visible]);
 
   const activateSurfaceRef = useRef<() => void>(() => {});
   const onActivateSurface = useCallback(() => activateSurfaceRef.current(), []);
-  const sel = useOutlineSelection({ replica, root, visible, rootRef, onActivateSurface });
+  const sel = useOutlineSelection({
+    replica,
+    root,
+    visible,
+    visibleIndex,
+    rootRef,
+    focusController,
+    onActivateSurface,
+  });
 
   const draft = useOutlineDraft({
     root,
@@ -84,11 +112,15 @@ export function useOutlineTree({
   ) => OutlineRowsTarget;
   const liveRef = useRef<{
     buildRowsTarget: BuildRowsTarget;
+    buildMenuTarget: (row: TreeRow) => OutlineRowsTarget;
     stepSelection: typeof sel.stepSelectionFromActive;
     clearSelection: typeof sel.clearSelection;
   }>({
     buildRowsTarget: () => {
       throw new Error("buildRowsTarget invoked before initialization");
+    },
+    buildMenuTarget: () => {
+      throw new Error("buildMenuTarget invoked before initialization");
     },
     stepSelection: sel.stepSelectionFromActive,
     clearSelection: sel.clearSelection,
@@ -133,8 +165,6 @@ export function useOutlineTree({
       sel.selectedTopLevel,
       sel.stepSelection,
       setExpanded,
-      setQueryEditorOpen,
-      toggleQueryEditor,
       visible,
       visibleIndex,
     ],
@@ -147,8 +177,11 @@ export function useOutlineTree({
       caretRange?: LineRange,
       overrideSelectedTopLevel?: readonly TreeRow[],
     ): OutlineRowsTarget => {
+      const focusedKey = sel.getFocusedPathKey();
       const focusedRow =
-        overrideFocused ?? visible.find((row) => row.pathKey === sel.focusedPathKey) ?? sel.selectedTopLevel[0];
+        overrideFocused ??
+        (focusedKey === undefined ? undefined : visible.find((row) => row.pathKey === focusedKey)) ??
+        sel.selectedTopLevel[0];
       return {
         kind: "outline-rows",
         root,
@@ -183,7 +216,7 @@ export function useOutlineTree({
       pane.pasteAtRow,
       root,
       sel.clearSelection,
-      sel.focusedPathKey,
+      sel.getFocusedPathKey,
       sel.selectAll,
       sel.selectSingle,
       sel.selectedRows,
@@ -196,6 +229,12 @@ export function useOutlineTree({
   );
   liveRef.current = {
     buildRowsTarget,
+    buildMenuTarget: (row) => {
+      const partOfSelection = sel.selectedRows.length > 1 && isRowEffectivelySelected(sel.selection, row.pathKey);
+      return partOfSelection
+        ? buildRowsTarget(row, sel.selectedRows, undefined, sel.selectedTopLevel)
+        : buildRowsTarget(row, [], undefined, []);
+    },
     stepSelection: sel.stepSelectionFromActive,
     clearSelection: sel.clearSelection,
   };
@@ -212,21 +251,30 @@ export function useOutlineTree({
     });
   };
 
-  const rowInteractions: RowInteractionHandlers = {
-    onKeyIntercept: (event) => host.tagKeyHandlerRef.current?.(event) ?? false,
-    onTagTrigger: pane.handleTagTrigger,
-    onCopyReference: pane.copyReference,
-    onPasteReferenceAtRow: pane.pasteAtRow,
-    onRowFocus: sel.onRowFocus,
-    onRowMouseDown: sel.onRowMouseDown,
-    onClearSelection: sel.clearSelection,
-    buildMenuTarget: (row) => {
-      const partOfSelection = sel.selectedRows.length > 1 && isRowEffectivelySelected(sel.selection, row.pathKey);
-      return partOfSelection
-        ? buildRowsTarget(row, sel.selectedRows, undefined, sel.selectedTopLevel)
-        : buildRowsTarget(row, [], undefined, []);
-    },
-  };
+  const rowInteractions: RowInteractionHandlers = useMemo(
+    () => ({
+      onKeyIntercept: (event) => host.tagKeyHandlerRef.current?.(event) ?? false,
+      onTagTrigger: pane.handleTagTrigger,
+      onCopyReference: pane.copyReference,
+      onPasteReferenceAtRow: pane.pasteAtRow,
+      onRowFocus: sel.onRowFocus,
+      onRowMouseDown: sel.onRowMouseDown,
+      onClearSelection: sel.clearSelection,
+      buildMenuTarget: (row) => liveRef.current.buildMenuTarget(row),
+    }),
+    [
+      host.tagKeyHandlerRef,
+      pane.copyReference,
+      pane.handleTagTrigger,
+      pane.pasteAtRow,
+      sel.clearSelection,
+      sel.onRowFocus,
+      sel.onRowMouseDown,
+    ],
+  );
+
+  const actionContextRef = useRef<ActionContext>(actionContext);
+  actionContextRef.current = actionContext;
 
   return {
     rootRef,
@@ -237,6 +285,7 @@ export function useOutlineTree({
     selectedTopLevel: sel.selectedTopLevel,
     offersChildInput,
     actionContext,
+    actionContextRef,
     rowInteractions,
     onRowFocus: sel.onRowFocus,
     onRootMouseDown: sel.onRootMouseDown,

@@ -1,0 +1,63 @@
+// Purpose: Guards imperative focus routing, deferred post-commit delivery, mount claiming, and manual-focus cancellation in FocusController.
+
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import { FocusController } from "./focus-controller.ts";
+import type { Focus } from "./line-editor-events.ts";
+
+const req = (pathKey: string, key: string, offset: number, sequence = 1): Focus => ({
+  key,
+  pathKey,
+  offset,
+  sequence,
+});
+
+test("focusNow dispatches synchronously to a mounted target without queuing", () => {
+  const controller = new FocusController();
+  const seen: Focus[] = [];
+  const unregister = controller.register("home/a", "a", (focus) => seen.push(focus));
+
+  strictEqual(controller.focusNow(req("home/a", "a", 3)), true);
+  deepStrictEqual(seen, [req("home/a", "a", 3)]);
+
+  unregister();
+  strictEqual(controller.focusNow(req("home/a", "a", 5, 2)), false);
+});
+
+test("focusAfterCommit waits for commit flush on already-mounted targets and claims on mount for new targets", () => {
+  const controller = new FocusController();
+  const existingSeen: Focus[] = [];
+  const createdSeen: Focus[] = [];
+
+  controller.register("home/existing", "existing", (focus) => existingSeen.push(focus));
+
+  // Existing row whose text is about to change (e.g. mergeBackward): must wait for post-commit flush.
+  strictEqual(controller.focusAfterCommit(req("home/existing", "existing", 9, 1), true), false);
+  deepStrictEqual(existingSeen, []);
+  strictEqual(controller.flushPending(), true);
+  deepStrictEqual(existingSeen, [req("home/existing", "existing", 9, 1)]);
+
+  // Newly created row (e.g. Enter): claimed immediately when the new editor registers on mount.
+  strictEqual(controller.focusAfterCommit(req("home/new", "new", 0, 2), true), false);
+  controller.register("home/new", "new", (focus) => createdSeen.push(focus));
+  deepStrictEqual(createdSeen, [req("home/new", "new", 0, 2)]);
+  strictEqual(controller.flushPending(), false);
+});
+
+test("abortPending cancels a queued target on manual focus while ignoring focus events caused by dispatch itself", () => {
+  const controller = new FocusController();
+  const seen: Focus[] = [];
+
+  controller.register("home/a", "a", (focus) => {
+    controller.abortPending();
+    seen.push(focus);
+  });
+  strictEqual(controller.focusNow(req("home/a", "a", 2, 1)), true);
+  deepStrictEqual(seen, [req("home/a", "a", 2, 1)]);
+
+  // Pending focus to an unmounted row is cancelled if the user manually focuses elsewhere first.
+  controller.focusAfterCommit(req("home/b", "b", 0, 2), true);
+  controller.abortPending();
+  controller.register("home/b", "b", (focus) => seen.push(focus));
+  deepStrictEqual(seen, [req("home/a", "a", 2, 1)]);
+});

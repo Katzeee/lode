@@ -146,3 +146,22 @@ test("opening a search hit pulls the indexed version and distinguishes a removed
     daemon.authority.close();
   }
 });
+
+test("idle periodic sync ACKs do not publish duplicate SaveStatus notifications", async () => {
+  const daemon = fakeDaemon();
+  let notifications = 0;
+  const session = await WorkspaceSession.open(daemon.connection, () => {
+    notifications += 1;
+  });
+  try {
+    strictEqual(notifications, 1);
+    session.retryNow();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    session.retryNow();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    strictEqual(notifications, 1);
+  } finally {
+    session.finalizeClose();
+    daemon.authority.close();
+  }
+});

@@ -1,8 +1,8 @@
 // Purpose: Owns the node tree: creates incarnations, reads physical ownership, and changes owners across incarnations.
 
-import type { LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
+import type { LoroTree, TreeID } from "loro-crdt";
 import type { ReadDependencies } from "./dependencies.ts";
-import { idOf, readCreatedAt, writeCreatedAt, writeId, type Locator } from "./locator.ts";
+import { idOf, writeCreatedAt, writeId, type Locator } from "./locator.ts";
 import type { NodeId } from "./node-id.ts";
 
 /**
@@ -35,7 +35,8 @@ export class Ownership {
    * it at once, so reads inside the open transaction already find it.
    */
   create(id: NodeId, parent: NodeId | undefined, createdAt = Date.now()): void {
-    const under = parent === undefined ? undefined : this.#canonical(parent);
+    const underId = parent === undefined ? undefined : this.#canonicalTreeId(parent);
+    const under = underId === undefined ? undefined : this.#tree.getNodeByID(underId);
     const node = under ? under.createNode() : this.#tree.createNode();
     writeId(node, id);
     writeCreatedAt(node, createdAt);
@@ -45,17 +46,20 @@ export class Ownership {
   /** Concurrent allocations of one identity use the canonical incarnation's creation time. */
   createdAt(id: NodeId): number | undefined {
     this.#reads.record(id, "node");
-    const node = this.#locator.incarnations(id)[0];
-    return node && readCreatedAt(node);
+    return this.#locator.createdAtOf(id);
   }
 
   /** The tree parent of each incarnation as a NodeId, canonical first. */
   incarnationParents(id: NodeId): (NodeId | undefined)[] {
-    return this.#locator.incarnations(id).map(parentId);
+    return this.#locator.treeIds(id).map((treeId) => this.#parentNodeId(treeId));
   }
 
   /** The domain id addressed by a tree event. */
   eventNode(position: TreeID): NodeId | undefined {
+    const cached = this.#locator.nodeIdOf(position);
+    if (cached !== undefined) {
+      return cached;
+    }
     const node = this.#tree.getNodeByID(position);
     return node && idOf(node);
   }
@@ -67,8 +71,8 @@ export class Ownership {
    */
   physicalOwner(id: NodeId): NodeId | undefined {
     this.#reads.record(id, "owner");
-    const node = this.#locator.incarnations(id)[0];
-    return node && parentId(node);
+    const canonical = this.#locator.canonicalTreeId(id);
+    return canonical === undefined ? undefined : this.#parentNodeId(canonical);
   }
 
   /**
@@ -79,10 +83,14 @@ export class Ownership {
   ownedIds(id: NodeId): NodeId[] {
     this.#reads.record(id, "children");
     const owned = new Set<NodeId>();
-    for (const incarnation of this.#locator.incarnations(id)) {
-      for (const child of incarnation.children() ?? []) {
-        const childId = idOf(child);
-        if (childId !== undefined && this.#locator.isCanonical(child, childId)) {
+    for (const incarnation of this.#locator.treeIds(id)) {
+      const children = this.#locator.childTreeIds(incarnation);
+      if (children === undefined) {
+        continue;
+      }
+      for (const childTreeId of children) {
+        const childId = this.#locator.nodeIdOf(childTreeId);
+        if (childId !== undefined && this.#locator.isCanonicalTreeId(childTreeId, childId)) {
           owned.add(childId);
         }
       }
@@ -102,10 +110,18 @@ export class Ownership {
    */
   moveOwner(id: NodeId, owner: NodeId | undefined): boolean {
     const plan = this.#plan(id, owner);
-    for (const incarnation of plan?.moves ?? []) {
-      incarnation.move(plan?.target);
+    if (plan === undefined || plan.moves.length === 0) {
+      return false;
     }
-    return (plan?.moves.length ?? 0) > 0;
+    const targetNode = plan.target === undefined ? undefined : this.#tree.getNodeByID(plan.target);
+    for (const treeId of plan.moves) {
+      const incarnation = this.#tree.getNodeByID(treeId);
+      if (incarnation !== undefined) {
+        incarnation.move(targetNode);
+        this.#locator.recordMove(treeId, plan.target);
+      }
+    }
+    return true;
   }
 
   /**
@@ -123,15 +139,16 @@ export class Ownership {
    * batch the tree would refuse in part is refused whole.
    */
   canMoveOwners(changes: readonly { id: NodeId; owner: NodeId | undefined }[]): boolean {
-    const planned = new Map<TreeID, LoroTreeNode | undefined>();
-    const parentOf: ParentOf = (node) => (planned.has(node.id) ? planned.get(node.id) : node.parent());
+    const planned = new Map<TreeID, TreeID | undefined>();
+    const parentOf: ParentOf = (treeId) =>
+      planned.has(treeId) ? planned.get(treeId) : this.#locator.parentTreeId(treeId);
     for (const { id, owner } of changes) {
       const plan = this.#plan(id, owner, parentOf);
       if (plan === undefined) {
         return false;
       }
-      for (const incarnation of plan.moves) {
-        planned.set(incarnation.id, plan.target);
+      for (const treeId of plan.moves) {
+        planned.set(treeId, plan.target);
       }
     }
     return true;
@@ -144,29 +161,27 @@ export class Ownership {
   #plan(
     id: NodeId,
     owner: NodeId | undefined,
-    parentOf: ParentOf = treeParent,
-  ): { target: LoroTreeNode | undefined; moves: LoroTreeNode[] } | undefined {
-    const canonical = this.#canonical(id);
+    parentOf: ParentOf = (treeId) => this.#locator.parentTreeId(treeId),
+  ): { target: TreeID | undefined; moves: TreeID[] } | undefined {
+    const canonical = this.#canonicalTreeId(id);
     if (owner !== undefined && this.#ownsOrIs(id, owner, parentOf)) {
       return undefined;
     }
-    const target = owner === undefined ? undefined : this.#canonical(owner);
+    const target = owner === undefined ? undefined : this.#canonicalTreeId(owner);
     if (target !== undefined && isTreeAncestor(canonical, target, parentOf)) {
       return undefined;
     }
     const moves = this.#locator
-      .incarnations(id)
+      .treeIds(id)
       .filter(
-        (incarnation) =>
-          parentOf(incarnation)?.id !== target?.id &&
-          !(target !== undefined && isTreeAncestor(incarnation, target, parentOf)),
+        (treeId) => parentOf(treeId) !== target && !(target !== undefined && isTreeAncestor(treeId, target, parentOf)),
       );
     return { target, moves };
   }
 
   /** Whether `candidate` is `id` or physically owned under it, walking NodeIds upward from `candidate`. */
   ownsOrIs(id: NodeId, candidate: NodeId): boolean {
-    return this.#ownsOrIs(id, candidate, treeParent);
+    return this.#ownsOrIs(id, candidate, (treeId) => this.#locator.parentTreeId(treeId));
   }
 
   #ownsOrIs(id: NodeId, candidate: NodeId, parentOf: ParentOf): boolean {
@@ -177,35 +192,33 @@ export class Ownership {
       }
       seen.add(current);
       this.#reads.record(current, "node");
-      const canonical: LoroTreeNode | undefined = this.#locator.incarnations(current)[0];
-      const parent: LoroTreeNode | undefined = canonical === undefined ? undefined : parentOf(canonical);
-      current = parent === undefined ? undefined : idOf(parent);
+      const canonical = this.#locator.canonicalTreeId(current);
+      const parent = canonical === undefined ? undefined : parentOf(canonical);
+      current = parent === undefined ? undefined : this.#locator.nodeIdOf(parent);
     }
     return false;
   }
 
-  #canonical(id: NodeId): LoroTreeNode {
-    const node = this.#locator.incarnations(id)[0];
-    if (!node) {
+  #canonicalTreeId(id: NodeId): TreeID {
+    const treeId = this.#locator.canonicalTreeId(id);
+    if (treeId === undefined) {
       throw new Error(`no node ${id}`);
     }
-    return node;
+    return treeId;
+  }
+
+  #parentNodeId(treeId: TreeID): NodeId | undefined {
+    const parent = this.#locator.parentTreeId(treeId);
+    return parent === undefined ? undefined : this.#locator.nodeIdOf(parent);
   }
 }
 
-function parentId(node: LoroTreeNode): NodeId | undefined {
-  const parent = node.parent();
-  return parent && idOf(parent);
-}
+/** Reads a tree node's parent TreeID, as the tree now has it or as a planned batch of moves would leave it. */
+type ParentOf = (treeId: TreeID) => TreeID | undefined;
 
-/** Reads a tree node's parent, as the tree now has it or as a planned batch of moves would leave it. */
-type ParentOf = (node: LoroTreeNode) => LoroTreeNode | undefined;
-
-const treeParent: ParentOf = (node) => node.parent();
-
-function isTreeAncestor(node: LoroTreeNode, of: LoroTreeNode, parentOf: ParentOf): boolean {
-  for (let current: LoroTreeNode | undefined = of; current !== undefined; current = parentOf(current)) {
-    if (current.id === node.id) {
+function isTreeAncestor(treeId: TreeID, of: TreeID, parentOf: ParentOf): boolean {
+  for (let current: TreeID | undefined = of; current !== undefined; current = parentOf(current)) {
+    if (current === treeId) {
       return true;
     }
   }

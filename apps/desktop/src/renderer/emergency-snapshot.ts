@@ -1,6 +1,10 @@
 // Purpose: Encodes and decodes emergency .lode-snapshot files containing full in-memory CRDT state including unacknowledged edits.
 
 import type { DocId, PeerHistories, Workspace, WorkspaceSnapshot } from "@lode/core";
+import { toast } from "@cairn/ui";
+import type { Desktop } from "../bridge.ts";
+import type { Translator } from "../i18n/types.ts";
+import { plainText } from "./workspace-helpers.ts";
 
 export type EmergencySnapshotPayload = Readonly<{
   format: "lode-snapshot";
@@ -19,6 +23,33 @@ export type ParsedEmergencySnapshot = Readonly<{
   exportedAt: string;
   snapshot: WorkspaceSnapshot;
 }>;
+
+export function emergencySnapshotFilename(workspaceName: string): string {
+  const safeName = (workspaceName.trim() || "workspace").replace(/[<>:"/\\|?*]+/g, "-");
+  return `${safeName}-${new Date().toISOString().replace(/[:.]/g, "-")}.lode-snapshot`;
+}
+
+export async function exportWorkspaceEmergencySnapshot(
+  desktop: Desktop,
+  workspace: Workspace | undefined,
+  t: Translator,
+): Promise<void> {
+  if (workspace === undefined) {
+    return;
+  }
+  const name = plainText(workspace.readNodeHeader(workspace.system.home).name).trim() || "workspace";
+  const result = await desktop.exportSnapshot(
+    emergencySnapshotFilename(name),
+    serializeEmergencySnapshot(workspace, name),
+  );
+  if (result.saved) {
+    toast({
+      title: t("recovery.exportSuccessTitle"),
+      description: t("recovery.exportSuccessDescription", result.path),
+      tone: "success",
+    });
+  }
+}
 
 export function serializeEmergencySnapshot(workspace: Workspace, workspaceName: string): string {
   const snapshot = workspace.snapshot();

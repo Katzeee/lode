@@ -8,7 +8,6 @@ import { useI18n } from "../i18n/react.tsx";
 import { canTriggerBecomeTuple, partitionHiddenFields } from "./field-helpers.ts";
 import { HiddenFieldsSection } from "./hidden-fields-section.tsx";
 import { todayIsoDate } from "./journal-format.ts";
-import type { Focus } from "./line-editor.tsx";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import type { NodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
@@ -22,19 +21,6 @@ import {
   type NodePath,
   type TreeRow,
 } from "./workspace-helpers.ts";
-
-export function matchRowFocus(focus: Focus | undefined, pathKey: string, key: string): Focus | undefined {
-  if (focus === undefined) {
-    return undefined;
-  }
-  return focus.pathKey !== undefined
-    ? focus.pathKey === pathKey
-      ? focus
-      : undefined
-    : focus.key === key
-      ? focus
-      : undefined;
-}
 
 export function interceptRowShortcutKey(
   event: KeyboardEvent,

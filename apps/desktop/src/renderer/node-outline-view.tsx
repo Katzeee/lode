@@ -55,7 +55,7 @@ export function NodeOutlineView({
     >
       {visibleRoots.map((row) => (
         <OutlineRow
-          actionContext={tree.actionContext}
+          actionContextRef={tree.actionContextRef}
           inSearchExpression={effectiveSearchExpression}
           inTableCell={inTableCell}
           interactions={tree.rowInteractions}

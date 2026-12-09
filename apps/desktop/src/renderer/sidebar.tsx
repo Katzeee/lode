@@ -1,5 +1,6 @@
 // Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, and Trash entry.
 
+import { memo } from "react";
 import type { DocId, NodeAddress, NodeSpace, Workspace } from "@lode/core";
 import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search, Trash2 } from "lucide-react";
@@ -10,10 +11,12 @@ import { nodeDisplayLabel } from "./journal-format.ts";
 import type { PinFor } from "./commands/pin.ts";
 import { SidebarTreeBranch } from "./sidebar-tree.tsx";
 import { plainText } from "./workspace-helpers.ts";
+import type { GraphVersion } from "./workspace-sessions.ts";
 
 type SidebarProps = Readonly<{
   space: NodeSpace | undefined;
   activeWorkspace: Workspace | undefined;
+  graphVersion: GraphVersion;
   choosing: boolean;
   closing: boolean;
   pinFor: PinFor;
@@ -33,9 +36,10 @@ function shortcutMenu(label: string, glyph: IconGlyph, onSelect: () => void) {
   );
 }
 
-export function WorkspaceSidebar({
+export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   space,
   activeWorkspace,
+  graphVersion,
   choosing,
   closing,
   pinFor,
@@ -45,6 +49,7 @@ export function WorkspaceSidebar({
   onOpenToday,
   onSelectNode,
 }: SidebarProps) {
+  void graphVersion;
   const { locale, t } = useI18n();
   const root = space?.root;
   const targetWorkspace = activeWorkspace ?? root;
@@ -134,6 +139,7 @@ export function WorkspaceSidebar({
               address={reference.node}
               closing={closing}
               depth={0}
+              graphVersion={graphVersion}
               key={`${reference.workspace}:${reference.node}`}
               label={nodeDisplayLabel(target.workspace, reference.node, locale, t, "compact")}
               onOpenToday={() => onOpenToday(target.workspace)}
@@ -152,6 +158,7 @@ export function WorkspaceSidebar({
             closing={closing}
             defaultExpanded
             depth={0}
+            graphVersion={graphVersion}
             key={reference.workspace}
             label={plainText(target.header.name)}
             onOpenToday={() => onOpenToday(target.workspace)}
@@ -184,4 +191,4 @@ export function WorkspaceSidebar({
       </AppShell.NavGroup>
     </AppShell.Navigation>
   );
-}
+});

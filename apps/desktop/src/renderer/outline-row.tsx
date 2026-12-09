@@ -1,6 +1,6 @@
 // Purpose: Renders an editable outline row using the pane's NodeTreeContext with horizontal/vertical field tuple layout, hidden-field disclosure, occurrence-path selection, unified Command Registry menu, inline view toolbar, and <NodeView> delegation.
 
-import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
+import { memo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
 import {
   deleteText,
   editLineText,
@@ -25,12 +25,7 @@ import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
-import {
-  interceptRowShortcutKey,
-  matchRowFocus,
-  OutlineRowChildren,
-  SearchRowQueryButton,
-} from "./outline-row-controls.tsx";
+import { interceptRowShortcutKey, OutlineRowChildren, SearchRowQueryButton } from "./outline-row-controls.tsx";
 import { hasSelection, isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
@@ -52,7 +47,7 @@ export type RowInteractionHandlers = Readonly<{
 type OutlineRowProps = Readonly<{
   row: TreeRow;
   selection: OutlineSelection;
-  actionContext: ActionContext;
+  actionContextRef: RefObject<ActionContext>;
   interactions: RowInteractionHandlers;
   inTable?: boolean;
   inTableCell?: boolean;
@@ -61,10 +56,10 @@ type OutlineRowProps = Readonly<{
   renderPlaceholder: (parent: NodeAddress, parentPath: NodePath) => ReactNode;
 }>;
 
-export function OutlineRow({
+export const OutlineRow = memo(function OutlineRowImpl({
   row,
   selection,
-  actionContext,
+  actionContextRef,
   interactions,
   inTable = false,
   inTableCell = false,
@@ -75,7 +70,7 @@ export function OutlineRow({
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
-  const { replica, closing, isTrashRoot, focus } = pane;
+  const { replica, closing, isTrashRoot, focusController, needsCaretX } = pane;
   const { line, path, key, pathKey, depth, canExpand, expanded } = row;
   const isTuple = line.kind === "tuple";
   const isVerticalTuple = isTuple && replica.isTupleVertical(line.node);
@@ -147,13 +142,16 @@ export function OutlineRow({
   ) : undefined;
   const editor = (
     <LineEditor
-      act={(action, range) => runOutlineAction(action, row, range, actionContext)}
+      act={(action, range) => runOutlineAction(action, row, range, actionContextRef.current)}
       edit={(delta) => replica.execute(editLineText, line, delta)}
-      focus={matchRowFocus(focus, pathKey, key)}
+      focusController={focusController}
+      focusNodeKey={key}
+      focusPathKey={pathKey}
       hasRowSelection={anySelected}
       immediatePlaceholder={isTopTrashItem}
       inline={tags !== undefined}
       navKey={inTableCell ? undefined : pathKey}
+      needsCaretX={needsCaretX}
       onAnchorEdit={line.hasAlias ? undefined : handleAnchorEdit}
       onClearSelection={interactions.onClearSelection}
       onClickMention={line.hasAlias ? undefined : handleClickMention}
@@ -223,7 +221,7 @@ export function OutlineRow({
       rawName={rawName}
       renderChildRow={(child) => (
         <OutlineRow
-          actionContext={actionContext}
+          actionContextRef={actionContextRef}
           inSearchExpression={insideSearch}
           inTableCell={inTableCell}
           interactions={interactions}
@@ -275,4 +273,4 @@ export function OutlineRow({
       {childContent}
     </Outline.Item>
   );
-}
+});

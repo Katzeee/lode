@@ -5,17 +5,9 @@ import type { Opened, SearchQuery, SearchResult } from "@lode/daemon/protocol";
 import type { WorkspaceConnection } from "../bridge.ts";
 import { establishSession, raceWithTimeout } from "./session-handshake.ts";
 import { queryWorkspace, resolveSearchHit, type SearchHit, type SearchTarget } from "./session-search.ts";
+import { PERSISTENT_FAILURE_THRESHOLD, sameSaveStatus, type SaveStatus } from "./session-status.ts";
 
-export type SaveStatus = Readonly<{
-  connected: boolean;
-  saving: boolean;
-  pendingChanges: boolean;
-  consecutiveFailures: number;
-  failed: boolean;
-  lastError?: string;
-}>;
-
-export const PERSISTENT_FAILURE_THRESHOLD = 3;
+export { PERSISTENT_FAILURE_THRESHOLD, sameSaveStatus, type SaveStatus } from "./session-status.ts";
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -39,6 +31,7 @@ export class WorkspaceSession {
   #statusTimer: ReturnType<typeof setTimeout> | undefined;
   #inFlight: Promise<void> | undefined;
   #nextSync = 0;
+  #lastStatus: SaveStatus | undefined;
 
   private constructor(
     replica: Workspace,
@@ -306,13 +299,18 @@ export class WorkspaceSession {
     if (this.#finalized) {
       return;
     }
-    this.#observe({
+    const next: SaveStatus = {
       connected: this.#connected,
       saving: this.#dirtySince !== undefined && performance.now() - this.#dirtySince >= 300,
       pendingChanges: this.#dirty(),
       consecutiveFailures: this.#consecutiveFailures,
       failed: this.#consecutiveFailures >= PERSISTENT_FAILURE_THRESHOLD,
       lastError: this.#lastError,
-    });
+    };
+    if (sameSaveStatus(this.#lastStatus, next)) {
+      return;
+    }
+    this.#lastStatus = next;
+    this.#observe(next);
   }
 }

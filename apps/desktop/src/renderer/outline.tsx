@@ -1,6 +1,7 @@
 // Purpose: Presents any workspace node (Supertag Homepages, 2nd-level Configure pages, generic NodeViews, Schema, and Trash) inside one Pane-scoped NodeTreeProvider wired to CommandHost.
 
 import "./register-node-views.ts";
+import { useMemo, useSyncExternalStore } from "react";
 import { move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
 import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
 import { SlidersHorizontal } from "lucide-react";
@@ -21,17 +22,18 @@ import { buildPageBanner, buildPageBreadcrumbs, JournalNavigator } from "./outli
 import { EmptyTrashView } from "./recovery-views.tsx";
 import { JournalDefaultsSection } from "./schema-panel.tsx";
 import { seedExpandedOverrides } from "./seed-outline.ts";
-import type { SaveStatus } from "./session.ts";
 import { SupertagConfigurePage } from "./supertag-configure.tsx";
 import { SupertagPage } from "./supertag-page.tsx";
 import { usePageCommandContext } from "./use-page-command-context.ts";
 import { extendPath, pathKeyOf, stableAddressKey } from "./workspace-helpers.ts";
+import type { GraphVersion, WorkspaceSessions } from "./workspace-sessions.ts";
 
 type OutlinePageProps = Readonly<{
   replica: Workspace;
+  graphVersion: GraphVersion;
   root: NodeAddress;
   mode?: PageMode;
-  status: SaveStatus;
+  sessions: WorkspaceSessions;
   closing: boolean;
   onZoomOut: () => void;
   onOpenNode: (node: NodeAddress) => void;
@@ -43,7 +45,7 @@ type OutlinePageProps = Readonly<{
 
 export function OutlinePage(props: OutlinePageProps) {
   const { t } = useI18n();
-  const { replica, root, closing, onOpenNode, onZoomOut } = props;
+  const { replica, graphVersion, root, closing, onOpenNode, onZoomOut } = props;
   const isSchemaRoot = sameAddress(root, replica.system.schema);
   const isTrashRoot = sameAddress(root, replica.system.trash);
 
@@ -56,6 +58,7 @@ export function OutlinePage(props: OutlinePageProps) {
   return (
     <NodeTreeProvider
       closing={closing}
+      graphVersion={graphVersion}
       initialExpanded={() => seedExpandedOverrides(replica.id)}
       isSchemaRoot={isSchemaRoot}
       isTrashRoot={isTrashRoot}
@@ -75,7 +78,7 @@ function OutlinePageBody({
   replica,
   root,
   mode,
-  status,
+  sessions,
   closing,
   onOpenNode,
   onOpenConfigure,
@@ -87,6 +90,11 @@ function OutlinePageBody({
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
+  const syncBannerState = useSyncExternalStore(sessions.subscribeStatus, () =>
+    sessions.status.failed ? "failed" : !sessions.status.connected ? "disconnected" : "ok",
+  );
+  void syncBannerState;
+  const status = sessions.status;
 
   const title = nodeDisplayLabel(replica, root, locale, t);
   const ancestors = [...replica.readAncestors(root)].reverse();
@@ -97,7 +105,7 @@ function OutlinePageBody({
   const topTrashedNode = isInsideTrash ? (ancestors[trashAncestorIndex + 1] ?? root) : undefined;
   const trashHasRows = isTrashRoot && replica.readOutline(root).rows.length > 0;
   const rootKey = stableAddressKey(replica, root);
-  const rootPath = [rootKey];
+  const rootPath = useMemo(() => [rootKey], [rootKey]);
 
   const breadcrumbItems = buildPageBreadcrumbs(replica, ancestors, isSchemaRoot, isTrashRoot, locale, t, onOpenNode);
 

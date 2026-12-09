@@ -213,7 +213,7 @@ export function NodeTableView({
                   <Table.Cell minWidth="lg">
                     <Outline.Root busy={closing} inset="inline">
                       <OutlineRow
-                        actionContext={tree.actionContext}
+                        actionContextRef={tree.actionContextRef}
                         inTable
                         interactions={tree.rowInteractions}
                         renderPlaceholder={tree.renderPlaceholder}

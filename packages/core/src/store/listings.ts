@@ -27,7 +27,7 @@ function listing(store: Store, parent: NodeId): LoroMovableList {
  */
 export function listingEntries(store: Store, parent: NodeId): NodeId[] {
   store.reads.record(parent, "children");
-  return store.has(parent) ? (listing(store, parent).toArray() as NodeId[]) : [];
+  return store.has(parent) ? [...store.listings.read(parent, () => listing(store, parent).toArray() as NodeId[])] : [];
 }
 
 /**
@@ -35,6 +35,7 @@ export function listingEntries(store: Store, parent: NodeId): NodeId[] {
  * entry index differ from a visible position; mapping one to the other is the caller's job.
  */
 export function insertListing(store: Store, parent: NodeId, target: NodeId, index?: number): void {
+  store.listings.markDirty(parent);
   const entries = listing(store, parent);
   entries.insert(Math.min(index ?? entries.length, entries.length), target);
 }
@@ -44,11 +45,13 @@ export function insertListing(store: Store, parent: NodeId, target: NodeId, inde
  * the moved entry. A concurrent move of the same entry resolves by last writer, and one entry stays.
  */
 export function moveListing(store: Store, parent: NodeId, from: number, to: number): void {
+  store.listings.markDirty(parent);
   listing(store, parent).move(from, to);
 }
 
 /** Deletes every entry for `target` after its first that this replica sees. */
 export function deleteLaterListings(store: Store, parent: NodeId, target: NodeId): void {
+  store.listings.markDirty(parent);
   const entries = listing(store, parent);
   const values = entries.toArray();
   const first = values.indexOf(target);
@@ -64,6 +67,7 @@ export function deleteLaterListings(store: Store, parent: NodeId, target: NodeId
  * another replica inserts concurrently survives.
  */
 export function deleteListings(store: Store, parent: NodeId, target: NodeId): boolean {
+  store.listings.markDirty(parent);
   const entries = listing(store, parent);
   const values = entries.toArray();
   let deleted = false;

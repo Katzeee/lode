@@ -2,7 +2,16 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, becomeTuple, configureField, create, createSupertag, setTupleVertical } from "../index.ts";
+import {
+  Workspace,
+  becomeTuple,
+  configureField,
+  create,
+  createSupertag,
+  editText,
+  move,
+  setTupleVertical,
+} from "../index.ts";
 
 test("FactsCache stays coherent across sequential writes, Undo, Redo, and remote importUpdates", () => {
   const replicaA = Workspace.create(1n, { name: "CacheA" });
@@ -39,6 +48,31 @@ test("FactsCache stays coherent across sequential writes, Undo, Redo, and remote
         { dataType: synced.dataType, minValue: synced.minValue, maxValue: synced.maxValue },
         { dataType: "integer", minValue: 1, maxValue: 5 },
       );
+
+      // Verify name, listing, and ownership caches across local edits, moves, Undo/Redo, and remote imports.
+      const folder = replicaA.execute(create, replicaA.system.home)!;
+      const item = replicaA.execute(create, replicaA.system.home)!;
+      replicaA.execute(editText, item, [{ insert: "Alpha" }]);
+      strictEqual(replicaA.readNodeHeader(item).name[0]?.text, "Alpha");
+      ok(replicaA.execute(move, { parent: replicaA.system.home, node: item }, folder));
+      deepStrictEqual(
+        replicaA.readOutline(folder).rows.map((r) => r.node),
+        [item],
+      );
+      ok(replicaA.undo());
+      deepStrictEqual(replicaA.readOutline(folder).rows, []);
+      ok(replicaA.redo());
+      deepStrictEqual(
+        replicaA.readOutline(folder).rows.map((r) => r.node),
+        [item],
+      );
+      const beforeMoveSync = replicaB.version();
+      replicaB.importUpdates(replicaA.exportUpdates(beforeMoveSync));
+      deepStrictEqual(
+        replicaB.readOutline(folder).rows.map((r) => r.node),
+        [item],
+      );
+      strictEqual(replicaB.readNodeHeader(item).name[0]?.text, "Alpha");
     } finally {
       replicaB.close();
     }

@@ -112,14 +112,27 @@ export function isSearchValueSentinel(system: SystemNodes, id: NodeId): boolean 
 }
 
 /** The workspace's containers: they live in the workspace itself, like any outline node. */
-const CONTAINER_ROLES: readonly SystemRole[] = ["root", "home", "trash", "schema", "pins", "pinned", "sidebarAreas"];
+const CONTAINER_ROLES: ReadonlySet<string> = new Set([
+  "root",
+  "home",
+  "trash",
+  "schema",
+  "pins",
+  "pinned",
+  "sidebarAreas",
+]);
+const RESERVED_ROLES: ReadonlySet<string> = new Set(SYSTEM_ROLES.filter((role) => !CONTAINER_ROLES.has(role)));
 
 /**
  * A node reserved for model operations: a definition role, its derived metadata, or a journal
  * settings list. The workspace's outline containers have their own guards.
  */
 export function isSystemNode(system: SystemNodes, id: NodeId): boolean {
-  return SYSTEM_ROLES.some(
-    (role) => !CONTAINER_ROLES.includes(role) && (id === system[role] || id.startsWith(`${system[role]}:`)),
-  );
+  const prefixLength = system.root.length - 4;
+  if (!id.startsWith(system.root.slice(0, prefixLength))) {
+    return false;
+  }
+  const rest = id.slice(prefixLength);
+  const colon = rest.indexOf(":");
+  return RESERVED_ROLES.has(colon < 0 ? rest : rest.slice(0, colon));
 }

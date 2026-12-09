@@ -5,7 +5,7 @@ import { test } from "node:test";
 import type { LoroMovableList } from "loro-crdt";
 import { allocate } from "../store/allocate.ts";
 import { nextCommandId } from "../store/command-id.ts";
-import { deleteListings, insertListing, listingEntries } from "../store/listings.ts";
+import { deleteLaterListings, deleteListings, insertListing, listingEntries, moveListing } from "../store/listings.ts";
 import { support } from "../store/facts.ts";
 import { child, command, id, replicas, type Replica } from "./graph.test-support.ts";
 import { sync } from "../store/replicas.test-support.ts";
@@ -190,14 +190,10 @@ for (const { label, target, position, visible, entries } of [
   test(`a reorder ${label} lands at the visible position, directly before the entry of the occurrence that follows it`, () => {
     const r = cluttered();
     // The reorder's precondition: the target's other observed entries are deleted first.
-    const list = listing(r);
-    const all = listingEntries(r.store, id("P"));
-    for (let index = all.length - 1; index > all.indexOf(id(target)); index--) {
-      if (all[index] === id(target)) {
-        list.delete(index, 1);
-      }
-    }
-    list.move(
+    deleteLaterListings(r.store, id("P"), id(target));
+    moveListing(
+      r.store,
+      id("P"),
       listingEntries(r.store, id("P")).indexOf(id(target)),
       entryIndexForMove(r, id("P"), id(target), position),
     );

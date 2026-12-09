@@ -1,4 +1,4 @@
-// Purpose: Maintains the NodeId → incarnations index and picks each NodeId's canonical incarnation.
+// Purpose: Maintains the JS-indexed NodeId ↔ TreeID ownership graph and picks each NodeId's canonical incarnation.
 
 import type { LoroEvent, LoroTree, LoroTreeNode, TreeID } from "loro-crdt";
 import type { NodeId } from "./node-id.ts";
@@ -44,14 +44,18 @@ export function compareTreeIds(a: TreeID, b: TreeID): number {
 }
 
 /**
- * Maps each NodeId to every tree node carrying it, built on open and kept current from the document's
- * tree events, so a lookup never scans the tree. Replicas that create one derived NodeId concurrently
- * each create a tree node for it, an incarnation; the smallest TreeID is canonical on every replica.
- * Nodes are never deleted from the tree, so incarnations only accumulate.
+ * Maps each NodeId to its tree incarnations and mirrors tree topology (`id`, `createdAt`, `parent`,
+ * `children`) in JS maps kept current from mutations and tree events so ownership reads never cross
+ * WASM. Replicas that create one derived NodeId concurrently each create an incarnation; the smallest
+ * TreeID is canonical on every replica.
  */
 export class Locator {
   readonly #tree: LoroTree;
   readonly #byId = new Map<NodeId, TreeID[]>();
+  readonly #idByTreeId = new Map<TreeID, NodeId>();
+  readonly #parentByTreeId = new Map<TreeID, TreeID | undefined>();
+  readonly #childrenByTreeId = new Map<TreeID, Set<TreeID>>();
+  readonly #createdAtByTreeId = new Map<TreeID, number | undefined>();
 
   constructor(tree: LoroTree) {
     this.#tree = tree;
@@ -66,13 +70,19 @@ export class Locator {
         for (const item of event.diff.diff) {
           if (item.action === "create") {
             this.#indexTreeId(item.target);
+          } else if (item.action === "move") {
+            this.#setParent(item.target, item.parent);
+          } else if (item.action === "delete") {
+            this.#removeTreeId(item.target);
           }
         }
-      } else {
-        const position = identityPosition(event);
-        if (position !== undefined) {
-          this.#indexTreeId(position);
-        }
+      } else if (
+        event.diff.type === "map" &&
+        event.path[0] === NODE_TREE &&
+        typeof event.path[1] === "string" &&
+        (ID in event.diff.updated || CREATED_AT in event.diff.updated)
+      ) {
+        this.#indexTreeId(event.path[1] as TreeID);
       }
     }
   }
@@ -81,28 +91,64 @@ export class Locator {
     return this.#byId.has(id);
   }
 
-  /** Every incarnation, canonical first. */
-  incarnations(id: NodeId): LoroTreeNode[] {
-    return (this.#byId.get(id) ?? []).flatMap((treeId) => this.#tree.getNodeByID(treeId) ?? []);
+  canonicalTreeId(id: NodeId): TreeID | undefined {
+    return this.#byId.get(id)?.[0];
   }
 
-  isCanonical(node: LoroTreeNode, id: NodeId): boolean {
-    return this.#byId.get(id)?.[0] === node.id;
+  treeIds(id: NodeId): readonly TreeID[] {
+    return this.#byId.get(id) ?? [];
+  }
+
+  nodeIdOf(treeId: TreeID): NodeId | undefined {
+    return this.#idByTreeId.get(treeId);
+  }
+
+  parentTreeId(treeId: TreeID): TreeID | undefined {
+    return this.#parentByTreeId.get(treeId);
+  }
+
+  childTreeIds(treeId: TreeID): ReadonlySet<TreeID> | undefined {
+    return this.#childrenByTreeId.get(treeId);
+  }
+
+  createdAtOf(id: NodeId): number | undefined {
+    const canonical = this.canonicalTreeId(id);
+    return canonical === undefined ? undefined : this.#createdAtByTreeId.get(canonical);
+  }
+
+  isCanonicalTreeId(treeId: TreeID, id: NodeId): boolean {
+    return this.#byId.get(id)?.[0] === treeId;
   }
 
   ids(): IterableIterator<NodeId> {
     return this.#byId.keys();
   }
 
+  /** Records a tree move inside an open transaction so mid-transaction reads see the new parent. */
+  recordMove(treeId: TreeID, parent: TreeID | undefined): void {
+    this.#setParent(treeId, parent);
+  }
+
   /** Indexes a tree node now, so a node created in an open transaction is found before it commits. */
   index(node: LoroTreeNode): void {
+    const treeId = node.id;
+    this.#setParent(treeId, node.parent()?.id);
+    const createdAt = readCreatedAt(node);
+    if (createdAt !== undefined) {
+      this.#createdAtByTreeId.set(treeId, createdAt);
+    }
     const id = idOf(node);
     if (id === undefined) {
       return;
     }
+    const previousId = this.#idByTreeId.get(treeId);
+    if (previousId !== undefined && previousId !== id) {
+      this.#detachId(previousId, treeId);
+    }
+    this.#idByTreeId.set(treeId, id);
     const treeIds = this.#byId.get(id) ?? [];
-    if (!treeIds.includes(node.id)) {
-      treeIds.push(node.id);
+    if (!treeIds.includes(treeId)) {
+      treeIds.push(treeId);
       treeIds.sort(compareTreeIds);
       this.#byId.set(id, treeIds);
     }
@@ -112,6 +158,64 @@ export class Locator {
     const node = this.#tree.getNodeByID(treeId);
     if (node) {
       this.index(node);
+    }
+  }
+
+  #setParent(treeId: TreeID, nextParent: TreeID | undefined): void {
+    if (this.#parentByTreeId.has(treeId)) {
+      const previousParent = this.#parentByTreeId.get(treeId);
+      if (previousParent === nextParent) {
+        return;
+      }
+      if (previousParent !== undefined) {
+        const siblings = this.#childrenByTreeId.get(previousParent);
+        siblings?.delete(treeId);
+        if (siblings !== undefined && siblings.size === 0) {
+          this.#childrenByTreeId.delete(previousParent);
+        }
+      }
+    }
+    this.#parentByTreeId.set(treeId, nextParent);
+    if (nextParent !== undefined) {
+      let children = this.#childrenByTreeId.get(nextParent);
+      if (children === undefined) {
+        children = new Set();
+        this.#childrenByTreeId.set(nextParent, children);
+      }
+      children.add(treeId);
+    }
+  }
+
+  #detachId(id: NodeId, treeId: TreeID): void {
+    const list = this.#byId.get(id);
+    if (list === undefined) {
+      return;
+    }
+    const index = list.indexOf(treeId);
+    if (index >= 0) {
+      list.splice(index, 1);
+      if (list.length === 0) {
+        this.#byId.delete(id);
+      }
+    }
+  }
+
+  #removeTreeId(treeId: TreeID): void {
+    const previousParent = this.#parentByTreeId.get(treeId);
+    if (previousParent !== undefined) {
+      const siblings = this.#childrenByTreeId.get(previousParent);
+      siblings?.delete(treeId);
+      if (siblings !== undefined && siblings.size === 0) {
+        this.#childrenByTreeId.delete(previousParent);
+      }
+    }
+    this.#parentByTreeId.delete(treeId);
+    this.#childrenByTreeId.delete(treeId);
+    this.#createdAtByTreeId.delete(treeId);
+    const id = this.#idByTreeId.get(treeId);
+    if (id !== undefined) {
+      this.#idByTreeId.delete(treeId);
+      this.#detachId(id, treeId);
     }
   }
 }

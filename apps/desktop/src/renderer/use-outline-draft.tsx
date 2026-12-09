@@ -1,6 +1,6 @@
 // Purpose: Manages inline draft-node placeholders in a NodeView tree, materializing empty rows on first keystroke or Enter using pane-scoped pathKeys.
 
-import type { ReactNode } from "react";
+import { useCallback, useRef, type ReactNode } from "react";
 import { create, editText, sameAddress, type NodeAddress } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
@@ -101,40 +101,59 @@ export function useOutlineDraft({
     onActivateSurface();
   };
 
-  function renderPlaceholder(parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode {
-    const parentPathKey = pathKeyOf(parentPath);
-    if (pane.draftPathKey === parentPathKey) {
-      const key = draftFocusKey(parentPathKey);
+  const handlersRef = useRef({ actDraft, materializeDraft, activateDraftSurface });
+  handlersRef.current = { actDraft, materializeDraft, activateDraftSurface };
+
+  const renderPlaceholder = useCallback(
+    (parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode => {
+      const parentPathKey = pathKeyOf(parentPath);
+      if (pane.draftPathKey === parentPathKey) {
+        const key = draftFocusKey(parentPathKey);
+        return (
+          <Outline.Placeholder
+            content={
+              <LineEditor
+                act={(action) => handlersRef.current.actDraft(parent, parentPath, action)}
+                edit={(delta, caret) => handlersRef.current.materializeDraft(parent, parentPath, delta, caret)}
+                focusController={pane.focusController}
+                focusNodeKey={key}
+                focusPathKey={key}
+                onBlur={pane.clearDraft}
+                onFocus={() => handlersRef.current.activateDraftSurface()}
+                onPasteReference={
+                  closing ? undefined : (reference) => pane.pasteInParent(parent, parentPath, reference)
+                }
+                onResetGoal={pane.resetGoal}
+                placeholder={t("outline.emptyHint")}
+                runs={[]}
+                writable={!closing}
+              />
+            }
+          />
+        );
+      }
       return (
         <Outline.Placeholder
-          content={
-            <LineEditor
-              act={(action) => actDraft(parent, parentPath, action)}
-              edit={(delta, caret) => materializeDraft(parent, parentPath, delta, caret)}
-              focus={pane.focus?.key === key ? pane.focus : undefined}
-              onBlur={pane.clearDraft}
-              onFocus={activateDraftSurface}
-              onPasteReference={closing ? undefined : (reference) => pane.pasteInParent(parent, parentPath, reference)}
-              onResetGoal={pane.resetGoal}
-              placeholder={t("outline.emptyHint")}
-              runs={[]}
-              writable={!closing}
-            />
-          }
+          disabled={closing}
+          label={label ?? t("outline.addNode")}
+          onActivate={() => {
+            handlersRef.current.activateDraftSurface();
+            pane.activateDraft(parentPathKey);
+          }}
         />
       );
-    }
-    return (
-      <Outline.Placeholder
-        disabled={closing}
-        label={label ?? t("outline.addNode")}
-        onActivate={() => {
-          activateDraftSurface();
-          pane.activateDraft(parentPathKey);
-        }}
-      />
-    );
-  }
+    },
+    [
+      closing,
+      pane.activateDraft,
+      pane.clearDraft,
+      pane.draftPathKey,
+      pane.focusController,
+      pane.pasteInParent,
+      pane.resetGoal,
+      t,
+    ],
+  );
 
   return { clearDraft: pane.clearDraft, renderPlaceholder };
 }

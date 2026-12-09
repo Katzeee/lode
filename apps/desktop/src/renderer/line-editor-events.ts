@@ -1,10 +1,11 @@
 // Purpose: Handles ProseMirror DOM events, IME composition flushing, clipboard reference copy/paste, and tag trigger emission.
 
-import type { NodeReference, OutlineNameRun } from "@lode/core";
+import { sameAddress, type NodeReference, type OutlineNameRun } from "@lode/core";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { parseReferenceHtml, serializeReferenceHtml } from "./clipboard.ts";
+import type { FocusController } from "./focus-controller.ts";
 import { inlineAnchorEdit, lineDelta, type AnchorEdit, type LineDelta } from "./line-document.ts";
 import type { LineAction } from "./line-shortcuts.ts";
 import type { TagAnchorRect } from "./tag-picker.tsx";
@@ -25,7 +26,11 @@ export type Focus = {
 
 export type LineEditorProps = {
   runs: readonly OutlineNameRun[];
-  focus: Focus | undefined;
+  focus?: Focus | undefined;
+  focusController?: FocusController;
+  focusPathKey?: string;
+  focusNodeKey?: string;
+  needsCaretX?: () => boolean;
   writable: boolean;
   inline?: boolean;
   navKey?: string;
@@ -53,6 +58,74 @@ export type CompositionState = {
   baseline: PMNode | null;
   timer: ReturnType<typeof setTimeout> | undefined;
 };
+
+export function sameRuns(a: readonly OutlineNameRun[] | undefined, b: readonly OutlineNameRun[]): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a === undefined || a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const left = a[i]!;
+    const right = b[i]!;
+    if (
+      left.text !== right.text ||
+      left.bold !== right.bold ||
+      left.italic !== right.italic ||
+      left.strike !== right.strike ||
+      left.code !== right.code ||
+      left.link !== right.link ||
+      left.date !== right.date ||
+      left.caption !== right.caption ||
+      (left.ref === undefined) !== (right.ref === undefined) ||
+      (left.ref !== undefined && right.ref !== undefined && !sameAddress(left.ref, right.ref))
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function sameAttributes(a: Record<string, string> | undefined, b: Record<string, string>): boolean {
+  if (a === undefined) {
+    return false;
+  }
+  const keysA = Object.keys(a);
+  const keysB = Object.keys(b);
+  if (keysA.length !== keysB.length) {
+    return false;
+  }
+  for (const key of keysB) {
+    if (a[key] !== b[key]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function applyEditorFocus(view: EditorView, request: Focus): void {
+  view.focus();
+  const maxPos = Math.max(1, view.state.doc.content.size - 1);
+  let anchorPos = Math.min(Math.max(1, request.offset + 1), maxPos);
+  let headPos = request.end === undefined ? anchorPos : Math.min(Math.max(1, request.end + 1), maxPos);
+  if (request.targetX !== undefined && maxPos > 1) {
+    try {
+      const edgePos = request.fromDirection === "up" ? maxPos : 1;
+      const edgeCoords = view.coordsAtPos(edgePos);
+      const targetY = (edgeCoords.top + edgeCoords.bottom) / 2;
+      const resolved = view.posAtCoords({ left: request.targetX, top: targetY });
+      if (resolved !== null) {
+        const clamped = Math.min(Math.max(1, resolved.pos), maxPos);
+        anchorPos = clamped;
+        headPos = clamped;
+      }
+    } catch {
+      // Fall back to character offset when coordinates are unavailable.
+    }
+  }
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchorPos, headPos)).scrollIntoView());
+}
 
 export function editorAttributes(
   label: string,

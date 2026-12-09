@@ -1,10 +1,10 @@
 // Purpose: Coordinates workspace lifecycle, session mounting, unified Command Host, emergency snapshot export, and desktop shell rendering.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { addWorkspaceArea, findOrCreateJournalPart, removeWorkspaceArea, type Workspace } from "@lode/core";
+import { addWorkspaceArea, findOrCreateJournalPart, removeWorkspaceArea, type DocId, type Workspace } from "@lode/core";
 import { electronDragRegion } from "@cairn/host-electron";
-import { AppShell, Box, CairnTheme, Callout, Icon, Text, ToastProvider, toast } from "@cairn/ui";
+import { AppShell, Box, CairnTheme, Callout, Icon, Text, ToastProvider } from "@cairn/ui";
 import { CircleAlert } from "lucide-react";
 import "@cairn/ui/styles.css";
 import "@cairn/ui/themes/patina.css";
@@ -13,7 +13,7 @@ import type { WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { I18nProvider, useI18n } from "../i18n/react.tsx";
 import { CommandHostProvider } from "./command-host-context.tsx";
 import { createPinFor } from "./commands/pin.ts";
-import { serializeEmergencySnapshot } from "./emergency-snapshot.ts";
+import { exportWorkspaceEmergencySnapshot } from "./emergency-snapshot.ts";
 import { todayIsoDate } from "./journal-format.ts";
 import { OutlinePage } from "./outline.tsx";
 import { CloseTimeoutDialog, CorruptedWorkspaceView, WorkspaceChooserView } from "./recovery-views.tsx";
@@ -21,9 +21,10 @@ import { SearchDialog } from "./search-dialog.tsx";
 import { WorkspaceSidebar } from "./sidebar.tsx";
 import { useDesktopNavigation } from "./use-desktop-navigation.ts";
 import { plainText } from "./workspace-helpers.ts";
-import { WorkspaceSessions } from "./workspace-sessions.ts";
+import { WorkspaceSessions, type GraphVersion } from "./workspace-sessions.ts";
 
 const CLOSE_FLUSH_TIMEOUT_MS = 2500;
+const INITIAL_GRAPH_VERSION: GraphVersion = { revision: 0, structural: 0, changedIds: new Set() };
 
 function DesktopShell() {
   const { t, cairnMessages } = useI18n();
@@ -35,7 +36,7 @@ function DesktopShell() {
   const [error, setError] = useState<string>();
   const [choosing, setChoosing] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [revision, revise] = useState(0);
+  const [graphVersion, setGraphVersion] = useState<GraphVersion>(INITIAL_GRAPH_VERSION);
   const sessionsRef = useRef<WorkspaceSessions | undefined>(undefined);
   const startupPromiseRef = useRef<Promise<WorkspaceSessions | undefined> | undefined>(undefined);
   const closeAttemptRef = useRef(0);
@@ -47,7 +48,7 @@ function DesktopShell() {
   }, []);
   const toggleSearch = useCallback(() => setSearchOpen((open) => !open), []);
   const { view, canGoBack, canGoForward, initializeView, selectNode, goBack, goForward, zoomOutOrBack } =
-    useDesktopNavigation(sessions, revision);
+    useDesktopNavigation(sessions, graphVersion.structural);
 
   const attemptWindowClose = useCallback(async () => {
     const attempt = ++closeAttemptRef.current;
@@ -87,7 +88,13 @@ function DesktopShell() {
         if (result.kind !== "workspace") {
           return undefined;
         }
-        const live = await WorkspaceSessions.open(desktop, result.workspace.id, () => revise((count) => count + 1));
+        const live = await WorkspaceSessions.open(desktop, result.workspace.id, (structural, changedIds) =>
+          setGraphVersion((prev) => ({
+            revision: prev.revision + 1,
+            structural: structural ? prev.structural + 1 : prev.structural,
+            changedIds,
+          })),
+        );
         setSessions(live);
         initializeView(live.space.root, live.space.root.system.home);
         await desktop.remember().catch(problem);
@@ -124,7 +131,11 @@ function DesktopShell() {
     }
   }, [desktop, problem, sessions, areaIds]);
 
-  const pinFor = createPinFor(root);
+  const pinFor = useMemo(() => createPinFor(root), [root]);
+  const openSearch = useCallback(() => setSearchOpen(true), []);
+  const handleRemoveWorkspace = useCallback((workspace: DocId) => {
+    sessionsRef.current?.space.root.execute(removeWorkspaceArea, workspace);
+  }, []);
 
   const openToday = useCallback(
     (targetWorkspace?: Workspace) => {
@@ -136,47 +147,33 @@ function DesktopShell() {
     [root, selectNode, view?.workspace],
   );
 
-  async function choose(action: WorkspaceAction): Promise<void> {
-    setChoosing(true);
-    setError(undefined);
-    try {
-      const selected = await desktop.choose(action);
-      if (selected !== undefined && sessions !== undefined) {
-        await sessions.mount(selected.id);
-        const workspace = sessions.space.workspace(selected.id);
-        if (workspace !== undefined) {
-          sessions.space.root.execute(addWorkspaceArea, workspace.id);
-          selectNode(workspace, workspace.system.home);
+  const choose = useCallback(
+    async (action: WorkspaceAction): Promise<void> => {
+      setChoosing(true);
+      setError(undefined);
+      try {
+        const selected = await desktop.choose(action);
+        const live = sessionsRef.current;
+        if (selected !== undefined && live !== undefined) {
+          await live.mount(selected.id);
+          const workspace = live.space.workspace(selected.id);
+          if (workspace !== undefined) {
+            live.space.root.execute(addWorkspaceArea, workspace.id);
+            selectNode(workspace, workspace.system.home);
+          }
         }
+      } catch (reason) {
+        problem(reason);
+      } finally {
+        setChoosing(false);
       }
-    } catch (reason) {
-      problem(reason);
-    } finally {
-      setChoosing(false);
-    }
-  }
+    },
+    [desktop, problem, selectNode],
+  );
+  const handleChooseWorkspace = useCallback((action: WorkspaceAction) => void choose(action), [choose]);
 
-  async function exportEmergencySnapshot(): Promise<void> {
-    const workspace = view?.workspace ?? root;
-    if (workspace === undefined) {
-      return;
-    }
-    try {
-      const name = plainText(workspace.readNodeHeader(workspace.system.home).name).trim() || "workspace";
-      const safeName = name.replace(/[<>:"/\\|?*]+/g, "-");
-      const filename = `${safeName}-${new Date().toISOString().replace(/[:.]/g, "-")}.lode-snapshot`;
-      const result = await desktop.exportSnapshot(filename, serializeEmergencySnapshot(workspace, name));
-      if (result.saved) {
-        toast({
-          title: t("recovery.exportSuccessTitle"),
-          description: t("recovery.exportSuccessDescription", result.path),
-          tone: "success",
-        });
-      }
-    } catch (reason) {
-      problem(reason);
-    }
-  }
+  const exportEmergencySnapshot = () =>
+    void exportWorkspaceEmergencySnapshot(desktop, view?.workspace ?? root, t).catch(problem);
 
   const report = error !== undefined && (
     <Callout.Root role="alert" tone="danger">
@@ -233,10 +230,11 @@ function DesktopShell() {
                 activeWorkspace={view?.workspace}
                 choosing={choosing}
                 closing={closing}
-                onChooseWorkspace={(action) => void choose(action)}
-                onOpenSearch={() => setSearchOpen(true)}
+                graphVersion={graphVersion}
+                onChooseWorkspace={handleChooseWorkspace}
+                onOpenSearch={openSearch}
                 onOpenToday={openToday}
-                onRemoveWorkspace={(workspace) => sessions?.space.root.execute(removeWorkspaceArea, workspace)}
+                onRemoveWorkspace={handleRemoveWorkspace}
                 onSelectNode={selectNode}
                 pinFor={pinFor}
                 space={sessions?.space}
@@ -246,6 +244,7 @@ function DesktopShell() {
                 {sessions !== undefined && view !== undefined ? (
                   <OutlinePage
                     closing={closing}
+                    graphVersion={graphVersion}
                     key={view.workspace.id}
                     mode={view.mode}
                     onExportSnapshot={() => void exportEmergencySnapshot()}
@@ -256,7 +255,7 @@ function DesktopShell() {
                     onZoomOut={zoomOutOrBack}
                     replica={view.workspace}
                     root={view.node}
-                    status={sessions.status}
+                    sessions={sessions}
                   />
                 ) : (
                   error === undefined && (

@@ -1,4 +1,4 @@
-// Purpose: Manages outline selection state, Shift/Cmd click selection, Shift+Arrow stepping, and cross-row drag selection.
+// Purpose: Manages outline selection state, Shift/Cmd click selection, Shift+Arrow stepping, and cross-row drag selection without re-rendering on single-row focus moves.
 
 import {
   useCallback,
@@ -10,6 +10,7 @@ import {
   type RefObject,
 } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
+import type { FocusController } from "./focus-controller.ts";
 import {
   EMPTY_SELECTION,
   hasSelection,
@@ -32,20 +33,32 @@ type Options = Readonly<{
   replica: Workspace;
   root: NodeAddress;
   visible: readonly TreeRow[];
+  visibleIndex: ReadonlyMap<string, number>;
   rootRef: RefObject<HTMLDivElement | null>;
+  focusController: FocusController;
   onActivateSurface: () => void;
 }>;
 
-export function useOutlineSelection({ replica, root, visible, rootRef, onActivateSurface }: Options) {
+export function useOutlineSelection({
+  replica,
+  root,
+  visible,
+  visibleIndex,
+  rootRef,
+  focusController,
+  onActivateSurface,
+}: Options) {
   const [rawSelection, setRawSelection] = useState<OutlineSelection>(EMPTY_SELECTION);
-  const [focusedPathKey, setFocusedPathKey] = useState<string>();
+  const focusedPathKeyRef = useRef<string | undefined>(undefined);
   const pendingRetainPaths = useRef<readonly string[] | undefined>(undefined);
-  const visibleKeysRef = useRef<ReadonlySet<string>>(new Set());
-  visibleKeysRef.current = new Set(visible.map((row) => row.pathKey));
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  const visibleIndexRef = useRef(visibleIndex);
+  visibleIndexRef.current = visibleIndex;
 
   useEffect(() => {
     setRawSelection(EMPTY_SELECTION);
-    setFocusedPathKey(undefined);
+    focusedPathKeyRef.current = undefined;
   }, [replica, root]);
 
   useEffect(() => {
@@ -63,37 +76,40 @@ export function useOutlineSelection({ replica, root, visible, rootRef, onActivat
         focusKey: matched.at(-1)!.pathKey,
         direction: "forward",
       });
-      setFocusedPathKey(matched.at(-1)!.pathKey);
+      focusedPathKeyRef.current = matched.at(-1)!.pathKey;
     }
   }, [visible]);
 
   const selection = useMemo(() => pruneSelection(rawSelection, visible), [rawSelection, visible]);
   const selectedRows = useMemo(() => resolveSelectedRows(selection, visible), [selection, visible]);
   const selectedTopLevel = useMemo(() => resolveTopLevelRows(selection, visible), [selection, visible]);
+  const selectionRef = useRef(selection);
+  selectionRef.current = selection;
 
+  const getFocusedPathKey = useCallback(() => focusedPathKeyRef.current, []);
   const clearSelection = useCallback(() => setRawSelection(EMPTY_SELECTION), []);
-  const clearFocus = useCallback(() => setFocusedPathKey(undefined), []);
+  const clearFocus = useCallback(() => {
+    focusedPathKeyRef.current = undefined;
+  }, []);
   const selectSingle = useCallback((pathKey: string) => {
     setRawSelection(selectSinglePath(pathKey));
-    setFocusedPathKey(pathKey);
+    focusedPathKeyRef.current = pathKey;
   }, []);
   const retainSelectionPaths = useCallback((paths: readonly string[]) => {
     pendingRetainPaths.current = paths;
   }, []);
 
-  const stepSelection = useCallback(
-    (row: TreeRow, direction: "up" | "down") => {
-      setRawSelection((current) => {
-        const next = stepShiftSelection(pruneSelection(current, visible), visible, row.pathKey, direction);
-        if (next.focusKey !== undefined) {
-          setFocusedPathKey(next.focusKey);
-        }
-        return next;
-      });
-      window.getSelection()?.removeAllRanges();
-    },
-    [visible],
-  );
+  const stepSelection = useCallback((row: TreeRow, direction: "up" | "down") => {
+    const rows = visibleRef.current;
+    setRawSelection((current) => {
+      const next = stepShiftSelection(pruneSelection(current, rows), rows, row.pathKey, direction);
+      if (next.focusKey !== undefined) {
+        focusedPathKeyRef.current = next.focusKey;
+      }
+      return next;
+    });
+    window.getSelection()?.removeAllRanges();
+  }, []);
 
   const stepSelectionFromActive = useCallback(
     (direction: "up" | "down"): boolean => {
@@ -106,25 +122,25 @@ export function useOutlineSelection({ replica, root, visible, rootRef, onActivat
     [selectedTopLevel, selection, stepSelection],
   );
 
-  const selectAll = useCallback(
-    (row?: TreeRow) => {
-      setRawSelection((current) =>
-        selectAllVisibleRows(pruneSelection(current, visible), visible, row?.pathKey ?? focusedPathKey),
-      );
-      window.getSelection()?.removeAllRanges();
-    },
-    [focusedPathKey, visible],
-  );
+  const selectAll = useCallback((row?: TreeRow) => {
+    const rows = visibleRef.current;
+    setRawSelection((current) =>
+      selectAllVisibleRows(pruneSelection(current, rows), rows, row?.pathKey ?? focusedPathKeyRef.current),
+    );
+    window.getSelection()?.removeAllRanges();
+  }, []);
 
   const onRowFocus = useCallback(
     (row: TreeRow) => {
-      if (hasSelection(selection) && !isRowEffectivelySelected(selection, row.pathKey)) {
+      focusController.abortPending();
+      const current = selectionRef.current;
+      if (hasSelection(current) && !isRowEffectivelySelected(current, row.pathKey)) {
         setRawSelection(EMPTY_SELECTION);
       }
-      setFocusedPathKey(row.pathKey);
+      focusedPathKeyRef.current = row.pathKey;
       onActivateSurface();
     },
-    [onActivateSurface, selection],
+    [focusController, onActivateSurface],
   );
 
   const blurActiveElement = () => {
@@ -138,14 +154,17 @@ export function useOutlineSelection({ replica, root, visible, rootRef, onActivat
       if (event.button !== 0) {
         return;
       }
+      focusController.abortPending();
       onActivateSurface();
+      const current = selectionRef.current;
+      const rows = visibleRef.current;
       if (event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
         blurActiveElement();
-        const anchor = selection.anchorKey ?? focusedPathKey ?? row.pathKey;
-        setRawSelection(selectPathRange(visible, anchor, row.pathKey));
-        setFocusedPathKey(row.pathKey);
+        const anchor = current.anchorKey ?? focusedPathKeyRef.current ?? row.pathKey;
+        setRawSelection(selectPathRange(rows, anchor, row.pathKey));
+        focusedPathKeyRef.current = row.pathKey;
         window.getSelection()?.removeAllRanges();
         return;
       }
@@ -153,17 +172,17 @@ export function useOutlineSelection({ replica, root, visible, rootRef, onActivat
         event.preventDefault();
         event.stopPropagation();
         blurActiveElement();
-        setRawSelection((current) => toggleSelectedPath(pruneSelection(current, visible), row.pathKey));
-        setFocusedPathKey(row.pathKey);
+        setRawSelection((existing) => toggleSelectedPath(pruneSelection(existing, rows), row.pathKey));
+        focusedPathKeyRef.current = row.pathKey;
         window.getSelection()?.removeAllRanges();
         return;
       }
-      if (hasSelection(selection)) {
+      if (hasSelection(current)) {
         setRawSelection(EMPTY_SELECTION);
       }
-      setFocusedPathKey(row.pathKey);
+      focusedPathKeyRef.current = row.pathKey;
     },
-    [focusedPathKey, onActivateSurface, selection, visible],
+    [focusController, onActivateSurface],
   );
 
   const onRootMouseDown = useCallback(
@@ -189,7 +208,7 @@ export function useOutlineSelection({ replica, root, visible, rootRef, onActivat
         const bounds: RowVerticalBounds[] = [];
         for (const el of container.querySelectorAll<HTMLElement>("[data-outline-row]")) {
           const pathKey = el.dataset.outlineRow;
-          if (pathKey !== undefined && visibleKeysRef.current.has(pathKey)) {
+          if (pathKey !== undefined && visibleIndexRef.current.has(pathKey)) {
             const rect = el.getBoundingClientRect();
             bounds.push({ pathKey, top: rect.top, bottom: rect.bottom });
           }
@@ -254,7 +273,7 @@ export function useOutlineSelection({ replica, root, visible, rootRef, onActivat
     selection,
     selectedRows,
     selectedTopLevel,
-    focusedPathKey,
+    getFocusedPathKey,
     clearSelection,
     clearFocus,
     selectSingle,
