@@ -1,13 +1,14 @@
 // Purpose: Implements field, comparison, descendant, link, and inline-date matching predicates for graph search expressions.
 
 import { hasName, nameOf, nameString } from "../graph/content.ts";
+import { kindRead } from "../graph/document-type.ts";
 import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { inlineNodes } from "../graph/inline.ts";
 import { listedNodes, lists } from "../graph/occurrences.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
-import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { descriptionRead, isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { isInsideSearchExpression, isSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
@@ -17,6 +18,7 @@ import { childrenOf, definitionAt, isTupleAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { ANCHOR, dateMarkContains, inlineDates } from "../store/text.ts";
+import { activeTags } from "../tags/templates.ts";
 
 const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
 
@@ -240,7 +242,16 @@ function nonEmptyFieldValues(graph: Graph, tuple: NodeAddress): NodeAddress[] {
   return values;
 }
 
+/** Mirrors reference `nr_isDateValueType → nr_isSimpleTextLine`: a plain, untagged, childless leaf whose name is solely an inline date. */
 function isPureInlineDateNode(graph: Graph, node: NodeId): boolean {
+  if (
+    kindRead(graph, node) !== undefined ||
+    (descriptionRead(graph, node) ?? "") !== "" ||
+    listedNodes(graph, node).length > 0 ||
+    activeTags(graph, node).length > 0
+  ) {
+    return false;
+  }
   const dates = inlineDates(nameOf(graph, node));
   return dates.length > 0 && nameString(graph, node).replaceAll(ANCHOR, "").trim() === "";
 }

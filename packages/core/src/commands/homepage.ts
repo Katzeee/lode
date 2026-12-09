@@ -87,12 +87,10 @@ export function addSupertagSearchTab(
       listed: true,
       kind: "search",
       sharedView: view,
+      nameBase: label !== "" ? [{ insert: label }] : undefined,
     },
   ]);
   replaceSearchExpressionClauses(writer, tab, clauses, "creation");
-  if (label !== "") {
-    writableName(graph, tab).insert(0, label);
-  }
   return tab;
 }
 

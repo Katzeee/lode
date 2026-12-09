@@ -183,7 +183,7 @@ export class Copier {
       // keeps a ghost owner, so a later addChild lists it as a reference and a later materialization of
       // the owner binds it. A tree parent must exist, so the copy waits here and, with no owner copy by
       // the end of the copying, stays ownerless (a recorded deviation).
-      this.#pending.awaitOwner(id, copyId(owner));
+      this.#pending.awaitOwner(id, copyId(owner), this.#boundDepth > 0);
     }
     const later: LaterFact[] =
       attach?.listed && !listedByParent ? [{ type: "listing", parent: attach.parent, id }] : [];
@@ -232,8 +232,8 @@ export class Copier {
   #arrive(base: NodeId, id: NodeId, later: LaterFact[]): void {
     const { owned, records } = this.#pending.arrive(base);
     for (const copy of owned) {
-      if (canChangeOwner(this.#writer.graph, copy, id)) {
-        later.push({ type: "owner", id: copy, owner: id });
+      if (canChangeOwner(this.#writer.graph, copy.id, id)) {
+        later.push({ type: "owner", id: copy.id, owner: id, ...(copy.bind ? { bind: true } : {}) });
       }
     }
     for (const { host, holder } of records) {
@@ -247,7 +247,7 @@ export class Copier {
     const later: LaterFact[] = [];
     const ownerless = ownerOf(graph, copy) === undefined && !this.#pending.hasPendingOwner(copy);
     if (ownerless && canChangeOwner(graph, copy, parent)) {
-      later.push({ type: "owner", id: copy, owner: parent });
+      later.push({ type: "owner", id: copy, owner: parent, ...(this.#boundDepth > 0 ? { bind: true } : {}) });
     }
     if (listed && !lists(graph, parent, copy)) {
       later.push({ type: "listing", parent, id: copy });

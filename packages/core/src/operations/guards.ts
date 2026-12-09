@@ -2,6 +2,7 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { journalDateRead, ownerOf } from "../graph/presence.ts";
+import { isRetiredSearchExpressionContainer } from "../graph/search-expression.ts";
 import {
   isJournalRoot,
   isNavigationContainer,
@@ -99,7 +100,13 @@ export function canRemoveChild(graph: Graph, parent: End, node: End): boolean {
  * keeps the system nodes in a read-only file of their own, so no workspace write reaches their listings.
  */
 export function canList(graph: Graph, parent: End): boolean {
-  return !stored(parent, (id) => isSystemNode(graph.system, id) || isNavigationContainer(graph.system, id));
+  return !stored(
+    parent,
+    (id) =>
+      isSystemNode(graph.system, id) ||
+      isNavigationContainer(graph.system, id) ||
+      isRetiredSearchExpressionContainer(graph, id),
+  );
 }
 
 /**

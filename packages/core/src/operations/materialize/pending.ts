@@ -12,13 +12,16 @@ export type PendingRecord = { host: NodeId; holder: NodeId };
  * the owner's copy when that copy is created, unless an explicit assignment gave it an owner first. An
  * association whose projected subject is not copied waits for the subject's copy in the same way.
  */
+/** A copy waiting for its projected owner's copy, together with whether its presence binds to that owner. */
+export type PendingOwner = { readonly id: NodeId; readonly bind: boolean };
+
 export class PendingIdentity {
-  readonly #owners = new Map<NodeId, NodeId>();
+  readonly #owners = new Map<NodeId, { readonly owner: NodeId; readonly bind: boolean }>();
   readonly #records = new Map<NodeId, PendingRecord[]>();
 
   /** `copy` waits for the copy of the projection whose copy id base is `owner`. */
-  awaitOwner(copy: NodeId, owner: NodeId): void {
-    this.#owners.set(copy, owner);
+  awaitOwner(copy: NodeId, owner: NodeId, bind = false): void {
+    this.#owners.set(copy, { owner, bind });
   }
 
   hasPendingOwner(copy: NodeId): boolean {
@@ -35,10 +38,13 @@ export class PendingIdentity {
   }
 
   /** The copies still waiting for the projection `base`, and the records naming it, now resolved. */
-  arrive(base: NodeId): { owned: NodeId[]; records: PendingRecord[] } {
-    const owned = [...this.#owners].filter(([, owner]) => owner === base).map(([copy]) => copy);
-    for (const copy of owned) {
-      this.#owners.delete(copy);
+  arrive(base: NodeId): { owned: PendingOwner[]; records: PendingRecord[] } {
+    const owned: PendingOwner[] = [];
+    for (const [id, pending] of this.#owners) {
+      if (pending.owner === base) {
+        owned.push({ id, bind: pending.bind });
+        this.#owners.delete(id);
+      }
     }
     const records = this.#records.get(base) ?? [];
     this.#records.delete(base);

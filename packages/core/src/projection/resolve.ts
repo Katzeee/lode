@@ -5,8 +5,8 @@ import { isFieldOptionsContainer, isFieldOptionSourcesContainer } from "../graph
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
-import { isPresent, ownerOf } from "../graph/presence.ts";
-import { isSearchExpressionContainer } from "../graph/search-expression.ts";
+import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
+import { isSearchExpressionContainer, searchExpressionContainerOf } from "../graph/search-expression.ts";
 import {
   allocatedGenerations,
   fieldOptionsId,
@@ -55,14 +55,15 @@ export function resolveAddress(graph: Graph, address: NodeAddress): NodeAddress 
 type DerivedRole = {
   readonly owner: NodeAddress;
   readonly derive: (copyOwner: NodeId) => NodeId;
-  readonly isActive?: (copyOwner: NodeId) => boolean;
+  readonly isActive?: (copyOwner: NodeId, copyContainer: NodeId) => boolean;
 };
 
 /**
  * Recognizes a derived container (directly or through nested projection layers) and returns its
  * owner address together with the exact generation-preserving ID rule `Copier.#ownDerivedContainer`
- * allocates. Search expressions copied from a template always materialize at `"creation"`
- * generation, so an older projected address never redirects into a later re-activated search.
+ * allocates. Only an *active* template search expression carries the derived role, and resolution
+ * verifies both the copy's `"creation"` generation and that the copy was sourced from that exact
+ * template container—so neither template nor instance re-activation can redirect a stale address.
  */
 function derivedSourceRole(graph: Graph, source: NodeAddress): DerivedRole | undefined {
   if (isProjected(source)) {
@@ -76,10 +77,14 @@ function derivedSourceRole(graph: Graph, source: NodeAddress): DerivedRole | und
     return undefined;
   }
   if (isSearchExpressionContainer(graph, source)) {
+    if (searchExpressionContainerOf(graph, owner) !== source) {
+      return undefined;
+    }
     return {
       owner,
       derive: (copyOwner) => searchExpressionId(copyOwner, "creation"),
-      isActive: (copyOwner) => searchGenerationRead(graph, copyOwner) === "creation",
+      isActive: (copyOwner, copyContainer) =>
+        searchGenerationRead(graph, copyOwner) === "creation" && sourceRead(graph, copyContainer) === source,
     };
   }
   if (isHomepageContainer(graph, source)) {
@@ -103,10 +108,13 @@ function resolveDerivedContainerCopy(graph: Graph, resolved: Projected, instance
     return undefined;
   }
   const copyOwner = resolveAddress(graph, { ...resolved, source: role.owner });
-  if (isProjected(copyOwner) || (role.isActive !== undefined && !role.isActive(copyOwner))) {
+  if (isProjected(copyOwner)) {
     return undefined;
   }
   const copyContainer = role.derive(copyOwner);
+  if (role.isActive !== undefined && !role.isActive(copyOwner, copyContainer)) {
+    return undefined;
+  }
   return isCurrentCopy(graph, copyContainer, instance) ? copyContainer : undefined;
 }
 

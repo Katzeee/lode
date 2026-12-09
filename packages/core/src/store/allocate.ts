@@ -109,7 +109,7 @@ function checkIndex(index: number | undefined): void {
  * owner, a listing of it, or a relation toward it from its creating context.
  */
 export type LaterFact =
-  | { type: "owner"; id: NodeId; owner: NodeId }
+  | { type: "owner"; id: NodeId; owner: NodeId; bind?: boolean }
   | { type: "listing"; parent: NodeId; id: NodeId; index?: number }
   | { type: "relation"; host: NodeId; relation: Relation };
 
@@ -154,6 +154,9 @@ export function establish(store: Store, command: CommandId, facts: readonly Late
     switch (fact.type) {
       case "owner":
         store.ownership.moveOwner(fact.id, fact.owner);
+        if (fact.bind) {
+          writeCreationFacts(store, { id: fact.id, boundOwner: fact.owner });
+        }
         break;
       case "listing":
         insertListing(store, fact.parent, fact.id, fact.index);

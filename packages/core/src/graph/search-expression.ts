@@ -50,3 +50,12 @@ export function searchExpressionContainerOf(graph: Graph, searchNode: NodeId): N
   const container = searchExpressionId(searchNode, generation);
   return isPresent(graph, container) && ownerOf(graph, container) === searchNode ? container : undefined;
 }
+
+/** True when `node` is a search-expression container whose generation is no longer active on its owner. */
+export function isRetiredSearchExpressionContainer(graph: Graph, node: NodeId): boolean {
+  if (!isSearchExpressionContainer(graph, node)) {
+    return false;
+  }
+  const owner = ownerOf(graph, node);
+  return owner === undefined || searchExpressionContainerOf(graph, owner) !== node;
+}

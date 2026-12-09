@@ -15,7 +15,15 @@ import type { Writer } from "./writer.ts";
 export function ensureDerivedContainer(writer: Writer, owner: NodeId, container: NodeId): NodeId {
   const { graph } = writer;
   if (!graph.store.has(container)) {
-    writer.create([{ id: container, parent: owner, listed: false, kind: "group" }]);
+    writer.create([
+      {
+        id: container,
+        parent: owner,
+        boundOwner: writer.isCreated(owner) ? owner : undefined,
+        listed: false,
+        kind: "group",
+      },
+    ]);
     return container;
   }
   if (!isPresent(graph, container) || ownerOf(graph, container) !== owner) {

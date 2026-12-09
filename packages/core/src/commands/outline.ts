@@ -4,8 +4,9 @@ import { syncDoneState } from "../done/sync.ts";
 import type { Graph } from "../graph/graph.ts";
 import { entryIndexForInsert } from "../graph/occurrences.ts";
 import { isPresent } from "../graph/presence.ts";
+import { isRetiredSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isTupleType } from "../graph/tuples.ts";
-import { canMove, listedAt, shownUnder } from "../operations/command-guards.ts";
+import { canMove, endOf, listedAt, shownUnder } from "../operations/command-guards.ts";
 import { canList } from "../operations/guards.ts";
 import { moveChildTo } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
@@ -42,7 +43,11 @@ export type OutlineMoveResult = Readonly<{
 /** Creates an empty node owned and listed by `parent` at outline `position`, or at its end, and returns its id. */
 export function create(writer: Writer, parent: NodeAddress, position?: number): NodeId | undefined {
   const { graph } = writer;
-  const owner = nodeForWrite(writer, parent);
+  const resolved = resolveAddress(graph, parent);
+  if (isRetiredSearchExpressionContainer(graph, storedNode(resolved)) || !canList(graph, endOf(resolved))) {
+    return undefined;
+  }
+  const owner = nodeForWrite(writer, resolved);
   return owner === undefined || !canList(graph, owner)
     ? undefined
     : createAt(writer, owner, () => visiblePositionAt(graph, owner, position));

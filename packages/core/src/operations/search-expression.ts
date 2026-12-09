@@ -100,8 +100,8 @@ export function replaceSearchExpressionClauses(
     return undefined;
   }
   const containerId = searchExpressionId(searchNode, resolvedGen);
-  const bindInitial = !writer.graph.store.has(containerId);
   const container = ensureDerivedContainer(writer, searchNode, containerId);
+  const bindInitial = writer.isCreated(container);
   for (const existing of [...listedNodes(writer.graph, container)]) {
     deleteMe(writer, existing, container);
   }
