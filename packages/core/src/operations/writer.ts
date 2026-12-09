@@ -121,12 +121,16 @@ export function createWriter(
       const own = new Set(created);
       const existing = new Set<NodeId>();
       for (const fact of facts) {
-        const [subject, context] =
-          fact.type === "owner"
-            ? [fact.id, fact.owner]
-            : fact.type === "listing"
-              ? [fact.id, fact.parent]
-              : [fact.relation.holder, fact.host];
+        if (fact.type === "listing") {
+          if (!own.has(fact.id) && !own.has(fact.parent)) {
+            throw new Error(`neither ${fact.id} nor ${fact.parent} is created by this command`);
+          }
+          if (!own.has(fact.parent)) {
+            existing.add(fact.parent);
+          }
+          continue;
+        }
+        const [subject, context] = fact.type === "owner" ? [fact.id, fact.owner] : [fact.relation.holder, fact.host];
         if (!own.has(subject)) {
           throw new Error(`${subject} is not created by this command`);
         }

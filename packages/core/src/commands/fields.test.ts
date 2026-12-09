@@ -381,3 +381,121 @@ test("toggleCheckboxField syncs bidirectional Done state via system yes/no nodes
   ok(todayTuple);
   equal(w.formatFieldValue(todayTuple), "2026-04-20");
 });
+
+test("becomeTuple registers new local fields in supertag field nursery, deduplicated across sibling instances and reversible on Undo", (t) => {
+  const w = open(t);
+  const taskTag = w.execute(createSupertag, "Task");
+  const instA = named(w, "Task A");
+  const instB = named(w, "Task B");
+  ok(w.execute(addTag, [instA, instB], taskTag));
+
+  const leafA = w.execute(create, instA)!;
+  const tupleA = w.execute(becomeTuple, { parent: instA, node: leafA }, { name: "Estimate" }, "3d");
+  ok(tupleA);
+  const estimateField = w.readOutline(instA).rows.find((r) => r.node === tupleA)!.definition as NodeId;
+  ok(estimateField);
+
+  // Sibling instance B immediately discovers `Estimate` in its candidate fields without duplicates.
+  deepStrictEqual(w.readCandidateFields(instB), [estimateField]);
+
+  // Creating another tuple reusing `Estimate` on B does not duplicate it in candidates.
+  const leafB = w.execute(create, instB)!;
+  ok(w.execute(becomeTuple, { parent: instB, node: leafB }, { id: estimateField }, "5d"));
+  deepStrictEqual(w.readCandidateFields(instB), [estimateField]);
+
+  // Undoing `becomeTuple` on B, `create` of leafB, and `becomeTuple` on A reverts the nursery cleanly.
+  ok(w.undo());
+  ok(w.undo());
+  ok(w.undo());
+  deepStrictEqual(w.readCandidateFields(instB), []);
+});
+
+test("checkbox virtual input slot toggles after concurrent value deletions, and concurrent date marks validate visibly", (t) => {
+  const a = open(t, 1n);
+  const tag = a.execute(createSupertag, "Item");
+  const flag = a.execute(createOptionalField, tag, "Approved")!;
+  const due = a.execute(createOptionalField, tag, "Due")!;
+  ok(a.execute(configureField, flag.field, { dataType: "checkbox" }));
+  ok(a.execute(configureField, due.field, { dataType: "date" }));
+
+  const host = named(a, "Record");
+  ok(a.execute(addTag, [host], tag));
+  const checkTuple = a.execute(insertOptionalField, host, flag.field)!;
+  const v1 = a.readOutline(checkTuple).rows[0]!.node as NodeId;
+  const v2 = a.execute(create, checkTuple)!;
+  const dueTuple = a.execute(insertOptionalField, host, due.field)!;
+  const dueVal = a.readOutline(dueTuple).rows[0]!.node as NodeId;
+
+  // Invalid date strings are rejected by setDateValue without modifying version.
+  const beforeBad = a.version();
+  equal(a.execute(setDateValue, dueVal, "bad-date"), undefined);
+  equal(a.execute(setDateValue, dueVal, "2026-02-30"), undefined);
+  deepStrictEqual(a.version(), beforeBad);
+
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  // 1. Peer 1 deletes v1 and Peer 2 concurrently deletes v2 -> zero stored values (virtual input slot).
+  ok(a.execute(deleteOccurrence, { parent: checkTuple, node: v1 }));
+  ok(b.execute(deleteOccurrence, { parent: checkTuple, node: v2 }));
+  exchange(a, b);
+  equal(a.readOutline(checkTuple).rows.length, 0);
+  ok(a.readOutline(checkTuple).input !== undefined);
+
+  // toggleCheckboxField handles the zero-value virtual input slot and writes system.yes.
+  ok(a.execute(toggleCheckboxField, checkTuple));
+  equal(a.readOutline(checkTuple).rows[0]!.node, a.system.yes);
+
+  // 2. Peer 1 and Peer 2 concurrently write two dates into the same empty date value node.
+  ok(a.execute(setDateValue, dueVal, "2026-04-10"));
+  ok(b.execute(setDateValue, dueVal, "2026-04-11"));
+  exchange(a, b);
+
+  // Both marks are surfaced in formatFieldValue and validation reports invalid-date (not silently valid).
+  const formatted = a.formatFieldValue(dueTuple);
+  ok(formatted.includes("2026-04-10") && formatted.includes("2026-04-11"));
+  equal(a.validateFieldValue(dueTuple)?.code, "invalid-date");
+
+  // Undoing Peer 2 leaves Peer 1's single valid date cleanly.
+  ok(b.undo());
+  exchange(a, b);
+  equal(a.formatFieldValue(dueTuple), "2026-04-10");
+  equal(a.validateFieldValue(dueTuple), undefined);
+});
+
+test("undoing the first option or option source and adding a new one leaves no lingering container reference in Trash", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Task");
+  const status = w.execute(createOptionalField, tag, "Status")!;
+  ok(w.execute(configureField, status.field, { dataType: "options" }));
+
+  // First fixed option -> Undo -> add new fixed option: Trash must not list the live options container.
+  const firstOpt = w.execute(addFieldOption, status.field, "Draft");
+  ok(firstOpt);
+  ok(w.undo());
+  const secondOpt = w.execute(addFieldOption, status.field, "Ready");
+  ok(secondOpt);
+  const optContainer = w.readFieldOptionsContainer(status.field);
+  ok(optContainer !== undefined && !isProjected(optContainer));
+  deepStrictEqual(w.readFieldOptions(status.field), [secondOpt]);
+  equal(
+    w.readOutline(w.system.trash).rows.some((r) => r.node === optContainer),
+    false,
+  );
+
+  // Same for option sources container.
+  const srcA = named(w, "List A");
+  named(w, "From A", srcA);
+  const srcB = named(w, "List B");
+  const optFromB = named(w, "From B", srcB);
+  ok(w.execute(addFieldOptionSource, status.field, srcA));
+  ok(w.undo());
+  ok(w.execute(addFieldOptionSource, status.field, srcB));
+  const srcContainer = w.readFieldOptionSourcesContainer(status.field);
+  ok(srcContainer !== undefined && !isProjected(srcContainer));
+  deepStrictEqual(new Set(w.readFieldOptions(status.field)), new Set([secondOpt, optFromB]));
+  equal(
+    w.readOutline(w.system.trash).rows.some((r) => r.node === srcContainer),
+    false,
+  );
+});

@@ -24,6 +24,7 @@ import { outlineLines, showsProjectedRow } from "../projection/outline.ts";
 import { childrenOf, definitionAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
+import { matchesSearchExpressionSpec } from "../search/match-spec.ts";
 import type { SearchClauseSpec } from "../search/query.ts";
 import { isSearchAt } from "../search/reads.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -96,10 +97,16 @@ export function setSearchExpression(
   clauses: readonly SearchClauseSpec[],
 ): boolean {
   const { graph } = writer;
-  if (!isSearchAt(graph, address) || !canEditSearchAt(graph, address) || !acceptsSearchClauses(graph, clauses)) {
+  const resolved = resolveAddress(graph, address);
+  if (
+    !isSearchAt(graph, resolved) ||
+    !canEditSearchAt(graph, resolved) ||
+    !acceptsSearchClauses(graph, clauses) ||
+    matchesSearchExpressionSpec(graph, storedNode(resolved), clauses)
+  ) {
     return false;
   }
-  const node = nodeForWrite(writer, address);
+  const node = nodeForWrite(writer, resolved);
   const generation = node === undefined ? undefined : searchGenerationRead(graph, node);
   return node === undefined || generation === undefined
     ? false

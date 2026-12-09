@@ -334,30 +334,25 @@ export const doneStateMapping = causalRegister<readonly DoneMappingRule[] | null
 /** Rules mapping unchecked state to field values (`null` clears). */
 export const clearDoneStateMapping = causalRegister<readonly DoneMappingRule[] | null>("doneClearMap|");
 
+const fieldSetStorage: tableDefaults.FieldSetStorage = {
+  readMap: factsOf,
+  writeMap: writableFacts,
+  includeBase: (store, host) => !real.read(store, host),
+};
+
 /**
  * CRDT-native Observed-Remove ordered table field defaults on a host: concurrent field adoptions
  * merge in deterministic Lamport/peer order, each replica's Undo withdraws only its own adoption,
  * and pruning/clearing tombstones only observed entries.
  */
-export const tableFieldDefaults = {
-  readEntries: (store: Store, host: NodeId): tableDefaults.TableFieldDefaultRecord[] =>
-    tableDefaults.activeTableFieldDefaultEntries(factsOf(store, host), !real.read(store, host)),
-  read: (store: Store, host: NodeId): NodeId[] =>
-    tableDefaults.activeTableFieldDefaults(factsOf(store, host), !real.read(store, host)),
-  add: (store: Store, host: NodeId, field: NodeId, command: CommandId): string | undefined =>
-    tableDefaults.addTableFieldDefaultEntry(writableFacts(store, host), !real.read(store, host), field, command, () =>
-      store.nextCommandSequence(command),
-    ),
-  removeEntries: (
-    store: Store,
-    host: NodeId,
-    entries: readonly tableDefaults.TableFieldDefaultRecord[],
-    command: CommandId,
-  ): boolean =>
-    entries.length > 0 && tableDefaults.removeTableFieldDefaultEntries(writableFacts(store, host), entries, command),
-  clearObserved: (store: Store, host: NodeId, command: CommandId): boolean =>
-    tableFieldDefaults.removeEntries(store, host, tableFieldDefaults.readEntries(store, host), command),
-};
+export const tableFieldDefaults = tableDefaults.createOrderedFieldSet(fieldSetStorage);
+
+/** CRDT-native Observed-Remove ordered field nursery on a supertag for ad-hoc fields created on its instances. */
+export const fieldNursery = tableDefaults.createOrderedFieldSet(fieldSetStorage, {
+  base: "fnurBase|",
+  add: "fnurAdd|",
+  del: "fnurDel|",
+});
 
 const workspaceEditorPrefix = (accountId: string): string => `${WORKSPACE_EDITOR}${encodeURIComponent(accountId)}|`;
 

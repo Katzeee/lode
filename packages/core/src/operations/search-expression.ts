@@ -4,16 +4,17 @@ import { writableName } from "../graph/content.ts";
 import { searchGenerationRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
-import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
+import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSearchValueSentinel, isSystemNode } from "../graph/system-nodes.ts";
+import { resolveSearchTargetSpec } from "../search/match-spec.ts";
 import type { SearchClauseSpec, SearchTargetSpec } from "../search/query.ts";
 import { searchExpressionId } from "../store/derived-id.ts";
 import type { SearchGeneration } from "../store/kinds.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { deleteMe } from "./delete.ts";
+import { ensureDerivedContainer } from "./derived.ts";
 import { listUnder } from "./listing.ts";
-import { setOwner } from "./owner.ts";
 import type { Writer } from "./writer.ts";
 
 /** Validates that every workspace node target referenced by `clauses` exists live in this workspace. */
@@ -43,16 +44,14 @@ function acceptsClause(graph: Graph, clause: SearchClauseSpec): boolean {
       return isSupertag(graph, clause.tag) && !isInTrash(graph, clause.tag);
     case "hasField":
       return acceptsFieldDef(graph, clause.field);
-    case "field": {
-      if (!acceptsFieldDef(graph, clause.field)) {
-        return false;
-      }
-      return clause.match.kind === "equals"
-        ? acceptsTarget(graph, clause.match.value) ||
+    case "field":
+      return acceptsFieldDef(graph, clause.field)
+        ? clause.match.kind === "equals"
+          ? acceptsTarget(graph, clause.match.value) ||
             (typeof clause.match.value === "string" &&
               isSearchValueSentinel(graph.system, clause.match.value as NodeId))
-        : true;
-    }
+          : true
+        : false;
     case "childOf":
       return acceptsTarget(graph, clause.parent);
     case "ownedBy":
@@ -83,19 +82,10 @@ export function ensureSearchExpressionContainer(
   searchNode: NodeId,
   generation?: SearchGeneration,
 ): NodeId | undefined {
-  const { graph } = writer;
-  const resolvedGen = generation ?? searchGenerationRead(graph, searchNode);
-  if (resolvedGen === undefined) {
-    return undefined;
-  }
-  const container = searchExpressionId(searchNode, resolvedGen);
-  if (!graph.store.has(container)) {
-    writer.create([{ id: container, parent: searchNode, listed: false, kind: "group" }]);
-  } else if (!isPresent(graph, container) || ownerOf(graph, container) !== searchNode) {
-    writer.touch(container);
-    setOwner(writer, container, searchNode);
-  }
-  return container;
+  const resolvedGen = generation ?? searchGenerationRead(writer.graph, searchNode);
+  return resolvedGen === undefined
+    ? undefined
+    : ensureDerivedContainer(writer, searchNode, searchExpressionId(searchNode, resolvedGen));
 }
 
 /** Replaces all clauses in `searchNode`'s active expression container with `clauses` as real graph nodes/tuples. */
@@ -123,27 +113,21 @@ export function appendClauseNode(writer: Writer, parent: NodeId, clause: SearchC
   const { graph } = writer;
   const { system } = graph;
 
-  const resolveSpecTarget = (target: SearchTargetSpec): NodeId =>
-    target === "parent" ? system.searchParent : target === "grandparent" ? system.searchGrandparent : target;
-
   switch (clause.type) {
-    case "supertag": {
+    case "supertag":
       listUnder(writer, clause.tag, parent);
       return clause.tag;
-    }
-    case "hasField": {
+    case "hasField":
       listUnder(writer, clause.field, parent);
       return clause.field;
-    }
     case "done": {
       const sentinel = clause.done ? system.searchDone : system.searchNotDone;
       listUnder(writer, sentinel, parent);
       return sentinel;
     }
-    case "todo": {
+    case "todo":
       listUnder(writer, system.searchTodo, parent);
       return system.searchTodo;
-    }
     case "text": {
       const node = newNodeId();
       writer.create([{ id: node, parent, listed: true }]);
@@ -153,11 +137,11 @@ export function appendClauseNode(writer: Writer, parent: NodeId, clause: SearchC
       return node;
     }
     case "childOf":
-      return createOperatorTuple(writer, parent, system.searchChildOf, [resolveSpecTarget(clause.parent)]);
+      return createOperatorTuple(writer, parent, system.searchChildOf, [resolveSearchTargetSpec(graph, clause.parent)]);
     case "ownedBy":
-      return createOperatorTuple(writer, parent, system.searchOwnedBy, [resolveSpecTarget(clause.owner)]);
+      return createOperatorTuple(writer, parent, system.searchOwnedBy, [resolveSearchTargetSpec(graph, clause.owner)]);
     case "linksTo":
-      return createOperatorTuple(writer, parent, system.searchLinksTo, [resolveSpecTarget(clause.target)]);
+      return createOperatorTuple(writer, parent, system.searchLinksTo, [resolveSearchTargetSpec(graph, clause.target)]);
     case "field": {
       const tuple = newNodeId();
       writer.create([{ id: tuple, parent, listed: true, kind: "tuple", tupleDefinitionId: clause.field }]);
@@ -175,7 +159,7 @@ export function appendClauseNode(writer: Writer, parent: NodeId, clause: SearchC
           listUnder(writer, system.searchNotSet, tuple);
           break;
         case "equals":
-          listUnder(writer, resolveSpecTarget(clause.match.value), tuple);
+          listUnder(writer, resolveSearchTargetSpec(graph, clause.match.value), tuple);
           break;
         case "text": {
           const val = newNodeId();

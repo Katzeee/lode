@@ -1,10 +1,19 @@
 // Purpose: Resolves a projected address to the current copy materialized for it, or to the projection itself.
 
-import { isPresent } from "../graph/presence.ts";
+import {
+  fieldOptionsContainerOf,
+  fieldOptionSourcesContainerOf,
+  isFieldOptionsContainer,
+  isFieldOptionSourcesContainer,
+} from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
+import { homepageContainerOf, isHomepageContainer } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer, optionalFieldsContainerOf } from "../graph/optional-fields.ts";
+import { isPresent, ownerOf } from "../graph/presence.ts";
+import { isSearchExpressionContainer, searchExpressionContainerOf } from "../graph/search-expression.ts";
 import { allocatedGenerations, nextDerivedId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { copyId, isProjected, type NodeAddress } from "./address.ts";
+import { copyId, isProjected, type NodeAddress, type Projected } from "./address.ts";
 
 /**
  * What an address reads now. A NodeId is itself, even once its node has retired from a role: a
@@ -35,7 +44,46 @@ export function resolveAddress(graph: Graph, address: NodeAddress): NodeAddress 
       return copies[index]!;
     }
   }
-  return resolved;
+  const derivedCopy = resolveDerivedContainerCopy(graph, resolved, instance);
+  return derivedCopy ?? resolved;
+}
+
+/**
+ * Derived containers owned by a copied template node are materialized under their derived role ID
+ * (`homepage`, `optionalFields`, `fieldOptions`, `fieldOptionSources`, `searchExpression`) rather
+ * than `copyId`, so a projected address pointing at a template's derived container resolves to the
+ * materialized owner's matching container once that owner is copied.
+ */
+function resolveDerivedContainerCopy(graph: Graph, resolved: Projected, instance: NodeId): NodeId | undefined {
+  const { source } = resolved;
+  if (isProjected(source)) {
+    return undefined;
+  }
+  const sourceOwner = ownerOf(graph, source);
+  if (sourceOwner === undefined) {
+    return undefined;
+  }
+  let lookup: ((g: Graph, owner: NodeId) => NodeId | undefined) | undefined;
+  if (isSearchExpressionContainer(graph, source)) {
+    lookup = searchExpressionContainerOf;
+  } else if (isHomepageContainer(graph, source)) {
+    lookup = homepageContainerOf;
+  } else if (isOptionalFieldsContainer(graph, source)) {
+    lookup = optionalFieldsContainerOf;
+  } else if (isFieldOptionsContainer(graph, source)) {
+    lookup = fieldOptionsContainerOf;
+  } else if (isFieldOptionSourcesContainer(graph, source)) {
+    lookup = fieldOptionSourcesContainerOf;
+  }
+  if (lookup === undefined) {
+    return undefined;
+  }
+  const copyOwner = resolveAddress(graph, { ...resolved, source: sourceOwner });
+  if (isProjected(copyOwner)) {
+    return undefined;
+  }
+  const copyContainer = lookup(graph, copyOwner);
+  return copyContainer !== undefined && isCurrentCopy(graph, copyContainer, instance) ? copyContainer : undefined;
 }
 
 /**

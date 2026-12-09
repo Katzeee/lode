@@ -18,13 +18,14 @@ import type { OptionalFieldEntry } from "../graph/optional-fields.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
-import type { NodeAddress } from "../projection/address.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import {
   readAvailableOptionalFields,
   readCandidateFields,
   readSupertagOptionalFields,
 } from "../projection/optional-fields.ts";
-import { stableNodeId } from "../projection/resolve.ts";
+import { contextOf, project } from "../projection/proxy.ts";
+import { resolveAddress, stableNodeId } from "../projection/resolve.ts";
 import {
   describeSearchExpression,
   readLiveSearch,
@@ -107,7 +108,7 @@ export abstract class WorkspaceReads {
     return readLiveSearch(this.committedGraph(), address, options);
   }
 
-  readSearchExpressionContainer(address: NodeAddress): NodeId | undefined {
+  readSearchExpressionContainer(address: NodeAddress): NodeAddress | undefined {
     return searchExpressionAt(this.committedGraph(), address);
   }
 
@@ -127,12 +128,26 @@ export abstract class WorkspaceReads {
     return readAutoCollectedFieldValues(this.committedGraph(), fieldAddress);
   }
 
-  readFieldOptionsContainer(field: NodeId): NodeId | undefined {
-    return fieldOptionsContainerOf(this.committedGraph(), field);
+  readFieldOptionsContainer(field: NodeAddress): NodeAddress | undefined {
+    const graph = this.committedGraph();
+    const resolved = resolveAddress(graph, field);
+    const container = fieldOptionsContainerOf(graph, storedNode(resolved));
+    return container === undefined
+      ? undefined
+      : isProjected(resolved)
+        ? project(graph, contextOf(resolved), container)
+        : container;
   }
 
-  readFieldOptionSourcesContainer(field: NodeId): NodeId | undefined {
-    return fieldOptionSourcesContainerOf(this.committedGraph(), field);
+  readFieldOptionSourcesContainer(field: NodeAddress): NodeAddress | undefined {
+    const graph = this.committedGraph();
+    const resolved = resolveAddress(graph, field);
+    const container = fieldOptionSourcesContainerOf(graph, storedNode(resolved));
+    return container === undefined
+      ? undefined
+      : isProjected(resolved)
+        ? project(graph, contextOf(resolved), container)
+        : container;
   }
 
   validateFieldValue(tupleAddress: NodeAddress): FieldValidationResult | undefined {

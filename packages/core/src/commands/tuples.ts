@@ -6,10 +6,11 @@ import { writableName } from "../graph/content.ts";
 import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { listedNodes } from "../graph/occurrences.ts";
-import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
-import { isInTrash, isPresent } from "../graph/presence.ts";
+import { isOptionalFieldsContainer, ownOptionalFieldEntries } from "../graph/optional-fields.ts";
+import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { isSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
+import { isTupleType } from "../graph/tuples.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { applyFieldAutoInit } from "../operations/fields.ts";
 import { canEditName, canList } from "../operations/guards.ts";
@@ -20,9 +21,10 @@ import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
-import { kindEdits, tagEntries, tupleDefinitionEdits, tupleVertical } from "../store/facts.ts";
+import { fieldNursery, kindEdits, tagEntries, tupleDefinitionEdits, tupleVertical } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
-import { isFieldDefinition } from "../tags/roles.ts";
+import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
+import { templates } from "../tags/templates.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
 import { replaceFieldValue } from "./values.ts";
 
@@ -57,7 +59,7 @@ export function setTupleVertical(writer: Writer, tupleAddress: NodeAddress, vert
 export function toggleCheckboxField(writer: Writer, tupleAddress: NodeAddress): boolean {
   const { graph } = writer;
   const resolved = resolveAddress(graph, tupleAddress);
-  if (!isTupleAt(graph, resolved)) {
+  if (kindAt(graph, resolved) !== "tuple") {
     return false;
   }
   const def = definitionAt(graph, resolved);
@@ -162,6 +164,29 @@ export function becomeTuple(
 
   if (initialValue === "") {
     applyFieldAutoInit(writer, tuple, fieldDefId, todayIso);
+  }
+  const tupleHost = ownerOf(graph, tuple);
+  if (tupleHost !== undefined && !isSupertag(graph, tupleHost)) {
+    for (const tag of templates(graph, tupleHost) ?? []) {
+      if (
+        !isPresent(graph, tag) ||
+        isInTrash(graph, tag) ||
+        isSystemNode(graph.system, tag) ||
+        !isSupertag(graph, tag)
+      ) {
+        continue;
+      }
+      const alreadyOnTag =
+        listedNodes(graph, tag).some(
+          (child) => isTupleType(graph, child) && tupleDefinitionRead(graph, child) === fieldDefId,
+        ) ||
+        ownOptionalFieldEntries(graph, tag).some((entry) => entry.field === fieldDefId) ||
+        fieldNursery.read(graph.store, tag).includes(fieldDefId);
+      if (!alreadyOnTag) {
+        writer.touch(tag);
+        fieldNursery.add(graph.store, tag, fieldDefId, writer.command);
+      }
+    }
   }
   if (listedNodes(graph, tuple).length > 0) {
     syncDoneState(writer, tuple);

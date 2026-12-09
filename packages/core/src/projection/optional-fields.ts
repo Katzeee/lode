@@ -8,6 +8,7 @@ import {
 } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
+import { fieldNursery } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { allTemplatesChildFirst } from "../tags/sources.ts";
@@ -100,6 +101,20 @@ export function readCandidateFields(graph: Graph, address: NodeAddress): NodeId[
     if (!seen.has(entry.field)) {
       seen.add(entry.field);
       fields.push(entry.field);
+    }
+  }
+  const collectNursery = (tag: NodeId): void => {
+    for (const field of fieldNursery.read(graph.store, tag)) {
+      if (!seen.has(field) && isUsableOptionalFieldDefinition(graph, field)) {
+        seen.add(field);
+        fields.push(field);
+      }
+    }
+  };
+  collectNursery(host);
+  for (const templateTag of allTemplatesChildFirst(graph, host)) {
+    if (!isSystemNode(graph.system, templateTag) && isSupertag(graph, templateTag) && !isInTrash(graph, templateTag)) {
+      collectNursery(templateTag);
     }
   }
   return fields;

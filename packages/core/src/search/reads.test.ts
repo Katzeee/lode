@@ -655,15 +655,16 @@ test("CRDT-native graph search expressions evaluate field predicates, logical/re
   const search = named(w, "Query");
   ok(w.execute(convertToSearch, { parent: w.system.home, node: search }, [], "Query"));
   const exprContainer = w.readSearchExpressionContainer(search);
-  ok(exprContainer !== undefined);
+  ok(exprContainer !== undefined && !isProjected(exprContainer));
   equal(w.canNavigateTo(exprContainer), false);
 
-  // 1. Field equals option node + TODO keyword.
+  // 1. Field equals option node + TODO AND NOT DONE.
   ok(
     w.execute(setSearchExpression, search, [
       { type: "supertag", tag: task },
       { type: "field", field: priority.field, match: { kind: "equals", value: p0 } },
       { type: "todo" },
+      { type: "done", done: false },
     ]),
   );
   deepStrictEqual(
@@ -672,6 +673,21 @@ test("CRDT-native graph search expressions evaluate field predicates, logical/re
   );
   ok(w.describeSearchExpression(search).includes("#Task"));
   ok(w.describeSearchExpression(search).includes("Priority = P0"));
+
+  // Bare TODO matches checked tasks too (showCheckbox gate, matching reference Hme).
+  ok(w.execute(setSearchExpression, search, [{ type: "todo" }]));
+  deepStrictEqual(new Set(w.readLiveSearch(search)?.matches.map((m) => m.node)), new Set([t1, t2]));
+  ok(w.execute(setSearchExpression, search, [{ type: "text", text: "TODO" }]));
+  deepStrictEqual(new Set(w.readLiveSearch(search)?.matches.map((m) => m.node)), new Set([t1, t2]));
+
+  // Idempotent setSearchExpression preserves clause identity, version, Trash, and Undo stack.
+  const clauseIdBefore = w.readOutline(exprContainer).rows[0]!.node;
+  const versionBeforeIdempotent = w.version();
+  const trashCountBefore = w.readOutline(w.system.trash).rows.length;
+  equal(w.execute(setSearchExpression, search, [{ type: "text", text: "TODO" }]), false);
+  deepStrictEqual(w.version(), versionBeforeIdempotent);
+  equal(w.readOutline(exprContainer).rows[0]!.node, clauseIdBefore);
+  equal(w.readOutline(w.system.trash).rows.length, trashCountBefore);
 
   // 2. OR + NOT combination: (#Task OR #Bug) AND NOT DONE.
   ok(
@@ -734,4 +750,149 @@ test("CRDT-native graph search expressions evaluate field predicates, logical/re
   );
   ok(w.undo());
   deepStrictEqual(w.readLiveSearch(search)?.matches ?? [], []);
+});
+
+test("projected search expression preserves instance context on direct clause edits without mutating template or sibling instances", (t) => {
+  const w = open(t, 1n);
+  const project = w.execute(createSupertag, "Project");
+  const templateSearch = named(w, "Items", project);
+  ok(w.execute(convertToSearch, { parent: project, node: templateSearch }, [{ type: "text", text: "foo" }], "Items"));
+
+  const hitFoo = named(w, "foo match");
+  const hitBar = named(w, "bar match");
+
+  const instA = named(w, "Inst A");
+  const instB = named(w, "Inst B");
+  ok(w.execute(addTag, [instA, instB], project));
+
+  const projA = w.readOutline(instA).rows[0]!.node;
+  const projB = w.readOutline(instB).rows[0]!.node;
+  ok(isProjected(projA) && isProjected(projB));
+
+  const exprA = w.readSearchExpressionContainer(projA);
+  const exprB = w.readSearchExpressionContainer(projB);
+  ok(exprA !== undefined && isProjected(exprA));
+  ok(exprB !== undefined && isProjected(exprB));
+
+  const clauseFooA = w.readOutline(exprA).rows[0]!.node;
+  ok(isProjected(clauseFooA));
+
+  // Editing clause on instance A via standard editText materializes only A; template and B stay "foo".
+  ok(w.execute(editText, clauseFooA, [{ delete: 3 }, { insert: "bar" }]));
+  equal(isProjected(w.readOutline(instA).rows[0]!.node), false);
+  ok(isProjected(w.readOutline(instB).rows[0]!.node));
+  deepStrictEqual(
+    w.readLiveSearch(w.readOutline(instA).rows[0]!.node)?.matches.map((m) => m.node),
+    [hitBar],
+  );
+  deepStrictEqual(
+    w.readLiveSearch(projB)?.matches.map((m) => m.node),
+    [hitFoo],
+  );
+  deepStrictEqual(
+    w.readLiveSearch(templateSearch)?.matches.map((m) => m.node),
+    [hitFoo],
+  );
+
+  // Stale pre-materialization exprA address now resolves cleanly to A's materialized container.
+  deepStrictEqual(
+    w.readOutline(exprA).rows.map((r) => r.name.map((run) => run.text).join("")),
+    ["bar"],
+  );
+});
+
+test("materializer Undo preserves inherited template clauses when another replica's concurrent edit supports the copy", (t) => {
+  const a = open(t, 1n);
+  const project = a.execute(createSupertag, "Project");
+  const task = a.execute(createSupertag, "Task");
+  const templateSearch = named(a, "Task search", project);
+  ok(
+    a.execute(
+      convertToSearch,
+      { parent: project, node: templateSearch },
+      [{ type: "supertag", tag: task }],
+      "Task search",
+    ),
+  );
+
+  const taskMine = named(a, "mine task");
+  const plainMine = named(a, "mine plain");
+  ok(a.execute(addTag, [taskMine], task));
+
+  const inst = named(a, "Alpha");
+  ok(a.execute(addTag, [inst], project));
+  const projSearch = a.readOutline(inst).rows[0]!.node;
+  ok(isProjected(projSearch));
+
+  const b = Workspace.open(a.snapshot(), 2n);
+  t.after(() => b.close());
+
+  // Replica 1 materializes the instance search via setViewType, then syncs to Replica 2.
+  ok(a.execute(setViewType, projSearch, "table"));
+  const copySearch = a.readOutline(inst).rows[0]!.node;
+  equal(isProjected(copySearch), false);
+  exchange(a, b);
+
+  // Replica 2 appends a "mine" text clause to the materialized copy.
+  ok(b.execute(appendSearchClause, copySearch, { type: "text", text: "mine" }));
+  exchange(a, b);
+  deepStrictEqual(
+    a.readLiveSearch(copySearch)?.matches.map((m) => m.node),
+    [taskMine],
+  );
+
+  // Replica 1 undoes its materializing edit: copy survives (supported by Replica 2) WITH inherited #Task intact.
+  ok(a.undo());
+  exchange(a, b);
+  for (const w of [a, b]) {
+    equal(w.readNodeView(copySearch).config.viewType, "outline");
+    deepStrictEqual(
+      w.readLiveSearch(copySearch)?.matches.map((m) => m.node),
+      [taskMine],
+    );
+    ok(!w.readLiveSearch(copySearch)!.matches.some((m) => m.node === plainMine));
+  }
+});
+
+test("external plain node references match descendants and bare inline dates match records without returning raw date values", (t) => {
+  const w = open(t, 1n);
+  const folder = named(w, "My Folder");
+  const child = named(w, "Child", folder);
+  const decoy = named(w, "My Folder again");
+
+  const search = named(w, "Folder search");
+  ok(w.execute(convertToSearch, { parent: w.system.home, node: search }, [], "Folder search"));
+  const expr = w.readSearchExpressionContainer(search);
+  ok(expr !== undefined && !isProjected(expr));
+
+  // External reference to plain node `My Folder` matches `Child`, not `My Folder` or `My Folder again`.
+  ok(w.execute(insertReference, { workspace: w.id, node: folder }, { kind: "insert", parent: expr }));
+  deepStrictEqual(
+    w.readLiveSearch(search)?.matches.map((m) => m.node),
+    [child],
+  );
+  ok(!w.readLiveSearch(search)!.matches.some((m) => m.node === folder || m.node === decoy));
+
+  // Bare inline date clause matches `Report` (whose Due field holds that date) and excludes raw date value node.
+  const docTag = w.execute(createSupertag, "ReportTag");
+  const dueField = w.execute(createOptionalField, docTag, "Due")!;
+  ok(w.execute(configureField, dueField.field, { dataType: "date" }));
+  const report = named(w, "Quarterly Report");
+  ok(w.execute(addTag, [report], docTag));
+  const dueTuple = w.execute(insertOptionalField, report, dueField.field)!;
+  const dueVal = w.readOutline(dueTuple).rows[0]!.node;
+  ok(w.execute(setDateValue, dueVal, "2026-04-10"));
+
+  const dateSearch = named(w, "Date search");
+  ok(w.execute(convertToSearch, { parent: w.system.home, node: dateSearch }, [], "Date search"));
+  const dateExpr = w.readSearchExpressionContainer(dateSearch);
+  ok(dateExpr !== undefined && !isProjected(dateExpr));
+  const dateClause = w.execute(create, dateExpr)!;
+  ok(w.execute(setDateValue, dateClause, "2026-04-10"));
+
+  deepStrictEqual(
+    w.readLiveSearch(dateSearch)?.matches.map((m) => m.node),
+    [report],
+  );
+  ok(!w.readLiveSearch(dateSearch)!.matches.some((m) => m.node === dueVal));
 });

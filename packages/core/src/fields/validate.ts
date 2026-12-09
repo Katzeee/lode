@@ -6,7 +6,7 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { inlineDates } from "../store/text.ts";
+import { ANCHOR, inlineDates, parseIsoDateMark } from "../store/text.ts";
 import { templates } from "../tags/templates.ts";
 import { readFieldConfig } from "./reads.ts";
 import type { FieldValidationResult } from "./types.ts";
@@ -51,11 +51,15 @@ export function validateFieldValue(graph: Graph, tupleAddress: NodeAddress): Fie
 
   if (config.dataType === "date") {
     const dates = inlineDates(nameOf(graph, primaryId));
-    if (dates.length === 0) {
+    const extraText = nameString(graph, primaryId).replaceAll(ANCHOR, "").trim();
+    if (dates.length !== 1 || extraText !== "") {
       return { severity: "warning", code: "invalid-date" };
     }
-    const [start, end] = dates[0]!.split("/");
-    return end !== undefined && start !== undefined && end < start
+    const parsed = parseIsoDateMark(dates[0]!);
+    if (parsed === undefined) {
+      return { severity: "warning", code: "invalid-date" };
+    }
+    return parsed.end !== undefined && parsed.end < parsed.start
       ? { severity: "warning", code: "invalid-date-range" }
       : undefined;
   }
@@ -125,7 +129,7 @@ export function formatFieldValue(graph: Graph, tupleAddress: NodeAddress): strin
     return "";
   }
   const dates = inlineDates(nameOf(graph, primaryId));
-  return dates.length > 0 ? dates[0]! : nameString(graph, primaryId).trim();
+  return dates.length > 0 ? dates.join(", ") : nameString(graph, primaryId).trim();
 }
 
 /**

@@ -7,7 +7,15 @@ import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { referrers } from "../graph/referrers.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { dateInsert, inlineDates, inlineMentions, nameLength, runs, type Format } from "../store/text.ts";
+import {
+  dateInsert,
+  inlineDates,
+  inlineMentions,
+  nameLength,
+  parseIsoDateMark,
+  runs,
+  type Format,
+} from "../store/text.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { mentionCaption } from "../projection/line-text.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -100,7 +108,7 @@ export function unlink(writer: Writer, range: InlineRange): boolean {
 export function setDateValue(writer: Writer, address: NodeAddress, dateIso: string): NodeId | undefined {
   const { graph } = writer;
   const host = resolveAddress(graph, address);
-  if (!canEditName(graph, endOf(host))) {
+  if (!canEditName(graph, endOf(host)) || (dateIso !== "" && parseIsoDateMark(dateIso) === undefined)) {
     return undefined;
   }
   const stored = storedNode(host);

@@ -3,33 +3,22 @@
 import { writableName } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
-import { isPresent, journalDateRead, ownerOf } from "../graph/presence.ts";
+import { journalDateRead, ownerOf } from "../graph/presence.ts";
 import { readFieldConfig } from "../fields/reads.ts";
 import { fieldOptionsId, fieldOptionSourcesId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { dateInsert } from "../store/text.ts";
-import { setOwner } from "./owner.ts";
+import { ensureDerivedContainer } from "./derived.ts";
 import type { Writer } from "./writer.ts";
 
 /** Ensures `field` has its derived, unlisted pre-determined options container. */
 export function ensureFieldOptionsContainer(writer: Writer, field: NodeId): NodeId {
-  return ensureDerivedFieldContainer(writer, field, fieldOptionsId(field));
+  return ensureDerivedContainer(writer, field, fieldOptionsId(field));
 }
 
 /** Ensures `field` has its derived, unlisted dynamic option-sources container. */
 export function ensureFieldOptionSourcesContainer(writer: Writer, field: NodeId): NodeId {
-  return ensureDerivedFieldContainer(writer, field, fieldOptionSourcesId(field));
-}
-
-function ensureDerivedFieldContainer(writer: Writer, field: NodeId, container: NodeId): NodeId {
-  const { graph } = writer;
-  if (!graph.store.has(container)) {
-    writer.create([{ id: container, parent: field, listed: false, kind: "group" }]);
-  } else if (!isPresent(graph, container) || ownerOf(graph, container) !== field) {
-    writer.touch(container);
-    setOwner(writer, container, field);
-  }
-  return container;
+  return ensureDerivedContainer(writer, field, fieldOptionSourcesId(field));
 }
 
 /**

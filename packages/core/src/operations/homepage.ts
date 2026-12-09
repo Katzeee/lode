@@ -2,25 +2,16 @@
 
 import { nameString } from "../graph/content.ts";
 import { homepageEntries } from "../graph/homepage.ts";
-import { isPresent, ownerOf } from "../graph/presence.ts";
 import { defaultSearchId, homepageId, nextDerivedId, searchExpressionId } from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { DEFAULT_SUPERTAG_SEARCH_VIEW } from "../views/view.ts";
+import { ensureDerivedContainer } from "./derived.ts";
 import { listUnder } from "./listing.ts";
-import { setOwner } from "./owner.ts";
 import type { Writer } from "./writer.ts";
 
 /** Ensures the supertag definition has its derived, unlisted homepage entries container. */
 export function ensureHomepageContainer(writer: Writer, tag: NodeId): NodeId {
-  const { graph } = writer;
-  const container = homepageId(tag);
-  if (!graph.store.has(container)) {
-    writer.create([{ id: container, parent: tag, listed: false, kind: "group" }]);
-  } else if (!isPresent(graph, container) || ownerOf(graph, container) !== tag) {
-    writer.touch(container);
-    setOwner(writer, container, tag);
-  }
-  return container;
+  return ensureDerivedContainer(writer, tag, homepageId(tag));
 }
 
 /**

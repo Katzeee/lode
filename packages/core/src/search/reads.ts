@@ -14,6 +14,7 @@ import { isInsideSearchExpression, isSearchNode, searchExpressionContainerOf } f
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { contextOf, project } from "../projection/proxy.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
@@ -25,7 +26,7 @@ export { describeSearchExpression, matchesSupertag };
 export type SearchMatch = { readonly node: NodeId; readonly createdAt: number };
 
 export type LiveSearch = {
-  readonly expressionContainer: NodeId | undefined;
+  readonly expressionContainer: NodeAddress | undefined;
   readonly primarySupertag: NodeId | undefined;
   readonly matches: readonly SearchMatch[];
 };
@@ -37,9 +38,17 @@ export type SearchOptions = {
   readonly visitedSearches?: ReadonlySet<NodeId>;
 };
 
-/** Returns the active derived search-expression container of a search node, if present. */
-export function searchExpressionAt(graph: Graph, address: NodeAddress): NodeId | undefined {
-  return searchExpressionContainerOf(graph, storedNode(resolveAddress(graph, address)));
+/**
+ * Returns the active derived search-expression container of a search node, preserving projection
+ * context so edits to a projected instance's expression materialize only that instance.
+ */
+export function searchExpressionAt(graph: Graph, address: NodeAddress): NodeAddress | undefined {
+  const resolved = resolveAddress(graph, address);
+  const container = searchExpressionContainerOf(graph, storedNode(resolved));
+  if (container === undefined) {
+    return undefined;
+  }
+  return isProjected(resolved) ? project(graph, contextOf(resolved), container) : container;
 }
 
 /** True when `address` resolves to an active search node. */
@@ -54,8 +63,14 @@ export function readLiveSearch(graph: Graph, address: NodeAddress, options?: Sea
   if (!isSearchNode(graph, searchNode)) {
     return undefined;
   }
-  const expressionContainer = searchExpressionContainerOf(graph, searchNode);
-  const clauses = expressionContainer === undefined ? [] : liveClausesOf(graph, expressionContainer);
+  const expressionNode = searchExpressionContainerOf(graph, searchNode);
+  const expressionContainer =
+    expressionNode === undefined
+      ? undefined
+      : isProjected(resolved)
+        ? project(graph, contextOf(resolved), expressionNode)
+        : expressionNode;
+  const clauses = expressionNode === undefined ? [] : liveClausesOf(graph, expressionNode);
   const primarySupertag = findPrimarySupertag(graph, clauses, new Set());
 
   if (clauses.length === 0 || options?.visitedSearches?.has(searchNode)) {

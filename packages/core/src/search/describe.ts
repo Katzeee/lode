@@ -3,7 +3,7 @@
 import { nameOf, nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isInTrash, isPresent, tupleDefinitionRead } from "../graph/presence.ts";
-import { searchExpressionContainerOf } from "../graph/search-expression.ts";
+import { isInsideSearchExpression, searchExpressionContainerOf } from "../graph/search-expression.ts";
 import { isSearchOperator, isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
@@ -82,8 +82,11 @@ function describeClause(graph: Graph, clause: NodeId, visited: Set<NodeId>): str
   if (!isSystemNode(system, clause) && isSupertag(graph, clause)) {
     return `#${labelOf(graph, clause)}`;
   }
-  return !isSystemNode(system, clause) && isFieldDefinition(graph, clause)
-    ? `Has field ${labelOf(graph, clause)}`
+  if (!isSystemNode(system, clause) && isFieldDefinition(graph, clause)) {
+    return `Has field ${labelOf(graph, clause)}`;
+  }
+  return !isSystemNode(system, clause) && !isInsideSearchExpression(graph, clause)
+    ? `DescendantOf(${labelOf(graph, clause)})`
     : labelOf(graph, clause);
 }
 

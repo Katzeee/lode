@@ -31,9 +31,11 @@ type Attach = { parent: NodeId; listed: boolean };
  * everything it reaches before the next; the inline mentions; the association holders; the metanode.
  *
  * The copying's writes are split in two. What a copy is created with, and every later fact of a copy
- * made here, are creation facts in commits the undo manager skips, so a copy another replica supports
- * keeps its owner, listing and relations through the creator's Undo. Every change to a node that
- * existed before the command (adoption, a reference listing, a holder transfer) is an ordinary write.
+ * made here (including initial reference listings in a new copy's own list), are creation facts in
+ * commits the undo manager skips, so a copy another replica supports keeps its owner, listings and
+ * relations through the creator's Undo. Every change to a node that existed before the command
+ * (adoption of an existing ownerless node, a listing in an existing parent, a holder transfer) is an
+ * ordinary write.
  */
 export class Copier {
   readonly #writer: Writer;
@@ -114,7 +116,17 @@ export class Copier {
     } else {
       this.#reached.add(resolved);
       if (attach?.listed) {
-        addChild(this.#writer, attach.parent, resolved);
+        if (this.#created.has(attach.parent)) {
+          // Initial reference listings inside a newly created copy belong to its creation state
+          // (`ALLOCATION`), so undoing the materializer never strips inherited references when
+          // another replica's concurrent writes keep the copy alive.
+          adoptIfOwnerless(this.#writer, resolved, attach.parent);
+          if (!lists(this.#writer.graph, attach.parent, resolved)) {
+            this.#establish([{ type: "listing", parent: attach.parent, id: resolved }]);
+          }
+        } else {
+          addChild(this.#writer, attach.parent, resolved);
+        }
       } else if (attach) {
         adoptIfOwnerless(this.#writer, resolved, attach.parent);
       }

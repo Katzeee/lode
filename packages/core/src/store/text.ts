@@ -128,6 +128,34 @@ export function inlineDates(name: readonly Delta<string>[]): string[] {
   return dates;
 }
 
+const ISO_DATE_PART = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+function isValidCivilDate(part: string): boolean {
+  const match = ISO_DATE_PART.exec(part);
+  if (match === null) {
+    return false;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31) {
+    return false;
+  }
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return check.getUTCFullYear() === year && check.getUTCMonth() === month - 1 && check.getUTCDate() === day;
+}
+
+/** Parses an inline date mark (`YYYY-MM-DD` or `YYYY-MM-DD/YYYY-MM-DD`) into validated ISO calendar date parts. */
+export function parseIsoDateMark(raw: string): { readonly start: string; readonly end?: string } | undefined {
+  const parts = raw.split("/");
+  if (parts.length === 1) {
+    return isValidCivilDate(parts[0]!) ? { start: parts[0]! } : undefined;
+  }
+  return parts.length === 2 && isValidCivilDate(parts[0]!) && isValidCivilDate(parts[1]!)
+    ? { start: parts[0]!, end: parts[1]! }
+    : undefined;
+}
+
 /** The length of a name in UTF-16 code units, inline anchors included. */
 export function nameLength(name: readonly Delta<string>[]): number {
   return name.reduce((length, delta) => length + (typeof delta.insert === "string" ? delta.insert.length : 0), 0);

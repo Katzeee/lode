@@ -36,11 +36,13 @@ for (const receivedFirst of [true, false]) {
     sync(a!, b!);
 
     for (const r of [a!, b!]) {
-      // R and c stay present through d, which B supports; the stored X's adoption and listing are reverted.
+      // R and c stay present through d, which B supports; X's adoption is reverted (X existed before),
+      // while R's own initial reference listing of X stays intact as part of R's creation state.
       deepStrictEqual(lines(r, id("I")), [[R, "original"]]);
       deepStrictEqual(lines(r, R), [
         [c, "original"],
         [d, "reference"],
+        [id("X"), "reference"],
       ]);
       deepStrictEqual(lines(r, c), [[d, "original"]]);
       deepStrictEqual(
