@@ -66,6 +66,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const ui: CommandUiActions = useMemo(
     () => ({
       openNode: (node) => envRef.current.onOpenNode(node),
+      openConfigure: (node) => envRef.current.onOpenConfigure(node),
       openToday: () => envRef.current.onOpenToday(),
       openSearch: () => envRef.current.onOpenSearch(),
       openCommandLine: (explicitTarget, explicitView) => {

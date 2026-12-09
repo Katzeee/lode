@@ -10,6 +10,7 @@ import type { CopyReferencePayload, Focus, LineRange } from "./line-editor.tsx";
 import { pasteReference } from "./reference-dialogs.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
+import { usePaneEphemeralState } from "./use-pane-ephemeral-state.ts";
 import {
   extendPath,
   pathKeyOf,
@@ -26,9 +27,14 @@ export type NodeTreePane = Readonly<{
   isTrashRoot: boolean;
   isSchemaRoot: boolean;
   expandedByPath: ReadonlyMap<string, boolean>;
+  revealedHiddenFields: ReadonlySet<string>;
+  openQueryEditors: ReadonlySet<string>;
   focus: Focus | undefined;
   draftPathKey: string | undefined;
   setExpanded: (pathKey: string, open: boolean) => void;
+  revealHiddenField: (fieldKey: string) => void;
+  setQueryEditorOpen: (pathKey: string, open: boolean) => void;
+  toggleQueryEditor: (pathKey: string) => void;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
   focusPath: (pathKey: string, offset: number, end?: number) => void;
   moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
@@ -42,6 +48,7 @@ export type NodeTreePane = Readonly<{
   pasteAtRow: (row: TreeRow, explicit?: NodeReference) => void;
   handleTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
   onOpenNode: (node: NodeAddress) => void;
+  onOpenConfigure: (node: NodeAddress) => void;
   onZoomOut: () => void;
   onRestoreFromTrash: (node: NodeAddress) => void;
   history: (action: "undo" | "redo") => void;
@@ -72,6 +79,7 @@ type NodeTreeProviderProps = Readonly<{
   isSchemaRoot?: boolean;
   initialExpanded?: () => ReadonlyMap<string, boolean>;
   onOpenNode: (node: NodeAddress) => void;
+  onOpenConfigure?: (node: NodeAddress) => void;
   onZoomOut: () => void;
   onRestoreFromTrash?: (node: NodeAddress) => void;
   children: ReactNode;
@@ -85,6 +93,7 @@ export function NodeTreeProvider({
   isSchemaRoot = false,
   initialExpanded,
   onOpenNode,
+  onOpenConfigure = () => undefined,
   onZoomOut,
   onRestoreFromTrash = () => undefined,
   children,
@@ -93,9 +102,7 @@ export function NodeTreeProvider({
   const host = useCommandHost();
   const [focus, setFocus] = useState<Focus>();
   const [draftPathKey, setDraftPathKey] = useState<string>();
-  const [expandedByPath, setExpandedByPath] = useState<ReadonlyMap<string, boolean>>(
-    () => initialExpanded?.() ?? new Map<string, boolean>(),
-  );
+  const ephemeral = usePaneEphemeralState(replica, paneRoot, initialExpanded);
   const paneRef = useRef<HTMLDivElement>(null);
   const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
   const { clearInlineTag } = host;
@@ -184,10 +191,6 @@ export function NodeTreeProvider({
 
   const clearDraft = useCallback(() => setDraftPathKey(undefined), []);
 
-  const setExpanded = useCallback((pathKey: string, open: boolean) => {
-    setExpandedByPath((current) => (current.get(pathKey) === open ? current : new Map(current).set(pathKey, open)));
-  }, []);
-
   const history = useCallback(
     (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo()),
     [replica],
@@ -251,10 +254,9 @@ export function NodeTreeProvider({
       closing,
       isTrashRoot,
       isSchemaRoot,
-      expandedByPath,
+      ...ephemeral,
       focus,
       draftPathKey,
-      setExpanded,
       directFocus,
       focusPath,
       moveFocusVertical,
@@ -268,6 +270,7 @@ export function NodeTreeProvider({
       pasteAtRow,
       handleTagTrigger,
       onOpenNode,
+      onOpenConfigure,
       onZoomOut,
       onRestoreFromTrash,
       history,
@@ -279,7 +282,7 @@ export function NodeTreeProvider({
       copyReference,
       directFocus,
       draftPathKey,
-      expandedByPath,
+      ephemeral,
       focus,
       focusPath,
       handleTagTrigger,
@@ -288,6 +291,7 @@ export function NodeTreeProvider({
       isTrashRoot,
       moveFocusVertical,
       moveFocusVerticalPath,
+      onOpenConfigure,
       onOpenNode,
       onRestoreFromTrash,
       onZoomOut,
@@ -297,7 +301,6 @@ export function NodeTreeProvider({
       replica,
       resetGoal,
       resolveVerticalTarget,
-      setExpanded,
     ],
   );
 

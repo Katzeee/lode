@@ -1,0 +1,266 @@
+// Purpose: Guards DOM-free field UI helpers, horizontal/vertical tuple tree projection, hidden-field partitioning, `>` shortcut guards, and field/search Command Registry routing.
+
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import {
+  Workspace,
+  addTag,
+  becomeTuple,
+  configureField,
+  convertToSearch,
+  create,
+  createSupertag,
+  editText,
+  setDateValue,
+  setTupleVertical,
+  toggleCheckboxField,
+  type NodeAddress,
+} from "@lode/core";
+import { createTranslator } from "../i18n/index.ts";
+import { createPinFor } from "./commands/pin.ts";
+import { executeRegistryCommand, resolveMenuGroups } from "./commands/registry.ts";
+import type { CommandContext } from "./commands/types.ts";
+import {
+  canTriggerBecomeTuple,
+  extractTupleDateIso,
+  extractTupleHttpUrl,
+  formatValidationMessage,
+  isCheckboxTupleChecked,
+  partitionHiddenFields,
+} from "./field-helpers.ts";
+import { buildOutlineTree } from "./workspace-helpers.ts";
+
+function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}): CommandContext {
+  return {
+    replica,
+    closing: false,
+    target: { kind: "global" },
+    pinFor: createPinFor(replica),
+    toolbar: {
+      isVisible: (_key, fallback) => fallback,
+      openPanelFor: () => null,
+      showToolbar: () => {},
+      hideToolbar: () => {},
+      openPanel: () => {},
+      setPanelOpen: () => {},
+    },
+    ui: {
+      openNode: () => {},
+      openConfigure: () => {},
+      openToday: () => {},
+      openSearch: () => {},
+      openCommandLine: () => {},
+      goBack: () => {},
+      goForward: () => {},
+      canGoBack: false,
+      canGoForward: false,
+      openAddTag: () => {},
+      openAlias: () => {},
+      openCreateSupertag: () => {},
+      copyReference: () => {},
+      history: () => {},
+    },
+    t: createTranslator("en"),
+    ...overrides,
+  };
+}
+
+test("horizontal tuples stay unexpanded in buildOutlineTree while vertical tuples expose children", () => {
+  const replica = Workspace.create(1n, { name: "TupleTreeTest" });
+  try {
+    const parent = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, parent, [{ insert: "Project" }]);
+    const leaf = replica.execute(create, parent)!;
+    const tuple = replica.execute(becomeTuple, { parent, node: leaf }, { name: "Status" }, "Active")!;
+
+    const horizontal = buildOutlineTree(replica, parent, new Map());
+    strictEqual(horizontal.roots.length, 1);
+    strictEqual(horizontal.roots[0]!.canExpand, false);
+    strictEqual(horizontal.roots[0]!.expanded, false);
+    strictEqual(horizontal.roots[0]!.children.length, 0);
+
+    ok(replica.execute(setTupleVertical, tuple, true));
+    const vertical = buildOutlineTree(replica, parent, new Map());
+    strictEqual(vertical.roots[0]!.canExpand, true);
+    strictEqual(vertical.roots[0]!.expanded, true);
+    strictEqual(vertical.roots[0]!.children.length, 1);
+  } finally {
+    replica.close();
+  }
+});
+
+test("partitionHiddenFields hides configured fields on instances, honors temporary reveal, and never hides in templates", () => {
+  const replica = Workspace.create(1n, { name: "HiddenFieldsTest" });
+  try {
+    const host = replica.execute(create, replica.system.home)!;
+    const leaf = replica.execute(create, host)!;
+    const tuple = replica.execute(becomeTuple, { parent: host, node: leaf }, { name: "Notes" }, "")!;
+    const def = replica.readOutline(host).rows[0]!.definition!;
+    ok(replica.execute(configureField, def, { hideField: "when-empty" }));
+
+    const tree = buildOutlineTree(replica, host, new Map());
+    const initial = partitionHiddenFields(replica, tree.roots, false, new Set());
+    strictEqual(initial.visible.length, 0);
+    strictEqual(initial.hidden.length, 1);
+    strictEqual(initial.hidden[0]!.line.node, tuple);
+
+    const revealed = partitionHiddenFields(replica, tree.roots, false, new Set([tree.roots[0]!.key]));
+    strictEqual(revealed.visible.length, 1);
+    strictEqual(revealed.hidden.length, 0);
+
+    const inTemplate = partitionHiddenFields(replica, tree.roots, true, new Set());
+    strictEqual(inTemplate.visible.length, 1);
+    strictEqual(inTemplate.hidden.length, 0);
+  } finally {
+    replica.close();
+  }
+});
+
+test("canTriggerBecomeTuple allows empty ordinary leaves and blocks non-empty, table-cell, and tuple rows", () => {
+  const replica = Workspace.create(1n, { name: "BecomeTupleGuardTest" });
+  try {
+    const emptyLeaf = replica.execute(create, replica.system.home)!;
+    const namedLeaf = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, namedLeaf, [{ insert: "Named" }]);
+    const tupleLeaf = replica.execute(create, replica.system.home)!;
+    replica.execute(becomeTuple, { parent: replica.system.home, node: tupleLeaf }, { name: "Priority" }, "High");
+
+    const tree = buildOutlineTree(replica, replica.system.home, new Map());
+    const [emptyRow, namedRow, tupleRow] = tree.roots;
+    ok(emptyRow !== undefined && namedRow !== undefined && tupleRow !== undefined);
+    strictEqual(canTriggerBecomeTuple(emptyRow, false, false), true);
+    strictEqual(canTriggerBecomeTuple(emptyRow, true, false), false);
+    strictEqual(canTriggerBecomeTuple(emptyRow, false, true), false);
+    strictEqual(canTriggerBecomeTuple(namedRow, false, false), false);
+    strictEqual(canTriggerBecomeTuple(tupleRow, false, false), false);
+    strictEqual(emptyRow.line.node, emptyLeaf);
+  } finally {
+    replica.close();
+  }
+});
+
+test("field helpers read checkbox, date, http url values and format validation messages", () => {
+  const replica = Workspace.create(1n, { name: "FieldValueReadTest" });
+  try {
+    const t = createTranslator("en");
+    const host = replica.execute(create, replica.system.home)!;
+
+    const cbLeaf = replica.execute(create, host)!;
+    const cbTuple = replica.execute(becomeTuple, { parent: host, node: cbLeaf }, { name: "Approved" }, "")!;
+    const cbDef = replica.readOutline(host).rows.find((row) => row.node === cbTuple)!.definition!;
+    replica.execute(configureField, cbDef, { dataType: "checkbox" });
+    strictEqual(isCheckboxTupleChecked(replica, cbTuple), false);
+    ok(replica.execute(toggleCheckboxField, cbTuple));
+    strictEqual(isCheckboxTupleChecked(replica, cbTuple), true);
+
+    const dateLeaf = replica.execute(create, host)!;
+    const dateTuple = replica.execute(becomeTuple, { parent: host, node: dateLeaf }, { name: "Due" }, "")!;
+    const dateValue = replica.readOutline(dateTuple).rows[0]!.node;
+    replica.execute(setDateValue, dateValue, "2026-12-15");
+    strictEqual(extractTupleDateIso(replica, dateTuple), "2026-12-15");
+
+    const urlLeaf = replica.execute(create, host)!;
+    const urlTuple = replica.execute(
+      becomeTuple,
+      { parent: host, node: urlLeaf },
+      { name: "Website" },
+      "https://example.com/docs",
+    )!;
+    strictEqual(extractTupleHttpUrl(replica, urlTuple), "https://example.com/docs");
+
+    strictEqual(formatValidationMessage({ severity: "warning", code: "required" }, t), "This field is required.");
+    strictEqual(
+      formatValidationMessage({ severity: "error", code: "below-min", min: 5 }, t),
+      "Value must be at least 5.",
+    );
+  } finally {
+    replica.close();
+  }
+});
+
+test("field and search Command Registry commands configure fields, toggle layout, and convert search nodes", () => {
+  const replica = Workspace.create(1n, { name: "FieldSearchCmdTest" });
+  try {
+    const taskTag = replica.execute(createSupertag, "Task");
+    const host = replica.execute(create, replica.system.home)!;
+    replica.execute(addTag, [host], taskTag);
+    const leaf = replica.execute(create, host)!;
+    const tuple = replica.execute(becomeTuple, { parent: host, node: leaf }, { name: "Owner" }, "Kei")!;
+    const def = replica.readOutline(host).rows.find((row) => row.node === tuple)!.definition!;
+
+    const tree = buildOutlineTree(replica, host, new Map());
+    const tupleRow = tree.roots.find((row) => row.line.node === tuple)!;
+
+    const configured: NodeAddress[] = [];
+    const tupleCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: host,
+        focusedRow: tupleRow,
+        selectedRows: [],
+        isTrashRoot: false,
+      },
+      ui: {
+        ...makeContext(replica).ui,
+        openConfigure: (node) => configured.push(node),
+      },
+    });
+
+    const menuIds = resolveMenuGroups("row-menu", tupleCtx)
+      .flat()
+      .map((item) => item.id);
+    ok(menuIds.includes("field.configure"));
+    ok(menuIds.includes("field.toggleVertical"));
+    ok(menuIds.includes("field.makeDiscoverable"));
+
+    ok(executeRegistryCommand("field.configure", tupleCtx));
+    deepStrictEqual(configured, [def]);
+
+    ok(executeRegistryCommand("field.toggleVertical", tupleCtx));
+    strictEqual(replica.isTupleVertical(tuple), true);
+
+    const searchLeaf = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, searchLeaf, [{ insert: "Open tasks" }]);
+    const homeTree = buildOutlineTree(replica, replica.system.home, new Map());
+    const searchRow = homeTree.roots.find((row) => row.line.node === searchLeaf)!;
+    const openedQueries: string[] = [];
+    const expandedRows: string[] = [];
+
+    const searchCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: replica.system.home,
+        focusedRow: searchRow,
+        selectedRows: [],
+        isTrashRoot: false,
+        onToggleExpand: (pathKey, open) => {
+          if (open) {
+            expandedRows.push(pathKey);
+          }
+        },
+        onOpenQueryEditor: (pathKey) => openedQueries.push(pathKey),
+      },
+    });
+    ok(executeRegistryCommand("search.convertToSearch", searchCtx));
+    strictEqual(replica.readNodeHeader(searchLeaf).kind, "search");
+    deepStrictEqual(expandedRows, [searchRow.pathKey]);
+    deepStrictEqual(openedQueries, [searchRow.pathKey]);
+
+    const convertedTree = buildOutlineTree(replica, replica.system.home, new Map());
+    const convertedRow = convertedTree.roots.find((row) => row.line.node === searchLeaf)!;
+    const convertPlainCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: replica.system.home,
+        focusedRow: convertedRow,
+        selectedRows: [],
+        isTrashRoot: false,
+      },
+    });
+    ok(executeRegistryCommand("search.convertToPlain", convertPlainCtx));
+    strictEqual(replica.readNodeHeader(searchLeaf).kind, undefined);
+    strictEqual(replica.execute(convertToSearch, { parent: replica.system.home, node: searchLeaf }, []), searchLeaf);
+  } finally {
+    replica.close();
+  }
+});

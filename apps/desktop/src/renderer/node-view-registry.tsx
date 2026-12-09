@@ -17,6 +17,9 @@ export type NodeViewProps = Readonly<{
   defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
   inTableCell?: boolean;
+  inFieldValue?: boolean;
+  isTemplateOrConfig?: boolean;
+  inSearchExpression?: boolean;
   showPlaceholder?: boolean;
   createRowSignal?: number;
 }>;

@@ -1,6 +1,7 @@
 // Purpose: Provides the English message catalog for Lode desktop UI and built-in Cairn component labels.
 
 import type { MessageCatalog } from "../types.ts";
+import { enFieldAndSearchMessages } from "./en-fields.ts";
 
 export const enMessages: MessageCatalog = {
   strings: {
@@ -270,6 +271,7 @@ export const enMessages: MessageCatalog = {
     "commandLine.groupReference": "References",
     "commandLine.groupView": "View",
     "commandLine.groupDanger": "Delete & restore",
+    ...enFieldAndSearchMessages,
   },
   cairn: {
     skipToContent: "Skip to content",

@@ -1,32 +1,36 @@
-// Purpose: Renders an editable outline row using the pane's NodeTreeContext with occurrence-path selection, unified Command Registry menu, inline view toolbar, and <NodeView> delegation.
+// Purpose: Renders an editable outline row using the pane's NodeTreeContext with horizontal/vertical field tuple layout, hidden-field disclosure, occurrence-path selection, unified Command Registry menu, inline view toolbar, and <NodeView> delegation.
 
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   deleteText,
   editLineText,
   editText,
-  insertOptionalField,
   isProjected,
   sameAddress,
   toggleDone,
   type NodeAddress,
   type NodeReference,
 } from "@lode/core";
-import { Box, Button, Checkbox, DropdownMenu, Icon, Outline } from "@cairn/ui";
-import { Plus } from "lucide-react";
+import { Checkbox, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { OutlineRowsTarget } from "./commands/types.ts";
+import { FieldValidationBadge } from "./field-validation-badge.tsx";
+import { FieldValueControl } from "./field-value-control.tsx";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type CopyReferencePayload } from "./line-editor.tsx";
 import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
-import { NodeView } from "./node-view-registry.tsx";
-import { NodeViewToolbar } from "./node-view-toolbar.tsx";
+import { viewAccountFor } from "./node-view-helpers.ts";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
+import {
+  interceptRowShortcutKey,
+  matchRowFocus,
+  OutlineRowChildren,
+  SearchRowQueryButton,
+} from "./outline-row-controls.tsx";
 import { hasSelection, isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
@@ -52,6 +56,8 @@ type OutlineRowProps = Readonly<{
   interactions: RowInteractionHandlers;
   inTable?: boolean;
   inTableCell?: boolean;
+  isTemplateOrConfig?: boolean;
+  inSearchExpression?: boolean;
   renderPlaceholder: (parent: NodeAddress, parentPath: NodePath) => ReactNode;
 }>;
 
@@ -62,37 +68,43 @@ export function OutlineRow({
   interactions,
   inTable = false,
   inTableCell = false,
+  isTemplateOrConfig = false,
+  inSearchExpression = false,
   renderPlaceholder,
 }: OutlineRowProps): ReactNode {
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
   const { replica, closing, isTrashRoot, focus } = pane;
-  const { line, path, key, pathKey, depth, canExpand, expanded, children } = row;
+  const { line, path, key, pathKey, depth, canExpand, expanded } = row;
+  const isTuple = line.kind === "tuple";
+  const isVerticalTuple = isTuple && replica.isTupleVertical(line.node);
+  const isHorizontalTuple = isTuple && !isVerticalTuple;
+  const fieldDefForIcon = isTuple ? line.definition : line.isFieldDefinition ? line.node : undefined;
+  const fieldDataType = fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType;
+  const insideSearch = inSearchExpression || replica.isInsideSearchExpression(line.node);
   const journalDate = line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined;
   const rawName = plainText(line.name);
   const isUnnamed = journalDate === undefined && rawName.trim() === "";
-  const isEmptyRow = isUnnamed && !line.hasChildren && line.tags.length === 0 && !line.isSupertag;
+  const isEmptyRow = isUnnamed && !line.hasChildren && !isTuple && line.tags.length === 0 && !line.isSupertag;
   const formattedDate =
     journalDate !== undefined && !isCustomJournalName(journalDate, rawName)
       ? formatJournalDate(journalDate, locale, t, "compact")
       : undefined;
   const rowRuns = formattedDate === undefined ? line.name : [{ text: formattedDate }];
   const isTopTrashItem = isTrashRoot && depth === 0;
-  const canInlineTag = !closing && !line.hasAlias && line.kind !== "tuple" && replica.canTagFromText(line.node);
+  const canInlineTag = !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node);
   const selected = isRowEffectivelySelected(selection, pathKey);
   const anySelected = hasSelection(selection);
-
   const bulletHues = resolveRowBulletHues(line.node, line);
   // Matches the reference system (`S1 -> ignoreLabel`): table rows collapse tag chips to a colored `#`
   // with tooltip while collapsed, and expand to full `# Tag` labels once the row is expanded.
-  const compactTags = inTable && !expanded;
   const tags =
-    line.tags.length === 0 ? undefined : (
+    line.tags.length === 0 || isHorizontalTuple ? undefined : (
       <TagChips
         canRemove={line.canRemoveTags}
         closing={closing}
-        compact={compactTags}
+        compact={inTable && !expanded}
         host={line.node}
         onOpenNode={pane.onOpenNode}
         replica={replica}
@@ -122,9 +134,8 @@ export function OutlineRow({
   };
 
   const canCopy = !isProjected(line.node) && !sameAddress(line.node, replica.system.trash);
-  const doneState = !isTrashRoot && line.kind !== "tuple" ? replica.readDoneState(line.node) : undefined;
-  const availableOptional =
-    expanded && !isTrashRoot && line.kind !== "tuple" ? replica.readAvailableOptionalFields(line.node) : [];
+  const doneState = !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined;
+  const availableOptional = expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [];
   const leadingCheckbox = doneState?.showCheckbox ? (
     <Checkbox
       aria-label={t("done.checkboxLabel", rawName.trim() || t("nav.untitled"))}
@@ -134,23 +145,11 @@ export function OutlineRow({
       size="sm"
     />
   ) : undefined;
-
-  const rowFocus =
-    focus === undefined
-      ? undefined
-      : focus.pathKey !== undefined
-        ? focus.pathKey === pathKey
-          ? focus
-          : undefined
-        : focus.key === key
-          ? focus
-          : undefined;
-
   const editor = (
     <LineEditor
       act={(action, range) => runOutlineAction(action, row, range, actionContext)}
       edit={(delta) => replica.execute(editLineText, line, delta)}
-      focus={rowFocus}
+      focus={matchRowFocus(focus, pathKey, key)}
       hasRowSelection={anySelected}
       immediatePlaceholder={isTopTrashItem}
       inline={tags !== undefined}
@@ -160,7 +159,10 @@ export function OutlineRow({
       onClickMention={line.hasAlias ? undefined : handleClickMention}
       onCopyReference={canCopy ? () => interactions.onCopyReference(line.node, rawName, false) : undefined}
       onFocus={() => interactions.onRowFocus(row)}
-      onKeyIntercept={interactions.onKeyIntercept}
+      onKeyIntercept={(event) =>
+        interactions.onKeyIntercept(event) ||
+        interceptRowShortcutKey(event, row, pane, { isHorizontalTuple, inTableCell })
+      }
       onPasteReference={
         closing || isTrashRoot ? undefined : (reference) => interactions.onPasteReferenceAtRow(row, reference)
       }
@@ -172,6 +174,22 @@ export function OutlineRow({
     />
   );
 
+  const validationBadge = isTuple ? (
+    <FieldValidationBadge replica={replica} suppressed={insideSearch} tupleAddress={line.node} />
+  ) : undefined;
+  const rowContent = isHorizontalTuple ? (
+    <Outline.Property label={editor} trailing={validationBadge}>
+      <FieldValueControl
+        closing={closing}
+        context={insideSearch ? "search" : isTemplateOrConfig ? "template" : "outline"}
+        fieldDefinition={line.definition}
+        tupleAddress={line.node}
+        tuplePath={path}
+      />
+    </Outline.Property>
+  ) : (
+    editor
+  );
   const contextMenu = (
     <CommandMenuItems
       getContext={() => commandHost.buildContext(interactions.buildMenuTarget(row), replica)}
@@ -179,108 +197,80 @@ export function OutlineRow({
     />
   );
 
-  const optionalInsertRow =
-    availableOptional.length > 0 ? (
-      <Box pl="5" py="1">
-        <DropdownMenu.Root>
-          <DropdownMenu.Trigger>
-            <Button disabled={closing} size="sm" variant="ghost">
-              <Icon glyph={Plus} size="xs" />
-              {t("optionalField.insert")}
-            </Button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Content align="start">
-            {availableOptional.map((entry) => (
-              <DropdownMenu.Item
-                key={entry.field}
-                onSelect={() => void replica.execute(insertOptionalField, line.node, entry.field)}
-              >
-                {plainText(replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled")}
-              </DropdownMenu.Item>
-            ))}
-          </DropdownMenu.Content>
-        </DropdownMenu.Root>
-      </Box>
-    ) : undefined;
-
-  const inlineView = expanded && !isTrashRoot && line.kind !== "tuple" ? row.viewItems : undefined;
   const hasCustomChildView =
     !isTrashRoot &&
-    line.kind !== "tuple" &&
-    (inlineView !== undefined
-      ? inlineView.view.config.viewType !== "outline"
+    !isTuple &&
+    (expanded && row.viewItems !== undefined
+      ? row.viewItems.view.config.viewType !== "outline"
       : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline");
-  const inlineToolbar =
-    inlineView === undefined ? undefined : (
-      <NodeViewToolbar
-        address={line.node}
-        candidateFields={collectCandidateFields(replica, line.node, inlineView)}
-        closing={closing}
-        inline
-        replica={replica}
-        view={inlineView.view}
-        viewKey={pathKey}
-      />
-    );
-
-  const childContent =
-    expanded && hasCustomChildView ? (
-      <Box py="2">
-        {inlineToolbar}
-        <NodeView node={line.node} nodePath={path} title={rawName.trim() || t("nav.untitled")} viewItems={inlineView} />
-        {optionalInsertRow}
-      </Box>
-    ) : children.length > 0 ? (
-      <>
-        {inlineToolbar}
-        {children.map((child) => (
-          <OutlineRow
-            actionContext={actionContext}
-            inTableCell={inTableCell}
-            interactions={interactions}
-            key={child.pathKey}
-            renderPlaceholder={renderPlaceholder}
-            row={child}
-            selection={selection}
-          />
-        ))}
-        {optionalInsertRow}
-      </>
-    ) : expanded && (inlineToolbar !== undefined || line.offersChildInput || optionalInsertRow !== undefined) ? (
-      <>
-        {inlineToolbar}
-        {line.offersChildInput && renderPlaceholder(line.node, path)}
-        {optionalInsertRow}
-      </>
-    ) : undefined;
+  const isSearchRow = line.kind === "search" && !isTrashRoot;
+  const searchQueryButton = isSearchRow ? (
+    <SearchRowQueryButton
+      expanded={expanded}
+      open={expanded && pane.openQueryEditors.has(pathKey)}
+      pane={pane}
+      pathKey={pathKey}
+    />
+  ) : undefined;
+  const childTemplateOrConfig = isTemplateOrConfig || insideSearch || line.isSupertag;
+  const childContent = isHorizontalTuple ? undefined : (
+    <OutlineRowChildren
+      availableOptional={availableOptional}
+      childTemplateOrConfig={childTemplateOrConfig}
+      hasCustomChildView={hasCustomChildView}
+      insideSearch={insideSearch}
+      pane={pane}
+      rawName={rawName}
+      renderChildRow={(child) => (
+        <OutlineRow
+          actionContext={actionContext}
+          inSearchExpression={insideSearch}
+          inTableCell={inTableCell}
+          interactions={interactions}
+          isTemplateOrConfig={childTemplateOrConfig}
+          key={child.pathKey}
+          renderPlaceholder={renderPlaceholder}
+          row={child}
+          selection={selection}
+        />
+      )}
+      renderPlaceholder={renderPlaceholder}
+      row={row}
+    />
+  );
 
   return (
     <Outline.Item
       bulletLabel={line.link === "reference" ? t("outline.openReference") : t("outline.openNode")}
       collapseLabel={t("outline.collapseNode")}
-      content={editor}
+      content={rowContent}
       contextMenu={contextMenu}
       depth={depth}
       done={doneState?.isDone ?? false}
       empty={isEmptyRow}
       expandLabel={t("outline.expandNode")}
       expanded={expanded}
-      hasChildren={row.hasVisibleChildren || hasCustomChildView}
+      hasChildren={!isHorizontalTuple && (row.hasVisibleChildren || hasCustomChildView)}
       hues={bulletHues}
-      icon={nodeIconFor(line)}
+      icon={nodeIconFor({
+        isSupertag: line.isSupertag,
+        isFieldDefinition: line.isFieldDefinition,
+        kind: line.kind,
+        fieldDataType,
+      })}
       itemId={pathKey}
       leading={leadingCheckbox}
       onBulletClick={(event) => {
-        if (event.shiftKey || event.metaKey || event.ctrlKey) {
-          return;
+        if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
+          pane.onOpenNode(isTuple && line.definition !== undefined ? line.definition : line.node);
         }
-        pane.onOpenNode(line.node);
       }}
       onRowMouseDown={(event) => interactions.onRowMouseDown(row, event)}
       onToggleExpand={canExpand ? () => pane.setExpanded(pathKey, !expanded) : undefined}
       reference={line.link === "reference"}
       selected={selected}
       tags={tags}
+      trailing={isVerticalTuple ? validationBadge : searchQueryButton}
     >
       {childContent}
     </Outline.Item>

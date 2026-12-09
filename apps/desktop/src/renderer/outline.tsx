@@ -3,11 +3,14 @@
 import "./register-node-views.ts";
 import type { ReactNode } from "react";
 import { move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
-import { Box, Flex, Page, toast } from "@cairn/ui";
+import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
+import { SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
+import { FieldConfigPage } from "./field-configure.tsx";
 import { nodeDisplayLabel } from "./journal-format.ts";
+import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import type { PageMode } from "./navigation-history.ts";
 import { NodeTreeProvider, useNodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
@@ -57,6 +60,7 @@ export function OutlinePage(props: OutlinePageProps) {
       initialExpanded={() => seedExpandedOverrides(replica.id)}
       isSchemaRoot={isSchemaRoot}
       isTrashRoot={isTrashRoot}
+      onOpenConfigure={props.onOpenConfigure}
       onOpenNode={onOpenNode}
       onRestoreFromTrash={restoreFromTrash}
       onZoomOut={onZoomOut}
@@ -116,29 +120,35 @@ function OutlinePageBody({
         : [];
 
   const viewAccount = viewAccountFor(replica);
-  const isSupertagHomepage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
-  const homepage = isSupertagHomepage ? replica.readSupertagHomepage(root, viewAccount) : undefined;
-  const supportsNodeView = !isSchemaRoot && !isTrashRoot && !isInsideTrash && homepage === undefined;
+  const rootHeader = replica.readNodeHeader(root);
+  const activeNodePage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
+  const homepage = activeNodePage ? replica.readSupertagHomepage(root, viewAccount) : undefined;
+  const isFieldConfigPage =
+    mode === "configure" && homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
+  const isSearchPage = activeNodePage && homepage === undefined && rootHeader.kind === "search";
+  const supportsNodeView = activeNodePage && homepage === undefined && !isFieldConfigPage;
   const viewItems = supportsNodeView ? replica.readViewItems(root, viewAccount) : undefined;
   const candidateFields = viewItems === undefined ? [] : collectCandidateFields(replica, root, viewItems);
 
   const pageViewKey = `page:${rootKey}`;
+  const pageQueryKey = `query:${rootKey}`;
+  const queryEditorOpen = isSearchPage && pane.openQueryEditors.has(pageQueryKey);
   const viewContext: CommandViewContext | undefined =
     viewItems === undefined
       ? undefined
       : { address: root, viewKey: pageViewKey, view: viewItems.view, candidateFields };
-
   const pageHeaderTarget: PageHeaderTarget = {
     kind: "page-header",
     node: root,
     title,
     offersChildInput: rootOutline.offersChildInput,
     isSchemaRoot,
+    onToggleQueryEditor: isSearchPage ? () => pane.toggleQueryEditor(pageQueryKey) : undefined,
     onPasteInRoot: () => pane.pasteInParent(root, rootPath),
   };
 
   usePageCommandContext(
-    homepage === undefined,
+    homepage === undefined && !isFieldConfigPage,
     pageHeaderTarget,
     viewContext,
     isSchemaRoot
@@ -175,35 +185,31 @@ function OutlinePageBody({
       </Flex>
     );
 
+  const sharedPageProps = {
+    banner: pageBanner,
+    breadcrumbs: breadcrumbItems,
+    closing,
+    onHistory: pane.history,
+    onOpenNode,
+    onPasteReferenceInRoot: () => pane.pasteInParent(root, rootPath),
+    replica,
+    title,
+  };
+
   if (homepage !== undefined) {
     return mode === "configure" ? (
-      <SupertagConfigurePage
-        banner={pageBanner}
-        breadcrumbs={breadcrumbItems}
-        closing={closing}
-        onBack={() => onOpenNode(root)}
-        onHistory={pane.history}
-        onOpenNode={onOpenNode}
-        onPasteReferenceInRoot={() => pane.pasteInParent(root, rootPath)}
-        replica={replica}
-        supertag={root}
-        title={title}
-      />
+      <SupertagConfigurePage {...sharedPageProps} onBack={() => onOpenNode(root)} supertag={root} />
     ) : (
       <SupertagPage
-        banner={pageBanner}
-        breadcrumbs={breadcrumbItems}
-        closing={closing}
+        {...sharedPageProps}
         homepage={homepage}
-        onHistory={pane.history}
         onOpenConfigure={() => onOpenConfigure(root)}
-        onOpenNode={onOpenNode}
-        onPasteReferenceInRoot={() => pane.pasteInParent(root, rootPath)}
-        replica={replica}
         root={root}
-        title={title}
       />
     );
+  }
+  if (isFieldConfigPage) {
+    return <FieldConfigPage {...sharedPageProps} field={root} onBack={() => onOpenNode(root)} />;
   }
 
   const isTableMode = viewItems !== undefined && viewItems.view.config.viewType === "table";
@@ -224,16 +230,35 @@ function OutlinePageBody({
         root={root}
         title={title}
         titleActions={
-          viewItems === undefined ? undefined : (
-            <NodeViewMenu
-              address={root}
-              candidateFields={candidateFields}
-              closing={closing}
-              replica={replica}
-              view={viewItems.view}
-              viewKey={pageViewKey}
-            />
-          )
+          <Flex align="center" gap="1">
+            {rootHeader.isFieldDefinition && !isTrashRoot && !isInsideTrash && (
+              <Button disabled={closing} onClick={() => onOpenConfigure(root)} size="sm" variant="secondary">
+                <Icon glyph={SlidersHorizontal} size="xs" />
+                {t("field.configure")}
+              </Button>
+            )}
+            {isSearchPage && (
+              <Button
+                disabled={closing}
+                onClick={() => pane.toggleQueryEditor(pageQueryKey)}
+                size="sm"
+                variant={queryEditorOpen ? "secondary" : "ghost"}
+              >
+                <Icon glyph={SlidersHorizontal} size="xs" />
+                {queryEditorOpen ? t("liveSearch.hideQuery") : t("liveSearch.editQuery")}
+              </Button>
+            )}
+            {viewItems !== undefined && (
+              <NodeViewMenu
+                address={root}
+                candidateFields={candidateFields}
+                closing={closing}
+                replica={replica}
+                view={viewItems.view}
+                viewKey={pageViewKey}
+              />
+            )}
+          </Flex>
         }
         viewContext={viewContext}
       />
@@ -245,6 +270,16 @@ function OutlinePageBody({
           replica={replica}
           root={root}
         />
+        {isSearchPage && (
+          <LiveSearchQueryEditor
+            closing={closing}
+            onClose={() => pane.setQueryEditorOpen(pageQueryKey, false)}
+            open={queryEditorOpen}
+            replica={replica}
+            searchNode={root}
+            searchPath={rootPath}
+          />
+        )}
         {viewItems !== undefined && (
           <Box pb="2">
             <NodeViewToolbar

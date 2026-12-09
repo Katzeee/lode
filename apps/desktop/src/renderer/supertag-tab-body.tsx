@@ -9,12 +9,13 @@ import {
   type Workspace,
 } from "@lode/core";
 import { ContextMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
-import { List as ListIcon, Plus, Table2 } from "lucide-react";
+import { List as ListIcon, Plus, SlidersHorizontal, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
 import { LineEditor } from "./line-editor.tsx";
+import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import { NodeBullet } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
@@ -63,6 +64,8 @@ export function SupertagTabBody({
   const isSearchTab = entry.kind === "search" || entry.header.kind === "search";
   const isTable = viewItems.view.config.viewType === "table";
   const tabPath = [stableAddressKey(replica, root), stableAddressKey(replica, entry.node)];
+  const tabQueryKey = `query:${tabPath.join("/")}`;
+  const queryEditorOpen = isSearchTab && pane.openQueryEditors.has(tabQueryKey);
   const entryOutline = replica.readOutline(entry.node);
 
   const tabHeaderTarget: PageHeaderTarget = {
@@ -71,6 +74,7 @@ export function SupertagTabBody({
     title: tabTitle,
     offersChildInput: !isSearchTab && entryOutline.offersChildInput,
     isSchemaRoot: false,
+    onToggleQueryEditor: isSearchTab ? () => pane.toggleQueryEditor(tabQueryKey) : undefined,
     onPasteInRoot: () => pane.pasteInParent(entry.node, tabPath),
   };
 
@@ -132,6 +136,19 @@ export function SupertagTabBody({
                 <Icon glyph={isTable ? ListIcon : Table2} size="xs" />
               </IconButton>
             </Tooltip>
+            {isSearchTab && (
+              <Tooltip content={queryEditorOpen ? t("liveSearch.hideQuery") : t("liveSearch.editQuery")}>
+                <IconButton
+                  aria-label={queryEditorOpen ? t("liveSearch.hideQuery") : t("liveSearch.editQuery")}
+                  disabled={closing}
+                  onClick={() => pane.toggleQueryEditor(tabQueryKey)}
+                  size="sm"
+                  variant={queryEditorOpen ? "secondary" : "ghost"}
+                >
+                  <Icon glyph={SlidersHorizontal} size="xs" />
+                </IconButton>
+              </Tooltip>
+            )}
             <NodeViewMenu
               address={entry.node}
               candidateFields={candidateFields}
@@ -180,6 +197,17 @@ export function SupertagTabBody({
         }
         contextMenu={headerContextMenu}
       />
+
+      {isSearchTab && (
+        <LiveSearchQueryEditor
+          closing={closing}
+          onClose={() => pane.setQueryEditorOpen(tabQueryKey, false)}
+          open={queryEditorOpen}
+          replica={replica}
+          searchNode={entry.node}
+          searchPath={tabPath}
+        />
+      )}
 
       <NodeViewToolbar
         address={entry.node}

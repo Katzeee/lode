@@ -3,6 +3,7 @@
 import type { IconGlyph } from "@cairn/ui";
 import { formatShortcut } from "../keybindings.ts";
 import { DONE_AND_FIELD_COMMANDS } from "./done-commands.ts";
+import { FIELD_AND_SEARCH_COMMANDS } from "./field-search-commands.ts";
 import { HOMEPAGE_COMMANDS } from "./homepage-commands.ts";
 import { NAVIGATION_COMMANDS } from "./navigation-commands.ts";
 import { OUTLINE_COMMANDS } from "./outline-commands.ts";
@@ -35,6 +36,7 @@ export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
   ...NAVIGATION_COMMANDS,
   ...OUTLINE_COMMANDS,
   ...DONE_AND_FIELD_COMMANDS,
+  ...FIELD_AND_SEARCH_COMMANDS,
   ...TAG_COMMANDS,
   ...REFERENCE_COMMANDS,
   ...VIEW_COMMANDS,

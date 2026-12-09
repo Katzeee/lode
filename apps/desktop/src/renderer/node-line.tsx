@@ -1,19 +1,28 @@
-// Purpose: Maps Lode node types (supertag, live search, plain, and future field/media types) to Cairn Outline bullet props from one central seam.
+// Purpose: Maps Lode node types (supertag, live search, field/tuple, plain) to Cairn Outline bullet props from one central seam.
 
 import type { MouseEvent, ReactNode } from "react";
-import type { NodeAddress, OutlineRow } from "@lode/core";
+import type { FieldDataType, NodeAddress, OutlineRow } from "@lode/core";
 import { Outline, type IconGlyph } from "@cairn/ui";
 import { Hash, Search } from "lucide-react";
+import { fieldDataTypeIcon } from "./field-helpers.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 
 export type NodeBulletKind = Readonly<{
   isSupertag: boolean;
+  isFieldDefinition?: boolean;
   kind?: OutlineRow["kind"];
+  fieldDataType?: FieldDataType;
 }>;
 
 /** Central node-type to Cairn icon dispatcher so adding new node kinds stays in one place. */
 export function nodeIconFor(node: NodeBulletKind): IconGlyph | undefined {
-  return node.isSupertag ? Hash : node.kind === "search" ? Search : undefined;
+  if (node.isSupertag) {
+    return Hash;
+  }
+  if (node.kind === "search") {
+    return Search;
+  }
+  return node.kind === "tuple" || node.isFieldDefinition ? fieldDataTypeIcon(node.fieldDataType) : undefined;
 }
 
 type NodeBulletProps = Readonly<{

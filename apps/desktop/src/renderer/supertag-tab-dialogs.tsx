@@ -12,7 +12,7 @@ import {
   type SearchClauseSpec,
   type Workspace,
 } from "@lode/core";
-import { Button, Dialog, Flex, Icon, List, SegmentedControl, Text, TextField } from "@cairn/ui";
+import { Button, Dialog, Icon, List, Text, TextField } from "@cairn/ui";
 import { FileText, Search as SearchIcon } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { plainText } from "./workspace-helpers.ts";
@@ -40,13 +40,11 @@ export function SupertagTabDialogs({
 }: SupertagTabDialogsProps) {
   const { t } = useI18n();
   const [name, setName] = useState("");
-  const [doneFilter, setDoneFilter] = useState<"all" | "open" | "completed">("all");
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (mode === "search" || mode === "note") {
       setName("");
-      setDoneFilter("all");
       queueMicrotask(() => inputRef.current?.focus());
     }
   }, [mode]);
@@ -56,13 +54,7 @@ export function SupertagTabDialogs({
     if (trimmed === "") {
       return;
     }
-    const clauses: readonly SearchClauseSpec[] =
-      doneFilter === "all"
-        ? [{ type: "supertag", tag: supertagId }]
-        : [
-            { type: "supertag", tag: supertagId },
-            { type: "done", done: doneFilter === "completed" },
-          ];
+    const clauses: readonly SearchClauseSpec[] = [{ type: "supertag", tag: supertagId }];
     const created = replica.execute(addSupertagSearchTab, supertag, {
       name: trimmed,
       clauses,
@@ -113,44 +105,23 @@ export function SupertagTabDialogs({
         <Dialog.Content size="sm">
           <Dialog.Title>{t("homepage.newSearchTitle")}</Dialog.Title>
           <Dialog.Body>
-            <Flex direction="column" gap="3">
-              <TextField.Root
-                aria-label={t("homepage.newSearchTitle")}
-                onChange={(event) => setName(event.target.value)}
-                onKeyDown={(event) => {
-                  if (!event.nativeEvent.isComposing && event.key === "Enter") {
-                    event.preventDefault();
-                    submitSearch();
-                  }
-                }}
-                placeholder={t("homepage.newSearchPlaceholder")}
-                ref={inputRef}
-                value={name}
-              >
-                <TextField.Slot>
-                  <Icon glyph={SearchIcon} size="sm" />
-                </TextField.Slot>
-              </TextField.Root>
-              <Flex align="center" justify="between">
-                <Text size="label" tone="muted">
-                  {t("homepage.newSearchDoneFilter")}
-                </Text>
-                <SegmentedControl.Root
-                  aria-label={t("homepage.newSearchDoneFilter")}
-                  onValueChange={(value) => {
-                    if (value === "all" || value === "open" || value === "completed") {
-                      setDoneFilter(value);
-                    }
-                  }}
-                  size="sm"
-                  value={doneFilter}
-                >
-                  <SegmentedControl.Item value="all">{t("view.filterDoneAll")}</SegmentedControl.Item>
-                  <SegmentedControl.Item value="open">{t("view.filterDoneOpen")}</SegmentedControl.Item>
-                  <SegmentedControl.Item value="completed">{t("view.filterDoneCompleted")}</SegmentedControl.Item>
-                </SegmentedControl.Root>
-              </Flex>
-            </Flex>
+            <TextField.Root
+              aria-label={t("homepage.newSearchTitle")}
+              onChange={(event) => setName(event.target.value)}
+              onKeyDown={(event) => {
+                if (!event.nativeEvent.isComposing && event.key === "Enter") {
+                  event.preventDefault();
+                  submitSearch();
+                }
+              }}
+              placeholder={t("homepage.newSearchPlaceholder")}
+              ref={inputRef}
+              value={name}
+            >
+              <TextField.Slot>
+                <Icon glyph={SearchIcon} size="sm" />
+              </TextField.Slot>
+            </TextField.Root>
           </Dialog.Body>
           <Dialog.Actions>
             <Button onClick={onClose} size="sm" variant="secondary">

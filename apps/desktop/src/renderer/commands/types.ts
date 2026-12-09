@@ -50,6 +50,13 @@ export type RegistryCommandId =
   | "outline.cycleDone"
   | "field.moveToOptional"
   | "field.insertOptional"
+  | "field.configure"
+  | "field.toggleVertical"
+  | "field.makeDiscoverable"
+  | "field.convertToField"
+  | "search.convertToSearch"
+  | "search.convertToPlain"
+  | "search.toggleQueryEditor"
   | "tag.add"
   | "tag.remove"
   | "tag.convertToSupertag"
@@ -108,6 +115,8 @@ export type OutlineRowsTarget = Readonly<{
   selectedTopLevelRows?: readonly TreeRow[];
   isTrashRoot: boolean;
   onToggleExpand?: (pathKey: string, open: boolean) => void;
+  onToggleQueryEditor?: (pathKey: string) => void;
+  onOpenQueryEditor?: (pathKey: string) => void;
   onRestoreFromTrash?: (node: NodeAddress) => void;
   onDeleteRows?: (rows: readonly TreeRow[]) => void;
   onIndentRows?: (rows: readonly TreeRow[], range?: LineRange) => void;
@@ -127,6 +136,7 @@ export type PageHeaderTarget = Readonly<{
   title: string;
   offersChildInput: boolean;
   isSchemaRoot: boolean;
+  onToggleQueryEditor?: () => void;
   onPasteInRoot?: () => void;
 }>;
 
@@ -152,6 +162,7 @@ export type CommandTarget =
 
 export type CommandUiActions = Readonly<{
   openNode: (node: NodeAddress) => void;
+  openConfigure: (node: NodeAddress) => void;
   openToday: () => void;
   openSearch: () => void;
   openCommandLine: (explicitTarget?: CommandTarget, explicitView?: CommandViewContext) => void;

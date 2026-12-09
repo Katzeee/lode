@@ -1,7 +1,9 @@
-// Purpose: Renders the registered "outline" NodeView backed by the pane's shared NodeTreeContext, multi-selection, and drag-box selection.
+// Purpose: Renders the registered "outline" NodeView backed by the pane's shared NodeTreeContext, multi-selection, hidden-field strip, and drag-box selection.
 
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import { partitionHiddenFields } from "./field-helpers.ts";
+import { HiddenFieldsSection } from "./hidden-fields-section.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import { OutlineRow } from "./outline-row.tsx";
@@ -16,10 +18,14 @@ export function NodeOutlineView({
   defaultCollapseTopLevel = false,
   excludeFieldDefinitions,
   inTableCell = false,
+  inFieldValue = false,
+  isTemplateOrConfig = false,
+  inSearchExpression = false,
   showPlaceholder = true,
 }: NodeViewProps) {
   const { t } = useI18n();
-  const { closing } = useNodeTreePane();
+  const pane = useNodeTreePane();
+  const { replica, closing } = pane;
   const tree = useOutlineTree({
     root: node,
     rootPath: nodePath,
@@ -29,25 +35,36 @@ export function NodeOutlineView({
     inTableCell,
   });
 
+  const effectiveTemplateOrConfig = isTemplateOrConfig || inSearchExpression || replica.readNodeHeader(node).isSupertag;
+  const { visible: visibleRoots, hidden: hiddenRoots } = partitionHiddenFields(
+    replica,
+    tree.roots,
+    effectiveTemplateOrConfig,
+    pane.revealedHiddenFields,
+  );
+
   return (
     <Outline.Root
       busy={closing}
       inset={inset}
       label={title === undefined ? undefined : t("outline.region", title)}
-      onMouseDown={inTableCell ? undefined : tree.onRootMouseDown}
+      onMouseDown={inTableCell || inFieldValue ? undefined : tree.onRootMouseDown}
       ref={tree.rootRef}
     >
-      {tree.roots.map((row) => (
+      {visibleRoots.map((row) => (
         <OutlineRow
           actionContext={tree.actionContext}
+          inSearchExpression={inSearchExpression}
           inTableCell={inTableCell}
           interactions={tree.rowInteractions}
+          isTemplateOrConfig={effectiveTemplateOrConfig}
           key={row.pathKey}
           renderPlaceholder={tree.renderPlaceholder}
           row={row}
           selection={tree.selection}
         />
       ))}
+      <HiddenFieldsSection closing={closing} hiddenRows={hiddenRoots} onReveal={pane.revealHiddenField} />
       {showPlaceholder && tree.offersChildInput && tree.renderPlaceholder(node, nodePath)}
     </Outline.Root>
   );

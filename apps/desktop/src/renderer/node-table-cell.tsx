@@ -1,21 +1,12 @@
-// Purpose: Renders node-centric table field cells (delegating values to <NodeView> and using atomic replaceFieldValue for option picking) plus the add-column header control.
+// Purpose: Renders node-centric table field cells via the unified FieldValueControl and FieldValidationBadge, plus the add-column header control.
 
-import {
-  addressKey,
-  create,
-  insertOptionalField,
-  isProjected,
-  replaceFieldValue,
-  sameAddress,
-  type NodeAddress,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
-import { Box, Button, DropdownMenu, Flex, Icon, IconButton, Outline, Table, Text } from "@cairn/ui";
-import { ChevronDown, Plus } from "lucide-react";
+import { insertOptionalField, sameAddress, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
+import { Box, Button, DropdownMenu, Flex, Icon, Outline, Table, Text } from "@cairn/ui";
+import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { FieldValidationBadge } from "./field-validation-badge.tsx";
+import { FieldValueControl } from "./field-value-control.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { NodeView } from "./node-view-registry.tsx";
 import { extendPath, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
 
 type TableFieldCellProps = Readonly<{
@@ -31,9 +22,6 @@ export function TableFieldCell({ itemAddress, rowPath, fieldId }: TableFieldCell
   const tupleRow = rows.find(
     (row) => row.kind === "tuple" && row.definition !== undefined && sameAddress(row.definition, fieldId),
   );
-  const fieldOptions = replica
-    .readOutline(fieldId)
-    .rows.filter((row) => row.kind !== "tuple" && !isProjected(row.node));
 
   if (tupleRow === undefined) {
     const canInsertOptional = replica.readAvailableOptionalFields(itemAddress).some((entry) => entry.field === fieldId);
@@ -55,58 +43,20 @@ export function TableFieldCell({ itemAddress, rowPath, fieldId }: TableFieldCell
     );
   }
 
-  const values = replica.readOutline(tupleRow.node).rows;
-
-  if (values.length === 0) {
-    return (
-      <Outline.Root inset="inline">
-        <Outline.Placeholder
-          disabled={closing}
-          label={t("view.tableAddField")}
-          onActivate={() => void replica.execute(create, tupleRow.node)}
-        />
-      </Outline.Root>
-    );
-  }
+  const tuplePath = extendPath(extendPath(rowPath, `cell:${fieldId}`), stableAddressKey(replica, tupleRow.node));
 
   return (
     <Flex align="start" gap="1">
       <Box flexGrow="1" minWidth="0">
-        <NodeView
-          defaultCollapseTopLevel
-          forceViewType="outline"
-          inTableCell
-          inset="inline"
-          node={tupleRow.node}
-          nodePath={extendPath(extendPath(rowPath, `cell:${fieldId}`), stableAddressKey(replica, tupleRow.node))}
-          showPlaceholder={false}
+        <FieldValueControl
+          closing={closing}
+          context="table"
+          fieldDefinition={tupleRow.definition ?? fieldId}
+          tupleAddress={tupleRow.node}
+          tuplePath={tuplePath}
         />
       </Box>
-      {fieldOptions.length > 0 && (
-        <Table.RowActions>
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger>
-              <IconButton aria-label={t("view.tablePickOption")} disabled={closing} size="sm" variant="ghost">
-                <Icon glyph={ChevronDown} size="xs" />
-              </IconButton>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              {fieldOptions.map((option) => (
-                <DropdownMenu.Item
-                  key={addressKey(option.node)}
-                  onSelect={() => {
-                    if (!isProjected(option.node)) {
-                      replica.execute(replaceFieldValue, tupleRow.node, option.node);
-                    }
-                  }}
-                >
-                  {plainText(option.name).trim() || t("nav.untitled")}
-                </DropdownMenu.Item>
-              ))}
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
-        </Table.RowActions>
-      )}
+      <FieldValidationBadge replica={replica} tupleAddress={tupleRow.node} />
     </Flex>
   );
 }

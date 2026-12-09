@@ -36,7 +36,17 @@ export function useOutlineTree({
 }: Options) {
   const host = useCommandHost();
   const pane = useNodeTreePane();
-  const { replica, isTrashRoot, directFocus, moveFocusVertical, moveFocusVerticalPath, resetGoal, setExpanded } = pane;
+  const {
+    replica,
+    isTrashRoot,
+    directFocus,
+    moveFocusVertical,
+    moveFocusVerticalPath,
+    resetGoal,
+    setExpanded,
+    setQueryEditorOpen,
+    toggleQueryEditor,
+  } = pane;
   const surfaceId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const { clearActiveSurface } = host;
@@ -123,6 +133,8 @@ export function useOutlineTree({
       sel.selectedTopLevel,
       sel.stepSelection,
       setExpanded,
+      setQueryEditorOpen,
+      toggleQueryEditor,
       visible,
       visibleIndex,
     ],
@@ -147,6 +159,8 @@ export function useOutlineTree({
           overrideSelectedTopLevel ?? (overrideSelected === undefined ? sel.selectedTopLevel : overrideSelected),
         isTrashRoot,
         onToggleExpand: setExpanded,
+        onToggleQueryEditor: toggleQueryEditor,
+        onOpenQueryEditor: (pathKey) => setQueryEditorOpen(pathKey, true),
         onRestoreFromTrash: pane.onRestoreFromTrash,
         onDeleteRows: (rows) => void runBatchDelete(rows, actionContext),
         onIndentRows: (rows, range) => void runBatchIndent(rows, actionContext, range),
@@ -175,6 +189,8 @@ export function useOutlineTree({
       sel.selectedRows,
       sel.selectedTopLevel,
       setExpanded,
+      setQueryEditorOpen,
+      toggleQueryEditor,
       visible,
     ],
   );

@@ -60,6 +60,7 @@ function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}
     toolbar: controller,
     ui: {
       openNode: () => {},
+      openConfigure: () => {},
       openToday: () => {},
       openSearch: () => {},
       openCommandLine: () => {},
@@ -104,6 +105,7 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
       },
       ui: {
         openNode: () => {},
+        openConfigure: () => {},
         openToday: () => {},
         openSearch: () => {},
         openCommandLine: () => {},

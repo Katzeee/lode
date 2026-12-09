@@ -24,8 +24,9 @@ import {
   TextField,
   Tooltip,
 } from "@cairn/ui";
-import { ArrowUpToLine, Plus, Trash2 } from "lucide-react";
+import { ArrowUpToLine, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectWorkspaceFields } from "./node-view-helpers.ts";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -37,6 +38,7 @@ type OptionalFieldsSectionProps = Readonly<{
 
 export function SupertagOptionalFieldsSection({ replica, supertag, closing }: OptionalFieldsSectionProps) {
   const { t } = useI18n();
+  const pane = useNodeTreePane();
   const [newOptionalName, setNewOptionalName] = useState("");
 
   const optionalFields = replica.readSupertagOptionalFields(supertag);
@@ -72,6 +74,17 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
               <Flex align="center" gap="2" justify="between" key={entry.field}>
                 <Text size="body">{fieldName}</Text>
                 <Flex align="center" gap="1">
+                  <Tooltip content={t("field.configure")}>
+                    <IconButton
+                      aria-label={t("field.configure")}
+                      disabled={closing}
+                      onClick={() => pane.onOpenConfigure(entry.field)}
+                      size="sm"
+                      variant="ghost"
+                    >
+                      <Icon glyph={SlidersHorizontal} size="xs" />
+                    </IconButton>
+                  </Tooltip>
                   {entry.inherited ? (
                     <Badge size="sm" tone="neutral">
                       {t("configure.inheritedBadge")}

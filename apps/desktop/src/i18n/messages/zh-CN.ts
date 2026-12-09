@@ -1,6 +1,7 @@
 // Purpose: Provides the Simplified Chinese message catalog for Lode desktop UI and built-in Cairn component labels.
 
 import type { MessageCatalog } from "../types.ts";
+import { zhCNFieldAndSearchMessages } from "./zh-CN-fields.ts";
 
 export const zhCNMessages: MessageCatalog = {
   strings: {
@@ -267,6 +268,7 @@ export const zhCNMessages: MessageCatalog = {
     "commandLine.groupReference": "引用与别名",
     "commandLine.groupView": "视图",
     "commandLine.groupDanger": "删除与恢复",
+    ...zhCNFieldAndSearchMessages,
   },
   cairn: {
     skipToContent: "跳至正文",

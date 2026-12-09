@@ -145,6 +145,7 @@ export function buildOutlineTree(
       const nodeKey = stableAddressKey(replica, line.node);
       const rowPath = extendPath(parentPath, nodeKey);
       const pathKey = pathKeyOf(rowPath);
+      const isHorizontalTuple = line.kind === "tuple" && !replica.isTupleVertical(line.node);
       const viewEligible = isViewEligibleNode(replica, line, isTrashRoot);
       const isSearchLine = viewEligible && line.kind === "search";
       const nodeView = viewEligible ? replica.readNodeView(line.node, accountId) : undefined;
@@ -155,16 +156,30 @@ export function buildOutlineTree(
           (isCustomView || nodeView.config.filters.length > 0 || nodeView.config.sort.length > 0));
       const excludeAtDepth = depth === 0 ? excludeFieldDefinitions : undefined;
       const filteredDirectChildren =
-        !isSearchLine && line.hasChildren && excludeAtDepth !== undefined && excludeAtDepth.size > 0
+        !isSearchLine &&
+        !isHorizontalTuple &&
+        line.hasChildren &&
+        excludeAtDepth !== undefined &&
+        excludeAtDepth.size > 0
           ? filterDisplayedColumnTuples(replica.readOutline(line.node).rows, excludeAtDepth)
           : undefined;
-      const hasVisibleChildren =
-        filteredDirectChildren !== undefined ? filteredDirectChildren.length > 0 : line.hasChildren;
+      const hasVisibleChildren = isHorizontalTuple
+        ? false
+        : filteredDirectChildren !== undefined
+          ? filteredDirectChildren.length > 0
+          : line.hasChildren;
       const collapseByDefault = defaultCollapseTopLevel && depth === 0;
       // Nested live searches stay collapsed by default so mutually-matching searches only evaluate on explicit user expand.
       const defaultExpanded =
-        !collapseByDefault && (hasVisibleChildren || isCustomView) && line.kind !== "journal" && !isSearchLine;
-      const canExpand = (hasVisibleChildren || line.offersChildInput || hasInlineView) && !parentPath.includes(nodeKey);
+        !isHorizontalTuple &&
+        !collapseByDefault &&
+        (hasVisibleChildren || isCustomView) &&
+        line.kind !== "journal" &&
+        !isSearchLine;
+      const canExpand =
+        !isHorizontalTuple &&
+        (hasVisibleChildren || line.offersChildInput || hasInlineView) &&
+        !parentPath.includes(nodeKey);
       // Path key takes precedence; single-segment nodeKey fallback preserves seed-collapse presets.
       const expanded =
         canExpand && (expandedOverrides.get(pathKey) ?? expandedOverrides.get(nodeKey) ?? defaultExpanded);

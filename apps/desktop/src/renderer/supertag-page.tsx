@@ -16,6 +16,7 @@ import { List as ListIcon, Plus, Search as SearchIcon, SlidersHorizontal, Table2
 import { useI18n } from "../i18n/react.tsx";
 import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
+import { useNodeTreePane } from "./node-tree-context.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { SupertagTabBody } from "./supertag-tab-body.tsx";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
@@ -50,6 +51,7 @@ export function SupertagPage({
   onPasteReferenceInRoot,
 }: SupertagPageProps) {
   const { t } = useI18n();
+  const pane = useNodeTreePane();
   const [selectedTab, setSelectedTab] = useState<NodeId | undefined>(() => homepage.entries[0]?.node);
   const [dialogMode, setDialogMode] = useState<HomepageDialogMode>();
   const [createRowSignal, setCreateRowSignal] = useState(0);
@@ -229,7 +231,15 @@ export function SupertagPage({
         existingTabIds={existingTabIds}
         mode={dialogMode}
         onClose={() => setDialogMode(undefined)}
-        onTabAdded={(tabId) => setSelectedTab(tabId)}
+        onTabAdded={(tabId) => {
+          setSelectedTab(tabId);
+          if (dialogMode === "search") {
+            pane.setQueryEditorOpen(
+              `query:${stableAddressKey(replica, root)}/${stableAddressKey(replica, tabId)}`,
+              true,
+            );
+          }
+        }}
         replica={replica}
         supertag={root}
         supertagId={homepage.supertag}

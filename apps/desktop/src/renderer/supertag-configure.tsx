@@ -209,6 +209,7 @@ export function SupertagConfigurePage({
                   <NodeView
                     forceViewType="outline"
                     inset="inline"
+                    isTemplateOrConfig
                     node={supertag}
                     nodePath={[stableAddressKey(replica, supertag)]}
                     title={supertagName}
