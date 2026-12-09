@@ -40,10 +40,10 @@ export function readOutlinePageSnapshot(
   const viewAccount = viewAccountFor(replica);
   const rootHeader = replica.readNodeHeader(root);
   const activeNodePage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
-  const homepage = activeNodePage ? replica.readSupertagHomepage(root, viewAccount) : undefined;
-  const isFieldConfigPage =
-    mode === "configure" && homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
-  const isSearchPage = activeNodePage && homepage === undefined && rootHeader.kind === "search";
+  const isRawDebugMode = mode === "raw";
+  const homepage = activeNodePage && !isRawDebugMode ? replica.readSupertagHomepage(root, viewAccount) : undefined;
+  const isFieldConfigPage = !isRawDebugMode && homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
+  const isSearchPage = activeNodePage && homepage === undefined && !isFieldConfigPage && rootHeader.kind === "search";
   const supportsNodeView = activeNodePage && homepage === undefined && !isFieldConfigPage;
   const rootNodeView = supportsNodeView ? replica.readNodeView(root, viewAccount) : undefined;
   const needsItems =
@@ -91,11 +91,16 @@ export function buildPageBreadcrumbs(
     sameAddress(ancestors[0], replica.system.schema) || sameAddress(ancestors[0], replica.system.trash);
   return [
     ...(needsHomePrefix ? [homeCrumb] : []),
-    ...ancestors.map((ancestor) => ({
-      label: nodeDisplayLabel(replica, ancestor, locale, t, "compact"),
-      onSelect: () => onOpenNode(ancestor),
-      current: false,
-    })),
+    ...ancestors.map((ancestor) => {
+      const header = replica.readNodeHeader(ancestor);
+      const baseLabel = nodeDisplayLabel(replica, ancestor, locale, t, "compact");
+      const label = header.isSupertag ? t("outline.tag", baseLabel) : baseLabel;
+      return {
+        label,
+        onSelect: () => onOpenNode(ancestor),
+        current: false,
+      };
+    }),
   ];
 }
 

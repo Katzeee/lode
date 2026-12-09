@@ -13,7 +13,7 @@ import type { WorkspaceSessions } from "../workspace-sessions.ts";
 import type { PinFor } from "./pin.ts";
 
 export type CommandGroup =
-  "navigation" | "selection" | "outline" | "done" | "fields" | "tags" | "reference" | "view" | "danger";
+  "navigation" | "selection" | "outline" | "done" | "fields" | "tags" | "reference" | "view" | "danger" | "debug";
 
 export type CommandPlacement =
   "command-line" | "row-menu" | "header-menu" | "sidebar-menu" | "table-row-menu" | "homepage-tab-menu";
@@ -82,7 +82,10 @@ export type RegistryCommandId =
   | "homepage.openTabNode"
   | "homepage.moveTabLeft"
   | "homepage.moveTabRight"
-  | "homepage.removeTab";
+  | "homepage.removeTab"
+  | "debug.openRawNode"
+  | "debug.copyNodeId"
+  | "debug.logNodeInfo";
 
 export type CommandHomepageView = Readonly<{
   supertag: NodeAddress;
@@ -163,6 +166,7 @@ export type CommandTarget =
 export type CommandUiActions = Readonly<{
   openNode: (node: NodeAddress) => void;
   openConfigure: (node: NodeAddress) => void;
+  openRawNode: (node: NodeAddress) => void;
   openToday: () => void;
   openSearch: () => void;
   openCommandLine: (explicitTarget?: CommandTarget, explicitView?: CommandViewContext) => void;

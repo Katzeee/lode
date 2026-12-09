@@ -14,7 +14,7 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import { showsProjectedRow } from "../projection/outline.ts";
 import { kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { personalView, sharedView, tableFieldDefaults, workspaceEditors } from "../store/facts.ts";
+import { personalView, sharedView, tableFieldDefaults } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForNode, isValidTableFieldDefault } from "../views/columns.ts";
 import { acceptsViewConfig } from "../views/validate.ts";
@@ -63,9 +63,8 @@ function needsSharedSortReorder(graph: Graph, resolved: NodeAddress, config: Nod
 }
 
 /**
- * Matches the reference system's `Cg.refresh → reOrderListByCurrentSort`: when a non-search node's
- * shared default view has an active sort and no filters, writes the sorted order back to the node's
- * real listed children using Loro list moves so Undo reverts both the view and the child order.
+ * Persists a non-search shared default sort back to the node's listed children so Undo reverts
+ * both the view and child order (matching the reference system's `reOrderListByCurrentSort`).
  */
 function applySharedSortWriteBack(writer: Writer, node: NodeId, config: NodeViewConfig): boolean {
   const { graph } = writer;
@@ -93,11 +92,7 @@ function applySharedSortWriteBack(writer: Writer, node: NodeId, config: NodeView
   return moved;
 }
 
-/**
- * Appends newly chosen columns onto `host`'s Observed-Remove `tableFieldDefaults` without removing
- * hidden/cleared ones, so concurrent adoptions across replicas merge deterministically and each
- * replica's Undo withdraws only its own adoption.
- */
+/** Appends adopted columns to Observed-Remove `tableFieldDefaults` for CRDT-safe merging and Undo. */
 function adoptTableFields(writer: Writer, host: NodeId, columns: readonly NodeId[]): void {
   for (const field of columns) {
     if (writer.graph.store.has(field) && !isSystemNode(writer.graph.system, field)) {
@@ -159,11 +154,7 @@ export function setNodeView(writer: Writer, address: NodeAddress, config: NodeVi
   return changed;
 }
 
-/**
- * Allocates one blank editable field definition owned unlisted by `host` when first switching a
- * node without existing fields to Table, matching the reference system's `initTableView →
- * addBlankColumnToTemplate`.
- */
+/** Allocates one blank editable field definition owned unlisted by `host` for a new Table column. */
 function createBlankTableColumn(writer: Writer, host: NodeId): NodeId {
   const column = newNodeId();
   writer.create([{ id: column, parent: host, listed: false }]);
@@ -171,14 +162,7 @@ function createBlankTableColumn(writer: Writer, host: NodeId): NodeId {
   return column;
 }
 
-/**
- * Changes view type (`outline`, `table`, `cards`, `calendar`, `tabs`) while preserving existing
- * columns, filters, and sort. On the first switch to `table` while `columns` is still uninitialized
- * (`undefined`), initializes columns from the host's adopted `tableFieldDefaults` plus up to 5 total
- * fields from children (or creates one blank editable field column when none exist), and records the
- * adopted defaults on the host (matching `FA` / `SR → initTableView → setUpInitialTableFieldDefaults`).
- * An already-initialized column list (including explicit `[]`) is preserved unchanged.
- */
+/** Changes view type while preserving existing view config; first switch to `table` discovers or creates initial columns. */
 export function setViewType(writer: Writer, address: NodeAddress, viewType: ViewType, accountId?: string): boolean {
   const { graph } = writer;
   if (!canEditViewAt(graph, address)) {
@@ -261,6 +245,31 @@ export function setViewColumns(
   return setNodeView(writer, address, { ...current.config, columns: [...columns] }, accountId);
 }
 
+/** Allocates a new blank editable field column owned unlisted by `address` and appends it to the Table view. */
+export function addBlankTableColumn(writer: Writer, address: NodeAddress, accountId?: string): NodeId | undefined {
+  const { graph } = writer;
+  if (!canEditViewAt(graph, address)) {
+    return undefined;
+  }
+  const current = readNodeView(graph, address, accountId);
+  if (current.config.viewType !== "table") {
+    return undefined;
+  }
+  const host = nodeForWrite(writer, address);
+  if (host === undefined) {
+    return undefined;
+  }
+  const column = createBlankTableColumn(writer, host);
+  const nextColumns = [...(current.config.columns ?? []), column];
+  const updated = setNodeView(
+    writer,
+    host,
+    normalizeNodeViewConfig({ ...current.config, columns: nextColumns }),
+    accountId,
+  );
+  return updated ? column : undefined;
+}
+
 /** Promotes `accountId`'s personal view override to the node's shared default and clears the personal draft (`Save for everyone`). */
 export function savePersonalViewAsDefault(writer: Writer, address: NodeAddress, accountId: string): boolean {
   const { graph } = writer;
@@ -303,29 +312,5 @@ export function discardPersonalView(writer: Writer, address: NodeAddress, accoun
   }
   writer.touch(node);
   personalView.write(graph.store, node, accountId, writer.command, null);
-  return true;
-}
-
-/** Registers an editor account on the workspace root (2+ editors enable personal view drafts, matching the reference system). */
-export function addWorkspaceEditor(writer: Writer, accountId: string): boolean {
-  const normalized = accountId.trim();
-  const { root } = writer.graph.system;
-  if (normalized === "" || workspaceEditors.read(writer.graph.store, root, normalized)) {
-    return false;
-  }
-  writer.touch(root);
-  workspaceEditors.write(writer.graph.store, root, normalized, writer.command, true);
-  return true;
-}
-
-/** Removes an editor account from the workspace root. */
-export function removeWorkspaceEditor(writer: Writer, accountId: string): boolean {
-  const normalized = accountId.trim();
-  const { root } = writer.graph.system;
-  if (normalized === "" || !workspaceEditors.read(writer.graph.store, root, normalized)) {
-    return false;
-  }
-  writer.touch(root);
-  workspaceEditors.write(writer.graph.store, root, normalized, writer.command, false);
   return true;
 }

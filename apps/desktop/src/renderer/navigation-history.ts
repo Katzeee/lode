@@ -2,7 +2,7 @@
 
 import { sameAddress, type DocId, type NodeAddress } from "@lode/core";
 
-export type PageMode = "default" | "configure";
+export type PageMode = "default" | "configure" | "raw";
 
 export type HistoryEntry = Readonly<{
   workspaceId: DocId;

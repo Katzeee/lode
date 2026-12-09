@@ -260,6 +260,16 @@ export function buildOutlineTree(
   };
 }
 
+/** Display text of a node's runs, substituting inline mention captions and inline dates for their placeholder anchors. */
 export function plainText(runs: readonly OutlineNameRun[]): string {
-  return runs.map((run) => run.text).join("");
+  return runs.map((run) => run.caption ?? run.date ?? run.text).join("");
+}
+
+/** Raw UTF-16 storage length of a node's runs (each inline mention/date anchor counts as 1 code unit). */
+export function runsTextLength(runs: readonly OutlineNameRun[]): number {
+  let total = 0;
+  for (const run of runs) {
+    total += run.text.length;
+  }
+  return total;
 }

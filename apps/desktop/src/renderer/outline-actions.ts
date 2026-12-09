@@ -12,7 +12,14 @@ import {
 import type { RegistryCommandId } from "./commands/types.ts";
 import type { LineAction, LineRange } from "./line-editor.tsx";
 import type { OutlineSelection } from "./outline-selection.ts";
-import { extendPath, pathKeyOf, plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import {
+  extendPath,
+  pathKeyOf,
+  plainText,
+  runsTextLength,
+  stableAddressKey,
+  type TreeRow,
+} from "./workspace-helpers.ts";
 
 export type ActionContext = Readonly<{
   replica: Workspace;
@@ -83,14 +90,14 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       const previous = index > 0 ? visible[index - 1] : undefined;
       if (plainText(line.name) === "" && !line.hasChildren) {
         const target = previous ?? visible[index + 1];
-        const caret = previous === undefined ? 0 : plainText(previous.line.name).length;
+        const caret = previous === undefined ? 0 : runsTextLength(previous.line.name);
         if (replica.execute(deleteOccurrence, line) && target !== undefined) {
           directFocus(target.line.node, caret, undefined, target.pathKey);
         }
         break;
       }
       if (previous !== undefined) {
-        const caret = plainText(previous.line.name).length;
+        const caret = runsTextLength(previous.line.name);
         if (replica.execute(mergeBackward, line, previous.line.node)) {
           directFocus(previous.line.node, caret, undefined, previous.pathKey);
         }

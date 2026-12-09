@@ -76,6 +76,7 @@ export type ShellCallbacks = Readonly<{
   onGoForward: () => void;
   onOpenNode: (node: NodeAddress) => void;
   onOpenConfigure: (node: NodeAddress) => void;
+  onOpenRawNode: (node: NodeAddress) => void;
   onOpenToday: () => void;
   onOpenSearch: () => void;
 }>;

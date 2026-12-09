@@ -94,7 +94,7 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
 
   const zoomOutOrBack = useCallback(() => {
     if (!stepNav("back") && view !== undefined) {
-      if (view.mode === "configure") {
+      if (view.mode === "configure" && !view.workspace.readNodeHeader(view.node).isFieldDefinition) {
         selectNode(view.workspace, view.node);
         return;
       }

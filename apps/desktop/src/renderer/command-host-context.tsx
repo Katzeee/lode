@@ -67,6 +67,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     () => ({
       openNode: (node) => envRef.current.onOpenNode(node),
       openConfigure: (node) => envRef.current.onOpenConfigure(node),
+      openRawNode: (node) => envRef.current.onOpenRawNode(node),
       openToday: () => envRef.current.onOpenToday(),
       openSearch: () => envRef.current.onOpenSearch(),
       openCommandLine: (explicitTarget, explicitView) => {

@@ -2,10 +2,12 @@
 
 import assert from "node:assert/strict";
 import {
+  addFieldOption,
   addJournalDefaultTag,
   addSupertagSearchTab,
   addTag,
   addWorkspaceArea,
+  configureField,
   convertToSearch,
   convertToSupertag,
   create,
@@ -21,6 +23,7 @@ import {
   isProjected,
   publish,
   setAlias,
+  setDateValue,
   setDone,
   setDoneStateMapping,
   setShowCheckbox,
@@ -167,6 +170,22 @@ function populateShowcase(
   const teamField = workspace.execute(createOptionalField, person, "团队");
   const emailField = workspace.execute(createOptionalField, person, "邮箱");
   assert(roleField && teamField && emailField, "Could not create person optional fields");
+  assert(
+    workspace.execute(configureField, emailField.field, { dataType: "email" }),
+    "Could not configure email field type",
+  );
+  assert(
+    workspace.execute(configureField, taskMeta.ownerField, { dataType: "instance", sourceSupertag: person }),
+    "Could not configure owner instance field",
+  );
+  assert(
+    workspace.execute(configureField, taskMeta.dueField, { dataType: "date" }),
+    "Could not configure due date field",
+  );
+  assert(
+    workspace.execute(configureField, taskMeta.statusField, { dataType: "options" }),
+    "Could not configure status options field",
+  );
   const defaultPersonTab = workspace.readSupertagHomepage(person)?.entries[0]?.node;
   if (defaultPersonTab !== undefined) {
     workspace.execute(setViewColumns, defaultPersonTab, [roleField.field, teamField.field]);
@@ -181,13 +200,10 @@ function populateShowcase(
   );
 
   const showcase = createNamedNode(workspace, home, "阶段三状态演示");
-  const statusOptions = createNamedNode(workspace, showcase, "任务状态选项");
-  const statusTodo = createNamedNode(workspace, statusOptions, "待办");
-  const statusDoing = createNamedNode(workspace, statusOptions, "进行中");
-  const statusDone = createNamedNode(workspace, statusOptions, "已完成");
-  createBlockReference(workspace, taskMeta.statusField, statusTodo);
-  createBlockReference(workspace, taskMeta.statusField, statusDoing);
-  createBlockReference(workspace, taskMeta.statusField, statusDone);
+  const statusTodo = workspace.execute(addFieldOption, taskMeta.statusField, "待办");
+  const statusDoing = workspace.execute(addFieldOption, taskMeta.statusField, "进行中");
+  const statusDone = workspace.execute(addFieldOption, taskMeta.statusField, "已完成");
+  assert(statusTodo && statusDoing && statusDone, "Could not create predetermined status options");
   assert(
     workspace.execute(setDoneStateMapping, taskMeta.task, {
       checked: [{ field: taskMeta.statusField, action: "setValues", values: [statusDone] }],
@@ -220,14 +236,14 @@ function populateShowcase(
   assert(workspace.execute(addTag, [unifyTask], taskMeta.interfaceTag), "Could not apply multi-tag to unifyTask");
   setOptionalFieldReference(workspace, unifyTask, taskMeta.ownerField, alice);
   setOptionalFieldReference(workspace, unifyTask, taskMeta.statusField, statusDoing);
-  setOptionalFieldText(workspace, unifyTask, taskMeta.dueField, "2026-04-15");
+  setOptionalFieldDate(workspace, unifyTask, taskMeta.dueField, "2026-04-15");
   const subTasks = createNamedNode(workspace, unifyTask, "子任务拆解");
   createNamedNode(workspace, subTasks, "Table 第一列直接复用 OutlineRow");
   createNamedNode(workspace, subTasks, "展开行自动过滤已展示的列字段");
   assert(workspace.execute(setViewType, subTasks, "table"), "Could not switch task sub-items to table");
 
   setOptionalFieldReference(workspace, seedTask, taskMeta.ownerField, bob);
-  setOptionalFieldText(workspace, seedTask, taskMeta.dueField, "2026-04-12");
+  setOptionalFieldDate(workspace, seedTask, taskMeta.dueField, "2026-04-12");
   createNamedNode(workspace, seedTask, "覆盖复选框三态、字段映射、内联表格与搜索节点");
   assert(workspace.execute(setDone, seedTask, true), "Could not mark seed task done");
 
@@ -275,6 +291,14 @@ function setOptionalFieldText(workspace: Workspace, host: NodeId, field: NodeId,
   const slot = workspace.readOutline(tuple).rows[0]?.node;
   assert(slot !== undefined, `Missing value slot for optional field ${field}`);
   assert(workspace.execute(editText, slot, [{ insert: text }]) !== undefined, `Could not write field text ${text}`);
+}
+
+function setOptionalFieldDate(workspace: Workspace, host: NodeId, field: NodeId, isoDate: string): void {
+  const tuple = workspace.execute(insertOptionalField, host, field);
+  assert(tuple !== undefined, `Could not insert optional field ${field}`);
+  const slot = workspace.readOutline(tuple).rows[0]?.node;
+  assert(slot !== undefined, `Missing value slot for optional field ${field}`);
+  assert(workspace.execute(setDateValue, slot, isoDate) !== undefined, `Could not write field date ${isoDate}`);
 }
 
 function setOptionalFieldReference(workspace: Workspace, host: NodeId, field: NodeId, target: NodeId): void {

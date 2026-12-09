@@ -165,7 +165,7 @@ export const enMessages: MessageCatalog = {
     "view.saveForEveryone": "Save for everyone",
     "view.discardPersonal": "Discard",
     "view.tableLabel": (title) => `${title} table`,
-    "view.tableNameColumn": "Name",
+    "view.tableNameColumn": "Title",
     "view.tableTagsColumn": "Tags",
     "view.tableEmpty": "No matching items.",
     "view.tableAddRow": "New row",

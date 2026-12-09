@@ -3,6 +3,8 @@
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
+import { tupleDefinitionRead } from "../graph/presence.ts";
+import { isTupleType } from "../graph/tuples.ts";
 import { isProjected, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -23,7 +25,8 @@ export function readAncestors(graph: Graph, address: NodeAddress): NodeId[] {
     if (owner === undefined || visited.has(owner) || !ownership.has(owner)) {
       break;
     }
-    if (!isHomepageContainer(graph, owner) && !isOptionalFieldsContainer(graph, owner)) {
+    const isWrapperTuple = child === node && isTupleType(graph, owner) && tupleDefinitionRead(graph, owner) === node;
+    if (!isHomepageContainer(graph, owner) && !isOptionalFieldsContainer(graph, owner) && !isWrapperTuple) {
       ancestors.push(owner);
     }
     visited.add(owner);

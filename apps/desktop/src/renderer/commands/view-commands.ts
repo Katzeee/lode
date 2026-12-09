@@ -131,7 +131,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "view.filterBy",
     group: "view",
-    placements: ["header-menu", "row-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: Filter,
     label: (ctx) => ctx.t("view.filterBy"),
     keywords: () => ["filter", "filter by", "筛选"],
@@ -148,7 +148,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "view.sortBy",
     group: "view",
-    placements: ["header-menu", "row-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: ArrowUpDown,
     label: (ctx) => ctx.t("view.sortBy"),
     keywords: () => ["sort", "sort by", "order", "排序"],
@@ -165,7 +165,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "view.columns",
     group: "view",
-    placements: ["header-menu", "row-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: Columns3,
     label: (ctx) => ctx.t("view.columns"),
     keywords: () => ["columns", "display", "fields", "列", "显示列"],
@@ -250,7 +250,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "view.saveForEveryone",
     group: "view",
-    placements: ["header-menu", "row-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: Save,
     label: (ctx) => ctx.t("view.saveForEveryone"),
     keywords: () => ["save view", "save for everyone", "default view", "保存默认视图"],
@@ -268,7 +268,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "view.discardPersonal",
     group: "view",
-    placements: ["header-menu", "row-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: RotateCcw,
     label: (ctx) => ctx.t("view.discardPersonal"),
     keywords: () => ["discard view", "reset personal view", "放弃个人视图"],

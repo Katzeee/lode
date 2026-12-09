@@ -2,7 +2,16 @@
 
 import { deepStrictEqual, ok } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, create, deleteFromOwner, newDocId, pin, type NodeId } from "../index.ts";
+import {
+  Workspace,
+  create,
+  createOptionalField,
+  createSupertag,
+  deleteFromOwner,
+  newDocId,
+  pin,
+  type NodeId,
+} from "../index.ts";
 import { NODE_TREE, writeId } from "../store/locator.ts";
 import { genesis, readGenesis } from "./genesis.ts";
 import { readAncestors } from "./ancestors.ts";
@@ -51,4 +60,12 @@ test("the canonical owner chain stops before revisiting an identity shared by mu
   const graph = { store, system };
   deepStrictEqual(readAncestors(graph, a), [b]);
   deepStrictEqual(readAncestors(graph, b), [a]);
+});
+
+test("field definition ancestry skips its anonymous wrapper tuple and optional-fields container", (t) => {
+  const workspace = Workspace.create(1n);
+  t.after(() => workspace.close());
+  const task = workspace.execute(createSupertag, "Task");
+  const created = workspace.execute(createOptionalField, task, "Status")!;
+  deepStrictEqual(workspace.readAncestors(created.field), [task, workspace.system.schema]);
 });

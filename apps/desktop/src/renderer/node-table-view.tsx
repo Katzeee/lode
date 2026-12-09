@@ -1,7 +1,8 @@
-// Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow (with selection and Command Registry menus) and field cells delegate to <NodeView>.
+// Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow, headers delegate to TableTitleHead/TableFieldColumnHead, and cells delegate to TableFieldCell.
 
-import { memo, useEffect, useMemo, useRef, type ReactNode, type RefObject } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import {
+  addBlankTableColumn,
   addressKey,
   addTag,
   create,
@@ -12,12 +13,12 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Flex, Icon, Outline, Table, Text } from "@cairn/ui";
-import { Hash } from "lucide-react";
+import { Outline, Table, Text } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
-import { BlankColumnHeaderEditor, TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
+import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
+import { TableFieldColumnHead, TableTitleHead } from "./node-table-header.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields, sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
+import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import type { ActionContext } from "./outline-actions.ts";
 import { OutlineRow, type RowInteractionHandlers } from "./outline-row.tsx";
@@ -138,6 +139,8 @@ export function NodeTableView({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
+  const [focusColumnId, setFocusColumnId] = useState<NodeId>();
+  const clearFocusColumn = useCallback(() => setFocusColumnId(undefined), []);
   const nodeKey = addressKey(node);
   const { viewAccount, viewItems, columnHeaders, queryTag, queryTagName, resolvedTitle } =
     useWorkspaceRead(replica, () => {
@@ -200,6 +203,13 @@ export function NodeTableView({
     replica.execute(setViewColumns, node, next, viewAccount);
   };
 
+  const addBlankColumn = () => {
+    const created = replica.execute(addBlankTableColumn, node, viewAccount);
+    if (created !== undefined) {
+      setFocusColumnId(created);
+    }
+  };
+
   const totalColumns = columns.length + 2;
 
   return (
@@ -207,49 +217,33 @@ export function NodeTableView({
       <Table.Root cellAlign="top" label={t("view.tableLabel", resolvedTitle)} size="sm" stickyHeader variant="plain">
         <Table.Header>
           <Table.Row>
-            <Table.Head
-              minWidth="lg"
-              onSort={() => toggleViewSort(replica, node, { type: "name" }, view.config.sort)}
-              sort={sortDirectionFor(view.config.sort, { type: "name" })}
-            >
-              {queryTagName !== undefined ? (
-                <Flex align="center" gap="1">
-                  <Icon glyph={Hash} size="xs" />
-                  {queryTagName}
-                </Flex>
-              ) : (
-                t("view.tableNameColumn")
-              )}
-            </Table.Head>
-            {columnHeaders.map(({ fieldId, header: fieldHeader }) => {
-              const fieldName = plainText(fieldHeader.name).trim();
-              const sortField = { type: "field", field: fieldId } as const;
-              return (
-                <Table.Head
-                  key={fieldId}
-                  minWidth="sm"
-                  onSort={
-                    fieldName === "" ? undefined : () => toggleViewSort(replica, node, sortField, view.config.sort)
-                  }
-                  sort={fieldName === "" ? undefined : sortDirectionFor(view.config.sort, sortField)}
-                >
-                  {fieldName === "" ? (
-                    <BlankColumnHeaderEditor
-                      fieldId={fieldId}
-                      replica={replica}
-                      runs={fieldHeader.name}
-                      writable={!closing && fieldHeader.canEditName}
-                    />
-                  ) : (
-                    fieldName
-                  )}
-                </Table.Head>
-              );
-            })}
+            <TableTitleHead
+              closing={closing}
+              queryTagName={queryTagName}
+              replica={replica}
+              sort={view.config.sort}
+              tableNode={node}
+            />
+            {columnHeaders.map(({ fieldId, header: fieldHeader }) => (
+              <TableFieldColumnHead
+                autoFocus={focusColumnId === fieldId}
+                closing={closing}
+                fieldHeader={fieldHeader}
+                fieldId={fieldId}
+                key={fieldId}
+                onAutoFocused={clearFocusColumn}
+                onConfigureField={(id) => pane.onOpenConfigure(id)}
+                onHideColumn={(id) => toggleColumn(id, false)}
+                replica={replica}
+                sort={view.config.sort}
+                tableNode={node}
+              />
+            ))}
             <TableAddColumnHead
               candidateFields={resolveCandidateFields}
               closing={closing}
               columnSet={columnSet}
+              onAddBlankColumn={addBlankColumn}
               onToggleColumn={toggleColumn}
               replica={replica}
             />

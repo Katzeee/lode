@@ -1,9 +1,10 @@
-// Purpose: Renders memoized, dependency-tracked table field cells via FieldValueControl and FieldValidationBadge, plus column header controls.
+// Purpose: Renders memoized, dependency-tracked table field cells via FieldValueControl and FieldValidationBadge, plus editable column headers and add-column controls.
 
-import { memo, useState } from "react";
+import { memo, useEffect, useState } from "react";
 import {
   addressKey,
   editText,
+  insertFieldTuple,
   insertOptionalField,
   sameAddress,
   type NodeAddress,
@@ -11,27 +12,45 @@ import {
   type OutlineNameRun,
   type Workspace,
 } from "@lode/core";
-import { Box, Button, DropdownMenu, Flex, Icon, Outline, Table, Text } from "@cairn/ui";
+import { Box, Button, DropdownMenu, Flex, Icon, Outline, Table } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { PageHeaderTarget } from "./commands/types.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
-import { LineEditor } from "./line-editor.tsx";
+import { todayIsoDate } from "./journal-format.ts";
+import { LineEditor, type Focus } from "./line-editor.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
+import {
+  extendPath,
+  pathKeyOf,
+  plainText,
+  runsTextLength,
+  stableAddressKey,
+  type NodePath,
+} from "./workspace-helpers.ts";
 
-type BlankColumnHeaderEditorProps = Readonly<{
+type ColumnHeaderEditorProps = Readonly<{
   replica: Workspace;
   fieldId: NodeId;
   runs: readonly OutlineNameRun[];
   writable: boolean;
+  autoFocus?: boolean;
+  onAutoFocused?: () => void;
 }>;
 
-export function BlankColumnHeaderEditor({ replica, fieldId, runs, writable }: BlankColumnHeaderEditorProps) {
+export function ColumnHeaderEditor({
+  replica,
+  fieldId,
+  runs,
+  writable,
+  autoFocus = false,
+  onAutoFocused,
+}: ColumnHeaderEditorProps) {
   const { t } = useI18n();
+  const [focus, setFocus] = useState<Focus>();
   const fieldTarget: PageHeaderTarget = {
     kind: "page-header",
     node: fieldId,
@@ -40,6 +59,17 @@ export function BlankColumnHeaderEditor({ replica, fieldId, runs, writable }: Bl
     isSchemaRoot: false,
   };
   const activateFieldSurface = useHeaderCommandSurface(fieldTarget);
+
+  useEffect(() => {
+    if (autoFocus && writable) {
+      setFocus((prev) => ({
+        key: fieldId,
+        offset: runsTextLength(runs),
+        sequence: (prev?.sequence ?? 0) + 1,
+      }));
+      onAutoFocused?.();
+    }
+  }, [autoFocus, fieldId, onAutoFocused, runs, writable]);
 
   return (
     <LineEditor
@@ -55,7 +85,7 @@ export function BlankColumnHeaderEditor({ replica, fieldId, runs, writable }: Bl
         return false;
       }}
       edit={(delta) => replica.execute(editText, fieldId, delta)}
-      focus={undefined}
+      focus={focus}
       immediatePlaceholder
       onFocus={activateFieldSurface}
       placeholder={t("outline.emptyHint")}
@@ -95,30 +125,45 @@ export const TableFieldCell = memo(function TableFieldCellImpl({
   tupleDefinition,
 }: TableFieldCellProps) {
   const { t } = useI18n();
-  const { replica, closing } = useNodeTreePane();
-  const canInsertOptional = useWorkspaceRead(
-    replica,
-    () =>
-      tupleAddress === undefined &&
-      replica.readAvailableOptionalFields(itemAddress).some((entry) => entry.field === fieldId),
-    [tupleAddress === undefined, addressKey(itemAddress), fieldId],
-  );
+  const pane = useNodeTreePane();
+  const { replica, closing } = pane;
+  const { canInsertOptional, canAddField } = useWorkspaceRead(replica, () => {
+    if (tupleAddress !== undefined) {
+      return { canInsertOptional: false, canAddField: false };
+    }
+    const optional = replica.readAvailableOptionalFields(itemAddress).some((entry) => entry.field === fieldId);
+    const header = replica.readNodeHeader(itemAddress);
+    return {
+      canInsertOptional: optional,
+      canAddField: optional || header.offersChildInput,
+    };
+  }, [tupleAddress === undefined, addressKey(itemAddress), fieldId]);
 
   if (tupleAddress === undefined) {
-    if (!canInsertOptional) {
+    if (!canAddField) {
       return (
         <Outline.Root inset="inline">
           <Outline.Placeholder disabled />
         </Outline.Root>
       );
     }
+    const handleActivate = () => {
+      const created = canInsertOptional
+        ? replica.execute(insertOptionalField, itemAddress, fieldId)
+        : replica.execute(insertFieldTuple, itemAddress, fieldId, "", todayIsoDate());
+      if (created === undefined) {
+        return;
+      }
+      const firstSlot = replica.readOutline(created).rows[0]?.node;
+      if (firstSlot !== undefined) {
+        const tuplePath = extendPath(extendPath(rowPath, `cell:${fieldId}`), stableAddressKey(replica, created));
+        const slotPath = pathKeyOf(extendPath(tuplePath, stableAddressKey(replica, firstSlot)));
+        pane.directFocus(firstSlot, 0, undefined, slotPath);
+      }
+    };
     return (
       <Outline.Root inset="inline">
-        <Outline.Placeholder
-          disabled={closing}
-          label={t("view.tableAddField")}
-          onActivate={() => void replica.execute(insertOptionalField, itemAddress, fieldId)}
-        />
+        <Outline.Placeholder disabled={closing} label={t("view.tableAddField")} onActivate={handleActivate} />
       </Outline.Root>
     );
   }
@@ -146,6 +191,7 @@ type TableAddColumnHeadProps = Readonly<{
   candidateFields: readonly NodeId[] | (() => readonly NodeId[]);
   columnSet: ReadonlySet<NodeId>;
   closing: boolean;
+  onAddBlankColumn: () => void;
   onToggleColumn: (fieldId: NodeId, checked: boolean) => void;
 }>;
 
@@ -154,6 +200,7 @@ export function TableAddColumnHead({
   candidateFields,
   columnSet,
   closing,
+  onAddBlankColumn,
   onToggleColumn,
 }: TableAddColumnHeadProps) {
   const { t } = useI18n();
@@ -169,23 +216,20 @@ export function TableAddColumnHead({
           </Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end">
-          {resolvedCandidates.length === 0 ? (
-            <DropdownMenu.Item disabled>
-              <Text size="label" tone="muted">
-                {t("view.columnsEmpty")}
-              </Text>
-            </DropdownMenu.Item>
-          ) : (
-            resolvedCandidates.map((fieldId) => (
-              <DropdownMenu.CheckboxItem
-                checked={columnSet.has(fieldId)}
-                key={fieldId}
-                onCheckedChange={(checked) => onToggleColumn(fieldId, checked)}
-              >
-                {plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled")}
-              </DropdownMenu.CheckboxItem>
-            ))
-          )}
+          <DropdownMenu.Item disabled={closing} onSelect={onAddBlankColumn}>
+            <Icon glyph={Plus} size="xs" />
+            {t("view.tableNewColumn")}
+          </DropdownMenu.Item>
+          {resolvedCandidates.length > 0 && <DropdownMenu.Separator />}
+          {resolvedCandidates.map((fieldId) => (
+            <DropdownMenu.CheckboxItem
+              checked={columnSet.has(fieldId)}
+              key={fieldId}
+              onCheckedChange={(checked) => onToggleColumn(fieldId, checked)}
+            >
+              {plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled")}
+            </DropdownMenu.CheckboxItem>
+          ))}
         </DropdownMenu.Content>
       </DropdownMenu.Root>
     </Table.Head>

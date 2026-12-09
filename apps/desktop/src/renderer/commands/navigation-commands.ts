@@ -21,7 +21,7 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "nav.openNode",
     group: "navigation",
-    placements: ["row-menu", "sidebar-menu", "table-row-menu", "command-line"],
+    placements: ["sidebar-menu", "table-row-menu", "command-line"],
     shortcutId: "nav.zoomIn",
     icon: ArrowUpRight,
     label: (ctx) => {
@@ -74,7 +74,7 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "outline.toggleExpand",
     group: "navigation",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     iconFor: (ctx) => (singleOutlineRow(ctx)?.expanded ? ChevronRight : ChevronDown),
     label: (ctx) => (singleOutlineRow(ctx)?.expanded ? ctx.t("outline.collapseNode") : ctx.t("outline.expandNode")),
     keywords: () => ["expand", "collapse", "toggle", "展开", "折叠"],
@@ -246,7 +246,7 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "command.openLine",
     group: "navigation",
-    placements: ["row-menu", "header-menu"],
+    placements: ["header-menu"],
     shortcutId: "command.openLine",
     icon: Terminal,
     label: (ctx) => ctx.t("commandLine.moreCommands"),

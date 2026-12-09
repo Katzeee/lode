@@ -22,13 +22,14 @@ import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { TagChips } from "./tag-chips.tsx";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText } from "./workspace-helpers.ts";
+import { plainText, runsTextLength } from "./workspace-helpers.ts";
 
 type EditablePageTitleProps = Readonly<{
   replica: Workspace;
   node: NodeAddress;
   runs: readonly OutlineNameRun[];
   displayTitle: string;
+  useFormattedTitle?: boolean;
   untitled: boolean;
   writable: boolean;
   onFocusTitle: () => void;
@@ -41,6 +42,7 @@ function EditablePageTitle({
   node,
   runs,
   displayTitle,
+  useFormattedTitle = false,
   untitled,
   writable,
   onFocusTitle,
@@ -55,10 +57,24 @@ function EditablePageTitle({
     setEditing(false);
   }, [replica, node]);
 
-  const renderedTitle = untitled ? <Text tone="subtle">{displayTitle}</Text> : displayTitle;
+  const hasRichAnchor = !useFormattedTitle && runs.some((run) => run.ref !== undefined || run.date !== undefined);
+  const renderedTitle = untitled ? (
+    <Text tone="subtle">{displayTitle}</Text>
+  ) : hasRichAnchor ? (
+    <LineEditor focus={undefined} onFocus={onFocusTitle} runs={runs} writable={false} />
+  ) : (
+    displayTitle
+  );
 
   if (!writable) {
-    return <LineEditor focus={undefined} onFocus={onFocusTitle} runs={[{ text: displayTitle }]} writable={false} />;
+    return (
+      <LineEditor
+        focus={undefined}
+        onFocus={onFocusTitle}
+        runs={hasRichAnchor ? runs : [{ text: displayTitle }]}
+        writable={false}
+      />
+    );
   }
 
   const startEditing = () => {
@@ -66,7 +82,7 @@ function EditablePageTitle({
     setEditing(true);
     setFocus((previous) => ({
       key: addressKey(node),
-      offset: plainText(runs).length,
+      offset: runsTextLength(runs),
       sequence: (previous?.sequence ?? 0) + 1,
     }));
   };
@@ -226,6 +242,7 @@ export function OutlinePageBar({
               replica={replica}
               runs={header.name}
               untitled={untitled}
+              useFormattedTitle={hasFormattedDate}
               writable={!closing && header.canEditName && !hasFormattedDate}
             />
           </Box>

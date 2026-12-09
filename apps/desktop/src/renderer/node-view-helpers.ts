@@ -7,8 +7,26 @@ import {
   type NodeViewItems,
   type ViewSort,
   type ViewSortField,
+  type ViewType,
   type Workspace,
 } from "@lode/core";
+
+export type ViewToolbarCapabilities = Readonly<{
+  textFilter: boolean;
+  displayColumns: boolean;
+  sort: boolean;
+  filter: boolean;
+}>;
+
+/** Capability matrix by view type, matching the reference system's view-toolbar capability table. */
+export function viewToolbarCapabilities(viewType: ViewType): ViewToolbarCapabilities {
+  return {
+    textFilter: true,
+    displayColumns: viewType === "table",
+    sort: true,
+    filter: true,
+  };
+}
 
 export const LOCAL_VIEW_ACCOUNT = "local";
 
@@ -39,6 +57,19 @@ export function toggleViewSort(
   const defaultDirection = field.type === "createdAt" || field.type === "doneAt" ? "desc" : "asc";
   const nextDirection = existing === undefined ? defaultDirection : existing.direction === "asc" ? "desc" : "asc";
   replica.execute(setViewSort, address, [{ field, direction: nextDirection }], viewAccountFor(replica));
+}
+
+export function applyViewSortDirection(
+  replica: Workspace,
+  address: NodeAddress,
+  field: ViewSortField,
+  direction: "asc" | "desc",
+): void {
+  replica.execute(setViewSort, address, [{ field, direction }], viewAccountFor(replica));
+}
+
+export function clearViewSort(replica: Workspace, address: NodeAddress): void {
+  replica.execute(setViewSort, address, [], viewAccountFor(replica));
 }
 
 export function collectCandidateFields(

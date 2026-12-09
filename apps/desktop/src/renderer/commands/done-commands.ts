@@ -43,7 +43,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "done.toggleShowCheckbox",
     group: "done",
-    placements: ["row-menu", "table-row-menu", "command-line"],
+    placements: ["table-row-menu", "command-line"],
     iconFor: (ctx) => {
       const nodes = doneEligibleNodes(ctx);
       const allShown = nodes.length > 0 && nodes.every((n) => ctx.replica.readDoneState(n).showCheckbox);
@@ -67,7 +67,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "done.toggleDone",
     group: "done",
-    placements: ["row-menu", "table-row-menu", "command-line"],
+    placements: ["table-row-menu", "command-line"],
     shortcutId: "outline.cycleDone",
     iconFor: (ctx) => {
       const nodes = doneEligibleNodes(ctx);
@@ -125,7 +125,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "field.moveToOptional",
     group: "fields",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     icon: ArrowDownToLine,
     label: (ctx) => ctx.t("optionalField.moveToOptional"),
     keywords: () => ["optional field", "move field", "可选字段"],
@@ -151,7 +151,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "field.insertOptional",
     group: "fields",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     icon: Plus,
     label: (ctx) => ctx.t("optionalField.insert"),
     keywords: () => ["insert field", "optional field", "插入字段", "可选字段"],

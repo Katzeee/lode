@@ -3,6 +3,7 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
+  addBlankTableColumn,
   addFieldOption,
   addFieldOptionSource,
   addSupertagNoteTab,
@@ -17,6 +18,7 @@ import {
   deleteOccurrence,
   editText,
   findOrCreateJournalPart,
+  insertFieldTuple,
   insertOptionalField,
   isProjected,
   makeFieldDiscoverable,
@@ -26,6 +28,7 @@ import {
   setDoneStateMapping,
   setShowCheckbox,
   setTupleVertical,
+  setViewType,
   toggleCheckboxField,
   Workspace,
   type NodeId,
@@ -549,6 +552,38 @@ test("undoing the first option or option source and adding a new one leaves no l
   deepStrictEqual(new Set(w.readFieldOptions(status.field)), new Set([secondOpt, optFromB]));
   equal(
     w.readOutline(w.system.trash).rows.some((r) => r.node === srcContainer),
+    false,
+  );
+});
+
+test("ordinary nodes switched to Table can add blank columns, insert child field tuples idempotently, and expose field names on tuple headers", (t) => {
+  const w = open(t);
+  const tableHost = named(w, "Tasks");
+  const rowA = named(w, "Item A", tableHost);
+  ok(w.execute(setViewType, tableHost, "table"));
+  const initialCols = w.readNodeView(tableHost).config.columns ?? [];
+  equal(initialCols.length, 1);
+
+  const extraCol = w.execute(addBlankTableColumn, tableHost);
+  ok(extraCol !== undefined);
+  ok(w.execute(editText, extraCol, [{ insert: "Notes" }]));
+  equal((w.readNodeView(tableHost).config.columns ?? []).length, 2);
+
+  const tuple = w.execute(insertFieldTuple, rowA, extraCol, "First note");
+  ok(tuple !== undefined);
+  equal(w.execute(insertFieldTuple, rowA, extraCol, "Ignored duplicate"), tuple);
+  equal(w.formatFieldValue(tuple), "First note");
+  equal(
+    w
+      .readNodeHeader(tuple)
+      .name.map((r) => r.text)
+      .join(""),
+    "Notes",
+  );
+
+  ok(w.undo());
+  equal(
+    w.readOutline(rowA).rows.some((r) => r.node === tuple),
     false,
   );
 });

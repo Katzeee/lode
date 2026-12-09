@@ -25,7 +25,7 @@ import { usePaneEphemeralState } from "./use-pane-ephemeral-state.ts";
 import {
   extendPath,
   pathKeyOf,
-  plainText,
+  runsTextLength,
   stableAddressKey,
   type NodePath,
   type TreeRow,
@@ -236,7 +236,7 @@ export function NodeTreeProvider({
       if (inserted !== undefined) {
         clearDraft();
         const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, inserted.node)));
-        directFocus(inserted.node, plainText(replica.readNodeHeader(inserted.node).name).length, undefined, targetPath);
+        directFocus(inserted.node, runsTextLength(replica.readNodeHeader(inserted.node).name), undefined, targetPath);
       }
     },
     [clearDraft, directFocus, replica, t],
@@ -251,7 +251,7 @@ export function NodeTreeProvider({
       const inserted = pasteReference(replica, reference, { kind: "atRow", row: row.line }, t);
       if (inserted !== undefined) {
         const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, inserted.node)));
-        directFocus(inserted.node, plainText(replica.readNodeHeader(inserted.node).name).length, undefined, targetPath);
+        directFocus(inserted.node, runsTextLength(replica.readNodeHeader(inserted.node).name), undefined, targetPath);
       }
     },
     [directFocus, replica, t],

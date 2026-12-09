@@ -52,7 +52,7 @@ type FieldConfigPageProps = Readonly<{
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
   onPasteReferenceInRoot: () => void;
-  onBack: () => void;
+  onDeleted: () => void;
 }>;
 
 export function FieldConfigPage({
@@ -65,7 +65,7 @@ export function FieldConfigPage({
   onHistory,
   onOpenNode,
   onPasteReferenceInRoot,
-  onBack,
+  onDeleted,
 }: FieldConfigPageProps) {
   const { t } = useI18n();
   const { header, config, usage } = useWorkspaceRead(
@@ -77,7 +77,6 @@ export function FieldConfigPage({
     }),
     [addressKey(field)],
   );
-  const fieldName = plainText(header.name).trim() || t("nav.untitled");
 
   const headerTarget: PageHeaderTarget = {
     kind: "page-header",
@@ -89,11 +88,6 @@ export function FieldConfigPage({
   };
   usePageCommandContext(true, headerTarget, undefined);
 
-  const configureBreadcrumbs: readonly BreadcrumbItem[] = [
-    ...breadcrumbs,
-    { label: fieldName, onSelect: onBack, current: false },
-  ];
-
   const handleMakeDiscoverable = () => {
     if (replica.execute(makeFieldDiscoverable, field)) {
       toast({ title: t("field.discoverableDone"), tone: "success" });
@@ -102,16 +96,15 @@ export function FieldConfigPage({
 
   const handleDelete = () => {
     if (!isProjected(field) && replica.execute(deleteFromOwner, field)) {
-      onBack();
+      onDeleted();
     }
   };
 
   return (
     <Page.Root width="reading">
       <OutlinePageBar
-        back={{ label: t("field.backToField", fieldName), onSelect: onBack }}
         banner={banner}
-        breadcrumbs={configureBreadcrumbs}
+        breadcrumbs={breadcrumbs}
         closing={closing}
         offersChildInput={false}
         onHistory={onHistory}
@@ -180,7 +173,13 @@ export function FieldConfigPage({
                 </>
               )}
 
-              <FieldConfigureTypeOptions closing={closing} config={config} field={field} replica={replica} />
+              <FieldConfigureTypeOptions
+                closing={closing}
+                config={config}
+                field={field}
+                onOpenNode={onOpenNode}
+                replica={replica}
+              />
             </Flex>
           </Card>
 

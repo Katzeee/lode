@@ -15,7 +15,7 @@ import {
 import type { LineRange } from "./line-editor.tsx";
 import type { ActionContext } from "./outline-actions.ts";
 import { parentPathPrefix, remapMovedSelectionPaths } from "./outline-selection.ts";
-import { plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import { runsTextLength, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
 
 export function nextNonDescendant(visible: readonly TreeRow[], index: number, depth: number): TreeRow | undefined {
   if (index < 0) {
@@ -133,7 +133,7 @@ export function runBatchDelete(rows: readonly TreeRow[], context: ActionContext)
   const previous = firstIndex > 0 ? visible[firstIndex - 1] : undefined;
   const next = nextNonDescendant(visible, lastIndex, last.depth);
   const target = previous ?? next;
-  const caret = previous === undefined ? 0 : plainText(previous.line.name).length;
+  const caret = previous === undefined ? 0 : runsTextLength(previous.line.name);
   const changed = replica.execute(
     deleteOccurrences,
     rows.map((row) => row.line),

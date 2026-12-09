@@ -19,6 +19,7 @@ const GROUP_LABEL_KEY: Readonly<Record<CommandGroup, MessageKey>> = {
   reference: "commandLine.groupReference",
   view: "commandLine.groupView",
   danger: "commandLine.groupDanger",
+  debug: "commandLine.groupDebug",
 };
 
 type CommandLineDialogProps = Readonly<{

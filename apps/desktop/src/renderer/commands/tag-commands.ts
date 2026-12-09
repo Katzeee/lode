@@ -50,7 +50,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "tag.add",
     group: "tags",
-    placements: ["row-menu", "header-menu", "table-row-menu", "command-line"],
+    placements: ["header-menu", "table-row-menu", "command-line"],
     shortcutId: "tag.add",
     icon: Tag,
     label: (ctx) => ctx.t("tag.add"),
@@ -67,7 +67,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "tag.remove",
     group: "tags",
-    placements: ["row-menu", "header-menu", "table-row-menu", "command-line"],
+    placements: ["header-menu", "table-row-menu", "command-line"],
     icon: X,
     label: (ctx) => ctx.t("tag.removeTagMenu"),
     keywords: () => ["remove tag", "untag", "移除标签"],
@@ -86,7 +86,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "tag.convertToSupertag",
     group: "tags",
-    placements: ["row-menu", "header-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: Hash,
     label: (ctx) => ctx.t("tag.convertToSupertag"),
     keywords: () => ["convert to supertag", "make supertag", "转为 supertag", "转换为标签"],
@@ -124,7 +124,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "tag.publishToSchema",
     group: "tags",
-    placements: ["row-menu", "header-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: Upload,
     label: (ctx) => ctx.t("tag.publishToSchema"),
     keywords: () => ["publish", "schema", "发布到 Schema"],

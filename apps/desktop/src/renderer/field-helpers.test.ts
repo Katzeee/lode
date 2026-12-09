@@ -18,7 +18,7 @@ import {
 } from "@lode/core";
 import { createTranslator } from "../i18n/index.ts";
 import { createPinFor } from "./commands/pin.ts";
-import { executeRegistryCommand, resolveMenuGroups } from "./commands/registry.ts";
+import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
 import type { CommandContext } from "./commands/types.ts";
 import {
   canTriggerBecomeTuple,
@@ -28,7 +28,9 @@ import {
   isCheckboxTupleChecked,
   partitionHiddenFields,
 } from "./field-helpers.ts";
-import { buildOutlineTree } from "./workspace-helpers.ts";
+import { viewToolbarCapabilities } from "./node-view-helpers.ts";
+import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
+import { buildOutlineTree, plainText, runsTextLength } from "./workspace-helpers.ts";
 
 function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}): CommandContext {
   return {
@@ -47,6 +49,7 @@ function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}
     ui: {
       openNode: () => {},
       openConfigure: () => {},
+      openRawNode: () => {},
       openToday: () => {},
       openSearch: () => {},
       openCommandLine: () => {},
@@ -158,6 +161,13 @@ test("field helpers read checkbox, date, http url values and format validation m
     const dateValue = replica.readOutline(dateTuple).rows[0]!.node;
     replica.execute(setDateValue, dateValue, "2026-12-15");
     strictEqual(extractTupleDateIso(replica, dateTuple), "2026-12-15");
+    const dateRuns = replica.readNodeHeader(dateValue).name;
+    strictEqual(plainText(dateRuns), "2026-12-15");
+    strictEqual(runsTextLength(dateRuns), 1);
+
+    strictEqual(defaultViewToolbarVisible(replica, host, replica.readNodeView(host)), false);
+    strictEqual(viewToolbarCapabilities("outline").displayColumns, false);
+    strictEqual(viewToolbarCapabilities("table").displayColumns, true);
 
     const urlLeaf = replica.execute(create, host)!;
     const urlTuple = replica.execute(
@@ -206,12 +216,25 @@ test("field and search Command Registry commands configure fields, toggle layout
       },
     });
 
-    const menuIds = resolveMenuGroups("row-menu", tupleCtx)
-      .flat()
-      .map((item) => item.id);
-    ok(menuIds.includes("field.configure"));
-    ok(menuIds.includes("field.toggleVertical"));
-    ok(menuIds.includes("field.makeDiscoverable"));
+    const cmdIds = resolveCommandLineItems(tupleCtx, "").map((item) => item.id);
+    ok(cmdIds.includes("field.configure"));
+    ok(cmdIds.includes("field.toggleVertical"));
+    ok(cmdIds.includes("field.makeDiscoverable"));
+
+    // Create field is searchable by "create field" and works on non-empty rows by creating a child field tuple.
+    const nonEmptyCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: replica.system.home,
+        focusedRow: buildOutlineTree(replica, replica.system.home, new Map()).roots.find(
+          (row) => row.line.node === host,
+        ),
+        selectedRows: [],
+        isTrashRoot: false,
+      },
+    });
+    const createFieldHits = resolveCommandLineItems(nonEmptyCtx, "create field");
+    ok(createFieldHits.some((item) => item.id === "field.convertToField"));
 
     ok(executeRegistryCommand("field.configure", tupleCtx));
     deepStrictEqual(configured, [def]);

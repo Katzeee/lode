@@ -35,7 +35,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "outline.clearSelection",
     group: "selection",
-    placements: ["command-line", "row-menu"],
+    placements: ["command-line"],
     shortcutId: "outline.escape",
     icon: X,
     label: (ctx) => ctx.t("outline.clearSelection"),
@@ -72,7 +72,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "outline.indent",
     group: "outline",
-    placements: ["command-line", "row-menu"],
+    placements: ["command-line"],
     shortcutId: "outline.indent",
     icon: IndentIncrease,
     label: (ctx) => ctx.t("outline.indent"),
@@ -94,7 +94,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "outline.outdent",
     group: "outline",
-    placements: ["command-line", "row-menu"],
+    placements: ["command-line"],
     shortcutId: "outline.outdent",
     icon: IndentDecrease,
     label: (ctx) => ctx.t("outline.outdent"),

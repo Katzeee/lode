@@ -5,7 +5,7 @@ import { AddTagDialog } from "./add-tag-dialog.tsx";
 import { AliasDialog, type AliasEditTarget } from "./reference-dialogs.tsx";
 import { CreateSupertagDialog } from "./schema-panel.tsx";
 import { InlineTagPopup, type InlineTagSession, type SuggestionKeyEvent } from "./tag-picker.tsx";
-import { plainText } from "./workspace-helpers.ts";
+import { runsTextLength } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type OutlineOverlaysProps = Readonly<{
@@ -72,7 +72,7 @@ export function OutlineOverlays({
       />
       <CreateSupertagDialog
         onCreated={(node) => {
-          onCreatedSupertag(node, plainText(replica.readNodeHeader(node).name).length);
+          onCreatedSupertag(node, runsTextLength(replica.readNodeHeader(node).name));
         }}
         onOpenChange={onSetCreateSupertagOpen}
         open={createSupertagOpen}

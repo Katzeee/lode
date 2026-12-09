@@ -3,7 +3,7 @@
 import "./register-node-views.ts";
 import { useMemo, useSyncExternalStore } from "react";
 import { addressKey, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
-import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
+import { Badge, Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
 import { SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
@@ -78,6 +78,7 @@ function OutlinePageBody({
   mode,
   sessions,
   closing,
+  onZoomOut,
   onOpenNode,
   onOpenConfigure,
   onOpenToday,
@@ -191,7 +192,7 @@ function OutlinePageBody({
     );
   }
   if (isFieldConfigPage) {
-    return <FieldConfigPage {...sharedPageProps} field={root} onBack={() => onOpenNode(root)} />;
+    return <FieldConfigPage {...sharedPageProps} field={root} onDeleted={onZoomOut} />;
   }
 
   const isTableMode = rootNodeView !== undefined && rootNodeView.config.viewType === "table";
@@ -213,11 +214,10 @@ function OutlinePageBody({
         title={title}
         titleActions={
           <Flex align="center" gap="1">
-            {rootHeader.isFieldDefinition && !isTrashRoot && !isInsideTrash && (
-              <Button disabled={closing} onClick={() => onOpenConfigure(root)} size="sm" variant="secondary">
-                <Icon glyph={SlidersHorizontal} size="xs" />
-                {t("field.configure")}
-              </Button>
+            {mode === "raw" && (
+              <Badge size="sm" tone="warning">
+                {t("debug.rawViewBadge")}
+              </Badge>
             )}
             {isSearchPage && (
               <Button

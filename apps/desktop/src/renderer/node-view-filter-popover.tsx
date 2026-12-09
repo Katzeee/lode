@@ -1,8 +1,7 @@
-// Purpose: Renders the controlled Filter popover (text, done status, supertag, and clear) inside NodeViewToolbar.
+// Purpose: Renders the icon-only Filter popover (done status, supertag, and clear) inside NodeViewToolbar.
 
-import { useEffect, useRef } from "react";
 import { addressKey, setViewFilters, type NodeAddress, type NodeId, type ViewFilter, type Workspace } from "@lode/core";
-import { Badge, Button, DropdownMenu, Flex, Icon, Popover, SegmentedControl, Text, TextField } from "@cairn/ui";
+import { Button, DropdownMenu, Flex, Icon, IconButton, Popover, SegmentedControl, Text, Tooltip } from "@cairn/ui";
 import { Filter, Hash, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
@@ -20,17 +19,10 @@ type ViewFilterPopoverProps = Readonly<{
 
 export function ViewFilterPopover({ replica, address, filters, open, closing, onOpenChange }: ViewFilterPopoverProps) {
   const { t } = useI18n();
-  const filterInputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    if (open) {
-      queueMicrotask(() => filterInputRef.current?.focus());
-    }
-  }, [open]);
-
-  const activeTextFilter = filters.find((f): f is Extract<ViewFilter, { type: "text" }> => f.type === "text");
   const activeDoneFilter = filters.find((f): f is Extract<ViewFilter, { type: "done" }> => f.type === "done");
   const activeTagFilter = filters.find((f): f is Extract<ViewFilter, { type: "supertag" }> => f.type === "supertag");
+  const structuredCount = (activeDoneFilter === undefined ? 0 : 1) + (activeTagFilter === undefined ? 0 : 1);
   const doneValue = activeDoneFilter === undefined ? "all" : activeDoneFilter.done ? "completed" : "open";
   const activeTagKey = activeTagFilter === undefined ? "" : addressKey(activeTagFilter.tag);
   const { publishedTags, activeTagLabel } = useWorkspaceRead(
@@ -46,11 +38,6 @@ export function ViewFilterPopover({ replica, address, filters, open, closing, on
   );
   const updateFilters = (next: readonly ViewFilter[]) =>
     replica.execute(setViewFilters, address, next, viewAccountFor(replica));
-  const setTextQuery = (query: string) =>
-    updateFilters([
-      ...filters.filter((f) => f.type !== "text"),
-      ...(query.trim() === "" ? [] : [{ type: "text" as const, query }]),
-    ]);
   const setDoneFilter = (next: string) =>
     updateFilters([
       ...filters.filter((f) => f.type !== "done"),
@@ -64,27 +51,20 @@ export function ViewFilterPopover({ replica, address, filters, open, closing, on
 
   return (
     <Popover.Root onOpenChange={onOpenChange} open={open}>
-      <Popover.Trigger>
-        <Button disabled={closing} size="sm" variant={filters.length > 0 ? "secondary" : "ghost"}>
-          <Icon glyph={Filter} size="xs" />
-          {t("view.filter")}
-          {filters.length > 0 && (
-            <Badge size="sm" tone="info">
-              {filters.length}
-            </Badge>
-          )}
-        </Button>
-      </Popover.Trigger>
+      <Tooltip content={t("view.filterBy")}>
+        <Popover.Trigger>
+          <IconButton
+            aria-label={t("view.filterBy")}
+            disabled={closing}
+            size="sm"
+            variant={structuredCount > 0 ? "secondary" : "ghost"}
+          >
+            <Icon glyph={Filter} size="xs" />
+          </IconButton>
+        </Popover.Trigger>
+      </Tooltip>
       <Popover.Content align="start" size="sm">
         <Flex direction="column" gap="3">
-          <TextField.Root
-            aria-label={t("view.filter")}
-            onChange={(event) => setTextQuery(event.target.value)}
-            placeholder={t("view.filterTextPlaceholder")}
-            ref={filterInputRef}
-            size="sm"
-            value={activeTextFilter?.query ?? ""}
-          />
           <SegmentedControl.Root
             aria-label={t("view.filter")}
             disabled={closing}

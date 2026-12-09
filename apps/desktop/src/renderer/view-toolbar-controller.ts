@@ -24,18 +24,16 @@ export function viewToolbarKey(replica: Workspace, scopeKey: string): string {
 }
 
 /**
- * Reference-aligned default toolbar visibility: collapsed on plain Outline nodes with no active
- * view customizations; shown automatically for Table views, live searches, active filters/sorts,
- * or unsaved personal view overrides.
+ * Reference-aligned default toolbar visibility: collapsed by default across Outline and Table
+ * views until explicitly toggled or opened by a Filter/Sort/Columns action (matching `Tct` /
+ * `isViewToolbarVisible`).
  */
-export function defaultViewToolbarVisible(replica: Workspace, address: NodeAddress, view: EffectiveNodeView): boolean {
-  return (
-    view.config.viewType !== "outline" ||
-    view.config.filters.length > 0 ||
-    view.config.sort.length > 0 ||
-    view.hasPersonalOverride ||
-    replica.readNodeHeader(address).kind === "search"
-  );
+export function defaultViewToolbarVisible(
+  _replica: Workspace,
+  _address: NodeAddress,
+  _view: EffectiveNodeView,
+): boolean {
+  return false;
 }
 
 export function useViewToolbarController(): ViewToolbarController {

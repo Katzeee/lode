@@ -4,6 +4,7 @@ import {
   becomeTuple,
   convertToPlainNode,
   convertToSearch,
+  create,
   makeFieldDiscoverable,
   setTupleVertical,
   type NodeAddress,
@@ -11,6 +12,7 @@ import {
 import { Columns2, FileText, Rows2, Search, SlidersHorizontal, Upload } from "lucide-react";
 import { canTriggerBecomeTuple } from "../field-helpers.ts";
 import { todayIsoDate } from "../journal-format.ts";
+import { extendPath, pathKeyOf, stableAddressKey } from "../workspace-helpers.ts";
 import { singleOutlineRow, type CommandContext, type CommandDefinition } from "./types.ts";
 
 function fieldDefinitionForContext(ctx: CommandContext): NodeAddress | undefined {
@@ -70,7 +72,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "field.configure",
     group: "fields",
-    placements: ["row-menu", "header-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: SlidersHorizontal,
     label: (ctx) => ctx.t("field.configure"),
     keywords: () => ["configure field", "field settings", "field type", "配置字段", "字段设置"],
@@ -86,7 +88,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "field.toggleVertical",
     group: "fields",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     iconFor: (ctx) => {
       const row = singleOutlineRow(ctx);
       return row !== undefined && ctx.replica.isTupleVertical(row.line.node) ? Columns2 : Rows2;
@@ -113,7 +115,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "field.makeDiscoverable",
     group: "fields",
-    placements: ["row-menu", "header-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: Upload,
     label: (ctx) => ctx.t("field.makeDiscoverable"),
     keywords: () => ["make discoverable", "publish field", "schema", "设为全局可发现", "发布字段"],
@@ -132,24 +134,50 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "field.convertToField",
     group: "fields",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     icon: SlidersHorizontal,
     label: (ctx) => ctx.t("field.convertToField"),
-    keywords: () => ["convert to field", "new field", "tuple", "转为字段", "创建字段"],
+    keywords: () => ["create field", "new field", "convert to field", "tuple", "创建字段", "新建字段", "转为字段"],
     when: (ctx) => {
-      if (ctx.target.kind !== "outline-rows") {
+      if (ctx.target.kind === "page-header") {
+        return ctx.target.offersChildInput && !ctx.target.isSchemaRoot;
+      }
+      if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot) {
         return false;
       }
       const row = singleOutlineRow(ctx);
-      return row !== undefined && canTriggerBecomeTuple(row, false, ctx.target.isTrashRoot);
+      return (
+        row !== undefined &&
+        (canTriggerBecomeTuple(row, false, ctx.target.isTrashRoot) ||
+          (row.line.offersChildInput &&
+            row.line.kind !== "tuple" &&
+            row.line.kind !== "search" &&
+            !row.line.isFieldDefinition))
+      );
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
+      if (ctx.target.kind === "page-header") {
+        const emptyChild = ctx.replica.execute(create, ctx.target.node);
+        if (emptyChild !== undefined) {
+          ctx.replica.execute(
+            becomeTuple,
+            { parent: ctx.target.node, node: emptyChild },
+            { name: "" },
+            "",
+            todayIsoDate(),
+          );
+        }
+        return;
+      }
       if (ctx.target.kind !== "outline-rows") {
         return;
       }
       const row = singleOutlineRow(ctx);
-      if (row !== undefined) {
+      if (row === undefined) {
+        return;
+      }
+      if (canTriggerBecomeTuple(row, false, ctx.target.isTrashRoot)) {
         const converted = ctx.replica.execute(
           becomeTuple,
           { parent: row.line.parent, node: row.line.node },
@@ -160,13 +188,30 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
         if (converted !== undefined) {
           ctx.target.onRestoreCaret?.(converted, { start: 0, end: 0 }, row.pathKey);
         }
+        return;
+      }
+      const child = ctx.replica.execute(create, row.line.node);
+      if (child === undefined) {
+        return;
+      }
+      const converted = ctx.replica.execute(
+        becomeTuple,
+        { parent: row.line.node, node: child },
+        { name: "" },
+        "",
+        todayIsoDate(),
+      );
+      if (converted !== undefined) {
+        ctx.target.onToggleExpand?.(row.pathKey, true);
+        const childPathKey = pathKeyOf(extendPath(row.path, stableAddressKey(ctx.replica, converted)));
+        ctx.target.onRestoreCaret?.(converted, { start: 0, end: 0 }, childPathKey);
       }
     },
   },
   {
     id: "search.convertToSearch",
     group: "view",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     icon: Search,
     label: (ctx) => ctx.t("liveSearch.convertToSearch"),
     keywords: () => ["convert to search", "live search", "query", "转为搜索节点", "动态搜索"],
@@ -195,7 +240,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "search.toggleQueryEditor",
     group: "view",
-    placements: ["row-menu", "header-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: SlidersHorizontal,
     label: (ctx) => ctx.t("liveSearch.editQuery"),
     keywords: () => ["edit query", "query builder", "search expression", "编辑查询", "查询构建器"],
@@ -216,7 +261,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "search.convertToPlain",
     group: "view",
-    placements: ["row-menu", "header-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: FileText,
     label: (ctx) => ctx.t("liveSearch.convertToPlain"),
     keywords: () => ["convert to plain", "remove search", "转为普通节点"],

@@ -81,7 +81,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "reference.promote",
     group: "reference",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     icon: LocateFixed,
     label: (ctx) => ctx.t("reference.promote"),
     keywords: () => ["promote", "bring here", "original", "提升为原件"],
@@ -100,7 +100,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "reference.setAlias",
     group: "reference",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     icon: PencilLine,
     label: (ctx) => (singleOutlineRow(ctx)?.line.hasAlias ? ctx.t("reference.editAlias") : ctx.t("reference.setAlias")),
     keywords: () => ["alias", "rename reference", "别名"],
@@ -124,7 +124,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "reference.removeAlias",
     group: "reference",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     icon: Unlink,
     label: (ctx) => ctx.t("reference.removeAlias"),
     keywords: () => ["remove alias", "clear alias", "移除别名"],
@@ -143,7 +143,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "reference.mentions",
     group: "reference",
-    placements: ["row-menu", "command-line"],
+    placements: ["command-line"],
     icon: ArrowUpRight,
     label: (ctx) => ctx.t("reference.openMention", ""),
     when: (ctx) => {

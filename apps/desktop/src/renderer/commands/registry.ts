@@ -2,6 +2,7 @@
 
 import type { IconGlyph } from "@cairn/ui";
 import { formatShortcut } from "../keybindings.ts";
+import { DEBUG_COMMANDS } from "./debug-commands.ts";
 import { DONE_AND_FIELD_COMMANDS } from "./done-commands.ts";
 import { FIELD_AND_SEARCH_COMMANDS } from "./field-search-commands.ts";
 import { HOMEPAGE_COMMANDS } from "./homepage-commands.ts";
@@ -29,6 +30,7 @@ export const COMMAND_GROUPS: readonly CommandGroup[] = [
   "reference",
   "view",
   "danger",
+  "debug",
 ];
 
 /** Single declarative table of desktop commands shared across menus, shortcuts, and Cmd+K Command Line. */
@@ -41,6 +43,7 @@ export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
   ...REFERENCE_COMMANDS,
   ...VIEW_COMMANDS,
   ...HOMEPAGE_COMMANDS,
+  ...DEBUG_COMMANDS,
 ];
 
 const BY_ID: ReadonlyMap<RegistryCommandId, CommandDefinition> = new Map(

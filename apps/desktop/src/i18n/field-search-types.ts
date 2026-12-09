@@ -30,6 +30,17 @@ export type FieldAndSearchMessages = Readonly<{
   "field.addOptionSource": string;
   "field.noOptionSources": string;
   "field.autocollect": (count: number) => string;
+  "field.autocollectEmpty": string;
+  "debug.openRawNode": string;
+  "debug.copyNodeId": string;
+  "debug.copyNodeIdToast": (id: string) => string;
+  "debug.logNodeInfo": string;
+  "debug.logNodeInfoToast": string;
+  "debug.rawViewBadge": string;
+  "view.tableNewColumn": string;
+  "view.sortAscending": string;
+  "view.sortDescending": string;
+  "commandLine.groupDebug": string;
   "field.sourceSupertag": string;
   "field.sourceSupertagNone": string;
   "field.minValue": string;

@@ -163,7 +163,7 @@ export const zhCNMessages: MessageCatalog = {
     "view.saveForEveryone": "保存为共享默认",
     "view.discardPersonal": "放弃修改",
     "view.tableLabel": (title) => `${title} 表格`,
-    "view.tableNameColumn": "名称",
+    "view.tableNameColumn": "标题",
     "view.tableTagsColumn": "标签",
     "view.tableEmpty": "暂无匹配项。",
     "view.tableAddRow": "新建行",

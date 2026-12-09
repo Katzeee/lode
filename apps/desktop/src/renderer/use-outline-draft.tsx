@@ -10,7 +10,7 @@ import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
 import {
   extendPath,
   pathKeyOf,
-  plainText,
+  runsTextLength,
   stableAddressKey,
   type NodePath,
   type TreeRow,
@@ -86,7 +86,7 @@ export function useOutlineDraft({
       const parentPathKey = pathKeyOf(parentPath);
       const target = sameAddress(parent, root) ? visible.at(-1) : visible.find((row) => row.pathKey === parentPathKey);
       if (target !== undefined) {
-        pane.directFocus(target.line.node, plainText(target.line.name).length, undefined, target.pathKey);
+        pane.directFocus(target.line.node, runsTextLength(target.line.name), undefined, target.pathKey);
       } else if (!sameAddress(parent, root)) {
         pane.directFocus(parent, 0, undefined, parentPathKey);
       }

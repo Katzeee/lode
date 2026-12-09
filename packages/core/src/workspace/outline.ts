@@ -60,7 +60,8 @@ export type Outline = {
 
 export function readNodeHeader(graph: Graph, address: NodeAddress): NodeHeader {
   const node = resolveAddress(graph, address);
-  return readHeader(graph, node, node);
+  const label = kindAt(graph, node) === "tuple" ? (definitionAt(graph, node) ?? node) : node;
+  return readHeader(graph, node, label);
 }
 
 function readHeader(graph: Graph, node: NodeAddress, label: NodeAddress): NodeHeader {

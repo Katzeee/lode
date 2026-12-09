@@ -3,6 +3,7 @@
 import * as alias from "../commands/alias.ts";
 import * as deletion from "../commands/delete.ts";
 import * as done from "../commands/done.ts";
+import * as editors from "../commands/editors.ts";
 import * as fields from "../commands/fields.ts";
 import * as homepage from "../commands/homepage.ts";
 import * as inline from "../commands/inline.ts";
@@ -49,16 +50,18 @@ export const makeFieldDiscoverable = editorCommand(fields.makeFieldDiscoverable)
 export const setTupleVertical = editorCommand(tuples.setTupleVertical);
 export const toggleCheckboxField = editorCommand(tuples.toggleCheckboxField);
 export const becomeTuple = editorCommand(tuples.becomeTuple);
+export const insertFieldTuple = editorCommand(tuples.insertFieldTuple);
 
 export const setNodeView = editorCommand(views.setNodeView);
 export const setViewType = editorCommand(views.setViewType);
 export const setViewSort = editorCommand(views.setViewSort);
 export const setViewFilters = editorCommand(views.setViewFilters);
 export const setViewColumns = editorCommand(views.setViewColumns);
+export const addBlankTableColumn = editorCommand(views.addBlankTableColumn);
 export const savePersonalViewAsDefault = editorCommand(views.savePersonalViewAsDefault);
 export const discardPersonalView = editorCommand(views.discardPersonalView);
-export const addWorkspaceEditor = editorCommand(views.addWorkspaceEditor);
-export const removeWorkspaceEditor = editorCommand(views.removeWorkspaceEditor);
+export const addWorkspaceEditor = editorCommand(editors.addWorkspaceEditor);
+export const removeWorkspaceEditor = editorCommand(editors.removeWorkspaceEditor);
 
 export const addSupertagSearchTab = editorCommand(homepage.addSupertagSearchTab);
 export const addSupertagNoteTab = editorCommand(homepage.addSupertagNoteTab);

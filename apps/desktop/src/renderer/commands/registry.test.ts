@@ -61,6 +61,7 @@ function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}
     ui: {
       openNode: () => {},
       openConfigure: () => {},
+      openRawNode: () => {},
       openToday: () => {},
       openSearch: () => {},
       openCommandLine: () => {},
@@ -106,6 +107,7 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
       ui: {
         openNode: () => {},
         openConfigure: () => {},
+        openRawNode: () => {},
         openToday: () => {},
         openSearch: () => {},
         openCommandLine: () => {},
@@ -121,17 +123,46 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
       },
     });
 
-    // Multi-selection row menu includes batch Add tag, Remove tag submenu, Show checkbox, and Delete N selected nodes.
+    // Trimmed row-menu keeps only core actions (batch delete on multi-selection); richer commands stay in Command Line.
     const rowMenuIds = resolveMenuGroups("row-menu", multiCtx)
       .flat()
       .map((item) => item.id);
-    ok(rowMenuIds.includes("tag.add"));
-    ok(rowMenuIds.includes("tag.remove"));
-    ok(rowMenuIds.includes("done.toggleShowCheckbox"));
     ok(rowMenuIds.includes("outline.deleteNode"));
-    // Single-node-only commands (openNode, pin) are hidden when multiple nodes are selected.
+    strictEqual(rowMenuIds.includes("tag.add"), false);
+    strictEqual(rowMenuIds.includes("done.toggleShowCheckbox"), false);
     strictEqual(rowMenuIds.includes("nav.openNode"), false);
     strictEqual(rowMenuIds.includes("nav.togglePin"), false);
+
+    // Single-row context menu keeps the focused core set (View as, Show/Hide view toolbar, Copy/Paste reference, Pin, Delete).
+    const singleCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: replica.system.home,
+        focusedRow: visible[0],
+        selectedRows: [],
+        isTrashRoot: false,
+        onPasteAtRow: () => {},
+        onDeleteRows: () => {},
+      },
+    });
+    const singleRowMenuIds = resolveMenuGroups("row-menu", singleCtx)
+      .flat()
+      .map((item) => item.id);
+    deepStrictEqual(singleRowMenuIds, [
+      "nav.togglePin",
+      "reference.copy",
+      "reference.paste",
+      "view.viewAs",
+      "view.toggleToolbar",
+      "outline.deleteNode",
+    ]);
+
+    // Debug commands are available exclusively in Command Line (never in row-menu).
+    const debugHits = resolveCommandLineItems(singleCtx, "debug");
+    ok(debugHits.some((item) => item.id === "debug.openRawNode"));
+    ok(debugHits.some((item) => item.id === "debug.copyNodeId"));
+    ok(debugHits.some((item) => item.id === "debug.logNodeInfo"));
+    strictEqual(singleRowMenuIds.includes("debug.openRawNode"), false);
 
     // Executing tag.add via registry passes both selected hosts.
     strictEqual(executeRegistryCommand("tag.add", multiCtx), true);
