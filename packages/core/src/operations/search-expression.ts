@@ -95,80 +95,121 @@ export function replaceSearchExpressionClauses(
   clauses: readonly SearchClauseSpec[],
   generation?: SearchGeneration,
 ): NodeId | undefined {
-  const container = ensureSearchExpressionContainer(writer, searchNode, generation);
-  if (container === undefined) {
+  const resolvedGen = generation ?? searchGenerationRead(writer.graph, searchNode);
+  if (resolvedGen === undefined) {
     return undefined;
   }
+  const containerId = searchExpressionId(searchNode, resolvedGen);
+  const bindInitial = !writer.graph.store.has(containerId);
+  const container = ensureDerivedContainer(writer, searchNode, containerId);
   for (const existing of [...listedNodes(writer.graph, container)]) {
     deleteMe(writer, existing, container);
   }
   for (const clause of clauses) {
-    appendClauseNode(writer, container, clause);
+    appendClauseNode(writer, container, clause, bindInitial);
   }
   return container;
 }
 
+function listClauseTarget(writer: Writer, parent: NodeId, target: NodeId, bindToParent: boolean): void {
+  if (bindToParent) {
+    if (!listedNodes(writer.graph, parent).includes(target)) {
+      writer.establish([{ type: "listing", parent, id: target }]);
+    }
+    return;
+  }
+  listUnder(writer, target, parent);
+}
+
+function createTextClauseNode(writer: Writer, parent: NodeId, text: string, bindToParent: boolean): NodeId {
+  const node = newNodeId();
+  if (bindToParent) {
+    writer.create([
+      { id: node, parent, boundOwner: parent, listed: true, nameBase: text !== "" ? [{ insert: text }] : undefined },
+    ]);
+    return node;
+  }
+  writer.create([{ id: node, parent, listed: true }]);
+  if (text !== "") {
+    writableName(writer.graph, node).insert(0, text);
+  }
+  return node;
+}
+
 /** Compiles one `SearchClauseSpec` into real graph node(s)/tuple(s) listed under `parent`. */
-export function appendClauseNode(writer: Writer, parent: NodeId, clause: SearchClauseSpec): NodeId {
+export function appendClauseNode(
+  writer: Writer,
+  parent: NodeId,
+  clause: SearchClauseSpec,
+  bindToParent = false,
+): NodeId {
   const { graph } = writer;
   const { system } = graph;
+  const boundOwner = bindToParent ? parent : undefined;
 
   switch (clause.type) {
     case "supertag":
-      listUnder(writer, clause.tag, parent);
+      listClauseTarget(writer, parent, clause.tag, bindToParent);
       return clause.tag;
     case "hasField":
-      listUnder(writer, clause.field, parent);
+      listClauseTarget(writer, parent, clause.field, bindToParent);
       return clause.field;
     case "done": {
       const sentinel = clause.done ? system.searchDone : system.searchNotDone;
-      listUnder(writer, sentinel, parent);
+      listClauseTarget(writer, parent, sentinel, bindToParent);
       return sentinel;
     }
     case "todo":
-      listUnder(writer, system.searchTodo, parent);
+      listClauseTarget(writer, parent, system.searchTodo, bindToParent);
       return system.searchTodo;
-    case "text": {
-      const node = newNodeId();
-      writer.create([{ id: node, parent, listed: true }]);
-      if (clause.text !== "") {
-        writableName(graph, node).insert(0, clause.text);
-      }
-      return node;
-    }
+    case "text":
+      return createTextClauseNode(writer, parent, clause.text, bindToParent);
     case "childOf":
-      return createOperatorTuple(writer, parent, system.searchChildOf, [resolveSearchTargetSpec(graph, clause.parent)]);
+      return createOperatorTuple(
+        writer,
+        parent,
+        system.searchChildOf,
+        [resolveSearchTargetSpec(graph, clause.parent)],
+        bindToParent,
+      );
     case "ownedBy":
-      return createOperatorTuple(writer, parent, system.searchOwnedBy, [resolveSearchTargetSpec(graph, clause.owner)]);
+      return createOperatorTuple(
+        writer,
+        parent,
+        system.searchOwnedBy,
+        [resolveSearchTargetSpec(graph, clause.owner)],
+        bindToParent,
+      );
     case "linksTo":
-      return createOperatorTuple(writer, parent, system.searchLinksTo, [resolveSearchTargetSpec(graph, clause.target)]);
+      return createOperatorTuple(
+        writer,
+        parent,
+        system.searchLinksTo,
+        [resolveSearchTargetSpec(graph, clause.target)],
+        bindToParent,
+      );
     case "field": {
       const tuple = newNodeId();
-      writer.create([{ id: tuple, parent, listed: true, kind: "tuple", tupleDefinitionId: clause.field }]);
+      writer.create([{ id: tuple, parent, boundOwner, listed: true, kind: "tuple", tupleDefinitionId: clause.field }]);
       switch (clause.match.kind) {
         case "defined":
-          listUnder(writer, system.searchDefined, tuple);
+          listClauseTarget(writer, tuple, system.searchDefined, bindToParent);
           break;
         case "notDefined":
-          listUnder(writer, system.searchNotDefined, tuple);
+          listClauseTarget(writer, tuple, system.searchNotDefined, bindToParent);
           break;
         case "set":
-          listUnder(writer, system.searchSet, tuple);
+          listClauseTarget(writer, tuple, system.searchSet, bindToParent);
           break;
         case "notSet":
-          listUnder(writer, system.searchNotSet, tuple);
+          listClauseTarget(writer, tuple, system.searchNotSet, bindToParent);
           break;
         case "equals":
-          listUnder(writer, resolveSearchTargetSpec(graph, clause.match.value), tuple);
+          listClauseTarget(writer, tuple, resolveSearchTargetSpec(graph, clause.match.value), bindToParent);
           break;
-        case "text": {
-          const val = newNodeId();
-          writer.create([{ id: val, parent: tuple, listed: true }]);
-          if (clause.match.value !== "") {
-            writableName(graph, val).insert(0, clause.match.value);
-          }
+        case "text":
+          createTextClauseNode(writer, tuple, clause.match.value, bindToParent);
           break;
-        }
       }
       return tuple;
     }
@@ -178,17 +219,20 @@ export function appendClauseNode(writer: Writer, parent: NodeId, clause: SearchC
       const outer = newNodeId();
       const inner = newNodeId();
       writer.create([
-        { id: outer, parent, listed: true, kind: "tuple", tupleDefinitionId: op },
-        { id: inner, parent: outer, listed: true, kind: "tuple", tupleDefinitionId: clause.field },
+        { id: outer, parent, boundOwner, listed: true, kind: "tuple", tupleDefinitionId: op },
+        {
+          id: inner,
+          parent: outer,
+          boundOwner: bindToParent ? outer : undefined,
+          listed: true,
+          kind: "tuple",
+          tupleDefinitionId: clause.field,
+        },
       ]);
       if (typeof clause.value === "string" && !graph.store.has(clause.value as NodeId)) {
-        const literal = newNodeId();
-        writer.create([{ id: literal, parent: inner, listed: true }]);
-        if (clause.value !== "") {
-          writableName(graph, literal).insert(0, clause.value);
-        }
+        createTextClauseNode(writer, inner, clause.value, bindToParent);
       } else {
-        listUnder(writer, clause.value as NodeId, inner);
+        listClauseTarget(writer, inner, clause.value as NodeId, bindToParent);
       }
       return outer;
     }
@@ -196,26 +240,43 @@ export function appendClauseNode(writer: Writer, parent: NodeId, clause: SearchC
     case "or": {
       const op = clause.type === "and" ? system.searchAnd : system.searchOr;
       const tuple = newNodeId();
-      writer.create([{ id: tuple, parent, listed: true, kind: "tuple", tupleDefinitionId: op }]);
+      writer.create([{ id: tuple, parent, boundOwner, listed: true, kind: "tuple", tupleDefinitionId: op }]);
       for (const sub of clause.clauses) {
-        appendClauseNode(writer, tuple, sub);
+        appendClauseNode(writer, tuple, sub, bindToParent);
       }
       return tuple;
     }
     case "not": {
       const tuple = newNodeId();
-      writer.create([{ id: tuple, parent, listed: true, kind: "tuple", tupleDefinitionId: system.searchNot }]);
-      appendClauseNode(writer, tuple, clause.clause);
+      writer.create([
+        { id: tuple, parent, boundOwner, listed: true, kind: "tuple", tupleDefinitionId: system.searchNot },
+      ]);
+      appendClauseNode(writer, tuple, clause.clause, bindToParent);
       return tuple;
     }
   }
 }
 
-function createOperatorTuple(writer: Writer, parent: NodeId, operator: NodeId, targets: readonly NodeId[]): NodeId {
+function createOperatorTuple(
+  writer: Writer,
+  parent: NodeId,
+  operator: NodeId,
+  targets: readonly NodeId[],
+  bindToParent: boolean,
+): NodeId {
   const tuple = newNodeId();
-  writer.create([{ id: tuple, parent, listed: true, kind: "tuple", tupleDefinitionId: operator }]);
+  writer.create([
+    {
+      id: tuple,
+      parent,
+      boundOwner: bindToParent ? parent : undefined,
+      listed: true,
+      kind: "tuple",
+      tupleDefinitionId: operator,
+    },
+  ]);
   for (const target of targets) {
-    listUnder(writer, target, tuple);
+    listClauseTarget(writer, tuple, target, bindToParent);
   }
   return tuple;
 }

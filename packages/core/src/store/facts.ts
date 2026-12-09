@@ -128,6 +128,8 @@ export const creation = {
   description: creationFact<string>(DESCRIPTION, (value) => value !== ""),
   journalDate: creationFact<JournalDate>(JOURNAL_DATE),
   sourceId: creationFact<NodeId>("sourceId"),
+  /** Physical owner this node was co-created as a structural constituent of (presence follows that owner while it stays directly owned by it). */
+  boundOwner: creationFact<NodeId>("boundOwner"),
   sharedView: creationFact<NodeViewConfig>("sharedView"),
   doneState: creationFact<DoneRecord>("doneState"),
   showCheckbox: creationFact<boolean>("showCheckbox"),
@@ -153,6 +155,7 @@ export type CreationFacts = {
   id: NodeId;
   tags?: readonly tagEntryStore.TagEntryRecord[];
   tableFieldDefaults?: readonly tableDefaults.TableFieldDefaultRecord[];
+  fieldNursery?: readonly tableDefaults.TableFieldDefaultRecord[];
 } & {
   [K in keyof typeof creation]?: ValueOf<(typeof creation)[K]>;
 };
@@ -173,7 +176,10 @@ export function writeCreationFacts(store: Store, facts: CreationFacts): void {
     tagEntryStore.writeTagBaseEntries(map, facts.tags);
   }
   if (facts.tableFieldDefaults !== undefined && facts.tableFieldDefaults.length > 0) {
-    tableDefaults.writeTableFieldDefaultBaseEntries(map, facts.tableFieldDefaults);
+    tableFieldDefaults.writeBase(map, facts.tableFieldDefaults);
+  }
+  if (facts.fieldNursery !== undefined && facts.fieldNursery.length > 0) {
+    fieldNursery.writeBase(map, facts.fieldNursery);
   }
 }
 

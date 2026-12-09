@@ -17,6 +17,9 @@ import { outlineLines } from "./outline.ts";
 import { definitionAt, isTupleAt } from "./readers.ts";
 import { resolveAddress } from "./resolve.ts";
 
+/** Ad-hoc fields registered via `becomeTuple` stay surfaced as candidate fields for 24h (reference `uge = 86400`). */
+const FIELD_NURSERY_WINDOW_MS = 86_400 * 1000;
+
 /**
  * Own optional fields of `address` followed by inherited optional fields from its supertag
  * inheritance chain (`allTemplates`), deduplicated by field definition id (own entries win).
@@ -103,11 +106,16 @@ export function readCandidateFields(graph: Graph, address: NodeAddress): NodeId[
       fields.push(entry.field);
     }
   }
+  const now = Date.now();
   const collectNursery = (tag: NodeId): void => {
-    for (const field of fieldNursery.read(graph.store, tag)) {
-      if (!seen.has(field) && isUsableOptionalFieldDefinition(graph, field)) {
-        seen.add(field);
-        fields.push(field);
+    for (const entry of fieldNursery.readEntries(graph.store, tag)) {
+      const createdAt = entry.createdAt ?? graph.store.ownership.createdAt(entry.field);
+      if (createdAt !== undefined && now - createdAt >= FIELD_NURSERY_WINDOW_MS) {
+        continue;
+      }
+      if (!seen.has(entry.field) && isUsableOptionalFieldDefinition(graph, entry.field)) {
+        seen.add(entry.field);
+        fields.push(entry.field);
       }
     }
   };

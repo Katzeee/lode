@@ -116,13 +116,23 @@ export function dateInsert(date: string): Delta<string> {
   return { insert: ANCHOR, attributes: { date } };
 }
 
-/** Every inline date mark carried by `name`, in text order. */
+/** Every inline date mark carried by `name`, counted per anchor in text order. */
 export function inlineDates(name: readonly Delta<string>[]): string[] {
   const dates: string[] = [];
   for (const delta of name) {
     const value = delta.attributes?.date;
-    if (typeof value === "string" && value !== "") {
-      dates.push(value);
+    const text = typeof delta.insert === "string" ? delta.insert : "";
+    if (typeof value === "string" && value !== "" && text.length > 0) {
+      let anchors = 0;
+      for (const ch of text) {
+        if (ch === ANCHOR) {
+          anchors++;
+        }
+      }
+      const count = anchors > 0 ? anchors : 1;
+      for (let i = 0; i < count; i++) {
+        dates.push(value);
+      }
     }
   }
   return dates;
@@ -154,6 +164,18 @@ export function parseIsoDateMark(raw: string): { readonly start: string; readonl
   return parts.length === 2 && isValidCivilDate(parts[0]!) && isValidCivilDate(parts[1]!)
     ? { start: parts[0]!, end: parts[1]! }
     : undefined;
+}
+
+/** True when `container` (a date or date range) covers `target` (`c.start <= t.start && c.end >= t.end`). */
+export function dateMarkContains(containerRaw: string, targetRaw: string): boolean {
+  const container = parseIsoDateMark(containerRaw);
+  const target = parseIsoDateMark(targetRaw);
+  if (container === undefined || target === undefined) {
+    return false;
+  }
+  const cEnd = container.end ?? container.start;
+  const tEnd = target.end ?? target.start;
+  return cEnd >= container.start && tEnd >= target.start && container.start <= target.start && cEnd >= tEnd;
 }
 
 /** The length of a name in UTF-16 code units, inline anchors included. */

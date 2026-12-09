@@ -24,14 +24,57 @@ export function matchesSearchExpressionSpec(
   searchNode: NodeId,
   clauses: readonly SearchClauseSpec[],
 ): boolean {
+  const normalized = dedupeClauseSpecs(graph, clauses);
   const container = searchExpressionContainerOf(graph, searchNode);
   if (container === undefined) {
-    return clauses.length === 0;
+    return normalized.length === 0;
   }
   const existing = liveChildClauses(graph, container);
   return (
-    existing.length === clauses.length && existing.every((node, idx) => matchesClauseSpec(graph, node, clauses[idx]!))
+    existing.length === normalized.length &&
+    existing.every((node, idx) => matchesClauseSpec(graph, node, normalized[idx]!))
   );
+}
+
+function referencedClauseTarget(graph: Graph, spec: SearchClauseSpec): NodeId | undefined {
+  switch (spec.type) {
+    case "supertag":
+      return spec.tag;
+    case "hasField":
+      return spec.field;
+    case "done":
+      return spec.done ? graph.system.searchDone : graph.system.searchNotDone;
+    case "todo":
+      return graph.system.searchTodo;
+    case "text":
+    case "childOf":
+    case "ownedBy":
+    case "linksTo":
+    case "field":
+    case "lt":
+    case "gt":
+    case "and":
+    case "or":
+    case "not":
+      return undefined;
+  }
+}
+
+/** Deduplicates repeated direct-reference clauses in first-seen order to match listing deduplication during compilation. */
+function dedupeClauseSpecs(graph: Graph, clauses: readonly SearchClauseSpec[]): SearchClauseSpec[] {
+  const seen = new Set<NodeId>();
+  const result: SearchClauseSpec[] = [];
+  for (const clause of clauses) {
+    const ref = referencedClauseTarget(graph, clause);
+    if (ref !== undefined) {
+      if (seen.has(ref)) {
+        continue;
+      }
+      seen.add(ref);
+    }
+    result.push(clause);
+  }
+  return result;
 }
 
 function liveChildClauses(graph: Graph, parent: NodeId): NodeId[] {
@@ -79,9 +122,8 @@ function matchesClauseSpec(graph: Graph, node: NodeId, spec: SearchClauseSpec): 
         return false;
       }
       const subs = liveChildClauses(graph, node);
-      return (
-        subs.length === spec.clauses.length && subs.every((sub, i) => matchesClauseSpec(graph, sub, spec.clauses[i]!))
-      );
+      const expected = dedupeClauseSpecs(graph, spec.clauses);
+      return subs.length === expected.length && subs.every((sub, i) => matchesClauseSpec(graph, sub, expected[i]!));
     }
     case "not": {
       if (!isTupleType(graph, node) || tupleDefinitionRead(graph, node) !== system.searchNot) {

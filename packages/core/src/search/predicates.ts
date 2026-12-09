@@ -1,11 +1,14 @@
 // Purpose: Implements field, comparison, descendant, link, and inline-date matching predicates for graph search expressions.
 
 import { hasName, nameOf, nameString } from "../graph/content.ts";
+import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
+import { isHomepageContainer } from "../graph/homepage.ts";
 import { inlineNodes } from "../graph/inline.ts";
 import { listedNodes, lists } from "../graph/occurrences.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
-import { isInsideSearchExpression } from "../graph/search-expression.ts";
+import { isInsideSearchExpression, isSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
@@ -13,7 +16,7 @@ import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { ANCHOR, inlineDates } from "../store/text.ts";
+import { ANCHOR, dateMarkContains, inlineDates } from "../store/text.ts";
 
 const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
 
@@ -51,49 +54,41 @@ export function fieldTuplesOn(graph: Graph, candidate: NodeId, fieldDef: NodeId)
   return result;
 }
 
-/** True when `candidate` is a strict descendant of `ancestor` by ownership or listing tree (`zh` -> `Ih`). */
+/** True when `candidate` is a strict ownership descendant of `ancestor`, excluding derived containers. */
 export function isDescendantOf(graph: Graph, candidate: NodeId, ancestor: NodeId): boolean {
   if (candidate === ancestor) {
     return false;
   }
-  const ownerVisited = new Set<NodeId>();
-  for (
-    let current = ownerOf(graph, candidate);
-    current !== undefined && !ownerVisited.has(current);
-    current = ownerOf(graph, current)
-  ) {
+  const visited = new Set<NodeId>([candidate]);
+  for (let current = ownerOf(graph, candidate); current !== undefined && !visited.has(current);) {
     if (current === ancestor) {
       return true;
     }
-    ownerVisited.add(current);
-  }
-  const stack = [...listedNodes(graph, ancestor)];
-  const visited = new Set<NodeId>([ancestor]);
-  while (stack.length > 0) {
-    const current = stack.pop()!;
-    if (current === candidate) {
-      return true;
-    }
-    if (visited.has(current) || !isPresent(graph, current) || isInTrash(graph, current)) {
-      continue;
+    if (current === graph.system.trash || isDerivedInternalContainer(graph, current)) {
+      return false;
     }
     visited.add(current);
-    for (const child of listedNodes(graph, current)) {
-      if (!visited.has(child)) {
-        stack.push(child);
-      }
-    }
+    current = ownerOf(graph, current);
   }
   return false;
 }
 
-/** Matches a bare inline-date clause against candidate's own name or field values, excluding raw date value nodes. */
+function isDerivedInternalContainer(graph: Graph, node: NodeId): boolean {
+  return (
+    isSearchExpressionContainer(graph, node) ||
+    isHomepageContainer(graph, node) ||
+    isOptionalFieldsContainer(graph, node) ||
+    isFieldConfigContainer(graph, node)
+  );
+}
+
+/** Matches a bare inline-date clause via `dateMarkContains` on name or pure-date field values, excluding pure date nodes. */
 export function matchesBareDateClause(graph: Graph, candidate: NodeId, clauseDates: readonly string[]): boolean {
-  if (isPureInlineDateTupleValue(graph, candidate)) {
+  if (isPureInlineDateNode(graph, candidate)) {
     return false;
   }
   const ownDates = inlineDates(nameOf(graph, candidate));
-  if (clauseDates.some((date) => ownDates.includes(date))) {
+  if (clauseDates.some((clauseDate) => ownDates.some((ownDate) => dateMarkContains(clauseDate, ownDate)))) {
     return true;
   }
   for (const line of outlineLines(graph, candidate)) {
@@ -102,8 +97,12 @@ export function matchesBareDateClause(graph: Graph, candidate: NodeId, clauseDat
       continue;
     }
     for (const val of nonEmptyFieldValues(graph, entry)) {
-      const valDates = inlineDates(nameOf(graph, storedNode(val)));
-      if (clauseDates.some((date) => valDates.includes(date))) {
+      const valId = storedNode(val);
+      if (!isPureInlineDateNode(graph, valId)) {
+        continue;
+      }
+      const firstDate = inlineDates(nameOf(graph, valId))[0];
+      if (firstDate !== undefined && clauseDates.some((clauseDate) => dateMarkContains(clauseDate, firstDate))) {
         return true;
       }
     }
@@ -157,7 +156,7 @@ export function matchesFieldTuple(
       }
       if (queryDates.length > 0) {
         const candDates = inlineDates(nameOf(graph, candId));
-        if (queryDates.some((date) => candDates.includes(date))) {
+        if (queryDates.some((qDate) => candDates.some((cDate) => dateMarkContains(qDate, cDate)))) {
           return true;
         }
       }
@@ -241,11 +240,7 @@ function nonEmptyFieldValues(graph: Graph, tuple: NodeAddress): NodeAddress[] {
   return values;
 }
 
-function isPureInlineDateTupleValue(graph: Graph, node: NodeId): boolean {
-  const owner = ownerOf(graph, node);
-  if (owner === undefined || !isTupleType(graph, owner)) {
-    return false;
-  }
+function isPureInlineDateNode(graph: Graph, node: NodeId): boolean {
   const dates = inlineDates(nameOf(graph, node));
   return dates.length > 0 && nameString(graph, node).replaceAll(ANCHOR, "").trim() === "";
 }

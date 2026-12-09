@@ -1,19 +1,23 @@
 // Purpose: Resolves a projected address to the current copy materialized for it, or to the projection itself.
 
-import {
-  fieldOptionsContainerOf,
-  fieldOptionSourcesContainerOf,
-  isFieldOptionsContainer,
-  isFieldOptionSourcesContainer,
-} from "../graph/field-containers.ts";
+import { searchGenerationRead } from "../graph/document-type.ts";
+import { isFieldOptionsContainer, isFieldOptionSourcesContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
-import { homepageContainerOf, isHomepageContainer } from "../graph/homepage.ts";
-import { isOptionalFieldsContainer, optionalFieldsContainerOf } from "../graph/optional-fields.ts";
+import { isHomepageContainer } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
-import { isSearchExpressionContainer, searchExpressionContainerOf } from "../graph/search-expression.ts";
-import { allocatedGenerations, nextDerivedId } from "../store/derived-id.ts";
+import { isSearchExpressionContainer } from "../graph/search-expression.ts";
+import {
+  allocatedGenerations,
+  fieldOptionsId,
+  fieldOptionSourcesId,
+  homepageId,
+  nextDerivedId,
+  optionalFieldsId,
+  searchExpressionId,
+} from "../store/derived-id.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { copyId, isProjected, type NodeAddress, type Projected } from "./address.ts";
+import { copyId, isProjected, sameAddress, type NodeAddress, type Projected } from "./address.ts";
 
 /**
  * What an address reads now. A NodeId is itself, even once its node has retired from a role: a
@@ -48,42 +52,62 @@ export function resolveAddress(graph: Graph, address: NodeAddress): NodeAddress 
   return derivedCopy ?? resolved;
 }
 
+type DerivedRole = {
+  readonly owner: NodeAddress;
+  readonly derive: (copyOwner: NodeId) => NodeId;
+  readonly isActive?: (copyOwner: NodeId) => boolean;
+};
+
 /**
- * Derived containers owned by a copied template node are materialized under their derived role ID
- * (`homepage`, `optionalFields`, `fieldOptions`, `fieldOptionSources`, `searchExpression`) rather
- * than `copyId`, so a projected address pointing at a template's derived container resolves to the
- * materialized owner's matching container once that owner is copied.
+ * Recognizes a derived container (directly or through nested projection layers) and returns its
+ * owner address together with the exact generation-preserving ID rule `Copier.#ownDerivedContainer`
+ * allocates. Search expressions copied from a template always materialize at `"creation"`
+ * generation, so an older projected address never redirects into a later re-activated search.
  */
-function resolveDerivedContainerCopy(graph: Graph, resolved: Projected, instance: NodeId): NodeId | undefined {
-  const { source } = resolved;
+function derivedSourceRole(graph: Graph, source: NodeAddress): DerivedRole | undefined {
   if (isProjected(source)) {
+    const inner = derivedSourceRole(graph, source.source);
+    return inner === undefined
+      ? undefined
+      : { owner: { ...source, source: inner.owner }, derive: inner.derive, isActive: inner.isActive };
+  }
+  const owner = ownerOf(graph, source);
+  if (owner === undefined) {
     return undefined;
   }
-  const sourceOwner = ownerOf(graph, source);
-  if (sourceOwner === undefined) {
-    return undefined;
-  }
-  let lookup: ((g: Graph, owner: NodeId) => NodeId | undefined) | undefined;
   if (isSearchExpressionContainer(graph, source)) {
-    lookup = searchExpressionContainerOf;
-  } else if (isHomepageContainer(graph, source)) {
-    lookup = homepageContainerOf;
-  } else if (isOptionalFieldsContainer(graph, source)) {
-    lookup = optionalFieldsContainerOf;
-  } else if (isFieldOptionsContainer(graph, source)) {
-    lookup = fieldOptionsContainerOf;
-  } else if (isFieldOptionSourcesContainer(graph, source)) {
-    lookup = fieldOptionSourcesContainerOf;
+    return {
+      owner,
+      derive: (copyOwner) => searchExpressionId(copyOwner, "creation"),
+      isActive: (copyOwner) => searchGenerationRead(graph, copyOwner) === "creation",
+    };
   }
-  if (lookup === undefined) {
+  if (isHomepageContainer(graph, source)) {
+    return { owner, derive: homepageId };
+  }
+  if (isOptionalFieldsContainer(graph, source)) {
+    return { owner, derive: optionalFieldsId };
+  }
+  if (isFieldOptionsContainer(graph, source)) {
+    return { owner, derive: fieldOptionsId };
+  }
+  return isFieldOptionSourcesContainer(graph, source) ? { owner, derive: fieldOptionSourcesId } : undefined;
+}
+
+function resolveDerivedContainerCopy(graph: Graph, resolved: Projected, instance: NodeId): NodeId | undefined {
+  if (sameAddress(resolved.source, resolved.root)) {
     return undefined;
   }
-  const copyOwner = resolveAddress(graph, { ...resolved, source: sourceOwner });
-  if (isProjected(copyOwner)) {
+  const role = derivedSourceRole(graph, resolved.source);
+  if (role === undefined) {
     return undefined;
   }
-  const copyContainer = lookup(graph, copyOwner);
-  return copyContainer !== undefined && isCurrentCopy(graph, copyContainer, instance) ? copyContainer : undefined;
+  const copyOwner = resolveAddress(graph, { ...resolved, source: role.owner });
+  if (isProjected(copyOwner) || (role.isActive !== undefined && !role.isActive(copyOwner))) {
+    return undefined;
+  }
+  const copyContainer = role.derive(copyOwner);
+  return isCurrentCopy(graph, copyContainer, instance) ? copyContainer : undefined;
 }
 
 /**
@@ -113,6 +137,12 @@ export function stableNodeId(graph: Graph, address: NodeAddress): NodeId {
   const resolved = resolveAddress(graph, address);
   if (!isProjected(resolved)) {
     return resolved;
+  }
+  if (!sameAddress(resolved.source, resolved.root)) {
+    const role = derivedSourceRole(graph, resolved.source);
+    if (role !== undefined) {
+      return role.derive(stableNodeId(graph, { ...resolved, source: role.owner }));
+    }
   }
   const materialized = {
     instance: stableNodeId(graph, resolved.instance),

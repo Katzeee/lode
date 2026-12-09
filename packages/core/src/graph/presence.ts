@@ -15,7 +15,27 @@ import type { Graph } from "./graph.ts";
  * reads present exactly when something supported hangs in it.
  */
 export function isPresent(graph: Graph, id: NodeId): boolean {
-  return graph.store.has(id) && reachesSupport(graph, id, new Set());
+  return graph.store.has(id) && checkPresent(graph, id, new Set());
+}
+
+/**
+ * A node is present via direct/descendant support, or—while still directly owned by the owner it was
+ * co-created as a structural constituent of (`boundOwner`) and not made real—whenever that owner is
+ * present. Moving the node elsewhere (such as Trash) breaks `physicalOwner === boundOwner` naturally.
+ */
+function checkPresent(graph: Graph, id: NodeId, visited: Set<NodeId>): boolean {
+  if (reachesSupport(graph, id, new Set())) {
+    return true;
+  }
+  if (visited.has(id) || real.read(graph.store, id)) {
+    return false;
+  }
+  const bound = creation.boundOwner.read(graph.store, id);
+  if (bound === undefined || graph.store.ownership.physicalOwner(id) !== bound) {
+    return false;
+  }
+  visited.add(id);
+  return checkPresent(graph, bound, visited);
 }
 
 function reachesSupport(graph: Graph, id: NodeId, visited: Set<NodeId>): boolean {

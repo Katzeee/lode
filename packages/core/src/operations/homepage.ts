@@ -6,7 +6,6 @@ import { defaultSearchId, homepageId, nextDerivedId, searchExpressionId } from "
 import type { NodeId } from "../store/node-id.ts";
 import { DEFAULT_SUPERTAG_SEARCH_VIEW } from "../views/view.ts";
 import { ensureDerivedContainer } from "./derived.ts";
-import { listUnder } from "./listing.ts";
 import type { Writer } from "./writer.ts";
 
 /** Ensures the supertag definition has its derived, unlisted homepage entries container. */
@@ -42,10 +41,11 @@ export function ensureDefaultSupertagSearch(writer: Writer, tag: NodeId): NodeId
     {
       id: exprContainer,
       parent: search,
+      boundOwner: search,
       listed: false,
       kind: "group",
     },
   ]);
-  listUnder(writer, tag, exprContainer);
+  writer.establish([{ type: "listing", parent: exprContainer, id: tag }]);
   return search;
 }

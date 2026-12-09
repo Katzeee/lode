@@ -12,7 +12,8 @@ import { homepageContainerOf } from "../../graph/homepage.ts";
 import { optionalFieldsContainerOf } from "../../graph/optional-fields.ts";
 import { descriptionRead, journalDateRead } from "../../graph/presence.ts";
 import { searchExpressionContainerOf } from "../../graph/search-expression.ts";
-import type { CreationFacts } from "../../store/facts.ts";
+import { fieldNursery, type CreationFacts } from "../../store/facts.ts";
+import type { TableFieldDefaultRecord } from "../../store/table-field-defaults.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { activeTags } from "../../tags/templates.ts";
 import { sharedViewRead, tableFieldDefaultEntriesRead } from "../../views/reads.ts";
@@ -47,11 +48,12 @@ export type ProjectedTagEntry = {
   readonly order: number;
 };
 
-/** A projected table field default preserving its source's stable entry id and Lamport order across copies. */
+/** A projected ordered field-set entry preserving its source's entry id, Lamport order, and optional timestamp. */
 export type ProjectedTableFieldDefault = {
   readonly entryId: string;
   readonly field: NodeAddress;
   readonly order: number;
+  readonly createdAt?: number;
 };
 
 /**
@@ -75,6 +77,7 @@ export type ProjectionReads = {
   readonly doneStateMapping: readonly ProjectedDoneMappingRule[] | undefined;
   readonly clearDoneStateMapping: readonly ProjectedDoneMappingRule[] | undefined;
   readonly tableFieldDefaults: readonly ProjectedTableFieldDefault[];
+  readonly fieldNursery: readonly ProjectedTableFieldDefault[];
   readonly remappedTargets: readonly NodeAddress[];
   readonly sourceId: NodeId;
   /** The copied name's runs, each mention with the address its target reads as when the name is mapped. */
@@ -111,6 +114,7 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
   const rawDoneMapping = ownDoneStateMapping(graph, stored);
   const rawClearDoneMapping = ownClearDoneStateMapping(graph, stored);
   const rawFieldDefaults = tableFieldDefaultEntriesRead(graph, stored);
+  const rawFieldNursery = fieldNursery.readEntries(graph.store, stored);
   const remappedTargets: NodeAddress[] = [];
   const fieldSourceSupertag =
     fieldConfig.sourceSupertag === undefined
@@ -126,13 +130,18 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     rawClearDoneMapping === undefined
       ? undefined
       : projectDoneMappingRules(graph, address, rawClearDoneMapping, remappedTargets);
-  const tableFieldDefaults = rawFieldDefaults.map((entry): ProjectedTableFieldDefault => {
-    const mapped = throughBoundary(graph, contextOf(address), entry.field);
-    if (isProjected(mapped)) {
-      remappedTargets.push(mapped);
-    }
-    return { entryId: entry.entryId, field: mapped, order: entry.order };
-  });
+  const projectFieldSet = (entries: readonly TableFieldDefaultRecord[]): ProjectedTableFieldDefault[] =>
+    entries.map((entry): ProjectedTableFieldDefault => {
+      const mapped = throughBoundary(graph, contextOf(address), entry.field);
+      if (isProjected(mapped)) {
+        remappedTargets.push(mapped);
+      }
+      return entry.createdAt === undefined
+        ? { entryId: entry.entryId, field: mapped, order: entry.order }
+        : { entryId: entry.entryId, field: mapped, order: entry.order, createdAt: entry.createdAt };
+    });
+  const tableFieldDefaults = projectFieldSet(rawFieldDefaults);
+  const copiedFieldNursery = projectFieldSet(rawFieldNursery);
   const children = childrenOf(graph, address).map((line) => line.node);
   const tags = projectedTagEntries(graph, address);
   const projectContainer = (container: NodeId | undefined): Projected | undefined => {
@@ -159,6 +168,7 @@ export function readProjection(graph: Graph, address: Projected): ProjectionRead
     doneStateMapping,
     clearDoneStateMapping,
     tableFieldDefaults,
+    fieldNursery: copiedFieldNursery,
     remappedTargets,
     sourceId: isProjected(source) ? storedNode(source) : source,
     name: nameOf(graph, stored).map((run) => {
@@ -212,11 +222,14 @@ export function creationFacts(
     tag: idOf(entry.tag),
     order: entry.order,
   }));
-  const tableFieldDefaults = reads.tableFieldDefaults.map((entry) => ({
-    entryId: entry.entryId,
-    field: softIdOf(entry.field),
-    order: entry.order,
-  }));
+  const materializeFieldSet = (entries: readonly ProjectedTableFieldDefault[]): TableFieldDefaultRecord[] =>
+    entries.map((entry) =>
+      entry.createdAt === undefined
+        ? { entryId: entry.entryId, field: softIdOf(entry.field), order: entry.order }
+        : { entryId: entry.entryId, field: softIdOf(entry.field), order: entry.order, createdAt: entry.createdAt },
+    );
+  const tableFieldDefaults = materializeFieldSet(reads.tableFieldDefaults);
+  const copiedFieldNursery = materializeFieldSet(reads.fieldNursery);
   const fc = reads.fieldConfig;
   return {
     id,
@@ -244,6 +257,7 @@ export function creationFacts(
     fieldMaxValue: fc.maxValue,
     fieldAutoInit: fc.autoInit !== DEFAULT_FIELD_CONFIG.autoInit ? fc.autoInit : undefined,
     tableFieldDefaults: tableFieldDefaults.length > 0 ? tableFieldDefaults : undefined,
+    fieldNursery: copiedFieldNursery.length > 0 ? copiedFieldNursery : undefined,
     tags: tags.length > 0 ? tags : undefined,
     sourceId: reads.sourceId,
     nameBase: name.length > 0 ? name : undefined,

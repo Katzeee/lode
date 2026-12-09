@@ -5,10 +5,12 @@ import { test, type TestContext } from "node:test";
 import {
   addFieldOption,
   addFieldOptionSource,
+  addSupertagNoteTab,
   addTag,
   becomeTuple,
   configureField,
   convertToSearch,
+  convertToSupertag,
   create,
   createOptionalField,
   createSupertag,
@@ -408,6 +410,40 @@ test("becomeTuple registers new local fields in supertag field nursery, deduplic
   ok(w.undo());
   ok(w.undo());
   deepStrictEqual(w.readCandidateFields(instB), []);
+
+  // Nested supertag materialization preserves fieldNursery, while entries older than 86400s expire.
+  const outerTag = w.execute(createSupertag, "Outer");
+  const nestedTag = named(w, "NestedTag", outerTag);
+  ok(w.execute(convertToSupertag, [nestedTag], outerTag));
+  const subInst = named(w, "Sub Inst");
+  ok(w.execute(addTag, [subInst], nestedTag));
+  const subLeaf = w.execute(create, subInst)!;
+  const subTuple = w.execute(becomeTuple, { parent: subInst, node: subLeaf }, { name: "Budget" }, "10k")!;
+  const budgetField = w.readOutline(subInst).rows.find((r) => r.node === subTuple)!.definition as NodeId;
+  ok(budgetField);
+
+  const outerInst = named(w, "Outer Inst");
+  ok(w.execute(addTag, [outerInst], outerTag));
+  const projectedTag = w.readOutline(outerInst).rows[0]!.node;
+  ok(isProjected(projectedTag));
+  deepStrictEqual(w.readCandidateFields(projectedTag), [budgetField]);
+
+  // Adding a homepage tab materializes the projected supertag; its fieldNursery candidate must survive.
+  ok(w.execute(addSupertagNoteTab, projectedTag, "Notes"));
+  const materializedTag = w.readOutline(outerInst).rows[0]!.node;
+  equal(isProjected(materializedTag), false);
+  deepStrictEqual(w.readCandidateFields(materializedTag), [budgetField]);
+
+  // Advancing wall clock beyond 86400s expires nursery candidates (matching reference `uge = 86400`).
+  const realNow = Date.now;
+  try {
+    const future = realNow() + 86_401 * 1000;
+    Date.now = () => future;
+    deepStrictEqual(w.readCandidateFields(nestedTag), []);
+    deepStrictEqual(w.readCandidateFields(materializedTag), []);
+  } finally {
+    Date.now = realNow;
+  }
 });
 
 test("checkbox virtual input slot toggles after concurrent value deletions, and concurrent date marks validate visibly", (t) => {
@@ -461,6 +497,23 @@ test("checkbox virtual input slot toggles after concurrent value deletions, and 
   exchange(a, b);
   equal(a.formatFieldValue(dueTuple), "2026-04-10");
   equal(a.validateFieldValue(dueTuple), undefined);
+
+  // 3. Peer 1 and Peer 2 concurrently write the SAME date into an empty date value node:
+  // Loro merges both anchors into one run, yet anchor counting still flags invalid-date and formats both.
+  const host2 = named(a, "Record 2");
+  ok(a.execute(addTag, [host2], tag));
+  const sameDueTuple = a.execute(insertOptionalField, host2, due.field)!;
+  const sameDueVal = a.readOutline(sameDueTuple).rows[0]!.node as NodeId;
+  exchange(a, b);
+  ok(a.execute(setDateValue, sameDueVal, "2026-04-10"));
+  ok(b.execute(setDateValue, sameDueVal, "2026-04-10"));
+  exchange(a, b);
+  equal(a.formatFieldValue(sameDueTuple), "2026-04-10, 2026-04-10");
+  equal(a.validateFieldValue(sameDueTuple)?.code, "invalid-date");
+  ok(b.undo());
+  exchange(a, b);
+  equal(a.formatFieldValue(sameDueTuple), "2026-04-10");
+  equal(a.validateFieldValue(sameDueTuple), undefined);
 });
 
 test("undoing the first option or option source and adding a new one leaves no lingering container reference in Trash", (t) => {

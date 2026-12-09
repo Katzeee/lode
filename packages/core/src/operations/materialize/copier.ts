@@ -47,6 +47,7 @@ export class Copier {
   readonly #reached = new Set<NodeId>();
   readonly #reads = new Map<NodeId, ProjectionReads>();
   readonly #pending = new PendingIdentity();
+  #boundDepth = 0;
 
   constructor(writer: Writer) {
     this.#writer = writer;
@@ -171,6 +172,7 @@ export class Copier {
           (each) => this.#softIdOf(each),
         ),
         parent,
+        boundOwner: this.#boundDepth > 0 && parent !== undefined ? parent : undefined,
         listed: listedByParent,
       },
     ]);
@@ -300,7 +302,12 @@ export class Copier {
     if (!this.#reserved.has(base)) {
       this.#reserved.set(base, targetId);
     }
-    this.#visit(resolved, { parent: host, listed: false });
+    this.#boundDepth++;
+    try {
+      this.#visit(resolved, { parent: host, listed: false });
+    } finally {
+      this.#boundDepth--;
+    }
   }
 
   /**

@@ -13,23 +13,28 @@ const DEFAULT_PREFIXES: FieldSetPrefixes = { base: "tfdBase|", add: "tfdAdd|", d
 type StoredTableFieldDefault = {
   readonly field: NodeId;
   readonly order: number;
+  readonly createdAt?: number;
 };
 
-/** One live adopted table field entry on a host, carrying its stable entry id, field definition id, and Lamport order. */
+/** One live adopted field entry on a host, carrying its stable entry id, field definition id, Lamport order, and optional timestamp. */
 export type TableFieldDefaultRecord = {
   readonly entryId: string;
   readonly field: NodeId;
   readonly order: number;
+  readonly createdAt?: number;
 };
 
-/** Writes per-entry creation-fact table field defaults (`<base><entryId>`), gated by `!real`. */
+/** Writes per-entry creation-fact ordered field entries (`<base><entryId>`), gated by `!real`. */
 export function writeTableFieldDefaultBaseEntries(
   facts: LoroMap,
   entries: readonly TableFieldDefaultRecord[],
   prefixes: FieldSetPrefixes = DEFAULT_PREFIXES,
 ): void {
   for (const entry of entries) {
-    const stored: StoredTableFieldDefault = { field: entry.field, order: entry.order };
+    const stored: StoredTableFieldDefault =
+      entry.createdAt === undefined
+        ? { field: entry.field, order: entry.order }
+        : { field: entry.field, order: entry.order, createdAt: entry.createdAt };
     facts.set(`${prefixes.base}${entry.entryId}`, stored);
   }
 }
@@ -68,7 +73,12 @@ export function activeTableFieldDefaultEntries(
     }
     const raw = facts.get(key) as StoredTableFieldDefault | undefined;
     if (raw !== undefined) {
-      active.set(entryId, { entryId, field: raw.field, order: raw.order });
+      active.set(
+        entryId,
+        raw.createdAt === undefined
+          ? { entryId, field: raw.field, order: raw.order }
+          : { entryId, field: raw.field, order: raw.order, createdAt: raw.createdAt },
+      );
     }
   }
   return [...active.values()].sort(compareOrderedEntry);
@@ -120,7 +130,7 @@ export function addTableFieldDefaultEntry(
     sub = nextSequence();
   }
   const entryId = `${command}:${sub}`;
-  const stored: StoredTableFieldDefault = { field, order: maxOrder + 1 };
+  const stored: StoredTableFieldDefault = { field, order: maxOrder + 1, createdAt: Date.now() };
   facts.set(`${prefixes.add}${entryId}`, stored);
   return entryId;
 }
@@ -163,6 +173,8 @@ export function createOrderedFieldSet(storage: FieldSetStorage, prefixes: FieldS
     readEntries,
     read: (store: Store, host: NodeId): NodeId[] =>
       activeTableFieldDefaults(storage.readMap(store, host), storage.includeBase(store, host), prefixes),
+    writeBase: (facts: LoroMap, entries: readonly TableFieldDefaultRecord[]): void =>
+      writeTableFieldDefaultBaseEntries(facts, entries, prefixes),
     add: (store: Store, host: NodeId, field: NodeId, command: CommandId): string | undefined =>
       addTableFieldDefaultEntry(
         storage.writeMap(store, host),
