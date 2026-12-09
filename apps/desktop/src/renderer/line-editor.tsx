@@ -12,8 +12,8 @@ import {
   editorAttributes,
   emitTagTrigger,
   flushLineComposition,
+  handleInlineAnchorClick,
   handleLinePaste,
-  handleMentionClick,
   handleReferenceCopy,
   sameAttributes,
   sameRuns,
@@ -92,7 +92,7 @@ export function LineEditor(props: LineEditorProps) {
           }
           return false;
         },
-        click: (active, event) => handleMentionClick(active, event, current.current.props),
+        click: (active, event) => handleInlineAnchorClick(active, event, current.current.props),
         copy: (active, event) => handleReferenceCopy(active, event, current.current.props),
         blur: (active) => {
           if (ime.phase !== "idle") {

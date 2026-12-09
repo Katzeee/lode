@@ -1,28 +1,16 @@
 // Purpose: Renders memoized, dependency-tracked table field cells via FieldValueControl and FieldValidationBadge, plus editable column headers and add-column controls.
 
 import { memo, useEffect, useState } from "react";
-import {
-  addressKey,
-  editText,
-  insertFieldTuple,
-  insertOptionalField,
-  sameAddress,
-  type NodeAddress,
-  type NodeId,
-  type OutlineNameRun,
-  type Workspace,
-} from "@lode/core";
+import { editText, sameAddress, type NodeAddress, type NodeId, type OutlineNameRun, type Workspace } from "@lode/core";
 import { Box, Button, DropdownMenu, Flex, Icon, Outline, Table } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { PageHeaderTarget } from "./commands/types.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
-import { todayIsoDate } from "./journal-format.ts";
 import { LineEditor, type Focus } from "./line-editor.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
 import {
   extendPath,
   pathKeyOf,
@@ -96,7 +84,6 @@ export function ColumnHeaderEditor({
 }
 
 type TableFieldCellProps = Readonly<{
-  itemAddress: NodeAddress;
   rowPath: NodePath;
   fieldId: NodeId;
   tupleAddress: NodeAddress | undefined;
@@ -110,7 +97,6 @@ function sameOptionalAddress(a: NodeAddress | undefined, b: NodeAddress | undefi
 function areCellPropsEqual(prev: TableFieldCellProps, next: TableFieldCellProps): boolean {
   return (
     prev.fieldId === next.fieldId &&
-    sameAddress(prev.itemAddress, next.itemAddress) &&
     sameOptionalAddress(prev.tupleAddress, next.tupleAddress) &&
     sameOptionalAddress(prev.tupleDefinition, next.tupleDefinition) &&
     pathKeyOf(prev.rowPath) === pathKeyOf(next.rowPath)
@@ -118,52 +104,17 @@ function areCellPropsEqual(prev: TableFieldCellProps, next: TableFieldCellProps)
 }
 
 export const TableFieldCell = memo(function TableFieldCellImpl({
-  itemAddress,
   rowPath,
   fieldId,
   tupleAddress,
   tupleDefinition,
 }: TableFieldCellProps) {
-  const { t } = useI18n();
-  const pane = useNodeTreePane();
-  const { replica, closing } = pane;
-  const { canInsertOptional, canAddField } = useWorkspaceRead(replica, () => {
-    if (tupleAddress !== undefined) {
-      return { canInsertOptional: false, canAddField: false };
-    }
-    const optional = replica.readAvailableOptionalFields(itemAddress).some((entry) => entry.field === fieldId);
-    const header = replica.readNodeHeader(itemAddress);
-    return {
-      canInsertOptional: optional,
-      canAddField: optional || header.offersChildInput,
-    };
-  }, [tupleAddress === undefined, addressKey(itemAddress), fieldId]);
+  const { replica, closing } = useNodeTreePane();
 
   if (tupleAddress === undefined) {
-    if (!canAddField) {
-      return (
-        <Outline.Root inset="inline">
-          <Outline.Placeholder disabled />
-        </Outline.Root>
-      );
-    }
-    const handleActivate = () => {
-      const created = canInsertOptional
-        ? replica.execute(insertOptionalField, itemAddress, fieldId)
-        : replica.execute(insertFieldTuple, itemAddress, fieldId, "", todayIsoDate());
-      if (created === undefined) {
-        return;
-      }
-      const firstSlot = replica.readOutline(created).rows[0]?.node;
-      if (firstSlot !== undefined) {
-        const tuplePath = extendPath(extendPath(rowPath, `cell:${fieldId}`), stableAddressKey(replica, created));
-        const slotPath = pathKeyOf(extendPath(tuplePath, stableAddressKey(replica, firstSlot)));
-        pane.directFocus(firstSlot, 0, undefined, slotPath);
-      }
-    };
     return (
       <Outline.Root inset="inline">
-        <Outline.Placeholder disabled={closing} label={t("view.tableAddField")} onActivate={handleActivate} />
+        <Outline.Placeholder disabled />
       </Outline.Root>
     );
   }
@@ -190,6 +141,7 @@ type TableAddColumnHeadProps = Readonly<{
   replica: Workspace;
   candidateFields: readonly NodeId[] | (() => readonly NodeId[]);
   columnSet: ReadonlySet<NodeId>;
+  isSupertagTable: boolean;
   closing: boolean;
   onAddBlankColumn: () => void;
   onToggleColumn: (fieldId: NodeId, checked: boolean) => void;
@@ -199,6 +151,7 @@ export function TableAddColumnHead({
   replica,
   candidateFields,
   columnSet,
+  isSupertagTable,
   closing,
   onAddBlankColumn,
   onToggleColumn,
@@ -212,13 +165,13 @@ export function TableAddColumnHead({
         <DropdownMenu.Trigger>
           <Button disabled={closing} size="sm" variant="ghost">
             <Icon glyph={Plus} size="xs" />
-            {t("view.tableAddColumn")}
+            {isSupertagTable ? t("view.tableAddField") : t("view.tableAddColumn")}
           </Button>
         </DropdownMenu.Trigger>
         <DropdownMenu.Content align="end">
           <DropdownMenu.Item disabled={closing} onSelect={onAddBlankColumn}>
             <Icon glyph={Plus} size="xs" />
-            {t("view.tableNewColumn")}
+            {isSupertagTable ? t("view.tableAddField") : t("view.tableNewColumn")}
           </DropdownMenu.Item>
           {resolvedCandidates.length > 0 && <DropdownMenu.Separator />}
           {resolvedCandidates.map((fieldId) => (

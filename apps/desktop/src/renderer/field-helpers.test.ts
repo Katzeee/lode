@@ -9,6 +9,7 @@ import {
   configureField,
   convertToSearch,
   create,
+  createOptionalField,
   createSupertag,
   editText,
   setDateValue,
@@ -28,7 +29,9 @@ import {
   isCheckboxTupleChecked,
   partitionHiddenFields,
 } from "./field-helpers.ts";
+import { inlineDateDayIso, inlineDateItems } from "./line-document.ts";
 import { viewToolbarCapabilities } from "./node-view-helpers.ts";
+import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
 import { buildOutlineTree, plainText, runsTextLength } from "./workspace-helpers.ts";
 
@@ -49,7 +52,7 @@ function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}
     ui: {
       openNode: () => {},
       openConfigure: () => {},
-      openRawNode: () => {},
+      openDebugInspector: () => {},
       openToday: () => {},
       openSearch: () => {},
       openCommandLine: () => {},
@@ -164,6 +167,29 @@ test("field helpers read checkbox, date, http url values and format validation m
     const dateRuns = replica.readNodeHeader(dateValue).name;
     strictEqual(plainText(dateRuns), "2026-12-15");
     strictEqual(runsTextLength(dateRuns), 1);
+    deepStrictEqual(inlineDateItems(dateRuns), [{ offset: 0, date: "2026-12-15" }]);
+    strictEqual(inlineDateDayIso("2026-12-15/2026-12-20"), "2026-12-15");
+    strictEqual(inlineDateDayIso("2026-12-15T09:30"), "2026-12-15");
+    strictEqual(inlineDateDayIso("not-a-date"), undefined);
+
+    // Presentation breadcrumbs hide a field definition's anonymous wrapper tuple and prefix Supertags with #.
+    const taskForCrumb = replica.execute(createSupertag, "Task");
+    const optField = replica.execute(createOptionalField, taskForCrumb, "DueDate")!;
+    const crumbs = buildPageBreadcrumbs(
+      replica,
+      optField.field,
+      replica.readNodeHeader(optField.field),
+      [...replica.readAncestors(optField.field)].reverse(),
+      false,
+      false,
+      "en",
+      t,
+      () => {},
+    );
+    deepStrictEqual(
+      crumbs.map((c) => c.label),
+      ["FieldValueReadTest", "Schema", "#Task"],
+    );
 
     strictEqual(defaultViewToolbarVisible(replica, host, replica.readNodeView(host)), false);
     strictEqual(viewToolbarCapabilities("outline").displayColumns, false);
@@ -220,8 +246,10 @@ test("field and search Command Registry commands configure fields, toggle layout
     ok(cmdIds.includes("field.configure"));
     ok(cmdIds.includes("field.toggleVertical"));
     ok(cmdIds.includes("field.makeDiscoverable"));
+    ok(cmdIds.includes("debug.inspectNode"));
+    ok(cmdIds.includes("debug.inspectField"));
 
-    // Create field is searchable by "create field" and works on non-empty rows by creating a child field tuple.
+    // Create field follows the reference system: available only on empty leaf ordinary rows, atomic in one Undo step.
     const nonEmptyCtx = makeContext(replica, {
       target: {
         kind: "outline-rows",
@@ -233,8 +261,29 @@ test("field and search Command Registry commands configure fields, toggle layout
         isTrashRoot: false,
       },
     });
-    const createFieldHits = resolveCommandLineItems(nonEmptyCtx, "create field");
-    ok(createFieldHits.some((item) => item.id === "field.convertToField"));
+    strictEqual(
+      resolveCommandLineItems(nonEmptyCtx, "create field").some((item) => item.id === "field.convertToField"),
+      false,
+    );
+
+    const emptyForField = replica.execute(create, replica.system.home)!;
+    const emptyRow = buildOutlineTree(replica, replica.system.home, new Map()).roots.find(
+      (row) => row.line.node === emptyForField,
+    )!;
+    const emptyCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: replica.system.home,
+        focusedRow: emptyRow,
+        selectedRows: [],
+        isTrashRoot: false,
+      },
+    });
+    ok(resolveCommandLineItems(emptyCtx, "create field").some((item) => item.id === "field.convertToField"));
+    ok(executeRegistryCommand("field.convertToField", emptyCtx));
+    strictEqual(replica.readNodeHeader(emptyForField).kind, "tuple");
+    ok(replica.undo());
+    strictEqual(replica.readNodeHeader(emptyForField).kind, undefined);
 
     ok(executeRegistryCommand("field.configure", tupleCtx));
     deepStrictEqual(configured, [def]);

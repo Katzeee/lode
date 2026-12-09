@@ -17,7 +17,7 @@ import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
 import { isCustomJournalName, isUntitledNode } from "./journal-format.ts";
-import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
+import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
 import { TagChips } from "./tag-chips.tsx";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
@@ -31,6 +31,7 @@ type EditablePageTitleProps = Readonly<{
   displayTitle: string;
   useFormattedTitle?: boolean;
   untitled: boolean;
+  closing: boolean;
   writable: boolean;
   onFocusTitle: () => void;
   onHistory: (action: "undo" | "redo") => void;
@@ -44,6 +45,7 @@ function EditablePageTitle({
   displayTitle,
   useFormattedTitle = false,
   untitled,
+  closing,
   writable,
   onFocusTitle,
   onHistory,
@@ -57,11 +59,21 @@ function EditablePageTitle({
     setEditing(false);
   }, [replica, node]);
 
+  const handleClickMention = (offset: number) => openInlineMention(runs, offset, onOpenNode);
+  const handleClickDate = (offset: number) => openInlineDate(replica, runs, offset, closing, onOpenNode);
+
   const hasRichAnchor = !useFormattedTitle && runs.some((run) => run.ref !== undefined || run.date !== undefined);
   const renderedTitle = untitled ? (
     <Text tone="subtle">{displayTitle}</Text>
   ) : hasRichAnchor ? (
-    <LineEditor focus={undefined} onFocus={onFocusTitle} runs={runs} writable={false} />
+    <LineEditor
+      focus={undefined}
+      onClickDate={handleClickDate}
+      onClickMention={handleClickMention}
+      onFocus={onFocusTitle}
+      runs={runs}
+      writable={false}
+    />
   ) : (
     displayTitle
   );
@@ -70,6 +82,8 @@ function EditablePageTitle({
     return (
       <LineEditor
         focus={undefined}
+        onClickDate={hasRichAnchor ? handleClickDate : undefined}
+        onClickMention={hasRichAnchor ? handleClickMention : undefined}
         onFocus={onFocusTitle}
         runs={hasRichAnchor ? runs : [{ text: displayTitle }]}
         writable={false}
@@ -105,12 +119,6 @@ function EditablePageTitle({
         replica.execute(editText, updated, edit.insertDelta);
       }
     };
-    const handleClickMention = (offset: number) => {
-      const mention = inlineMentionItems(runs).find((item) => item.offset === offset);
-      if (mention !== undefined) {
-        onOpenNode(mention.ref);
-      }
-    };
     return (
       <LineEditor
         act={act}
@@ -122,6 +130,7 @@ function EditablePageTitle({
         label={t("outline.editTitle")}
         onAnchorEdit={handleAnchorEdit}
         onBlur={() => setEditing(false)}
+        onClickDate={handleClickDate}
         onClickMention={handleClickMention}
         onFocus={onFocusTitle}
         placeholder={t("nav.untitled")}
@@ -234,6 +243,7 @@ export function OutlinePageBar({
           {header.isSupertag && <Icon glyph={Hash} size="md" />}
           <Box flexGrow="1" minWidth="0">
             <EditablePageTitle
+              closing={closing}
               displayTitle={title}
               node={root}
               onFocusTitle={activateHeaderSurface}

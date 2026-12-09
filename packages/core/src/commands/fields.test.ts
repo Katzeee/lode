@@ -18,7 +18,6 @@ import {
   deleteOccurrence,
   editText,
   findOrCreateJournalPart,
-  insertFieldTuple,
   insertOptionalField,
   isProjected,
   makeFieldDiscoverable,
@@ -556,34 +555,100 @@ test("undoing the first option or option source and adding a new one leaves no l
   );
 });
 
-test("ordinary nodes switched to Table can add blank columns, insert child field tuples idempotently, and expose field names on tuple headers", (t) => {
+test("ordinary and supertag Table empty cells project emptyField tuples and materialize atomically in one Undo step", (t) => {
   const w = open(t);
   const tableHost = named(w, "Tasks");
   const rowA = named(w, "Item A", tableHost);
   ok(w.execute(setViewType, tableHost, "table"));
-  const initialCols = w.readNodeView(tableHost).config.columns ?? [];
-  equal(initialCols.length, 1);
+  equal((w.readNodeView(tableHost).config.columns ?? []).length, 1);
 
+  // Ordinary Table blank column: projects emptyField tuple on rowA without writing orphan empty tuples.
   const extraCol = w.execute(addBlankTableColumn, tableHost);
   ok(extraCol !== undefined);
   ok(w.execute(editText, extraCol, [{ insert: "Notes" }]));
   equal((w.readNodeView(tableHost).config.columns ?? []).length, 2);
 
-  const tuple = w.execute(insertFieldTuple, rowA, extraCol, "First note");
-  ok(tuple !== undefined);
-  equal(w.execute(insertFieldTuple, rowA, extraCol, "Ignored duplicate"), tuple);
-  equal(w.formatFieldValue(tuple), "First note");
+  const projectedCell = w.readTableCellTuple(rowA, extraCol);
+  ok(projectedCell !== undefined);
+  equal(isProjected(projectedCell.tuple), true);
+  equal(w.readOutline(rowA).rows.length, 0);
+
+  const projectedValue = w.readOutline(projectedCell.tuple).rows[0]?.node;
+  ok(projectedValue !== undefined && isProjected(projectedValue));
+
+  // Editing the projected value materializes the tuple + value atomically in one Undo step.
+  ok(w.execute(editText, projectedValue, [{ insert: "First note" }]));
+  const liveCell = w.readTableCellTuple(rowA, extraCol);
+  ok(liveCell !== undefined);
+  equal(isProjected(liveCell.tuple), false);
+  equal(w.formatFieldValue(liveCell.tuple), "First note");
   equal(
     w
-      .readNodeHeader(tuple)
+      .readNodeHeader(liveCell.tuple)
       .name.map((r) => r.text)
       .join(""),
     "Notes",
   );
 
+  // Single Undo removes the materialized tuple completely with zero orphan empty tuples left behind.
   ok(w.undo());
+  equal(w.readOutline(rowA).rows.length, 0);
+  const afterUndoCell = w.readTableCellTuple(rowA, extraCol);
+  ok(afterUndoCell !== undefined && isProjected(afterUndoCell.tuple));
+
+  // Checkbox field on blank column also materializes atomically via toggleCheckboxField.
+  const checkCol = w.execute(addBlankTableColumn, tableHost);
+  ok(checkCol !== undefined);
+  ok(w.execute(configureField, checkCol, { dataType: "checkbox" }));
+  const checkProjected = w.readTableCellTuple(rowA, checkCol);
+  ok(checkProjected !== undefined && isProjected(checkProjected.tuple));
+  ok(w.execute(toggleCheckboxField, checkProjected.tuple));
+  const checkLive = w.readTableCellTuple(rowA, checkCol);
+  ok(checkLive !== undefined && !isProjected(checkLive.tuple));
+  equal(w.formatFieldValue(checkLive.tuple), "Yes");
+  ok(w.undo());
+  equal(w.readOutline(rowA).rows.length, 0);
+
+  // Date field on blank column materializes atomically via setDateValue on its projected value node.
+  const dateCol = w.execute(addBlankTableColumn, tableHost);
+  ok(dateCol !== undefined);
+  ok(w.execute(configureField, dateCol, { dataType: "date" }));
+  const dateProjected = w.readTableCellTuple(rowA, dateCol);
+  ok(dateProjected !== undefined && isProjected(dateProjected.tuple));
+  const dateProjectedValue = w.readOutline(dateProjected.tuple).rows[0]?.node;
+  ok(dateProjectedValue !== undefined && isProjected(dateProjectedValue));
+  ok(w.execute(setDateValue, dateProjectedValue, "2026-12-20"));
+  const dateLive = w.readTableCellTuple(rowA, dateCol);
+  ok(dateLive !== undefined && !isProjected(dateLive.tuple));
+  equal(w.formatFieldValue(dateLive.tuple), "2026-12-20");
+  ok(w.undo());
+  equal(w.readOutline(rowA).rows.length, 0);
+
+  // Supertag Homepage Table addBlankTableColumn adds a template field tuple directly on the Supertag.
+  const bugTag = w.execute(createSupertag, "Bug");
+  const bugItem = named(w, "Fix crash");
+  ok(w.execute(addTag, [bugItem], bugTag));
+  const homepage = w.readSupertagHomepage(bugTag);
+  ok(homepage !== undefined && homepage.entries.length > 0);
+  const searchTab = homepage.entries[0]!.node;
+  const tagField = w.execute(addBlankTableColumn, searchTab, undefined, bugTag);
+  ok(tagField !== undefined);
+  ok(w.execute(editText, tagField, [{ insert: "Severity" }]));
+  ok((w.readNodeView(searchTab).config.columns ?? []).includes(tagField));
+  const inheritedCell = w.readTableCellTuple(bugItem, tagField);
+  ok(inheritedCell !== undefined && isProjected(inheritedCell.tuple));
   equal(
-    w.readOutline(rowA).rows.some((r) => r.node === tuple),
-    false,
+    w.readOutline(bugTag).rows.some((r) => r.definition === tagField),
+    true,
   );
+
+  // readNodeDebugSnapshot surfaces physical owner, typed field config, containers, and raw children.
+  const debugSnap = w.readNodeDebugSnapshot(checkCol);
+  equal(debugSnap.storedId, checkCol);
+  equal(debugSnap.physicalOwner, tableHost);
+  equal(debugSnap.isFieldDefinition, true);
+  equal(debugSnap.fieldConfig?.dataType, "checkbox");
+  const hostSnap = w.readNodeDebugSnapshot(tableHost);
+  equal(hostSnap.sharedView?.viewType, "table");
+  ok(hostSnap.children.some((child) => child.id === rowA));
 });

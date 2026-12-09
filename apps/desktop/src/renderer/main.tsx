@@ -219,7 +219,6 @@ function DesktopShell() {
             onGoForward={goForward}
             onOpenConfigure={(node) => activeWorkspace && selectNode(activeWorkspace, node, "configure")}
             onOpenNode={(node) => activeWorkspace && selectNode(activeWorkspace, node)}
-            onOpenRawNode={(node) => activeWorkspace && selectNode(activeWorkspace, node, "raw")}
             onOpenSearch={toggleSearch}
             onOpenToday={() => openToday()}
             pinFor={pinFor}

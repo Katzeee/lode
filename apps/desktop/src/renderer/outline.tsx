@@ -3,7 +3,7 @@
 import "./register-node-views.ts";
 import { useMemo, useSyncExternalStore } from "react";
 import { addressKey, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
-import { Badge, Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
+import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
 import { SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
@@ -214,11 +214,6 @@ function OutlinePageBody({
         title={title}
         titleActions={
           <Flex align="center" gap="1">
-            {mode === "raw" && (
-              <Badge size="sm" tone="warning">
-                {t("debug.rawViewBadge")}
-              </Badge>
-            )}
             {isSearchPage && (
               <Button
                 disabled={closing}

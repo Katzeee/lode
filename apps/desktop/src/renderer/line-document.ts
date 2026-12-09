@@ -1,8 +1,17 @@
 // Purpose: Maps ProseMirror inline content to Lode runs, UTF-16 text deltas, and inline mark toggles.
 
-import type { NodeAddress, OutlineNameRun } from "@lode/core";
+import type { OutlineNameRun } from "@lode/core";
 import { Fragment, Schema, type Mark, type Node } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
+export {
+  inlineDateDayIso,
+  inlineDateItems,
+  inlineMentionItems,
+  openInlineDate,
+  openInlineMention,
+  type InlineDateItem,
+  type InlineMentionItem,
+} from "./line-inline.ts";
 
 export const lineSchema = new Schema({
   nodes: {
@@ -44,26 +53,6 @@ export type AnchorEdit = Readonly<{
   deleteEnd: number;
   insertDelta: LineDelta[];
 }>;
-
-export type InlineMentionItem = Readonly<{
-  offset: number;
-  ref: NodeAddress;
-  caption: string;
-}>;
-
-export function inlineMentionItems(runs: readonly OutlineNameRun[]): InlineMentionItem[] {
-  const items: InlineMentionItem[] = [];
-  let offset = 0;
-  for (const run of runs) {
-    if (run.ref !== undefined) {
-      for (let index = 0; index < run.text.length; index++) {
-        items.push({ offset: offset + index, ref: run.ref, caption: run.caption });
-      }
-    }
-    offset += run.text.length;
-  }
-  return items;
-}
 
 export function lineDocument(runs: readonly OutlineNameRun[]): Node {
   const content: Node[] = [];

@@ -3,19 +3,18 @@
 import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
-import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { listedNodes } from "../graph/occurrences.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { moveChildTo } from "../operations/owner.ts";
-import { addTemplate } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
 import { kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { personalView, sharedView, tableFieldDefaults } from "../store/facts.ts";
-import { newNodeId, type NodeId } from "../store/node-id.ts";
+import type { NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForNode, isValidTableFieldDefault } from "../views/columns.ts";
 import { acceptsViewConfig } from "../views/validate.ts";
 import {
@@ -34,8 +33,9 @@ import {
   type ViewType,
 } from "../views/view.ts";
 import { nodeForWrite } from "./address.ts";
+import { createBlankTableColumn } from "./table-columns.ts";
 
-function canEditViewAt(graph: Graph, address: NodeAddress): boolean {
+export function canEditViewAt(graph: Graph, address: NodeAddress): boolean {
   const resolved = resolveAddress(graph, address);
   const node = storedNode(resolved);
   return (
@@ -154,14 +154,6 @@ export function setNodeView(writer: Writer, address: NodeAddress, config: NodeVi
   return changed;
 }
 
-/** Allocates one blank editable field definition owned unlisted by `host` for a new Table column. */
-function createBlankTableColumn(writer: Writer, host: NodeId): NodeId {
-  const column = newNodeId();
-  writer.create([{ id: column, parent: host, listed: false }]);
-  addTemplate(writer, column, writer.graph.system.fieldDefinition);
-  return column;
-}
-
 /** Changes view type while preserving existing view config; first switch to `table` discovers or creates initial columns. */
 export function setViewType(writer: Writer, address: NodeAddress, viewType: ViewType, accountId?: string): boolean {
   const { graph } = writer;
@@ -243,31 +235,6 @@ export function setViewColumns(
   }
   const current = readNodeView(graph, address, accountId);
   return setNodeView(writer, address, { ...current.config, columns: [...columns] }, accountId);
-}
-
-/** Allocates a new blank editable field column owned unlisted by `address` and appends it to the Table view. */
-export function addBlankTableColumn(writer: Writer, address: NodeAddress, accountId?: string): NodeId | undefined {
-  const { graph } = writer;
-  if (!canEditViewAt(graph, address)) {
-    return undefined;
-  }
-  const current = readNodeView(graph, address, accountId);
-  if (current.config.viewType !== "table") {
-    return undefined;
-  }
-  const host = nodeForWrite(writer, address);
-  if (host === undefined) {
-    return undefined;
-  }
-  const column = createBlankTableColumn(writer, host);
-  const nextColumns = [...(current.config.columns ?? []), column];
-  const updated = setNodeView(
-    writer,
-    host,
-    normalizeNodeViewConfig({ ...current.config, columns: nextColumns }),
-    accountId,
-  );
-  return updated ? column : undefined;
 }
 
 /** Promotes `accountId`'s personal view override to the node's shared default and clears the personal draft (`Save for everyone`). */

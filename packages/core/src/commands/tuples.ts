@@ -14,12 +14,10 @@ import { isTupleType } from "../graph/tuples.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { applyFieldAutoInit } from "../operations/fields.ts";
 import { canEditName, canList } from "../operations/guards.ts";
-import { fieldZoneIndex } from "../operations/optional-fields.ts";
-import { moveChildTo } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
-import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
+import { sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
-import { outlineLines, showsProjectedRow } from "../projection/outline.ts";
+import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
@@ -193,87 +191,5 @@ export function becomeTuple(
   if (listedNodes(graph, tuple).length > 0) {
     syncDoneState(writer, tuple);
   }
-  return tuple;
-}
-
-/**
- * Inserts a field tuple for an existing live `field` definition onto any editable `host` node in
- * its field zone (idempotent when `host` already has a live tuple for `field`), attaching an
- * initial value node and applying `autoInit` / `syncDoneState`. Used by Table cells and ad-hoc
- * field insertion on ordinary nodes.
- */
-export function insertFieldTuple(
-  writer: Writer,
-  host: NodeAddress,
-  field: NodeId,
-  initialValue = "",
-  todayIso?: string,
-): NodeId | undefined {
-  const { graph } = writer;
-  const resolved = resolveAddress(graph, host);
-  const hostId = storedNode(resolved);
-  if (
-    !isPresent(graph, hostId) ||
-    isInTrash(graph, hostId) ||
-    isSystemNode(graph.system, hostId) ||
-    isNavigationContainer(graph.system, hostId) ||
-    isHomepageContainer(graph, hostId) ||
-    isOptionalFieldsContainer(graph, hostId) ||
-    isFieldConfigContainer(graph, hostId) ||
-    isSearchExpressionContainer(graph, hostId) ||
-    (isProjected(resolved) && !showsProjectedRow(graph, resolved)) ||
-    !canList(graph, endOf(resolved)) ||
-    !graph.store.has(field) ||
-    !isPresent(graph, field) ||
-    isInTrash(graph, field) ||
-    isSystemNode(graph.system, field) ||
-    !isFieldDefinition(graph, field) ||
-    hostId === field
-  ) {
-    return undefined;
-  }
-  const existing = listedNodes(graph, hostId).find(
-    (child) =>
-      isPresent(graph, child) &&
-      !isInTrash(graph, child) &&
-      isTupleType(graph, child) &&
-      tupleDefinitionRead(graph, child) === field,
-  );
-  if (existing !== undefined) {
-    return existing;
-  }
-  const materialized = nodeForWrite(writer, resolved);
-  if (materialized === undefined || !canList(graph, materialized)) {
-    return undefined;
-  }
-  const existingAfter = listedNodes(graph, materialized).find(
-    (child) =>
-      isPresent(graph, child) &&
-      !isInTrash(graph, child) &&
-      isTupleType(graph, child) &&
-      tupleDefinitionRead(graph, child) === field,
-  );
-  if (existingAfter !== undefined) {
-    return existingAfter;
-  }
-  const position = fieldZoneIndex(writer, materialized);
-  const tuple = newNodeId();
-  const valueNode = newNodeId();
-  writer.create([
-    { id: tuple, parent: materialized, listed: true, kind: "tuple", tupleDefinitionId: field },
-    { id: valueNode, parent: tuple, listed: true },
-  ]);
-  if (initialValue !== "") {
-    writableName(graph, valueNode).insert(0, initialValue);
-  }
-  const listed = listedNodes(graph, materialized);
-  const currentIndex = listed.indexOf(tuple);
-  if (currentIndex >= 0 && currentIndex !== position) {
-    moveChildTo(writer, tuple, materialized, materialized, position);
-  }
-  if (initialValue === "") {
-    applyFieldAutoInit(writer, tuple, field, todayIso);
-  }
-  syncDoneState(writer, materialized);
   return tuple;
 }

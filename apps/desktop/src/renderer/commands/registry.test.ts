@@ -61,7 +61,7 @@ function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}
     ui: {
       openNode: () => {},
       openConfigure: () => {},
-      openRawNode: () => {},
+      openDebugInspector: () => {},
       openToday: () => {},
       openSearch: () => {},
       openCommandLine: () => {},
@@ -107,7 +107,7 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
       ui: {
         openNode: () => {},
         openConfigure: () => {},
-        openRawNode: () => {},
+        openDebugInspector: () => {},
         openToday: () => {},
         openSearch: () => {},
         openCommandLine: () => {},
@@ -157,12 +157,21 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
       "outline.deleteNode",
     ]);
 
-    // Debug commands are available exclusively in Command Line (never in row-menu).
-    const debugHits = resolveCommandLineItems(singleCtx, "debug");
-    ok(debugHits.some((item) => item.id === "debug.openRawNode"));
+    // Debug commands follow the reference system ("Debug node"/"Debug supertag"/"Debug tuple") in Command Line only.
+    const inspected: NodeAddress[] = [];
+    const debugCtx = makeContext(replica, {
+      target: singleCtx.target,
+      ui: {
+        ...singleCtx.ui,
+        openDebugInspector: (node) => inspected.push(node),
+      },
+    });
+    const debugHits = resolveCommandLineItems(debugCtx, "debug");
+    ok(debugHits.some((item) => item.id === "debug.inspectNode" && item.label === "Debug node"));
     ok(debugHits.some((item) => item.id === "debug.copyNodeId"));
-    ok(debugHits.some((item) => item.id === "debug.logNodeInfo"));
-    strictEqual(singleRowMenuIds.includes("debug.openRawNode"), false);
+    strictEqual(singleRowMenuIds.includes("debug.inspectNode"), false);
+    strictEqual(executeRegistryCommand("debug.inspectNode", debugCtx), true);
+    deepStrictEqual(inspected, [a]);
 
     // Executing tag.add via registry passes both selected hosts.
     strictEqual(executeRegistryCommand("tag.add", multiCtx), true);

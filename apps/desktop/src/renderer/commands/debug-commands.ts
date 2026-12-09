@@ -1,23 +1,68 @@
-// Purpose: Declares developer-only Debug commands (raw node view, copy node ID, log node snapshot) exposed exclusively in Command Line.
+// Purpose: Declares reference-aligned Debug commands (Debug node/field/supertag/tuple and Copy node ID) in Command Line without polluting page routing.
 
 import { addressKey } from "@lode/core";
 import { toast } from "@cairn/ui";
-import { Bug, ClipboardCopy, Terminal } from "lucide-react";
-import { singleTargetNode, type CommandDefinition } from "./types.ts";
+import { Bug, ClipboardCopy } from "lucide-react";
+import { singleOutlineRow, singleTargetNode, type CommandContext, type CommandDefinition } from "./types.ts";
+
+function inspectLabelFor(ctx: CommandContext): string {
+  const node = singleTargetNode(ctx);
+  if (node === undefined) {
+    return ctx.t("debug.inspectNode");
+  }
+  const header = ctx.replica.readNodeHeader(node);
+  if (header.kind === "tuple") {
+    return ctx.t("debug.inspectTuple");
+  }
+  if (header.isFieldDefinition) {
+    return ctx.t("debug.inspectField");
+  }
+  return header.isSupertag ? ctx.t("debug.inspectSupertag") : ctx.t("debug.inspectNode");
+}
+
+function tupleDefinitionForDebug(ctx: CommandContext) {
+  const row = singleOutlineRow(ctx);
+  return row !== undefined && row.line.kind === "tuple" ? row.line.definition : undefined;
+}
 
 export const DEBUG_COMMANDS: readonly CommandDefinition[] = [
   {
-    id: "debug.openRawNode",
+    id: "debug.inspectNode",
     group: "debug",
     placements: ["command-line"],
     icon: Bug,
-    label: (ctx) => ctx.t("debug.openRawNode"),
-    keywords: () => ["debug", "raw", "inspect", "node", "tuple", "field", "调试", "原始节点"],
+    label: inspectLabelFor,
+    keywords: () => [
+      "debug",
+      "debug node",
+      "debug field",
+      "debug supertag",
+      "debug tuple",
+      "inspect",
+      "facts",
+      "调试",
+      "检视",
+    ],
     when: (ctx) => singleTargetNode(ctx) !== undefined,
     run: (ctx) => {
       const node = singleTargetNode(ctx);
       if (node !== undefined) {
-        ctx.ui.openRawNode(node);
+        ctx.ui.openDebugInspector(node);
+      }
+    },
+  },
+  {
+    id: "debug.inspectField",
+    group: "debug",
+    placements: ["command-line"],
+    icon: Bug,
+    label: (ctx) => ctx.t("debug.inspectField"),
+    keywords: () => ["debug", "debug field", "inspect field", "field definition", "调试字段", "检视字段"],
+    when: (ctx) => tupleDefinitionForDebug(ctx) !== undefined,
+    run: (ctx) => {
+      const def = tupleDefinitionForDebug(ctx);
+      if (def !== undefined) {
+        ctx.ui.openDebugInspector(def);
       }
     },
   },
@@ -27,7 +72,7 @@ export const DEBUG_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     icon: ClipboardCopy,
     label: (ctx) => ctx.t("debug.copyNodeId"),
-    keywords: () => ["debug", "id", "copy id", "address", "node id", "调试", "复制节点"],
+    keywords: () => ["debug", "id", "copy id", "node id", "address", "调试", "复制节点"],
     when: (ctx) => singleTargetNode(ctx) !== undefined,
     run: (ctx) => {
       const node = singleTargetNode(ctx);
@@ -37,38 +82,6 @@ export const DEBUG_COMMANDS: readonly CommandDefinition[] = [
       const id = addressKey(node);
       void navigator.clipboard?.writeText(id);
       toast({ title: ctx.t("debug.copyNodeIdToast", id) });
-    },
-  },
-  {
-    id: "debug.logNodeInfo",
-    group: "debug",
-    placements: ["command-line"],
-    icon: Terminal,
-    label: (ctx) => ctx.t("debug.logNodeInfo"),
-    keywords: () => ["debug", "log", "inspect", "console", "dump", "info", "调试", "控制台"],
-    when: (ctx) => singleTargetNode(ctx) !== undefined,
-    run: (ctx) => {
-      const node = singleTargetNode(ctx);
-      if (node === undefined) {
-        return;
-      }
-      const header = ctx.replica.readNodeHeader(node);
-      const ancestors = ctx.replica.readAncestors(node);
-      const fieldConfig = header.isFieldDefinition ? ctx.replica.readFieldConfig(node) : undefined;
-      const nodeView = ctx.replica.readNodeView(node);
-      const outline = ctx.replica.readOutline(node);
-      // eslint-disable-next-line no-console -- Developer debug command prints the inspected node snapshot to DevTools.
-      console.info("[lode:debug]", {
-        id: addressKey(node),
-        node,
-        header,
-        ancestors,
-        fieldConfig,
-        nodeView,
-        childCount: outline.rows.length,
-        children: outline.rows.map((row) => ({ id: addressKey(row.node), kind: row.kind, link: row.link })),
-      });
-      toast({ title: ctx.t("debug.logNodeInfoToast") });
     },
   },
 ];

@@ -25,6 +25,7 @@ import {
   definitionAt,
   inlineAt,
   inlineTargetAt,
+  isFieldSlotProjection,
   kindAt,
   ownerAt,
   throughBoundary,
@@ -100,9 +101,41 @@ export type ProjectionReads = {
  * nodes: a tuple or chat name has none and stays raw, as in the reference system.
  */
 export function readProjection(graph: Graph, address: Projected): ProjectionReads {
-  const inline = inlineAt(graph, address);
   const source = address.source;
   const stored = storedNode(address);
+  if (isFieldSlotProjection(graph, address)) {
+    return {
+      address,
+      owner: ownerAt(graph, address),
+      kind: "tuple",
+      tupleVertical: false,
+      fieldConfig: DEFAULT_FIELD_CONFIG,
+      fieldSourceSupertag: undefined,
+      description: undefined,
+      journalDate: undefined,
+      sharedView: undefined,
+      doneState: undefined,
+      showCheckbox: undefined,
+      doneStateMapping: undefined,
+      clearDoneStateMapping: undefined,
+      tableFieldDefaults: [],
+      fieldNursery: [],
+      remappedTargets: [],
+      sourceId: stored,
+      name: [],
+      definition: stored,
+      children: childrenOf(graph, address).map((line) => line.node),
+      inline: [],
+      holders: [],
+      tags: [],
+      homepage: undefined,
+      optionalFields: undefined,
+      fieldOptions: undefined,
+      fieldOptionSources: undefined,
+      searchExpression: undefined,
+    };
+  }
+  const inline = inlineAt(graph, address);
   const owner = ownerAt(graph, address);
   const kind = kindAt(graph, address);
   const definition = definitionAt(graph, address);

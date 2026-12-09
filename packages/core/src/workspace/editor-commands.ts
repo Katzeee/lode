@@ -17,6 +17,7 @@ import * as reference from "../commands/reference.ts";
 import * as roles from "../commands/roles.ts";
 import * as search from "../commands/search.ts";
 import * as split from "../commands/split.ts";
+import * as tableColumns from "../commands/table-columns.ts";
 import * as tags from "../commands/tags.ts";
 import * as text from "../commands/text.ts";
 import * as tuples from "../commands/tuples.ts";
@@ -50,14 +51,13 @@ export const makeFieldDiscoverable = editorCommand(fields.makeFieldDiscoverable)
 export const setTupleVertical = editorCommand(tuples.setTupleVertical);
 export const toggleCheckboxField = editorCommand(tuples.toggleCheckboxField);
 export const becomeTuple = editorCommand(tuples.becomeTuple);
-export const insertFieldTuple = editorCommand(tuples.insertFieldTuple);
 
 export const setNodeView = editorCommand(views.setNodeView);
 export const setViewType = editorCommand(views.setViewType);
 export const setViewSort = editorCommand(views.setViewSort);
 export const setViewFilters = editorCommand(views.setViewFilters);
 export const setViewColumns = editorCommand(views.setViewColumns);
-export const addBlankTableColumn = editorCommand(views.addBlankTableColumn);
+export const addBlankTableColumn = editorCommand(tableColumns.addBlankTableColumn);
 export const savePersonalViewAsDefault = editorCommand(views.savePersonalViewAsDefault);
 export const discardPersonalView = editorCommand(views.discardPersonalView);
 export const addWorkspaceEditor = editorCommand(editors.addWorkspaceEditor);

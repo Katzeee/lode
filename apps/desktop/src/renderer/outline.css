@@ -68,9 +68,11 @@
 .lode-inline-link {
   color: var(--cairn-color-link);
 }
-.lode-inline-anchor[data-inline-kind="mention"] {
+.lode-inline-anchor[data-inline-kind="mention"],
+.lode-inline-anchor[data-inline-kind="date"] {
   cursor: pointer;
 }
-.lode-inline-anchor[data-inline-kind="mention"]:hover {
+.lode-inline-anchor[data-inline-kind="mention"]:hover,
+.lode-inline-anchor[data-inline-kind="date"]:hover {
   text-decoration: underline;
 }

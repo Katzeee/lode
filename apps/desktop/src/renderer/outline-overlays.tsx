@@ -2,6 +2,7 @@
 
 import type { NodeAddress, Workspace } from "@lode/core";
 import { AddTagDialog } from "./add-tag-dialog.tsx";
+import { NodeInspectorDialog } from "./node-inspector-dialog.tsx";
 import { AliasDialog, type AliasEditTarget } from "./reference-dialogs.tsx";
 import { CreateSupertagDialog } from "./schema-panel.tsx";
 import { InlineTagPopup, type InlineTagSession, type SuggestionKeyEvent } from "./tag-picker.tsx";
@@ -16,11 +17,14 @@ type OutlineOverlaysProps = Readonly<{
   addTagHosts: readonly NodeAddress[] | undefined;
   aliasTarget: AliasEditTarget | undefined;
   createSupertagOpen: boolean;
+  debugInspectorNode: NodeAddress | undefined;
   tagKeyHandlerRef: { current: ((event: SuggestionKeyEvent) => boolean) | undefined };
   onTagAccepted: (host: NodeAddress, caret: number) => void;
   onDismissInlineTag: () => void;
   onClearAddTag: () => void;
   onClearAlias: () => void;
+  onClearDebugInspector: () => void;
+  onInspectNode: (node: NodeAddress) => void;
   onSetCreateSupertagOpen: (open: boolean) => void;
   onCreatedSupertag: (node: NodeAddress, caret: number) => void;
 }>;
@@ -33,11 +37,14 @@ export function OutlineOverlays({
   addTagHosts,
   aliasTarget,
   createSupertagOpen,
+  debugInspectorNode,
   tagKeyHandlerRef,
   onTagAccepted,
   onDismissInlineTag,
   onClearAddTag,
   onClearAlias,
+  onClearDebugInspector,
+  onInspectNode,
   onSetCreateSupertagOpen,
   onCreatedSupertag,
 }: OutlineOverlaysProps) {
@@ -76,6 +83,12 @@ export function OutlineOverlays({
         }}
         onOpenChange={onSetCreateSupertagOpen}
         open={createSupertagOpen}
+        replica={replica}
+      />
+      <NodeInspectorDialog
+        node={debugInspectorNode}
+        onClose={onClearDebugInspector}
+        onSelectInspectNode={onInspectNode}
         replica={replica}
       />
     </>

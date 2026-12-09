@@ -83,9 +83,9 @@ export type RegistryCommandId =
   | "homepage.moveTabLeft"
   | "homepage.moveTabRight"
   | "homepage.removeTab"
-  | "debug.openRawNode"
-  | "debug.copyNodeId"
-  | "debug.logNodeInfo";
+  | "debug.inspectNode"
+  | "debug.inspectField"
+  | "debug.copyNodeId";
 
 export type CommandHomepageView = Readonly<{
   supertag: NodeAddress;
@@ -166,7 +166,7 @@ export type CommandTarget =
 export type CommandUiActions = Readonly<{
   openNode: (node: NodeAddress) => void;
   openConfigure: (node: NodeAddress) => void;
-  openRawNode: (node: NodeAddress) => void;
+  openDebugInspector: (node: NodeAddress) => void;
   openToday: () => void;
   openSearch: () => void;
   openCommandLine: (explicitTarget?: CommandTarget, explicitView?: CommandViewContext) => void;

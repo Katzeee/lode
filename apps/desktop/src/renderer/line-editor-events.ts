@@ -48,6 +48,7 @@ export type LineEditorProps = {
   onCopyReference?: () => CopyReferencePayload | undefined;
   onPasteReference?: (reference: NodeReference) => void;
   onClickMention?: (offset: number) => void;
+  onClickDate?: (offset: number) => void;
   edit?: (delta: LineDelta[], caret: number) => void;
   /** Returns true when the host handled the action; false lets ProseMirror/browser handle the key natively. */
   act?: (action: LineAction, range: LineRange) => boolean;
@@ -210,17 +211,22 @@ export function flushLineComposition(active: EditorView, ime: CompositionState, 
   emitTagTrigger(active, props, ime);
 }
 
-export function handleMentionClick(active: EditorView, event: MouseEvent, props: LineEditorProps): boolean {
-  const target =
-    event.target instanceof HTMLElement ? event.target.closest<HTMLElement>('[data-inline-kind="mention"]') : null;
-  if (target === null || props.onClickMention === undefined) {
+export function handleInlineAnchorClick(active: EditorView, event: MouseEvent, props: LineEditorProps): boolean {
+  const target = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-inline-kind]") : null;
+  if (target === null) {
+    return false;
+  }
+  const kind = target.dataset.inlineKind;
+  const handler = kind === "mention" ? props.onClickMention : kind === "date" ? props.onClickDate : undefined;
+  if (handler === undefined) {
     return false;
   }
   try {
     const rawPos = active.posAtDOM(target, 0);
     const pos = active.state.doc.nodeAt(rawPos)?.type.name === "anchor" ? rawPos : rawPos - 1;
     if (pos >= 1) {
-      props.onClickMention(pos - 1);
+      event.stopPropagation();
+      handler(pos - 1);
       return true;
     }
   } catch {

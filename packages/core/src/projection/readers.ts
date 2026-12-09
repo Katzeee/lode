@@ -10,6 +10,7 @@ import { occurrences } from "../graph/occurrences.ts";
 import { kindRead } from "../graph/document-type.ts";
 import { ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
 import { isTuple } from "../graph/tuples.ts";
+import { isFieldDefinition } from "../tags/roles.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "./address.ts";
 import { contextOf, project, type ProjectionContext } from "./proxy.ts";
 import { isRetiredProjection, resolveAddress } from "./resolve.ts";
@@ -99,9 +100,20 @@ export function sourceAt(graph: Graph, address: NodeAddress): NodeAddress | unde
   return isProjected(address) ? address.source : sourceRead(graph, address);
 }
 
+/** True when a projected `emptyField` root stands directly for a bare field definition rather than a stored tuple. */
+export function isFieldSlotProjection(graph: Graph, address: NodeAddress): boolean {
+  return (
+    isProjected(address) &&
+    address.mode === "emptyField" &&
+    sameAddress(address.source, address.root) &&
+    kindRead(graph, storedNode(address)) !== "tuple" &&
+    isFieldDefinition(graph, storedNode(address))
+  );
+}
+
 export function kindAt(graph: Graph, address: NodeAddress): Kind | undefined {
   address = resolveAddress(graph, address);
-  return kindRead(graph, storedNode(address));
+  return isFieldSlotProjection(graph, address) ? "tuple" : kindRead(graph, storedNode(address));
 }
 
 /**
@@ -112,6 +124,9 @@ export function definitionAt(graph: Graph, address: NodeAddress): NodeAddress | 
   address = resolveAddress(graph, address);
   if (!isProjected(address)) {
     return tupleDefinitionRead(graph, address);
+  }
+  if (isFieldSlotProjection(graph, address)) {
+    return storedNode(address);
   }
   const definition = definitionAt(graph, address.source);
   return definition === undefined ? undefined : throughBoundary(graph, contextOf(address), definition);
@@ -133,6 +148,9 @@ export function inlineAt(graph: Graph, address: NodeAddress): NodeAddress[] {
   if (!isProjected(address)) {
     return inlineNodes(graph, address);
   }
+  if (isFieldSlotProjection(graph, address)) {
+    return [];
+  }
   const context = contextOf(address);
   return inlineAt(graph, address.source).map((target) => throughBoundary(graph, context, target));
 }
@@ -145,9 +163,11 @@ export function inlineAt(graph: Graph, address: NodeAddress): NodeAddress[] {
  */
 export function nameKey(graph: Graph, address: NodeAddress): string {
   address = resolveAddress(graph, address);
-  return runs(nameOf(graph, storedNode(address)))
-    .map((run) => markup(run, (target) => addressKey(inlineTargetAt(graph, address, target))))
-    .join("");
+  return isFieldSlotProjection(graph, address)
+    ? ""
+    : runs(nameOf(graph, storedNode(address)))
+        .map((run) => markup(run, (target) => addressKey(inlineTargetAt(graph, address, target))))
+        .join("");
 }
 
 function markup(run: Run, target: (id: NodeId) => string): string {

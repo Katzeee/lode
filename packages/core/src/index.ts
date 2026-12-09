@@ -65,7 +65,9 @@ export {
 } from "./views/view.ts";
 export type { Command, CommandScope } from "./workspace/command-scope.ts";
 export * from "./workspace/editor-commands.ts";
+export type { NodeDebugChild, NodeDebugContainers, NodeDebugSnapshot } from "./workspace/debug.ts";
 export type { SupertagHomepage, SupertagHomepageEntry } from "./workspace/homepage.ts";
+export type { TableCellTuple } from "./workspace/table-cells.ts";
 export { shiftJournalDate, type JournalDate, type JournalGranularity } from "./journal/date.ts";
 export type { NavigationList } from "./workspace/navigation.ts";
 export { NodeSpace } from "./workspace/node-space.ts";

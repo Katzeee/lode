@@ -62,10 +62,10 @@ test("the canonical owner chain stops before revisiting an identity shared by mu
   deepStrictEqual(readAncestors(graph, b), [a]);
 });
 
-test("field definition ancestry skips its anonymous wrapper tuple and optional-fields container", (t) => {
+test("field definition ancestry preserves its physical wrapper tuple while skipping hidden system containers", (t) => {
   const workspace = Workspace.create(1n);
   t.after(() => workspace.close());
   const task = workspace.execute(createSupertag, "Task");
   const created = workspace.execute(createOptionalField, task, "Status")!;
-  deepStrictEqual(workspace.readAncestors(created.field), [task, workspace.system.schema]);
+  deepStrictEqual(workspace.readAncestors(created.field), [created.tuple, task, workspace.system.schema]);
 });

@@ -10,7 +10,7 @@ import { templateSources, type SourceOrder } from "../tags/sources.ts";
 import { template, templates } from "../tags/templates.ts";
 import { addressKey, isProjected, storedNode, type NodeAddress } from "./address.ts";
 import { contextOf } from "./proxy.ts";
-import { throughBoundary } from "./readers.ts";
+import { isFieldSlotProjection, throughBoundary } from "./readers.ts";
 import { resolveAddress } from "./resolve.ts";
 
 /**
@@ -28,6 +28,9 @@ export function rawTagValuesAt(graph: Graph, address: NodeAddress): NodeAddress[
   if (!isProjected(address)) {
     return templates(graph, address) ?? [];
   }
+  if (isFieldSlotProjection(graph, address)) {
+    return [];
+  }
   const context = contextOf(address);
   return rawTagValuesAt(graph, address.source).map((tag) => throughBoundary(graph, context, tag));
 }
@@ -35,7 +38,7 @@ export function rawTagValuesAt(graph: Graph, address: NodeAddress): NodeAddress[
 /** The first template is read from the stored source unmapped, as the reference system reads it on a projection. */
 export function templateAt(graph: Graph, address: NodeAddress): NodeId | undefined {
   address = resolveAddress(graph, address);
-  return template(graph, storedNode(address));
+  return isFieldSlotProjection(graph, address) ? undefined : template(graph, storedNode(address));
 }
 
 /**

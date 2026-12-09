@@ -37,6 +37,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const [addTagHosts, setAddTagHosts] = useState<readonly NodeAddress[]>();
   const [aliasTarget, setAliasTarget] = useState<AliasEditTarget>();
   const [createSupertagOpen, setCreateSupertagOpen] = useState(false);
+  const [debugInspectorNode, setDebugInspectorNode] = useState<NodeAddress>();
   const inlineTagHost = useInlineTagHost(activeWorkspace);
   const pageTokenRef = useRef<symbol | undefined>(undefined);
   const pageHeaderRef = useRef<PageHeaderTarget | undefined>(undefined);
@@ -67,7 +68,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     () => ({
       openNode: (node) => envRef.current.onOpenNode(node),
       openConfigure: (node) => envRef.current.onOpenConfigure(node),
-      openRawNode: (node) => envRef.current.onOpenRawNode(node),
+      openDebugInspector: (node) => setDebugInspectorNode(node),
       openToday: () => envRef.current.onOpenToday(),
       openSearch: () => envRef.current.onOpenSearch(),
       openCommandLine: (explicitTarget, explicitView) => {
@@ -277,12 +278,15 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
               addTagHosts={addTagHosts}
               aliasTarget={aliasTarget}
               createSupertagOpen={createSupertagOpen}
+              debugInspectorNode={debugInspectorNode}
               inlineTag={inlineTagHost.inlineTag?.session}
               inlineTagReplica={inlineTagHost.inlineTag?.replica ?? activeWorkspace}
               onClearAddTag={() => setAddTagHosts(undefined)}
               onClearAlias={() => setAliasTarget(undefined)}
+              onClearDebugInspector={() => setDebugInspectorNode(undefined)}
               onCreatedSupertag={(node, caret) => createdSupertagRef.current?.(node, caret)}
               onDismissInlineTag={inlineTagHost.dismissInlineTag}
+              onInspectNode={setDebugInspectorNode}
               onSetCreateSupertagOpen={setCreateSupertagOpen}
               onTagAccepted={inlineTagHost.handleTagAccepted}
               replica={activeWorkspace}

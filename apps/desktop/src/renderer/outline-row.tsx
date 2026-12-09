@@ -20,7 +20,7 @@ import type { OutlineRowsTarget } from "./commands/types.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
-import { inlineMentionItems, type AnchorEdit } from "./line-document.ts";
+import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type CopyReferencePayload } from "./line-editor.tsx";
 import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
@@ -157,12 +157,8 @@ export const OutlineRow = memo(function OutlineRowImpl({
     }
   };
 
-  const handleClickMention = (offset: number) => {
-    const mention = inlineMentionItems(rowRuns).find((item) => item.offset === offset);
-    if (mention !== undefined) {
-      pane.onOpenNode(mention.ref);
-    }
-  };
+  const handleClickMention = (offset: number) => openInlineMention(rowRuns, offset, pane.onOpenNode);
+  const handleClickDate = (offset: number) => openInlineDate(replica, rowRuns, offset, closing, pane.onOpenNode);
 
   const canCopy = !isProjected(line.node) && !sameAddress(line.node, replica.system.trash);
   const leadingCheckbox = doneState?.showCheckbox ? (
@@ -188,6 +184,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       needsCaretX={needsCaretX}
       onAnchorEdit={line.hasAlias ? undefined : handleAnchorEdit}
       onClearSelection={interactions.onClearSelection}
+      onClickDate={line.hasAlias ? undefined : handleClickDate}
       onClickMention={line.hasAlias ? undefined : handleClickMention}
       onCopyReference={canCopy ? () => interactions.onCopyReference(line.node, rawName, false) : undefined}
       onFocus={() => interactions.onRowFocus(row)}

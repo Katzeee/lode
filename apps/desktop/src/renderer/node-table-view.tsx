@@ -6,7 +6,6 @@ import {
   addressKey,
   addTag,
   create,
-  isProjected,
   sameAddress,
   setViewColumns,
   type NodeAddress,
@@ -80,20 +79,9 @@ const NodeTableRow = memo(function NodeTableRowImpl({
       if (columns.length === 0) {
         return [];
       }
-      const tuplesByField = new Map<NodeId, Readonly<{ address: NodeAddress; definition: NodeAddress }>>();
-      for (const child of replica.readChildStructure(row.line.node)) {
-        if (
-          child.isTuple &&
-          child.definition !== undefined &&
-          !isProjected(child.definition) &&
-          !tuplesByField.has(child.definition)
-        ) {
-          tuplesByField.set(child.definition, { address: child.node, definition: child.definition });
-        }
-      }
       return columns.map((fieldId) => {
-        const tuple = tuplesByField.get(fieldId);
-        return { fieldId, address: tuple?.address, definition: tuple?.definition };
+        const resolved = replica.readTableCellTuple(row.line.node, fieldId);
+        return { fieldId, address: resolved?.tuple, definition: resolved?.definition };
       });
     },
     [rowNodeKey, columnsKey],
@@ -117,7 +105,6 @@ const NodeTableRow = memo(function NodeTableRowImpl({
         <Table.Cell key={cell.fieldId} minWidth="sm">
           <TableFieldCell
             fieldId={cell.fieldId}
-            itemAddress={row.line.node}
             rowPath={row.path}
             tupleAddress={cell.address}
             tupleDefinition={cell.definition}
@@ -204,7 +191,7 @@ export function NodeTableView({
   };
 
   const addBlankColumn = () => {
-    const created = replica.execute(addBlankTableColumn, node, viewAccount);
+    const created = replica.execute(addBlankTableColumn, node, viewAccount, queryTag);
     if (created !== undefined) {
       setFocusColumnId(created);
     }
@@ -243,6 +230,7 @@ export function NodeTableView({
               candidateFields={resolveCandidateFields}
               closing={closing}
               columnSet={columnSet}
+              isSupertagTable={queryTag !== undefined}
               onAddBlankColumn={addBlankColumn}
               onToggleColumn={toggleColumn}
               replica={replica}

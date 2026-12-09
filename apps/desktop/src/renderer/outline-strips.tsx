@@ -1,21 +1,15 @@
 // Purpose: Renders page-level chrome helpers (breadcrumbs, sync/trash banners, and journal date navigation strip).
 
 import type { ReactNode } from "react";
-import {
-  addressKey,
-  findOrCreateAdjacentJournalPart,
-  sameAddress,
-  type NodeAddress,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
-import { Button, Flex, Icon, IconButton, Tooltip, type BreadcrumbItem } from "@cairn/ui";
+import { addressKey, findOrCreateAdjacentJournalPart, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
+import { Button, Flex, Icon, IconButton, Tooltip } from "@cairn/ui";
 import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { Locale, Translator } from "../i18n/types.ts";
 import { journalNavigationLabels, nodeDisplayLabel } from "./journal-format.ts";
 import type { PageMode } from "./navigation-history.ts";
 import { viewAccountFor } from "./node-view-helpers.ts";
+import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
 import type { SaveStatus } from "./session.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
@@ -40,9 +34,8 @@ export function readOutlinePageSnapshot(
   const viewAccount = viewAccountFor(replica);
   const rootHeader = replica.readNodeHeader(root);
   const activeNodePage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
-  const isRawDebugMode = mode === "raw";
-  const homepage = activeNodePage && !isRawDebugMode ? replica.readSupertagHomepage(root, viewAccount) : undefined;
-  const isFieldConfigPage = !isRawDebugMode && homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
+  const homepage = activeNodePage ? replica.readSupertagHomepage(root, viewAccount) : undefined;
+  const isFieldConfigPage = homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
   const isSearchPage = activeNodePage && homepage === undefined && !isFieldConfigPage && rootHeader.kind === "search";
   const supportsNodeView = activeNodePage && homepage === undefined && !isFieldConfigPage;
   const rootNodeView = supportsNodeView ? replica.readNodeView(root, viewAccount) : undefined;
@@ -55,7 +48,17 @@ export function readOutlinePageSnapshot(
   return {
     title,
     rootKey: stableAddressKey(replica, root),
-    breadcrumbItems: buildPageBreadcrumbs(replica, ancestors, isSchemaRoot, isTrashRoot, locale, t, onOpenNode),
+    breadcrumbItems: buildPageBreadcrumbs(
+      replica,
+      root,
+      rootHeader,
+      ancestors,
+      isSchemaRoot,
+      isTrashRoot,
+      locale,
+      t,
+      onOpenNode,
+    ),
     isInsideTrash,
     topTrashedNode,
     trashHasRows,
@@ -68,40 +71,6 @@ export function readOutlinePageSnapshot(
     rootNodeView,
     viewItems: needsItems ? replica.readViewItems(root, viewAccount) : undefined,
   };
-}
-
-export function buildPageBreadcrumbs(
-  replica: Workspace,
-  ancestors: readonly NodeId[],
-  isSchemaRoot: boolean,
-  isTrashRoot: boolean,
-  locale: Locale,
-  t: Translator,
-  onOpenNode: (node: NodeAddress) => void,
-): readonly BreadcrumbItem[] {
-  const homeCrumb: BreadcrumbItem = {
-    label: nodeDisplayLabel(replica, replica.system.home, locale, t, "compact"),
-    onSelect: () => onOpenNode(replica.system.home),
-    current: false,
-  };
-  if (ancestors.length === 0) {
-    return isSchemaRoot || isTrashRoot ? [homeCrumb] : [];
-  }
-  const needsHomePrefix =
-    sameAddress(ancestors[0], replica.system.schema) || sameAddress(ancestors[0], replica.system.trash);
-  return [
-    ...(needsHomePrefix ? [homeCrumb] : []),
-    ...ancestors.map((ancestor) => {
-      const header = replica.readNodeHeader(ancestor);
-      const baseLabel = nodeDisplayLabel(replica, ancestor, locale, t, "compact");
-      const label = header.isSupertag ? t("outline.tag", baseLabel) : baseLabel;
-      return {
-        label,
-        onSelect: () => onOpenNode(ancestor),
-        current: false,
-      };
-    }),
-  ];
 }
 
 export function buildPageBanner(

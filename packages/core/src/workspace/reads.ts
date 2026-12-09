@@ -40,10 +40,12 @@ import type { NodeReference } from "../store/reference.ts";
 import { readNodeView, readViewItems, type NodeViewItems } from "../views/reads.ts";
 import type { EffectiveNodeView } from "../views/view.ts";
 import { readAncestors } from "./ancestors.ts";
+import { readNodeDebugSnapshot, type NodeDebugSnapshot } from "./debug.ts";
 import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
 import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
 import { readJournalDefaultTags } from "./journal-defaults.ts";
 import { readNavigation, type NavigationList } from "./navigation.ts";
+import { readTableCellTuple, type TableCellTuple } from "./table-cells.ts";
 import {
   readChildStructure,
   readNodeHeader,
@@ -70,6 +72,16 @@ export abstract class WorkspaceReads {
 
   readNodeHeader(address: NodeAddress): NodeHeader {
     return readNodeHeader(this.committedGraph(), address);
+  }
+
+  /** Read-only CRDT debug snapshot of physical ownership, typed facts, hidden containers, and children. */
+  readNodeDebugSnapshot(address: NodeAddress, accountId?: string): NodeDebugSnapshot {
+    return readNodeDebugSnapshot(this.committedGraph(), address, accountId);
+  }
+
+  /** Resolves or projects a Table cell tuple for `(row, fieldId)` so empty cells materialize atomically on first edit. */
+  readTableCellTuple(row: NodeAddress, fieldId: NodeId): TableCellTuple | undefined {
+    return readTableCellTuple(this.committedGraph(), row, fieldId);
   }
 
   /** The exact NodeId this address holds now or will allocate on next materialization (generation-aware). */

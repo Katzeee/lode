@@ -4,7 +4,6 @@ import {
   becomeTuple,
   convertToPlainNode,
   convertToSearch,
-  create,
   makeFieldDiscoverable,
   setTupleVertical,
   type NodeAddress,
@@ -12,7 +11,6 @@ import {
 import { Columns2, FileText, Rows2, Search, SlidersHorizontal, Upload } from "lucide-react";
 import { canTriggerBecomeTuple } from "../field-helpers.ts";
 import { todayIsoDate } from "../journal-format.ts";
-import { extendPath, pathKeyOf, stableAddressKey } from "../workspace-helpers.ts";
 import { singleOutlineRow, type CommandContext, type CommandDefinition } from "./types.ts";
 
 function fieldDefinitionForContext(ctx: CommandContext): NodeAddress | undefined {
@@ -139,45 +137,19 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => ctx.t("field.convertToField"),
     keywords: () => ["create field", "new field", "convert to field", "tuple", "创建字段", "新建字段", "转为字段"],
     when: (ctx) => {
-      if (ctx.target.kind === "page-header") {
-        return ctx.target.offersChildInput && !ctx.target.isSchemaRoot;
-      }
       if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot) {
         return false;
       }
       const row = singleOutlineRow(ctx);
-      return (
-        row !== undefined &&
-        (canTriggerBecomeTuple(row, false, ctx.target.isTrashRoot) ||
-          (row.line.offersChildInput &&
-            row.line.kind !== "tuple" &&
-            row.line.kind !== "search" &&
-            !row.line.isFieldDefinition))
-      );
+      return row !== undefined && canTriggerBecomeTuple(row, false, ctx.target.isTrashRoot);
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
-      if (ctx.target.kind === "page-header") {
-        const emptyChild = ctx.replica.execute(create, ctx.target.node);
-        if (emptyChild !== undefined) {
-          ctx.replica.execute(
-            becomeTuple,
-            { parent: ctx.target.node, node: emptyChild },
-            { name: "" },
-            "",
-            todayIsoDate(),
-          );
-        }
-        return;
-      }
       if (ctx.target.kind !== "outline-rows") {
         return;
       }
       const row = singleOutlineRow(ctx);
-      if (row === undefined) {
-        return;
-      }
-      if (canTriggerBecomeTuple(row, false, ctx.target.isTrashRoot)) {
+      if (row !== undefined) {
         const converted = ctx.replica.execute(
           becomeTuple,
           { parent: row.line.parent, node: row.line.node },
@@ -188,23 +160,6 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
         if (converted !== undefined) {
           ctx.target.onRestoreCaret?.(converted, { start: 0, end: 0 }, row.pathKey);
         }
-        return;
-      }
-      const child = ctx.replica.execute(create, row.line.node);
-      if (child === undefined) {
-        return;
-      }
-      const converted = ctx.replica.execute(
-        becomeTuple,
-        { parent: row.line.node, node: child },
-        { name: "" },
-        "",
-        todayIsoDate(),
-      );
-      if (converted !== undefined) {
-        ctx.target.onToggleExpand?.(row.pathKey, true);
-        const childPathKey = pathKeyOf(extendPath(row.path, stableAddressKey(ctx.replica, converted)));
-        ctx.target.onRestoreCaret?.(converted, { start: 0, end: 0 }, childPathKey);
       }
     },
   },

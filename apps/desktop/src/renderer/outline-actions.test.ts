@@ -84,7 +84,7 @@ function createContext(
         ui: {
           openNode: (node) => opened.push(node),
           openConfigure: () => {},
-          openRawNode: () => {},
+          openDebugInspector: () => {},
           openToday: () => {},
           openSearch: () => {},
           openCommandLine: () => {},
