@@ -875,6 +875,39 @@ test("addBlankTableColumn refuses protected system supertags, list options pick 
     false,
   );
 
+  // P1: Stripping the fieldDefinition role while keeping the node retires both template-tuple emptyField and optional-field slots.
+  const roleTag = w.execute(createSupertag, "RoleCheck");
+  const roleTplLeaf = w.execute(create, roleTag)!;
+  const roleTplTuple = w.execute(becomeTuple, { parent: roleTag, node: roleTplLeaf }, { name: "RoleTpl" }, "")!;
+  const roleTplField = w.readNodeHeader(roleTplTuple).definition!;
+  ok(!isProjected(roleTplField));
+  const roleOpt = w.execute(createOptionalField, roleTag, "RoleOpt")!;
+  const roleInst = named(w, "RoleInstance");
+  ok(w.execute(addTag, [roleInst], roleTag));
+
+  const capturedRoleTpl = w.readTableCellTuple(roleInst, roleTplField)!;
+  ok(isProjected(capturedRoleTpl.tuple));
+  const capturedRoleTplVal = w.readOutline(capturedRoleTpl.tuple).rows[0]!.node;
+  const capturedRoleOpt = w.readTableCellTuple(roleInst, roleOpt.field)!;
+  ok(isProjected(capturedRoleOpt.tuple));
+  const capturedRoleOptVal = w.readOutline(capturedRoleOpt.tuple).rows[0]!.node;
+
+  w.execute(stripFieldRole, roleTplField);
+  w.execute(stripFieldRole, roleOpt.field);
+  equal(w.readNodeDebugSnapshot(roleTplField).present, true);
+  equal(w.readNodeDebugSnapshot(roleTplField).inTrash, false);
+  equal(w.readNodeDebugSnapshot(roleOpt.field).present, true);
+  equal(w.readNodeDebugSnapshot(roleOpt.field).inTrash, false);
+
+  equal(w.readTableCellTuple(roleInst, roleTplField), undefined);
+  equal(w.readTableCellTuple(roleInst, roleOpt.field), undefined);
+
+  const verBeforeRoleStrippedWrites = w.version();
+  equal(w.execute(editText, capturedRoleTplVal, [{ insert: "ghost-tpl" }]), undefined);
+  equal(w.execute(editText, capturedRoleOptVal, [{ insert: "ghost-opt" }]), undefined);
+  deepStrictEqual(w.version(), verBeforeRoleStrippedWrites);
+  equal(w.readNodeDebugSnapshot(roleInst).children.length, 0);
+
   // P1: addFieldValue preserves a lone untitled checkbox/done task node instead of trashing it; Undo removes only the appended option.
   const doneListLeaf = w.execute(create, row)!;
   const doneListTuple = w.execute(becomeTuple, { parent: row, node: doneListLeaf }, { id: optCol }, "")!;

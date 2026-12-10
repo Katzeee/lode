@@ -16,7 +16,7 @@ import { project } from "../projection/proxy.ts";
 import { definitionAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isUsableNewLocalField } from "../views/validate.ts";
+import { isLiveFieldDefinition } from "../tags/roles.ts";
 
 export type TableCellTuple = Readonly<{
   tuple: NodeAddress;
@@ -31,7 +31,7 @@ export type TableCellTuple = Readonly<{
  *    on the user's first edit, option pick, checkbox toggle, or date pick with zero orphan tuples.
  */
 export function readTableCellTuple(graph: Graph, row: NodeAddress, fieldId: NodeId): TableCellTuple | undefined {
-  if (!isUsableNewLocalField(graph, fieldId)) {
+  if (!isLiveFieldDefinition(graph, fieldId)) {
     return undefined;
   }
   const resolved = resolveAddress(graph, row);

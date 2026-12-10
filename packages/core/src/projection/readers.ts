@@ -8,10 +8,9 @@ import type { Graph } from "../graph/graph.ts";
 import { inlineNodes } from "../graph/inline.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { kindRead } from "../graph/document-type.ts";
-import { isInTrash, isPresent, ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
+import { ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
 import { isTuple } from "../graph/tuples.ts";
-import { isFieldDefinition } from "../tags/roles.ts";
+import { isLiveFieldDefinition } from "../tags/roles.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "./address.ts";
 import { contextOf, project, type ProjectionContext } from "./proxy.ts";
 import { isRetiredProjection, resolveAddress } from "./resolve.ts";
@@ -107,13 +106,7 @@ export function isFieldSlotProjection(graph: Graph, address: NodeAddress): boole
     return false;
   }
   const stored = storedNode(address);
-  return (
-    kindRead(graph, stored) !== "tuple" &&
-    isPresent(graph, stored) &&
-    !isInTrash(graph, stored) &&
-    !isSystemNode(graph.system, stored) &&
-    isFieldDefinition(graph, stored)
-  );
+  return kindRead(graph, stored) !== "tuple" && isLiveFieldDefinition(graph, stored);
 }
 
 export function kindAt(graph: Graph, address: NodeAddress): Kind | undefined {

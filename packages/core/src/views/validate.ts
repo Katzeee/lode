@@ -1,21 +1,15 @@
 // Purpose: Validates that view config node targets belong to the current workspace and newly added targets are live.
 
 import type { Graph } from "../graph/graph.ts";
-import { isInTrash, isPresent } from "../graph/presence.ts";
+import { isInTrash } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
+import { isLiveFieldDefinition, isSupertag } from "../tags/roles.ts";
 import type { NodeViewConfig } from "./view.ts";
 
 /** Whether `field` is a live, non-trashed, non-system field definition in this workspace eligible as a new view field/column. */
 export function isUsableNewLocalField(graph: Graph, field: NodeId): boolean {
-  return (
-    graph.store.has(field) &&
-    !isSystemNode(graph.system, field) &&
-    isPresent(graph, field) &&
-    !isInTrash(graph, field) &&
-    isFieldDefinition(graph, field)
-  );
+  return isLiveFieldDefinition(graph, field);
 }
 
 function isUsableLocalField(graph: Graph, field: NodeId, existing: ReadonlySet<NodeId>): boolean {

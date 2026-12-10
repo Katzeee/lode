@@ -12,8 +12,7 @@ import {
   isSearchExpressionContainer,
   searchExpressionContainerOf,
 } from "../graph/search-expression.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
-import { isFieldDefinition } from "../tags/roles.ts";
+import { isLiveFieldDefinition } from "../tags/roles.ts";
 import { allTemplatesChildFirst } from "../tags/sources.ts";
 import {
   allocatedGenerations,
@@ -184,12 +183,6 @@ function hasListedTupleForField(graph: Graph, instance: NodeId, fieldId: NodeId)
   );
 }
 
-function isLiveFieldDefinition(graph: Graph, id: NodeId): boolean {
-  return (
-    isPresent(graph, id) && !isInTrash(graph, id) && !isSystemNode(graph.system, id) && isFieldDefinition(graph, id)
-  );
-}
-
 /** True when `address` is a retired bare field-slot, template-tuple `emptyField`, or optional-field projection. */
 function isRetiredFieldProjection(graph: Graph, address: Projected): boolean {
   const rootStored = storedNode(address.root);
@@ -206,8 +199,7 @@ function isRetiredFieldProjection(graph: Graph, address: Projected): boolean {
     const rootDef = tupleDefinitionRead(graph, rootStored);
     return (
       rootDef === undefined ||
-      !isPresent(graph, rootDef) ||
-      isInTrash(graph, rootDef) ||
+      !isLiveFieldDefinition(graph, rootDef) ||
       (!isProjected(address.instance) && hasListedTupleForField(graph, address.instance, rootDef))
     );
   }
@@ -215,7 +207,7 @@ function isRetiredFieldProjection(graph: Graph, address: Projected): boolean {
     const rootOwner = ownerOf(graph, rootStored);
     if (rootOwner !== undefined && isOptionalFieldsContainer(graph, rootOwner)) {
       const rootDef = tupleDefinitionRead(graph, rootStored);
-      if (rootDef === undefined || !isPresent(graph, rootDef) || isInTrash(graph, rootDef)) {
+      if (rootDef === undefined || !isLiveFieldDefinition(graph, rootDef)) {
         return true;
       }
       if (!isProjected(address.instance)) {

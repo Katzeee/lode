@@ -1,16 +1,12 @@
 // Purpose: Reads inherited optional fields, available optional fields, and candidate fields across template projections.
 
 import type { Graph } from "../graph/graph.ts";
-import {
-  isUsableOptionalFieldDefinition,
-  ownOptionalFieldEntries,
-  type OptionalFieldEntry,
-} from "../graph/optional-fields.ts";
+import { ownOptionalFieldEntries, type OptionalFieldEntry } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { fieldNursery } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isSupertag } from "../tags/roles.ts";
+import { isLiveFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { allTemplatesChildFirst } from "../tags/sources.ts";
 import { storedNode, type NodeAddress } from "./address.ts";
 import { outlineLines } from "./outline.ts";
@@ -33,7 +29,7 @@ export function readSupertagOptionalFields(graph: Graph, address: NodeAddress): 
   const result: OptionalFieldEntry[] = [];
   const collect = (tag: NodeId, inherited: boolean): void => {
     for (const entry of ownOptionalFieldEntries(graph, tag)) {
-      if (seen.has(entry.field)) {
+      if (seen.has(entry.field) || !isLiveFieldDefinition(graph, entry.field)) {
         continue;
       }
       seen.add(entry.field);
@@ -99,7 +95,7 @@ export function readCandidateFields(graph: Graph, address: NodeAddress): NodeId[
       continue;
     }
     const defId = storedNode(def);
-    if (!seen.has(defId) && isUsableOptionalFieldDefinition(graph, defId)) {
+    if (!seen.has(defId) && isLiveFieldDefinition(graph, defId)) {
       seen.add(defId);
       fields.push(defId);
     }
@@ -117,7 +113,7 @@ export function readCandidateFields(graph: Graph, address: NodeAddress): NodeId[
       if (createdAt !== undefined && now - createdAt >= FIELD_NURSERY_WINDOW_MS) {
         continue;
       }
-      if (!seen.has(entry.field) && isUsableOptionalFieldDefinition(graph, entry.field)) {
+      if (!seen.has(entry.field) && isLiveFieldDefinition(graph, entry.field)) {
         seen.add(entry.field);
         fields.push(entry.field);
       }

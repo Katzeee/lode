@@ -4,6 +4,8 @@ import type { NodeId } from "../store/node-id.ts";
 import { hasName } from "../graph/content.ts";
 import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
+import { isInTrash, isPresent } from "../graph/presence.ts";
+import { isSystemNode } from "../graph/system-nodes.ts";
 import { template, templates } from "./templates.ts";
 
 /** The marker grants the supertag role whenever the effective document type is not a search. */
@@ -19,6 +21,21 @@ export function isSupertag(graph: Graph, node: NodeId): boolean {
 /** Only the first raw value counts: a field definition tagged with something first is not one. */
 export function isFieldDefinition(graph: Graph, node: NodeId): boolean {
   return template(graph, node) === graph.system.fieldDefinition;
+}
+
+/**
+ * Whether `field` is a live, non-trashed, non-system node in this workspace currently holding the
+ * field-definition role. Single source of truth shared by view validation, optional-field reads,
+ * table cell resolution, field-slot projection, and projection retirement checks.
+ */
+export function isLiveFieldDefinition(graph: Graph, field: NodeId): boolean {
+  return (
+    graph.store.has(field) &&
+    !isSystemNode(graph.system, field) &&
+    isPresent(graph, field) &&
+    !isInTrash(graph, field) &&
+    isFieldDefinition(graph, field)
+  );
 }
 
 /**

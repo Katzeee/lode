@@ -69,6 +69,7 @@ test("a projected node's own tag nests its template content in the projected con
 test("a template field shows one projected empty value; initialization and supertag instances read the default", () => {
   const [r] = replicas([{ name: "I" }, { name: "S" }, { name: "F" }]);
   template(r!, "A");
+  tag(r!, "F", ["fieldDefinition"]);
   field(r!, "A", "T", "F", "default");
   tag(r!, "I", ["A"]);
   supertags(r!, "S");

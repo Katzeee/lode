@@ -10,6 +10,7 @@ import { Worker } from "node:worker_threads";
 import { LoroDoc } from "loro-crdt";
 import { editText as modelEditText } from "../commands/text.ts";
 import { writableName } from "../graph/content.ts";
+import { addTemplate } from "../operations/tags.ts";
 import {
   addTag,
   create,
@@ -296,6 +297,11 @@ test("removing and re-adding a template field updates its empty projection and p
   const template = a.execute(createAndApplyTag, [fresh, edited], "Template");
   ok(template);
   const definition = namedChild(a, a.system.schema, "Field");
+  a.execute(
+    editorCommand((writer) => {
+      addTemplate(writer, definition, writer.graph.system.fieldDefinition);
+    }),
+  );
   const addField = () =>
     a.execute(
       editorCommand((writer) => {

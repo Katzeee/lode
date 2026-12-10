@@ -10,7 +10,7 @@ import { history } from "../history/history.test-support.ts";
 import { insertListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { support } from "../store/facts.ts";
-import { name } from "../tags/tags.test-support.ts";
+import { name, tag } from "../tags/tags.test-support.ts";
 import { mergedList } from "../projection/merged.ts";
 import { childrenOf } from "../projection/readers.ts";
 import type { Projected } from "../projection/address.ts";
@@ -52,6 +52,7 @@ test("MULTISOURCE-REF-EMPTY-01: a reference entered into a projected empty field
     { name: "F", parent: "S" },
   ]);
   template(r!, "A");
+  tag(r!, "F", ["fieldDefinition"]);
   command(r!, [child("TF", "A", { kind: "tuple", tupleDefinitionId: id("F") }), child("default", "TF")]);
   exec(r!, addTag, [id("I")], id("A"));
   const shown = mergedList(r!, id("I"), { kind: "outline" }).find((entry) => entry.template === id("TF"))!

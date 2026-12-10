@@ -195,6 +195,7 @@ test("intentional difference from the reference system: a target the copying nev
 test("writing an empty field creates a tuple sourced from the template tuple, with a value sourced from the system empty value", () => {
   const [r] = replicas([{ name: "I" }, { name: "S" }, { name: "F", parent: "S" }]);
   template(r!, "A");
+  tag(r!, "F", ["fieldDefinition"]);
   field(r!, "A", "TF", "F", "default");
   tag(r!, "I", ["A"]);
   const [entry] = mergedList(r!, id("I"), { kind: "outline" });

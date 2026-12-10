@@ -221,6 +221,8 @@ function initialized(): Replica {
     { name: "G", parent: "S" },
   ]);
   template(r!, "A");
+  tag(r!, "F", ["fieldDefinition"]);
+  tag(r!, "G", ["fieldDefinition"]);
   field(r!, "A", "TF", "F", "default");
   return r!;
 }
