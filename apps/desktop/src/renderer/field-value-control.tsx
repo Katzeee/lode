@@ -147,17 +147,19 @@ export function FieldValueControl({
 
   if (isOptionsPicker) {
     const picker = (
-      <FieldOptionPicker
-        closing={closing}
-        config={config}
-        context={context}
-        fieldDefinition={fieldDefinition}
-        onAddEmptyValue={addEmptyValue}
-        placeholder={placeholder}
-        replica={replica}
-        tupleAddress={tupleAddress}
-        valueNodes={valueNodes}
-      />
+      <Box onFocus={onFocusControl}>
+        <FieldOptionPicker
+          closing={closing}
+          config={config}
+          context={context}
+          fieldDefinition={fieldDefinition}
+          onAddEmptyValue={addEmptyValue}
+          placeholder={placeholder}
+          replica={replica}
+          tupleAddress={tupleAddress}
+          valueNodes={valueNodes}
+        />
+      </Box>
     );
     return hasValues ? (
       <Flex align="start" gap="1">
@@ -171,13 +173,15 @@ export function FieldValueControl({
 
   if (config.dataType === "date") {
     const datePopover = (
-      <FieldDatePopover
-        closing={closing}
-        hasValues={hasValues}
-        placeholder={placeholder}
-        replica={replica}
-        tupleAddress={tupleAddress}
-      />
+      <Box onFocus={onFocusControl}>
+        <FieldDatePopover
+          closing={closing}
+          hasValues={hasValues}
+          placeholder={placeholder}
+          replica={replica}
+          tupleAddress={tupleAddress}
+        />
+      </Box>
     );
     return hasValues ? (
       <Flex align="start" gap="1">
@@ -191,9 +195,11 @@ export function FieldValueControl({
 
   if (!hasValues) {
     return (
-      <Outline.Root inset="inline">
-        <Outline.Placeholder disabled={closing} label={placeholder} onActivate={addEmptyValue} />
-      </Outline.Root>
+      <Box onFocus={onFocusControl}>
+        <Outline.Root inset="inline">
+          <Outline.Placeholder disabled={closing} label={placeholder} onActivate={addEmptyValue} />
+        </Outline.Root>
+      </Box>
     );
   }
 
@@ -208,6 +214,7 @@ export function FieldValueControl({
           <IconButton
             aria-label={t("field.openUrl")}
             onClick={() => void window.open(openableUrl, "_blank", "noopener,noreferrer")}
+            onFocus={onFocusControl}
             size="sm"
             variant="ghost"
           >
@@ -217,7 +224,13 @@ export function FieldValueControl({
       )}
       {canAddExtraValue && (
         <Tooltip content={t("field.addValue")}>
-          <IconButton aria-label={t("field.addValue")} onClick={addEmptyValue} size="sm" variant="ghost">
+          <IconButton
+            aria-label={t("field.addValue")}
+            onClick={addEmptyValue}
+            onFocus={onFocusControl}
+            size="sm"
+            variant="ghost"
+          >
             <Icon glyph={Plus} size="xs" />
           </IconButton>
         </Tooltip>

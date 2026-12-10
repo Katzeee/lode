@@ -28,6 +28,7 @@ import {
   selectAllVisibleRows,
   selectPathRange,
   selectSinglePath,
+  shouldClearSelectionOnRowFocus,
   stepShiftSelection,
   toggleSelectedPath,
 } from "./outline-selection.ts";
@@ -273,4 +274,20 @@ test("materialization-invariant copyId pathKey keeps selection and expandedOverr
   } finally {
     workspace.close();
   }
+});
+
+test("row focus clears selection on descendant rows and interactive controls, preserving only an explicitly selected row editor", () => {
+  const parentSelected = selectSinglePath("root/parent");
+  strictEqual(shouldClearSelectionOnRowFocus(EMPTY_SELECTION, "root/parent", "row"), false);
+  strictEqual(shouldClearSelectionOnRowFocus(EMPTY_SELECTION, "root/parent", "control"), false);
+  // Returning focus to the explicitly selected row's own editor keeps row selection intact (e.g. closing command palette).
+  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/parent", "row"), false);
+  // Focusing an interactive control on the selected row itself (leading Done checkbox or Table cell control) exits row selection.
+  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/parent", "control"), true);
+  // Focusing a descendant row (e.g. revealed child field or value editor) exits ancestor selection even though the descendant is visually highlighted.
+  strictEqual(isRowEffectivelySelected(parentSelected, "root/parent/field"), true);
+  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/parent/field", "row"), true);
+  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/parent/field", "control"), true);
+  // Focusing an unrelated row also clears selection.
+  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/sibling", "row"), true);
 });

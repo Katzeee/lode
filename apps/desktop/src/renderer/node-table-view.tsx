@@ -21,7 +21,7 @@ import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import type { ActionContext } from "./outline-actions.ts";
 import { OutlineRow, type RowInteractionHandlers } from "./outline-row.tsx";
-import type { OutlineSelection } from "./outline-selection.ts";
+import type { OutlineSelection, RowFocusMode } from "./outline-selection.ts";
 import { useOutlineTree } from "./use-outline-tree.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
@@ -57,7 +57,7 @@ type NodeTableRowProps = Readonly<{
   actionContextRef: RefObject<ActionContext>;
   interactions: RowInteractionHandlers;
   renderPlaceholder: (parent: NodeAddress, parentPath: NodePath, label?: string) => ReactNode;
-  onRowFocus: (row: TreeRow) => void;
+  onRowFocus: (row: TreeRow, mode?: RowFocusMode) => void;
 }>;
 
 const NodeTableRow = memo(function NodeTableRowImpl({
@@ -105,6 +105,7 @@ const NodeTableRow = memo(function NodeTableRowImpl({
         <Table.Cell key={cell.fieldId} minWidth="sm">
           <TableFieldCell
             fieldId={cell.fieldId}
+            onFocusControl={() => onRowFocus(row, "control")}
             rowPath={row.path}
             tupleAddress={cell.address}
             tupleDefinition={cell.definition}

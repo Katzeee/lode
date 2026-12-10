@@ -190,6 +190,17 @@ export function isRowEffectivelySelected(selection: OutlineSelection, pathKey: s
   return selection.paths.has(pathKey) || hasSelectedAncestor(selection.paths, pathKey);
 }
 
+export type RowFocusMode = "row" | "control";
+
+/** Row selection stays intact only when focus returns to an explicitly selected row's own editor. */
+export function shouldClearSelectionOnRowFocus(
+  selection: OutlineSelection,
+  pathKey: string,
+  mode: RowFocusMode = "row",
+): boolean {
+  return hasSelection(selection) && (mode === "control" || !selection.paths.has(pathKey));
+}
+
 /** Every explicitly selected row in visible order (used by node-property commands like Done and Tag). */
 export function resolveSelectedRows(selection: OutlineSelection, visible: readonly TreeRow[]): TreeRow[] {
   return !hasSelection(selection) ? [] : visible.filter((row) => selection.paths.has(row.pathKey));

@@ -15,16 +15,17 @@ import {
   EMPTY_SELECTION,
   hasSelection,
   intersectingRowPathKeys,
-  isRowEffectivelySelected,
   pruneSelection,
   resolveSelectedRows,
   resolveTopLevelRows,
   selectAllVisibleRows,
   selectPathRange,
   selectSinglePath,
+  shouldClearSelectionOnRowFocus,
   stepShiftSelection,
   toggleSelectedPath,
   type OutlineSelection,
+  type RowFocusMode,
   type RowVerticalBounds,
 } from "./outline-selection.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
@@ -131,10 +132,9 @@ export function useOutlineSelection({
   }, []);
 
   const onRowFocus = useCallback(
-    (row: TreeRow) => {
+    (row: TreeRow, mode: RowFocusMode = "row") => {
       focusController.abortPending();
-      const current = selectionRef.current;
-      if (hasSelection(current) && !isRowEffectivelySelected(current, row.pathKey)) {
+      if (shouldClearSelectionOnRowFocus(selectionRef.current, row.pathKey, mode)) {
         setRawSelection(EMPTY_SELECTION);
       }
       focusedPathKeyRef.current = row.pathKey;
