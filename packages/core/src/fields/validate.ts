@@ -1,11 +1,17 @@
 // Purpose: Validates, formats, and evaluates visibility rules for field tuples without blocking edits.
 
 import { nameOf, nameString } from "../graph/content.ts";
+import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
-import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { isHomepageContainer } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
+import { isSearchExpressionContainer } from "../graph/search-expression.ts";
+import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
-import { childrenOf, definitionAt, isTupleAt, kindAt } from "../projection/readers.ts";
+import { outlineLines } from "../projection/outline.ts";
+import { childrenOf, definitionAt, isTupleAt, kindAt, nameKey, ownerAt, sourceAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
+import { isFieldDefinitionAt, isSupertagAt, templatesAt } from "../projection/tag-reads.ts";
 import { ANCHOR, inlineDates, parseIsoDateMark } from "../store/text.ts";
 import { templates } from "../tags/templates.ts";
 import { readFieldConfig } from "./reads.ts";
@@ -132,21 +138,96 @@ export function formatFieldValue(graph: Graph, tupleAddress: NodeAddress): strin
   return dates.length > 0 ? dates.join(", ") : nameString(graph, primaryId).trim();
 }
 
+/** Whether every value slot of `tupleAddress` is empty (aligned with the reference `nr_tupleListValue.every(e => e.nr_isEmpty)`). */
+export function isFieldValueEmpty(graph: Graph, tupleAddress: NodeAddress): boolean {
+  const resolved = resolveAddress(graph, tupleAddress);
+  if (!isTupleAt(graph, resolved)) {
+    return true;
+  }
+  const values = childrenOf(graph, resolved).map((c) => resolveAddress(graph, c.node));
+  return (
+    values.length === 0 || values.every((v) => storedNode(v) === graph.system.emptyValue || isEmptyByValueAt(graph, v))
+  );
+}
+
+/**
+ * Matches the reference `isFieldVisibilityConfiguration`: field hiding is suppressed on descendants
+ * of templates, field definitions, and configuration/search-expression containers, while a supertag
+ * template itself still evaluates hide rules on inherited fields (exempting its own via `isOwnTemplateField`).
+ */
+export function isFieldVisibilityConfiguration(graph: Graph, host: NodeAddress): boolean {
+  const resolved = resolveAddress(graph, host);
+  if (isSupertagAt(graph, resolved)) {
+    return false;
+  }
+  const seen = new Set<string>();
+  for (let current: NodeAddress | undefined = resolved; current !== undefined; current = ownerAt(graph, current)) {
+    const key = addressKey(current);
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    if (isSupertagAt(graph, current) || isFieldDefinitionAt(graph, current)) {
+      return true;
+    }
+    if (!isProjected(current)) {
+      const id = storedNode(current);
+      if (
+        isFieldConfigContainer(graph, id) ||
+        isOptionalFieldsContainer(graph, id) ||
+        isSearchExpressionContainer(graph, id) ||
+        isHomepageContainer(graph, id)
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Matches the reference `tS(host, tuple)`: a supertag template's own direct fields (not inherited
+ * from a parent supertag) are never hidden when viewing or editing that template.
+ */
+export function isOwnTemplateField(graph: Graph, host: NodeAddress, tupleAddress: NodeAddress): boolean {
+  const resolvedHost = resolveAddress(graph, host);
+  const resolvedTuple = resolveAddress(graph, tupleAddress);
+  return (
+    isSupertagAt(graph, resolvedHost) &&
+    sameAddress(ownerAt(graph, resolvedTuple), resolvedHost) &&
+    sourceAt(graph, resolvedTuple) === undefined
+  );
+}
+
 /**
  * Decides whether a field tuple should be hidden in an outline according to its field definition's
- * `hideField` rule. Always returns `false` inside template/configuration roots (`isTemplateOrConfig`).
+ * `hideField` rule, aligned with the reference `shouldHideField` and `bxe` (`when-default`).
  */
 export function shouldHideField(
   graph: Graph,
   tupleAddress: NodeAddress,
-  options?: { readonly isTemplateOrConfig?: boolean },
+  options?: { readonly host?: NodeAddress; readonly isTemplateOrConfig?: boolean },
 ): boolean {
-  if (options?.isTemplateOrConfig) {
+  if (options?.isTemplateOrConfig === true) {
     return false;
   }
   const resolved = resolveAddress(graph, tupleAddress);
   if (!isTupleAt(graph, resolved)) {
     return false;
+  }
+  const host =
+    options?.host !== undefined
+      ? resolveAddress(graph, options.host)
+      : isProjected(resolved)
+        ? resolveAddress(graph, resolved.instance)
+        : ownerAt(graph, resolved);
+  if (host !== undefined) {
+    if (options?.isTemplateOrConfig === undefined && isFieldVisibilityConfiguration(graph, host)) {
+      return false;
+    }
+    if (isOwnTemplateField(graph, host, resolved)) {
+      return false;
+    }
   }
   const defAddress = definitionAt(graph, resolved);
   if (defAddress === undefined) {
@@ -159,16 +240,64 @@ export function shouldHideField(
   if (config.hideField === "always") {
     return true;
   }
-  const values = childrenOf(graph, resolved).map((c) => resolveAddress(graph, c.node));
-  const empty =
-    values.length === 0 || values.every((v) => storedNode(v) === graph.system.emptyValue || isEmptyByValueAt(graph, v));
   if (config.hideField === "when-empty") {
-    return empty;
+    return isFieldValueEmpty(graph, resolved);
   }
   if (config.hideField === "when-not-empty") {
-    return !empty;
+    return !isFieldValueEmpty(graph, resolved);
   }
-  return config.hideField === "when-default" ? isProjected(resolved) && resolved.mode === "template" : false;
+  return config.hideField === "when-default" ? isTupleAtDefaultValue(graph, resolved, defAddress, host) : false;
+}
+
+function isTupleAtDefaultValue(
+  graph: Graph,
+  resolved: NodeAddress,
+  defAddress: NodeAddress,
+  host: NodeAddress | undefined,
+): boolean {
+  if (host === undefined) {
+    return false;
+  }
+  const hostTemplates = templatesAt(graph, host);
+  if (hostTemplates === undefined || hostTemplates.length === 0) {
+    return false;
+  }
+  // Both `template` and `emptyField` projections are unmaterialized template ghosts (`e.isGhost` in the reference system).
+  if (isProjected(resolved)) {
+    return true;
+  }
+  const defKey = addressKey(defAddress);
+  let defaultNames: string[] | undefined;
+  for (const tpl of hostTemplates) {
+    for (const line of outlineLines(graph, tpl)) {
+      const candidate = resolveAddress(graph, line.node);
+      if (isTupleAt(graph, candidate)) {
+        const candidateDef = definitionAt(graph, candidate);
+        if (candidateDef !== undefined && addressKey(candidateDef) === defKey) {
+          defaultNames = tupleValueDisplayNames(graph, candidate);
+          break;
+        }
+      } else if (isFieldDefinitionAt(graph, candidate) && addressKey(candidate) === defKey) {
+        defaultNames = [""];
+        break;
+      }
+    }
+    if (defaultNames !== undefined) {
+      break;
+    }
+  }
+  if (defaultNames === undefined) {
+    return false;
+  }
+  const actualNames = tupleValueDisplayNames(graph, resolved);
+  return actualNames.length === defaultNames.length && actualNames.every((name, i) => name === defaultNames[i]);
+}
+
+function tupleValueDisplayNames(graph: Graph, tuple: NodeAddress): string[] {
+  return childrenOf(graph, tuple).map((child) => {
+    const value = resolveAddress(graph, child.node);
+    return storedNode(value) === graph.system.emptyValue ? "" : nameKey(graph, value);
+  });
 }
 
 function isValidUrl(value: string): boolean {

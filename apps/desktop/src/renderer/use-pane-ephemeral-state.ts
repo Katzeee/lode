@@ -1,48 +1,93 @@
-// Purpose: Manages ephemeral pane-local UI sets (expanded paths, temporarily revealed hidden fields, and open LiveSearch query editors).
+// Purpose: Manages ephemeral pane-local UI state (expanded paths, hidden-field visibility controller, and open LiveSearch query editors).
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
+import type { HiddenFieldCommands } from "./commands/types.ts";
+import { HiddenFieldsController, type HideFieldAction } from "./hidden-fields-state.ts";
 
 export function usePaneEphemeralState(
   replica: Workspace,
   paneRoot: NodeAddress,
   initialExpanded?: () => ReadonlyMap<string, boolean>,
+  onLayoutChange?: () => void,
 ) {
+  const onLayoutChangeRef = useRef(onLayoutChange);
+  onLayoutChangeRef.current = onLayoutChange;
   const [expandedByPath, setExpandedByPath] = useState<ReadonlyMap<string, boolean>>(
     () => initialExpanded?.() ?? new Map<string, boolean>(),
   );
-  const [revealedHiddenFields, setRevealedHiddenFields] = useState<ReadonlySet<string>>(() => new Set());
-  const [expandedHiddenSections, setExpandedHiddenSections] = useState<ReadonlySet<string>>(() => new Set());
+  const hiddenFields = useMemo(() => new HiddenFieldsController(), [replica, paneRoot]);
+  const [hiddenFieldsVersion, setHiddenFieldsVersion] = useState(0);
   const [openQueryEditors, setOpenQueryEditors] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
-    setRevealedHiddenFields(new Set());
-    setExpandedHiddenSections(new Set());
+    setHiddenFieldsVersion(0);
     setOpenQueryEditors(new Set());
   }, [replica, paneRoot]);
 
   const setExpanded = useCallback((pathKey: string, open: boolean) => {
+    onLayoutChangeRef.current?.();
     setExpandedByPath((current) => (current.get(pathKey) === open ? current : new Map(current).set(pathKey, open)));
   }, []);
 
-  const revealHiddenField = useCallback((rowPathKey: string) => {
-    setRevealedHiddenFields((current) => (current.has(rowPathKey) ? current : new Set(current).add(rowPathKey)));
-  }, []);
+  const showHiddenField = useCallback(
+    (parentPathKey: string, fieldKey: string) => {
+      if (hiddenFields.showField(parentPathKey, fieldKey)) {
+        onLayoutChangeRef.current?.();
+        setHiddenFieldsVersion((v) => v + 1);
+      }
+    },
+    [hiddenFields],
+  );
 
-  const setHiddenSectionExpanded = useCallback((parentPathKey: string, open: boolean) => {
-    setExpandedHiddenSections((current) => {
-      if (current.has(parentPathKey) === open) {
-        return current;
+  const hideField = useCallback(
+    (parentPathKey: string, fieldKey: string) => {
+      if (hiddenFields.hideField(parentPathKey, fieldKey)) {
+        onLayoutChangeRef.current?.();
+        setHiddenFieldsVersion((v) => v + 1);
       }
-      const next = new Set(current);
-      if (open) {
-        next.add(parentPathKey);
-      } else {
-        next.delete(parentPathKey);
+    },
+    [hiddenFields],
+  );
+
+  const setHideFieldState = useCallback(
+    (parent: NodeAddress, parentPathKey: string, action: HideFieldAction) => {
+      if (hiddenFields.setHideFieldState(replica, parent, parentPathKey, action)) {
+        onLayoutChangeRef.current?.();
+        setHiddenFieldsVersion((v) => v + 1);
       }
-      return next;
-    });
-  }, []);
+    },
+    [hiddenFields, replica],
+  );
+
+  const setHiddenSectionExpanded = useCallback(
+    (parentPathKey: string, open: boolean) => {
+      if (hiddenFields.setSectionExpanded(parentPathKey, open)) {
+        setHiddenFieldsVersion((v) => v + 1);
+      }
+    },
+    [hiddenFields],
+  );
+
+  const toggleHiddenSectionExpanded = useCallback(
+    (parentPathKey: string) => {
+      if (hiddenFields.toggleSectionExpanded(parentPathKey)) {
+        setHiddenFieldsVersion((v) => v + 1);
+      }
+    },
+    [hiddenFields],
+  );
+
+  const hiddenFieldCommands: HiddenFieldCommands = useMemo(
+    () => ({
+      hideField,
+      setHideFieldState,
+      findNearestHiddenSection: (path) => hiddenFields.findNearestHiddenSection(path),
+      isHiddenSectionExpanded: (parentPathKey) => hiddenFields.isSectionExpanded(parentPathKey),
+      toggleHiddenSectionExpanded,
+    }),
+    [hiddenFields, hideField, setHideFieldState, toggleHiddenSectionExpanded],
+  );
 
   const setQueryEditorOpen = useCallback((pathKey: string, open: boolean) => {
     setOpenQueryEditors((current) => {
@@ -74,23 +119,31 @@ export function usePaneEphemeralState(
   return useMemo(
     () => ({
       expandedByPath,
-      revealedHiddenFields,
-      expandedHiddenSections,
+      hiddenFields,
+      hiddenFieldsVersion,
+      hiddenFieldCommands,
       openQueryEditors,
       setExpanded,
-      revealHiddenField,
+      showHiddenField,
+      hideField,
+      setHideFieldState,
       setHiddenSectionExpanded,
+      toggleHiddenSectionExpanded,
       setQueryEditorOpen,
       toggleQueryEditor,
     }),
     [
       expandedByPath,
-      revealedHiddenFields,
-      expandedHiddenSections,
+      hiddenFields,
+      hiddenFieldsVersion,
+      hiddenFieldCommands,
       openQueryEditors,
       setExpanded,
-      revealHiddenField,
+      showHiddenField,
+      hideField,
+      setHideFieldState,
       setHiddenSectionExpanded,
+      toggleHiddenSectionExpanded,
       setQueryEditorOpen,
       toggleQueryEditor,
     ],

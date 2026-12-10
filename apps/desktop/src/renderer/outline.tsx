@@ -137,9 +137,11 @@ function OutlinePageBody({
   const pageHeaderTarget: PageHeaderTarget = {
     kind: "page-header",
     node: root,
+    nodePath: rootPath,
     title,
     offersChildInput: rootHeader.offersChildInput,
     isSchemaRoot,
+    hiddenFields: isTrashRoot ? undefined : pane.hiddenFieldCommands,
     onToggleQueryEditor: isSearchPage ? () => pane.toggleQueryEditor(pageQueryKey) : undefined,
     onPasteInRoot: () => pane.pasteInParent(root, rootPath),
   };

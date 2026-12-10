@@ -3,12 +3,13 @@
 import type { EffectiveNodeView, NodeAddress, NodeId, OutlineRow, Workspace } from "@lode/core";
 import type { IconGlyph } from "@cairn/ui";
 import type { Translator } from "../../i18n/types.ts";
+import type { HideFieldAction } from "../hidden-fields-state.ts";
 import type { CommandId } from "../keybindings.ts";
 import type { LineRange } from "../line-editor-events.ts";
 import { distinctRowNodes } from "../outline-selection.ts";
 import type { AliasEditTarget } from "../reference-dialogs.tsx";
 import type { ViewToolbarController } from "../view-toolbar-controller.ts";
-import type { TreeRow } from "../workspace-helpers.ts";
+import type { NodePath, TreeRow } from "../workspace-helpers.ts";
 import type { WorkspaceSessions } from "../workspace-sessions.ts";
 import type { PinFor } from "./pin.ts";
 
@@ -55,6 +56,13 @@ export type RegistryCommandId =
   | "field.toggleVertical"
   | "field.makeDiscoverable"
   | "field.convertToField"
+  | "field.hide"
+  | "field.showAll"
+  | "field.hideAll"
+  | "field.showNonEmpty"
+  | "field.resetHideState"
+  | "field.toggleHiddenSection"
+  | "view.toggleCollapseHiddenFields"
   | "search.convertToSearch"
   | "search.convertToPlain"
   | "search.toggleQueryEditor"
@@ -108,9 +116,18 @@ export type CommandViewContext = Readonly<{
   onExpandHost?: () => void;
 }>;
 
+export type HiddenFieldCommands = Readonly<{
+  hideField: (parentPathKey: string, fieldKey: string) => void;
+  setHideFieldState: (parent: NodeAddress, parentPathKey: string, action: HideFieldAction) => void;
+  findNearestHiddenSection: (path: NodePath) => string | undefined;
+  isHiddenSectionExpanded: (parentPathKey: string) => boolean;
+  toggleHiddenSectionExpanded: (parentPathKey: string) => void;
+}>;
+
 export type OutlineRowsTarget = Readonly<{
   kind: "outline-rows";
   root: NodeAddress;
+  rootPath?: NodePath;
   focusedRow?: TreeRow;
   caretRange?: LineRange;
   /** All explicitly selected rows in visible order (used by node-level commands like Done and Tag). */
@@ -119,6 +136,7 @@ export type OutlineRowsTarget = Readonly<{
   selectedTopLevelRows?: readonly TreeRow[];
   isTrashRoot: boolean;
   inTableCell?: boolean;
+  hiddenFields?: HiddenFieldCommands;
   onToggleExpand?: (pathKey: string, open: boolean) => void;
   onToggleQueryEditor?: (pathKey: string) => void;
   onOpenQueryEditor?: (pathKey: string) => void;
@@ -138,9 +156,11 @@ export type OutlineRowsTarget = Readonly<{
 export type PageHeaderTarget = Readonly<{
   kind: "page-header";
   node: NodeAddress;
+  nodePath?: NodePath;
   title: string;
   offersChildInput: boolean;
   isSchemaRoot: boolean;
+  hiddenFields?: HiddenFieldCommands;
   onToggleQueryEditor?: () => void;
   onPasteInRoot?: () => void;
 }>;

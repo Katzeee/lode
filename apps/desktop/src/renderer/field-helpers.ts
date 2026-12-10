@@ -1,4 +1,4 @@
-// Purpose: Provides pure field-UI helpers for data-type icons/labels, validation messages, tuple value reads, `>` shortcut eligibility, and hidden-field partitioning.
+// Purpose: Provides pure field-UI helpers for data-type icons/labels, validation messages, tuple value reads, and `>` shortcut eligibility.
 
 import {
   sameAddress,
@@ -170,44 +170,4 @@ export function canTriggerBecomeTuple(row: TreeRow, inTableCell: boolean, isTras
     !line.hasChildren &&
     !row.expanded
   );
-}
-
-/** Whether a field tuple currently stores at least one non-empty value (drives hidden-field indicator icons). */
-export function tupleHasNonEmptyValue(replica: Workspace, tupleAddress: NodeAddress): boolean {
-  const rows = replica.readOutline(tupleAddress).rows;
-  return rows.some((row) =>
-    sameAddress(row.node, replica.system.emptyValue) || sameAddress(row.node, replica.system.no)
-      ? false
-      : sameAddress(row.node, replica.system.yes) ||
-        plainText(row.name).trim() !== "" ||
-        row.hasChildren ||
-        row.tags.length > 0 ||
-        row.link === "reference",
-  );
-}
-
-/** Splits sibling rows into rendered rows and collapsed hidden-field rows (never hiding in templates/config). */
-export function partitionHiddenFields(
-  replica: Workspace,
-  rows: readonly TreeRow[],
-  isTemplateOrConfig: boolean,
-  revealedPathKeys: ReadonlySet<string>,
-): Readonly<{ visible: readonly TreeRow[]; hidden: readonly TreeRow[] }> {
-  if (isTemplateOrConfig) {
-    return { visible: rows, hidden: [] };
-  }
-  const visible: TreeRow[] = [];
-  const hidden: TreeRow[] = [];
-  for (const row of rows) {
-    if (
-      row.line.kind === "tuple" &&
-      !revealedPathKeys.has(row.pathKey) &&
-      replica.shouldHideField(row.line.node, { isTemplateOrConfig: false })
-    ) {
-      hidden.push(row);
-    } else {
-      visible.push(row);
-    }
-  }
-  return { visible, hidden };
 }

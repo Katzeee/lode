@@ -329,7 +329,121 @@ test("becomeTuple, makeFieldDiscoverable, setTupleVertical, shouldHideField, and
   ok(w.execute(addTag, [taggedInst], tag));
   const projectedTuple = w.readOutline(taggedInst).rows[0]!.node;
   ok(isProjected(projectedTuple));
-  equal(w.shouldHideField(projectedTuple), false); // emptyField projection, not default template value
+  // Empty template field projection (`emptyField` ghost) is still at default and hides under `when-default`.
+  equal(w.shouldHideField(projectedTuple, { host: taggedInst }), true);
+  equal(w.shouldHideField(projectedTuple), true);
+  // Direct field on an untagged host has no template default, so `when-default` never hides it.
+  equal(w.shouldHideField(leaf, { host: host }), false);
+
+  // Materialized field matching a non-empty template default ("High") hides; changing it shows; reverting hides again.
+  const priorityLeaf = w.execute(create, tag)!;
+  const priorityTuple = w.execute(becomeTuple, { parent: tag, node: priorityLeaf }, { name: "Severity" }, "High")!;
+  const priorityDef = w.readOutline(tag).rows.find((r) => r.node === priorityTuple)!.definition as NodeId;
+  ok(w.execute(configureField, priorityDef, { hideField: "when-default" }));
+
+  const ticket2 = named(w, "Ticket 2");
+  ok(w.execute(addTag, [ticket2], tag));
+  const instPriority = w.readOutline(ticket2).rows.find((r) => r.definition === priorityDef)!.node;
+  equal(isProjected(instPriority), false);
+  equal(w.formatFieldValue(instPriority), "High");
+  equal(w.shouldHideField(instPriority, { host: ticket2 }), true);
+
+  const instPriorityVal = w.readOutline(instPriority).rows[0]!.node;
+  ok(w.execute(editText, instPriorityVal, [{ delete: 4 }, { insert: "Low" }]));
+  equal(w.shouldHideField(instPriority, { host: ticket2 }), false);
+
+  ok(w.execute(editText, instPriorityVal, [{ delete: 3 }, { insert: "High" }]));
+  equal(w.shouldHideField(instPriority, { host: ticket2 }), true);
+
+  // Supertag template exempts its own fields (`isOwnTemplateField`) while allowing inherited fields to hide,
+  // and suppresses hiding on descendants inside templates/field config (`isFieldVisibilityConfiguration`).
+  equal(w.isOwnTemplateField(tag, priorityTuple), true);
+  equal(w.shouldHideField(priorityTuple, { host: tag }), false);
+  const childTag = w.execute(createSupertag, "Bug");
+  ok(w.execute(addTag, [childTag], tag));
+  const inheritedPriority = w.readOutline(childTag).rows.find((r) => r.definition === priorityDef)!.node;
+  equal(w.isOwnTemplateField(childTag, inheritedPriority), false);
+  equal(w.shouldHideField(inheritedPriority, { host: childTag }), true);
+
+  const nestedTemplateNode = named(w, "Nested template block", tag);
+  equal(w.isFieldVisibilityConfiguration(tag), false);
+  equal(w.isFieldVisibilityConfiguration(nestedTemplateNode), true);
+  equal(w.isFieldVisibilityConfiguration(priorityDef), true);
+  const nestedLeaf = w.execute(create, nestedTemplateNode)!;
+  const nestedTuple = w.execute(
+    becomeTuple,
+    { parent: nestedTemplateNode, node: nestedLeaf },
+    { id: priorityDef },
+    "High",
+  )!;
+  ok(w.execute(configureField, priorityDef, { hideField: "always" }));
+  equal(w.shouldHideField(nestedTuple, { host: nestedTemplateNode }), false);
+});
+
+test("when-default compares ordered multi-value defaults, handles materialized empties, ignores non-template direct fields, and aligns isFieldValueEmpty", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Spec");
+
+  // 1. Multi-value default field on template: ["Alpha", "Beta"].
+  const tagsLeaf = w.execute(create, tag)!;
+  const tagsTplTuple = w.execute(becomeTuple, { parent: tag, node: tagsLeaf }, { name: "Labels" }, "Alpha")!;
+  named(w, "Beta", tagsTplTuple);
+  const labelsDef = w.readOutline(tag).rows.find((r) => r.node === tagsTplTuple)!.definition as NodeId;
+  ok(w.execute(configureField, labelsDef, { cardinality: "list", hideField: "when-default" }));
+
+  // 2. Empty template field on template.
+  const emptyLeaf = w.execute(create, tag)!;
+  const emptyTplTuple = w.execute(becomeTuple, { parent: tag, node: emptyLeaf }, { name: "Notes" }, "")!;
+  const notesDef = w.readOutline(tag).rows.find((r) => r.node === emptyTplTuple)!.definition as NodeId;
+  ok(w.execute(configureField, notesDef, { hideField: "when-default" }));
+
+  const inst = named(w, "Spec 1");
+  ok(w.execute(addTag, [inst], tag));
+
+  // Unmaterialized empty template field hides and reports empty.
+  const instNotesProjected = w.readOutline(inst).rows.find((r) => r.definition === notesDef)!.node;
+  ok(isProjected(instNotesProjected));
+  equal(w.isFieldValueEmpty(instNotesProjected), true);
+  equal(w.shouldHideField(instNotesProjected, { host: inst }), true);
+
+  // Materialize Notes by editing text then clearing back to empty: still matches empty template default -> hides.
+  const notesVal = w.readOutline(instNotesProjected).rows[0]!.node;
+  ok(w.execute(editText, notesVal, [{ insert: "x" }]));
+  const instNotesMat = w.readOutline(inst).rows.find((r) => r.definition === notesDef)!.node;
+  equal(isProjected(instNotesMat), false);
+  equal(w.isFieldValueEmpty(instNotesMat), false);
+  equal(w.shouldHideField(instNotesMat, { host: inst }), false);
+  const matVal = w.readOutline(instNotesMat).rows[0]!.node;
+  ok(w.execute(editText, matVal, [{ delete: 1 }]));
+  equal(w.isFieldValueEmpty(instNotesMat), true);
+  equal(w.shouldHideField(instNotesMat, { host: inst }), true);
+
+  // Materialized multi-value default ["Alpha", "Beta"] hides; reordering or dropping a value shows.
+  const instLabels = w.readOutline(inst).rows.find((r) => r.definition === labelsDef)!.node;
+  equal(w.shouldHideField(instLabels, { host: inst }), true);
+  const [valA, valB] = w.readOutline(instLabels).rows.map((r) => r.node);
+  ok(valA && valB);
+  ok(w.execute(editText, valA, [{ delete: 5 }, { insert: "Beta" }]));
+  ok(w.execute(editText, valB, [{ delete: 4 }, { insert: "Alpha" }]));
+  equal(w.shouldHideField(instLabels, { host: inst }), false);
+
+  // Direct field on a tagged instance (field not in template) never hides under `when-default`.
+  const directLeaf = w.execute(create, inst)!;
+  const directTuple = w.execute(becomeTuple, { parent: inst, node: directLeaf }, { name: "AdHoc" }, "Val")!;
+  const adHocDef = w.readOutline(inst).rows.find((r) => r.node === directTuple)!.definition as NodeId;
+  ok(w.execute(configureField, adHocDef, { hideField: "when-default" }));
+  equal(w.shouldHideField(directTuple, { host: inst }), false);
+
+  // Checkbox yes/no values are both non-empty (`isFieldValueEmpty === false`).
+  const checkLeaf = w.execute(create, inst)!;
+  const checkTuple = w.execute(becomeTuple, { parent: inst, node: checkLeaf }, { name: "Flag" })!;
+  const checkDef = w.readOutline(inst).rows.find((r) => r.node === checkTuple)!.definition as NodeId;
+  ok(w.execute(configureField, checkDef, { dataType: "checkbox" }));
+  equal(w.isFieldValueEmpty(checkTuple), true);
+  ok(w.execute(toggleCheckboxField, checkTuple));
+  equal(w.isFieldValueEmpty(checkTuple), false);
+  ok(w.execute(toggleCheckboxField, checkTuple));
+  equal(w.isFieldValueEmpty(checkTuple), false);
 });
 
 test("toggleCheckboxField syncs bidirectional Done state via system yes/no nodes, and autoInit fills date marks", (t) => {

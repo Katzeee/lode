@@ -29,15 +29,16 @@ import {
   extractTupleHttpUrl,
   formatValidationMessage,
   isCheckboxTupleChecked,
-  partitionHiddenFields,
-  tupleHasNonEmptyValue,
 } from "./field-helpers.ts";
+import { HiddenFieldsController } from "./hidden-fields-state.ts";
 import { inlineDateDayIso, inlineDateItems } from "./line-document.ts";
 import { buildNodePickerItem, matchesNodePickerQuery } from "./node-picker-data.ts";
 import { collectDiscoverableFields, viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
+import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
+import { readUiPreferences, resetUiPreferences } from "./ui-preferences.ts";
 import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
-import { buildOutlineTree, plainText, runsTextLength } from "./workspace-helpers.ts";
+import { buildOutlineTree, pathKeyOf, plainText, runsTextLength, stableAddressKey } from "./workspace-helpers.ts";
 
 function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}): CommandContext {
   return {
@@ -99,35 +100,244 @@ test("horizontal tuples stay unexpanded in buildOutlineTree while vertical tuple
   }
 });
 
-test("partitionHiddenFields hides configured fields on instances, honors per-pathKey reveal, and never hides in templates", () => {
-  const replica = Workspace.create(1n, { name: "HiddenFieldsTest" });
+test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve reveal across materialization/edits, and invalidate reconciled rows", () => {
+  const replica = Workspace.create(1n, { name: "HiddenFieldsUnifiedTest" });
   try {
-    const host = replica.execute(create, replica.system.home)!;
-    const leaf = replica.execute(create, host)!;
-    const tuple = replica.execute(becomeTuple, { parent: host, node: leaf }, { name: "Notes" }, "")!;
-    const def = replica.readOutline(host).rows[0]!.definition!;
-    ok(replica.execute(configureField, def, { hideField: "when-empty" }));
-    strictEqual(tupleHasNonEmptyValue(replica, tuple), false);
+    const tag = replica.execute(createSupertag, "Task");
+    const notesLeaf = replica.execute(create, tag)!;
+    const notesTpl = replica.execute(becomeTuple, { parent: tag, node: notesLeaf }, { name: "Notes" }, "")!;
+    const notesDef = replica.readOutline(tag).rows.find((r) => r.node === notesTpl)!.definition!;
+    ok(replica.execute(configureField, notesDef, { hideField: "when-default" }));
 
-    const tree = buildOutlineTree(replica, host, new Map());
-    const initial = partitionHiddenFields(replica, tree.roots, false, new Set());
-    strictEqual(initial.visible.length, 0);
-    strictEqual(initial.hidden.length, 1);
-    strictEqual(initial.hidden[0]!.line.node, tuple);
+    const sevLeaf = replica.execute(create, tag)!;
+    const sevTpl = replica.execute(becomeTuple, { parent: tag, node: sevLeaf }, { name: "Severity" }, "High")!;
+    const sevDef = replica.readOutline(tag).rows.find((r) => r.node === sevTpl)!.definition!;
+    ok(replica.execute(configureField, sevDef, { hideField: "when-default" }));
 
-    const revealed = partitionHiddenFields(replica, tree.roots, false, new Set([tree.roots[0]!.pathKey]));
-    strictEqual(revealed.visible.length, 1);
-    strictEqual(revealed.hidden.length, 0);
+    const inst = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, inst, [{ insert: "Ship v1" }]);
+    ok(replica.execute(addTag, [inst], tag));
+    const childNote = replica.execute(create, inst)!;
+    replica.execute(editText, childNote, [{ insert: "Daily notes" }]);
 
-    const inTemplate = partitionHiddenFields(replica, tree.roots, true, new Set());
-    strictEqual(inTemplate.visible.length, 1);
-    strictEqual(inTemplate.hidden.length, 0);
+    // Direct field configured `when-not-empty` starts empty (visible) and must NOT disappear mid-edit when typed into.
+    const directLeaf = replica.execute(create, inst)!;
+    const directTuple = replica.execute(becomeTuple, { parent: inst, node: directLeaf }, { name: "Scratch" }, "")!;
+    const directDef = replica.readOutline(inst).rows.find((r) => r.node === directTuple)!.definition!;
+    ok(replica.execute(configureField, directDef, { hideField: "when-not-empty" }));
 
-    // Populated value flips tupleHasNonEmptyValue to true
-    const valueNode = replica.readOutline(tuple).rows[0]!.node;
-    replica.execute(editText, valueNode, [{ insert: "Details" }]);
-    strictEqual(tupleHasNonEmptyValue(replica, tuple), true);
+    const controller = new HiddenFieldsController();
+    const cacheRef: { current: ReconcileCache | undefined } = { current: undefined };
+
+    // Initial build: both `when-default` template fields (empty projection + materialized "High") are hidden
+    // and omitted from `visible`, while `Daily notes` and empty `Scratch` stay visible.
+    const step1 = applyTreeReconcile(
+      cacheRef,
+      replica,
+      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+    );
+    const instRow1 = step1.roots.find((row) => row.line.node === inst)!;
+    deepStrictEqual(
+      instRow1.children.map((r) => plainText(r.line.name)),
+      ["Daily notes", "Scratch"],
+    );
+    deepStrictEqual(
+      instRow1.hiddenFields.map((item) => [plainText(item.line.name), item.hasValue]),
+      [
+        ["Notes", false],
+        ["Severity", true],
+      ],
+    );
+    strictEqual(
+      step1.visible.some((r) => plainText(r.line.name) === "Notes" || plainText(r.line.name) === "Severity"),
+      false,
+    );
+
+    // Typing into initially-visible `Scratch` (when-not-empty) keeps it visible instead of hiding mid-keystroke.
+    const scratchVal = replica.readOutline(directTuple).rows[0]!.node;
+    replica.execute(editText, scratchVal, [{ insert: "Draft" }]);
+    const step2 = applyTreeReconcile(
+      cacheRef,
+      replica,
+      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+    );
+    const instRow2 = step2.roots.find((row) => row.line.node === inst)!;
+    deepStrictEqual(
+      instRow2.children.map((r) => plainText(r.line.name)),
+      ["Daily notes", "Scratch"],
+    );
+
+    // Clicking `+ Notes` reveals it by definition key and invalidates parent TreeRow reference in reconcile.
+    const notesItem = instRow2.hiddenFields.find((i) => plainText(i.line.name) === "Notes")!;
+    ok(controller.showField(instRow2.pathKey, notesItem.fieldKey));
+    const step3 = applyTreeReconcile(
+      cacheRef,
+      replica,
+      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+    );
+    const instRow3 = step3.roots.find((row) => row.line.node === inst)!;
+    ok(instRow3 !== instRow2);
+    deepStrictEqual(
+      instRow3.children.map((r) => plainText(r.line.name)),
+      ["Notes", "Daily notes", "Scratch"],
+    );
+    deepStrictEqual(
+      instRow3.hiddenFields.map((i) => plainText(i.line.name)),
+      ["Severity"],
+    );
+
+    // Materializing `Notes` (projected -> real stored tuple) keeps it revealed because key is field definition.
+    const projectedNotes = instRow3.children[0]!.line.node;
+    const projectedNotesVal = replica.readOutline(projectedNotes).rows[0]!.node;
+    replica.execute(editText, projectedNotesVal, [{ insert: "Important" }]);
+    const step4 = applyTreeReconcile(
+      cacheRef,
+      replica,
+      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+    );
+    const instRow4 = step4.roots.find((row) => row.line.node === inst)!;
+    deepStrictEqual(
+      instRow4.children.map((r) => plainText(r.line.name)),
+      ["Notes", "Daily notes", "Scratch"],
+    );
+
+    // `Reset hide field state` re-evaluates rules from scratch: `Scratch` (now non-empty) hides, `Notes` (non-default) stays visible.
+    ok(controller.setHideFieldState(replica, inst, instRow4.pathKey, "reset"));
+    const step5 = applyTreeReconcile(
+      cacheRef,
+      replica,
+      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+    );
+    const instRow5 = step5.roots.find((row) => row.line.node === inst)!;
+    deepStrictEqual(
+      instRow5.children.map((r) => plainText(r.line.name)),
+      ["Notes", "Daily notes"],
+    );
+    deepStrictEqual(
+      instRow5.hiddenFields.map((i) => plainText(i.line.name)),
+      ["Severity", "Scratch"],
+    );
+
+    // Supertag template never hides its own direct fields.
+    const tagTree = buildOutlineTree(replica, tag, new Map(), { hiddenFields: controller });
+    strictEqual(tagTree.hiddenRoots.length, 0);
+    strictEqual(tagTree.roots.length, 2);
   } finally {
+    replica.close();
+  }
+});
+
+test("hidden-field Command Registry commands align with reference visibility actions and collapseHiddenFields preference", () => {
+  resetUiPreferences();
+  const replica = Workspace.create(1n, { name: "HiddenFieldCommandsTest" });
+  try {
+    strictEqual(readUiPreferences().collapseHiddenFields, false);
+
+    const tag = replica.execute(createSupertag, "Issue");
+    const f1Leaf = replica.execute(create, tag)!;
+    const f1Tpl = replica.execute(becomeTuple, { parent: tag, node: f1Leaf }, { name: "EmptyField" }, "")!;
+    const f1Def = replica.readOutline(tag).rows.find((r) => r.node === f1Tpl)!.definition!;
+    ok(replica.execute(configureField, f1Def, { hideField: "when-empty" }));
+
+    const f2Leaf = replica.execute(create, tag)!;
+    const f2Tpl = replica.execute(becomeTuple, { parent: tag, node: f2Leaf }, { name: "FilledField" }, "Open")!;
+    const f2Def = replica.readOutline(tag).rows.find((r) => r.node === f2Tpl)!.definition!;
+    strictEqual(replica.readFieldConfig(f2Def).hideField, "never");
+
+    const inst = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, inst, [{ insert: "Bug 1" }]);
+    ok(replica.execute(addTag, [inst], tag));
+
+    const controller = new HiddenFieldsController();
+    const rootPath = [stableAddressKey(replica, inst)];
+    const rootPathKey = pathKeyOf(rootPath);
+    const hiddenFieldCommands = {
+      hideField: (parentPathKey: string, fieldKey: string) => void controller.hideField(parentPathKey, fieldKey),
+      setHideFieldState: (
+        parent: NodeAddress,
+        parentPathKey: string,
+        action: "hide-all" | "show-all" | "show-non-empty" | "reset",
+      ) => void controller.setHideFieldState(replica, parent, parentPathKey, action),
+      findNearestHiddenSection: (path: readonly string[]) => controller.findNearestHiddenSection(path),
+      isHiddenSectionExpanded: (parentPathKey: string) => controller.isSectionExpanded(parentPathKey),
+      toggleHiddenSectionExpanded: (parentPathKey: string) => void controller.toggleSectionExpanded(parentPathKey),
+    };
+
+    const buildInst = () => buildOutlineTree(replica, inst, new Map(), { rootPath, hiddenFields: controller });
+    let tree = buildInst();
+    deepStrictEqual(
+      tree.roots.map((r) => plainText(r.line.name)),
+      ["FilledField"],
+    );
+    deepStrictEqual(
+      tree.hiddenRoots.map((i) => plainText(i.line.name)),
+      ["EmptyField"],
+    );
+
+    const headerCtx = makeContext(replica, {
+      target: {
+        kind: "page-header",
+        node: inst,
+        nodePath: rootPath,
+        title: "Bug 1",
+        offersChildInput: true,
+        isSchemaRoot: false,
+        hiddenFields: hiddenFieldCommands,
+      },
+    });
+
+    // `Expand/Collapse hidden field section` is unavailable while `collapseHiddenFields` is false (default).
+    strictEqual(executeRegistryCommand("field.toggleHiddenSection", headerCtx), false);
+
+    // Enabling `collapseHiddenFields` enables `field.toggleHiddenSection`.
+    ok(executeRegistryCommand("view.toggleCollapseHiddenFields", headerCtx));
+    strictEqual(readUiPreferences().collapseHiddenFields, true);
+    strictEqual(controller.isSectionExpanded(rootPathKey), false);
+    ok(executeRegistryCommand("field.toggleHiddenSection", headerCtx));
+    strictEqual(controller.isSectionExpanded(rootPathKey), true);
+
+    // `Hide field` on visible tuple row `FilledField` hides it under `inst`.
+    const rowCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: inst,
+        rootPath,
+        focusedRow: tree.roots[0],
+        selectedRows: [],
+        isTrashRoot: false,
+        hiddenFields: hiddenFieldCommands,
+      },
+    });
+    ok(executeRegistryCommand("field.hide", rowCtx));
+    tree = buildInst();
+    strictEqual(tree.roots.length, 0);
+    strictEqual(tree.hiddenRoots.length, 2);
+
+    // `Show all non-empty fields` reveals `FilledField` while keeping `EmptyField` hidden.
+    ok(executeRegistryCommand("field.showNonEmpty", headerCtx));
+    tree = buildInst();
+    deepStrictEqual(
+      tree.roots.map((r) => plainText(r.line.name)),
+      ["FilledField"],
+    );
+    deepStrictEqual(
+      tree.hiddenRoots.map((i) => plainText(i.line.name)),
+      ["EmptyField"],
+    );
+
+    // `Show all fields` reveals both; `Hide all fields` hides both; `Reset hide field state` restores rule defaults.
+    ok(executeRegistryCommand("field.showAll", headerCtx));
+    strictEqual(buildInst().hiddenRoots.length, 0);
+    ok(executeRegistryCommand("field.hideAll", headerCtx));
+    strictEqual(buildInst().hiddenRoots.length, 2);
+    ok(executeRegistryCommand("field.resetHideState", headerCtx));
+    tree = buildInst();
+    deepStrictEqual(
+      tree.hiddenRoots.map((i) => plainText(i.line.name)),
+      ["EmptyField"],
+    );
+  } finally {
+    resetUiPreferences();
     replica.close();
   }
 });

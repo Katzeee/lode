@@ -16,7 +16,9 @@ import { toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { readReferenceClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
+import type { HiddenFieldCommands } from "./commands/types.ts";
 import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
+import type { HiddenFieldsController, HideFieldAction } from "./hidden-fields-state.ts";
 import type { CopyReferencePayload, LineRange } from "./line-editor.tsx";
 import { pasteReference } from "./reference-dialogs.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
@@ -40,14 +42,18 @@ export type NodeTreePane = Readonly<{
   isTrashRoot: boolean;
   isSchemaRoot: boolean;
   expandedByPath: ReadonlyMap<string, boolean>;
-  revealedHiddenFields: ReadonlySet<string>;
-  expandedHiddenSections: ReadonlySet<string>;
+  hiddenFields: HiddenFieldsController;
+  hiddenFieldsVersion: number;
+  hiddenFieldCommands: HiddenFieldCommands;
   openQueryEditors: ReadonlySet<string>;
   focusController: FocusController;
   draftPathKey: string | undefined;
   setExpanded: (pathKey: string, open: boolean) => void;
-  revealHiddenField: (rowPathKey: string) => void;
+  showHiddenField: (parentPathKey: string, fieldKey: string) => void;
+  hideField: (parentPathKey: string, fieldKey: string) => void;
+  setHideFieldState: (parent: NodeAddress, parentPathKey: string, action: HideFieldAction) => void;
   setHiddenSectionExpanded: (parentPathKey: string, open: boolean) => void;
+  toggleHiddenSectionExpanded: (parentPathKey: string) => void;
   setQueryEditorOpen: (pathKey: string, open: boolean) => void;
   toggleQueryEditor: (pathKey: string) => void;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
@@ -111,11 +117,13 @@ export function NodeTreeProvider({
   const host = useCommandHost();
   const [draftPathKey, setDraftPathKey] = useState<string>();
   const [focusFlushTick, setFocusFlushTick] = useState(0);
-  const ephemeral = usePaneEphemeralState(replica, paneRoot, initialExpanded);
+  const pendingCommitRef = useRef(false);
+  const ephemeral = usePaneEphemeralState(replica, paneRoot, initialExpanded, () => {
+    pendingCommitRef.current = true;
+  });
   const focusController = useMemo(() => new FocusController(), [replica, paneRoot]);
   const paneRef = useRef<HTMLDivElement>(null);
   const focusSequence = useRef(0);
-  const pendingCommitRef = useRef(false);
   const draftPathKeyRef = useRef<string | undefined>(undefined);
   draftPathKeyRef.current = draftPathKey;
   const callbacksRef = useRef({ onOpenNode, onOpenConfigure, onZoomOut, onRestoreFromTrash });
@@ -139,15 +147,8 @@ export function NodeTreeProvider({
   useLayoutEffect(() => {
     pendingCommitRef.current = false;
     focusController.flushPending();
-  }, [focusFlushTick, draftPathKey, ephemeral.expandedByPath, focusController]);
+  }, [focusFlushTick, draftPathKey, ephemeral.expandedByPath, ephemeral.hiddenFieldsVersion, focusController]);
 
-  const setExpanded = useCallback(
-    (pathKey: string, open: boolean) => {
-      pendingCommitRef.current = true;
-      ephemeral.setExpanded(pathKey, open);
-    },
-    [ephemeral.setExpanded],
-  );
   const needsCaretX = useCallback(() => goalColumn.current === undefined, []);
   const resetGoal = useCallback(() => void (goalColumn.current = undefined), []);
 
@@ -262,7 +263,9 @@ export function NodeTreeProvider({
     (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => {
       host.handleTagTrigger(replica, row.line.node, trigger, anchor, (acceptedHost, caret) => {
         const updated = isProjected(acceptedHost)
-          ? replica.readOutline(row.line.parent).rows[row.siblingIndex]
+          ? replica
+              .readOutline(row.line.parent)
+              .rows.find((candidate) => stableAddressKey(replica, candidate.node) === row.key)
           : undefined;
         directFocus(updated?.node ?? acceptedHost, caret, undefined, row.pathKey);
       });
@@ -278,7 +281,6 @@ export function NodeTreeProvider({
       isTrashRoot,
       isSchemaRoot,
       ...ephemeral,
-      setExpanded,
       focusController,
       draftPathKey,
       directFocus,
@@ -301,7 +303,7 @@ export function NodeTreeProvider({
       history,
     }),
     // prettier-ignore
-    [activateDraft, clearDraft, closing, copyReference, directFocus, draftPathKey, ephemeral, focusController, focusPath, handleTagTrigger, history, isSchemaRoot, isTrashRoot, moveFocusVertical, moveFocusVerticalPath, needsCaretX, paneRoot, pasteAtRow, pasteInParent, replica, resetGoal, resolveVerticalTarget, setExpanded, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
+    [activateDraft, clearDraft, closing, copyReference, directFocus, draftPathKey, ephemeral, focusController, focusPath, handleTagTrigger, history, isSchemaRoot, isTrashRoot, moveFocusVertical, moveFocusVerticalPath, needsCaretX, paneRoot, pasteAtRow, pasteInParent, replica, resetGoal, resolveVerticalTarget, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
   );
 
   return (

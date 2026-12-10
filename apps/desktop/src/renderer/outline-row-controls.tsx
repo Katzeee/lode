@@ -5,7 +5,7 @@ import { becomeTuple, create, insertOptionalField, type NodeAddress, type Option
 import { Box, Button, DropdownMenu, Icon, IconButton, Tooltip } from "@cairn/ui";
 import { Plus, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { canTriggerBecomeTuple, partitionHiddenFields } from "./field-helpers.ts";
+import { canTriggerBecomeTuple } from "./field-helpers.ts";
 import { HiddenFieldsSection } from "./hidden-fields-section.tsx";
 import { todayIsoDate } from "./journal-format.ts";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
@@ -205,19 +205,14 @@ export function OutlineRowChildren({
       </Box>
     );
   }
-  if (children.length > 0) {
-    const { visible, hidden } = partitionHiddenFields(
-      replica,
-      children,
-      childTemplateOrConfig,
-      pane.revealedHiddenFields,
-    );
+  if (children.length > 0 || row.hiddenFields.length > 0) {
     return (
       <>
         {inlineQueryEditor}
         {inlineToolbar}
-        <HiddenFieldsSection closing={closing} hiddenRows={hidden} parentPathKey={pathKey} />
-        {visible.map(renderChildRow)}
+        <HiddenFieldsSection closing={closing} hiddenItems={row.hiddenFields} parentPathKey={pathKey} />
+        {children.map(renderChildRow)}
+        {children.length === 0 && line.offersChildInput && renderPlaceholder(line.node, path)}
         {optionalInsertRow}
       </>
     );

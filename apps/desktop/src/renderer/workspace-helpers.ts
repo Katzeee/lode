@@ -12,6 +12,7 @@ import {
   type OutlineRow,
   type Workspace,
 } from "@lode/core";
+import type { HiddenFieldItem, HiddenFieldsController } from "./hidden-fields-state.ts";
 import { viewAccountFor } from "./node-view-helpers.ts";
 
 /**
@@ -52,6 +53,7 @@ export type TreeRow = {
   expanded: boolean;
   nodeView?: EffectiveNodeView;
   viewItems?: NodeViewItems;
+  hiddenFields: readonly HiddenFieldItem[];
   children: TreeRow[];
 };
 
@@ -61,6 +63,10 @@ export type BuildOutlineOptions = Readonly<{
   viewItems?: NodeViewItems;
   accountId?: string;
   isTrashRoot?: boolean;
+  /** Suppresses hidden-field partitioning inside search expressions. */
+  inSearchExpression?: boolean;
+  /** Pane-scoped hidden-field visibility state; when provided, hidden fields are excluded from `visible` and returned in `hiddenRoots` / `row.hiddenFields`. */
+  hiddenFields?: HiddenFieldsController;
   /** Table rows start collapsed at top level (depth 0) until explicitly expanded, matching the reference system. */
   defaultCollapseTopLevel?: boolean;
   /** Tuple definitions already shown as columns in an enclosing Table are omitted from depth-0 expanded children. */
@@ -124,11 +130,13 @@ export function buildOutlineTree(
   root: NodeAddress,
   expandedOverrides: ReadonlyMap<string, boolean>,
   options: BuildOutlineOptions = {},
-): { roots: TreeRow[]; visible: TreeRow[]; offersChildInput: boolean } {
+): { roots: TreeRow[]; hiddenRoots: readonly HiddenFieldItem[]; visible: TreeRow[]; offersChildInput: boolean } {
   const {
     rootPath = [stableAddressKey(replica, root)],
     viewItems,
     isTrashRoot = false,
+    inSearchExpression = false,
+    hiddenFields,
     defaultCollapseTopLevel = false,
     excludeFieldDefinitions,
   } = options;
@@ -138,10 +146,18 @@ export function buildOutlineTree(
   function visit(
     parent: NodeAddress,
     parentPath: NodePath,
-    lines: readonly OutlineRow[],
+    rawLines: readonly OutlineRow[],
     depth: number,
     grandparent?: NodeAddress,
-  ): TreeRow[] {
+  ): { rows: TreeRow[]; hiddenItems: readonly HiddenFieldItem[] } {
+    const partitioned =
+      hiddenFields === undefined
+        ? { visibleLines: rawLines, hiddenItems: [] as readonly HiddenFieldItem[] }
+        : hiddenFields.partitionLines(replica, parent, parentPath, rawLines, {
+            isTrashRoot,
+            inSearchExpression,
+          });
+    const lines = partitioned.visibleLines;
     const rows: TreeRow[] = [];
     for (const [index, line] of lines.entries()) {
       const nodeKey = stableAddressKey(replica, line.node);
@@ -209,6 +225,7 @@ export function buildOutlineTree(
         canExpand,
         expanded,
         nodeView,
+        hiddenFields: [],
         children: [],
       };
       rows.push(row);
@@ -225,23 +242,29 @@ export function buildOutlineTree(
             !isSearchLine && excludeAtDepth !== undefined && excludeAtDepth.size > 0
               ? filterDisplayedColumnTuples(viewRows, excludeAtDepth)
               : viewRows;
-          row.children = visit(line.node, rowPath, filteredViewRows, depth + 1, parent);
+          const childResult = visit(line.node, rowPath, filteredViewRows, depth + 1, parent);
+          row.children = childResult.rows;
+          row.hiddenFields = childResult.hiddenItems;
           continue;
         }
         if (filtersColumns) {
-          row.children = visit(
+          const childResult = visit(
             line.node,
             rowPath,
             filterDisplayedColumnTuples(replica.readOutline(line.node).rows, excludeAtDepth),
             depth + 1,
             parent,
           );
+          row.children = childResult.rows;
+          row.hiddenFields = childResult.hiddenItems;
         } else if (line.hasChildren) {
-          row.children = visit(line.node, rowPath, replica.readOutline(line.node).rows, depth + 1, parent);
+          const childResult = visit(line.node, rowPath, replica.readOutline(line.node).rows, depth + 1, parent);
+          row.children = childResult.rows;
+          row.hiddenFields = childResult.hiddenItems;
         }
       }
     }
-    return rows;
+    return { rows, hiddenItems: partitioned.hiddenItems };
   }
 
   const outline = replica.readOutline(root);
@@ -250,11 +273,14 @@ export function buildOutlineTree(
     viewItems !== undefined &&
     (isSearch || viewItems.view.config.filters.length > 0 || viewItems.view.config.sort.length > 0);
   if (!useViewItems) {
-    return { roots: visit(root, rootPath, outline.rows, 0), visible, offersChildInput: outline.offersChildInput };
+    const top = visit(root, rootPath, outline.rows, 0);
+    return { roots: top.rows, hiddenRoots: top.hiddenItems, visible, offersChildInput: outline.offersChildInput };
   }
 
+  const top = visit(root, rootPath, viewItemRows(replica, root, viewItems), 0);
   return {
-    roots: visit(root, rootPath, viewItemRows(replica, root, viewItems), 0),
+    roots: top.rows,
+    hiddenRoots: top.hiddenItems,
     visible,
     offersChildInput: !isSearch && outline.offersChildInput,
   };

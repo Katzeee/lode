@@ -1,61 +1,70 @@
-// Purpose: Renders the reference-aligned hairline hidden-fields disclosure above a node's visible fields with value-state icons and reveal-and-focus interaction.
+// Purpose: Renders the reference-aligned hidden-fields strip above visible fields (inline buttons by default, hairline disclosure when `collapseHiddenFields` is enabled).
 
+import { DEFAULT_FIELD_CONFIG } from "@lode/core";
 import { Button, Icon, Outline } from "@cairn/ui";
-import { Circle, CircleDot } from "lucide-react";
+import { CirclePlus, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { tupleHasNonEmptyValue } from "./field-helpers.ts";
+import type { HiddenFieldItem } from "./hidden-fields-state.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { extendPath, pathKeyOf, plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import { useUiPreferences } from "./ui-preferences.ts";
+import { extendPath, pathKeyOf, plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type HiddenFieldsSectionProps = Readonly<{
   parentPathKey: string;
-  hiddenRows: readonly TreeRow[];
+  hiddenItems: readonly HiddenFieldItem[];
   closing: boolean;
 }>;
 
-export function HiddenFieldsSection({ parentPathKey, hiddenRows, closing }: HiddenFieldsSectionProps) {
+export function HiddenFieldsSection({ parentPathKey, hiddenItems, closing }: HiddenFieldsSectionProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
+  const { collapseHiddenFields } = useUiPreferences();
 
-  if (hiddenRows.length === 0) {
+  if (hiddenItems.length === 0) {
     return null;
   }
 
-  const open = pane.expandedHiddenSections.has(parentPathKey);
-  const count = hiddenRows.length;
+  const open = pane.hiddenFields.isSectionExpanded(parentPathKey);
+  const count = hiddenItems.length;
 
-  const revealAndFocus = (row: TreeRow) => {
-    pane.revealHiddenField(row.pathKey);
-    const firstValue = pane.replica.readOutline(row.line.node).rows[0]?.node;
-    if (firstValue !== undefined) {
-      const valuePath = pathKeyOf(extendPath(row.path, stableAddressKey(pane.replica, firstValue)));
+  const revealAndFocus = (item: HiddenFieldItem) => {
+    const { replica } = pane;
+    pane.showHiddenField(parentPathKey, item.fieldKey);
+    if (replica.isTupleVertical(item.line.node)) {
+      pane.setExpanded(item.pathKey, true);
+    }
+    const config =
+      item.line.definition === undefined ? DEFAULT_FIELD_CONFIG : replica.readFieldConfig(item.line.definition);
+    const firstValue = replica.readOutline(item.line.node).rows[0]?.node;
+    if (firstValue !== undefined && config.dataType !== "checkbox") {
+      const valuePath = pathKeyOf(extendPath(item.path, stableAddressKey(replica, firstValue)));
       pane.directFocus(firstValue, 0, undefined, valuePath);
       return;
     }
-    pane.directFocus(row.line.node, 0, undefined, row.pathKey);
+    pane.directFocus(item.line.node, 0, undefined, item.pathKey);
   };
 
   return (
     <Outline.HiddenSection
+      collapsible={collapseHiddenFields}
       disabled={closing}
       label={t("field.hiddenCount", count)}
       onOpenChange={(next) => pane.setHiddenSectionExpanded(parentPathKey, next)}
       open={open}
       toggleLabel={open ? t("field.hideHiddenCount", count) : t("field.showHiddenCount", count)}
     >
-      {hiddenRows.map((row) => {
-        const label = plainText(row.line.name).trim() || t("nav.untitled");
-        const hasValue = tupleHasNonEmptyValue(pane.replica, row.line.node);
+      {hiddenItems.map((item) => {
+        const label = plainText(item.line.name).trim() || t("nav.untitled");
         return (
           <Button
             aria-label={t("field.revealHidden", label)}
             disabled={closing}
-            key={row.pathKey}
-            onClick={() => revealAndFocus(row)}
+            key={item.fieldKey}
+            onClick={() => revealAndFocus(item)}
             size="sm"
             variant="ghost"
           >
-            <Icon glyph={hasValue ? CircleDot : Circle} size="xs" />
+            <Icon glyph={item.hasValue ? CirclePlus : Plus} size="xs" />
             {label}
           </Button>
         );

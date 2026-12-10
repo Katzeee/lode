@@ -8,6 +8,7 @@ import {
   type OutlineRow,
   type Workspace,
 } from "@lode/core";
+import type { HiddenFieldItem } from "./hidden-fields-state.ts";
 import { sameRuns } from "./line-editor-events.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
 
@@ -126,6 +127,25 @@ function sameChildren(a: readonly TreeRow[], b: readonly TreeRow[]): boolean {
   return true;
 }
 
+function sameHiddenFields(a: readonly HiddenFieldItem[], b: readonly HiddenFieldItem[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    const itemA = a[i]!;
+    const itemB = b[i]!;
+    if (
+      itemA.fieldKey !== itemB.fieldKey ||
+      itemA.pathKey !== itemB.pathKey ||
+      itemA.hasValue !== itemB.hasValue ||
+      !sameLinePresentation(itemA.line, itemB.line)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /**
  * Reuses previous `TreeRow` object references whenever a tree rebuild left the row's visible
  * presentation, view items, and reconciled children identical.
@@ -159,6 +179,7 @@ export function reconcileTreeRows(
         sameEffectiveNodeView(prev.nodeView, candidate.nodeView) &&
         sameViewItems(prev.viewItems, candidate.viewItems) &&
         sameLinePresentation(prev.line, candidate.line) &&
+        sameHiddenFields(prev.hiddenFields, candidate.hiddenFields) &&
         sameChildren(prev.children, candidate.children)
       ) {
         byPathKey.set(prev.pathKey, prev);
@@ -187,13 +208,28 @@ export function reconcileTreeRows(
 export function applyTreeReconcile(
   cacheRef: { current: ReconcileCache | undefined },
   replica: Workspace,
-  built: { roots: TreeRow[]; visible: TreeRow[]; offersChildInput: boolean },
-): { roots: TreeRow[]; visible: TreeRow[]; offersChildInput: boolean } {
+  built: {
+    roots: TreeRow[];
+    hiddenRoots: readonly HiddenFieldItem[];
+    visible: TreeRow[];
+    offersChildInput: boolean;
+  },
+): {
+  roots: TreeRow[];
+  hiddenRoots: readonly HiddenFieldItem[];
+  visible: TreeRow[];
+  offersChildInput: boolean;
+} {
   const prev = cacheRef.current;
   if (prev !== undefined && prev.replica === replica) {
     const reconciled = reconcileTreeRows(prev.byPathKey, built.roots);
     cacheRef.current = { replica, byPathKey: reconciled.byPathKey };
-    return { roots: reconciled.roots, visible: reconciled.visible, offersChildInput: built.offersChildInput };
+    return {
+      roots: reconciled.roots,
+      hiddenRoots: built.hiddenRoots,
+      visible: reconciled.visible,
+      offersChildInput: built.offersChildInput,
+    };
   }
   cacheRef.current = {
     replica,

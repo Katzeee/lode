@@ -24,6 +24,8 @@ type Options = Readonly<{
   defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
   inTableCell?: boolean;
+  inSearchExpression?: boolean;
+  suppressHiddenFields?: boolean;
   createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
 }>;
 
@@ -34,6 +36,8 @@ export function useOutlineTree({
   defaultCollapseTopLevel,
   excludeFieldDefinitions,
   inTableCell = false,
+  inSearchExpression = false,
+  suppressHiddenFields = false,
   createDraftNode,
 }: Options) {
   const host = useCommandHost();
@@ -42,6 +46,9 @@ export function useOutlineTree({
     replica,
     isTrashRoot,
     expandedByPath,
+    hiddenFields,
+    hiddenFieldsVersion,
+    hiddenFieldCommands,
     focusController,
     directFocus,
     moveFocusVertical,
@@ -61,12 +68,14 @@ export function useOutlineTree({
   const rootAddrKey = addressKey(root);
   const rootPathKey = pathKeyOf(rootPath);
   const stableRootPath = useMemo(() => rootPath, [rootPathKey]);
-  const { roots, visible, offersChildInput } = useWorkspaceRead(replica, () => {
+  const { roots, hiddenRoots, visible, offersChildInput } = useWorkspaceRead(replica, () => {
     const built = buildOutlineTree(replica, root, expandedByPath, {
       rootPath: stableRootPath,
       viewItems,
       accountId: viewAccountFor(replica),
       isTrashRoot,
+      inSearchExpression,
+      hiddenFields: suppressHiddenFields ? undefined : hiddenFields,
       defaultCollapseTopLevel,
       excludeFieldDefinitions,
     });
@@ -75,6 +84,10 @@ export function useOutlineTree({
     rootAddrKey,
     rootPathKey,
     expandedByPath,
+    hiddenFields,
+    hiddenFieldsVersion,
+    suppressHiddenFields,
+    inSearchExpression,
     viewItems,
     isTrashRoot,
     defaultCollapseTopLevel,
@@ -184,6 +197,7 @@ export function useOutlineTree({
       return {
         kind: "outline-rows",
         root,
+        rootPath: stableRootPath,
         focusedRow,
         caretRange,
         selectedRows: overrideSelected ?? sel.selectedRows,
@@ -191,6 +205,7 @@ export function useOutlineTree({
           overrideSelectedTopLevel ?? (overrideSelected === undefined ? sel.selectedTopLevel : overrideSelected),
         isTrashRoot,
         inTableCell,
+        hiddenFields: suppressHiddenFields ? undefined : hiddenFieldCommands,
         onToggleExpand: setExpanded,
         onToggleQueryEditor: toggleQueryEditor,
         onOpenQueryEditor: (pathKey) => setQueryEditorOpen(pathKey, true),
@@ -210,6 +225,7 @@ export function useOutlineTree({
     [
       actionContext,
       directFocus,
+      hiddenFieldCommands,
       inTableCell,
       isTrashRoot,
       pane.onRestoreFromTrash,
@@ -224,6 +240,8 @@ export function useOutlineTree({
       sel.selectedTopLevel,
       setExpanded,
       setQueryEditorOpen,
+      stableRootPath,
+      suppressHiddenFields,
       toggleQueryEditor,
       visible,
     ],
@@ -280,6 +298,7 @@ export function useOutlineTree({
   return {
     rootRef,
     roots,
+    hiddenRoots,
     visible,
     selection: sel.selection,
     selectedRows: sel.selectedRows,

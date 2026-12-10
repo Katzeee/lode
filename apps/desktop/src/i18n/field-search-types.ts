@@ -84,6 +84,15 @@ export type FieldAndSearchMessages = Readonly<{
   "field.showHiddenCount": (count: number) => string;
   "field.hideHiddenCount": (count: number) => string;
   "field.revealHidden": (name: string) => string;
+  "field.hide": string;
+  "field.showAll": string;
+  "field.hideAll": string;
+  "field.showNonEmpty": string;
+  "field.resetHideState": string;
+  "field.expandHiddenSection": string;
+  "field.collapseHiddenSection": string;
+  "view.collapseHiddenFields": string;
+  "view.showHiddenFieldsInline": string;
   "field.placeholderOption": string;
   "field.placeholderDate": string;
   "field.placeholderDefault": string;

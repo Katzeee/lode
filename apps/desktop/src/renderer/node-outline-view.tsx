@@ -3,7 +3,6 @@
 import { addressKey } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
-import { partitionHiddenFields } from "./field-helpers.ts";
 import { HiddenFieldsSection } from "./hidden-fields-section.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import type { NodeViewProps } from "./node-view-registry.tsx";
@@ -29,15 +28,6 @@ export function NodeOutlineView({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
-  const tree = useOutlineTree({
-    root: node,
-    rootPath: nodePath,
-    viewItems,
-    defaultCollapseTopLevel,
-    excludeFieldDefinitions,
-    inTableCell,
-  });
-
   const { effectiveSearchExpression, effectiveTemplateOrConfig } = useWorkspaceRead(
     replica,
     () => {
@@ -52,12 +42,16 @@ export function NodeOutlineView({
       a.effectiveSearchExpression === b.effectiveSearchExpression &&
       a.effectiveTemplateOrConfig === b.effectiveTemplateOrConfig,
   );
-  const { visible: visibleRoots, hidden: hiddenRoots } = partitionHiddenFields(
-    replica,
-    tree.roots,
-    effectiveTemplateOrConfig,
-    pane.revealedHiddenFields,
-  );
+  const tree = useOutlineTree({
+    root: node,
+    rootPath: nodePath,
+    viewItems,
+    defaultCollapseTopLevel,
+    excludeFieldDefinitions,
+    inTableCell,
+    inSearchExpression: effectiveSearchExpression,
+    suppressHiddenFields: inFieldValue,
+  });
 
   return (
     <Outline.Root
@@ -67,8 +61,8 @@ export function NodeOutlineView({
       onMouseDown={inTableCell || inFieldValue ? undefined : tree.onRootMouseDown}
       ref={tree.rootRef}
     >
-      <HiddenFieldsSection closing={closing} hiddenRows={hiddenRoots} parentPathKey={pathKeyOf(nodePath)} />
-      {visibleRoots.map((row) => (
+      <HiddenFieldsSection closing={closing} hiddenItems={tree.hiddenRoots} parentPathKey={pathKeyOf(nodePath)} />
+      {tree.roots.map((row) => (
         <OutlineRow
           actionContextRef={tree.actionContextRef}
           inSearchExpression={effectiveSearchExpression}
