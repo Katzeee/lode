@@ -41,7 +41,6 @@ export function SupertagShortcutsSection({ replica, supertag, closing }: Superta
             {homepageContainer !== undefined && (
               <NodeView
                 forceViewType="outline"
-                inset="inline"
                 isTemplateOrConfig
                 node={homepageContainer}
                 nodePath={[stableAddressKey(replica, supertag), stableAddressKey(replica, homepageContainer)]}

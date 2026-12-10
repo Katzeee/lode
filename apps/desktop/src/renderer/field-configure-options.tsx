@@ -2,6 +2,7 @@
 
 import {
   addressKey,
+  addFieldOption,
   addFieldOptionSource,
   configureField,
   isProjected,
@@ -12,16 +13,17 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Button, Icon, List, Outline, PickerPopover, Switch, Text } from "@cairn/ui";
+import { Button, Flex, Icon, List, Outline, PickerPopover, Switch, Text } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeIconFor } from "./node-line.tsx";
 import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
+import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText, stableAddressKey } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 const AUTOCOLLECT_DISPLAY_CAP = 100;
 
@@ -47,6 +49,7 @@ export function FieldConfigureOptionsSection({
   onOpenNode,
 }: FieldConfigureOptionsSectionProps) {
   const { t } = useI18n();
+  const pane = useNodeTreePane();
 
   const { optionsContainer, optionSourcesContainer, autoCollectedValues, eligibleSources } =
     useWorkspaceRead(replica, () => {
@@ -88,58 +91,75 @@ export function FieldConfigureOptionsSection({
 
   const visibleCollected = autoCollectedValues.slice(0, AUTOCOLLECT_DISPLAY_CAP);
 
+  const handleAddOption = () => {
+    const created = replica.execute(addFieldOption, field, "");
+    if (created === undefined) {
+      return;
+    }
+    const nextContainer = replica.readFieldOptionsContainer(field);
+    if (nextContainer !== undefined) {
+      const basePath = [stableAddressKey(replica, field), stableAddressKey(replica, nextContainer)];
+      const targetPath = pathKeyOf(extendPath(basePath, stableAddressKey(replica, created)));
+      pane.directFocus(created, 0, undefined, targetPath);
+    }
+  };
+
   return (
     <>
-      {optionsContainer !== undefined && (
-        <List.Section title={t("field.predeterminedOptions")}>
-          <List.Content>
-            <NodeView
-              forceViewType="outline"
-              inset="inline"
-              isTemplateOrConfig
-              node={optionsContainer}
-              nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionsContainer)]}
-              title={t("field.predeterminedOptions")}
-            />
-          </List.Content>
-        </List.Section>
-      )}
+      <List.Section title={t("field.predeterminedOptions")}>
+        <List.Content>
+          <Flex direction="column" gap="2">
+            {optionsContainer !== undefined && (
+              <NodeView
+                forceViewType="outline"
+                isTemplateOrConfig
+                node={optionsContainer}
+                nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionsContainer)]}
+                title={t("field.predeterminedOptions")}
+              />
+            )}
+            <Flex align="center" gap="1" wrap="wrap">
+              <Button disabled={closing} onClick={handleAddOption} size="sm" variant="ghost">
+                <Icon glyph={Plus} size="xs" />
+                {t("field.addOption")}
+              </Button>
+            </Flex>
+          </Flex>
+        </List.Content>
+      </List.Section>
 
-      <List.Section>
-        <List.Item
-          control={
-            <PickerPopover
-              align="end"
-              emptyLabel={t("field.noOptionSources")}
-              items={eligibleSources}
-              label={t("field.addOptionSource")}
-              onSelect={(item) => void replica.execute(addFieldOptionSource, field, item.id as NodeId)}
-              placeholder={t("field.searchSourcesPlaceholder")}
-              renderItem={renderNodePickerItem}
-              size="md"
-              trigger={
-                <Button disabled={closing} size="sm" variant="secondary">
-                  <Icon glyph={Plus} size="xs" />
-                  {t("field.addOptionSource")}
-                </Button>
-              }
-            />
-          }
-        >
-          {t("field.optionSources")}
-        </List.Item>
-        {optionSourcesContainer !== undefined && (
-          <List.Content>
-            <NodeView
-              forceViewType="outline"
-              inset="inline"
-              isTemplateOrConfig
-              node={optionSourcesContainer}
-              nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionSourcesContainer)]}
-              title={t("field.optionSources")}
-            />
-          </List.Content>
-        )}
+      <List.Section title={t("field.optionSources")}>
+        <List.Content>
+          <Flex direction="column" gap="2">
+            {optionSourcesContainer !== undefined && (
+              <NodeView
+                forceViewType="outline"
+                isTemplateOrConfig
+                node={optionSourcesContainer}
+                nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionSourcesContainer)]}
+                title={t("field.optionSources")}
+              />
+            )}
+            <Flex align="center" gap="1" wrap="wrap">
+              <PickerPopover
+                align="start"
+                emptyLabel={t("field.noOptionSources")}
+                items={eligibleSources}
+                label={t("field.addOptionSource")}
+                onSelect={(item) => void replica.execute(addFieldOptionSource, field, item.id as NodeId)}
+                placeholder={t("field.searchSourcesPlaceholder")}
+                renderItem={renderNodePickerItem}
+                size="md"
+                trigger={
+                  <Button disabled={closing} size="sm" variant="ghost">
+                    <Icon glyph={Plus} size="xs" />
+                    {t("field.addOptionSource")}
+                  </Button>
+                }
+              />
+            </Flex>
+          </Flex>
+        </List.Content>
       </List.Section>
 
       <List.Section title={t("field.autocollect", autoCollectedValues.length)}>
@@ -158,7 +178,7 @@ export function FieldConfigureOptionsSection({
         {config.autocollect &&
           (visibleCollected.length > 0 ? (
             <List.Content maxHeight="sm">
-              <Outline.Root inset="inline" label={t("field.autocollect", autoCollectedValues.length)}>
+              <Outline.Root label={t("field.autocollect", autoCollectedValues.length)}>
                 {visibleCollected.map((item) => (
                   <Outline.Item
                     bulletLabel={t("outline.openReference")}

@@ -14,19 +14,7 @@ import {
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
-import {
-  Button,
-  Chip,
-  Flex,
-  Icon,
-  List,
-  Page,
-  SegmentedControl,
-  Select,
-  Switch,
-  toast,
-  type BreadcrumbItem,
-} from "@cairn/ui";
+import { Button, Chip, Flex, Icon, List, Page, Select, Switch, Text, toast, type BreadcrumbItem } from "@cairn/ui";
 import { Trash2, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { PageHeaderTarget } from "./commands/types.ts";
@@ -113,7 +101,7 @@ export function FieldConfigPage({
       />
       <Page.Content>
         <Flex direction="column" gap="5">
-          <List.Section>
+          <List.Section title={t("field.generalSection")}>
             <List.Item
               control={
                 <Select.Root
@@ -143,23 +131,17 @@ export function FieldConfigPage({
             {config.dataType !== "checkbox" && (
               <List.Item
                 control={
-                  <SegmentedControl.Root
-                    aria-label={t("field.cardinalityLabel")}
+                  <Switch
+                    aria-label={t("field.allowMultipleValues")}
+                    checked={config.cardinality === "list"}
                     disabled={closing}
-                    onValueChange={(next) => {
-                      if (next === "single" || next === "list") {
-                        replica.execute(configureField, field, { cardinality: next });
-                      }
-                    }}
-                    size="sm"
-                    value={config.cardinality}
-                  >
-                    <SegmentedControl.Item value="single">{t("field.cardinalitySingle")}</SegmentedControl.Item>
-                    <SegmentedControl.Item value="list">{t("field.cardinalityList")}</SegmentedControl.Item>
-                  </SegmentedControl.Root>
+                    onCheckedChange={(checked) =>
+                      void replica.execute(configureField, field, { cardinality: checked ? "list" : "single" })
+                    }
+                  />
                 }
               >
-                {t("field.cardinalityLabel")}
+                {t("field.allowMultipleValues")}
               </List.Item>
             )}
 
@@ -176,7 +158,7 @@ export function FieldConfigPage({
             />
           )}
 
-          <List.Section>
+          <List.Section title={t("field.visibilitySection")}>
             {config.dataType !== "checkbox" && (
               <List.Item
                 control={
@@ -219,61 +201,53 @@ export function FieldConfigPage({
             </List.Item>
           </List.Section>
 
-          <List.Section>
-            <List.Item trailing={t("field.usageSummary", usage.nodeCount, usage.supertags.length)}>
-              {t("field.usedIn")}
-            </List.Item>
-            {usage.supertags.length > 0 && (
-              <List.Content>
-                <Flex align="center" gap="1" wrap="wrap">
-                  {usage.supertags.map((supertagId) => {
-                    const tagName = plainText(replica.readNodeHeader(supertagId).name).trim() || t("nav.untitled");
-                    return (
-                      <Chip
-                        disabled={closing}
-                        hue={supertagHue(supertagId, tagName)}
-                        inline
-                        key={supertagId}
-                        onSelect={() => onOpenNode(supertagId)}
-                        prefix="#"
-                      >
-                        {tagName}
-                      </Chip>
-                    );
-                  })}
-                </Flex>
-              </List.Content>
-            )}
+          <List.Section title={t("field.usedIn")}>
+            <List.Content>
+              <Flex direction="column" gap="2">
+                <Text size="caption" tone="muted">
+                  {t("field.usageSummary", usage.nodeCount, usage.supertags.length)}
+                </Text>
+                {usage.supertags.length > 0 && (
+                  <Flex align="center" gap="1" wrap="wrap">
+                    {usage.supertags.map((supertagId) => {
+                      const tagName = plainText(replica.readNodeHeader(supertagId).name).trim() || t("nav.untitled");
+                      return (
+                        <Chip
+                          disabled={closing}
+                          hue={supertagHue(supertagId, tagName)}
+                          inline
+                          key={supertagId}
+                          onSelect={() => onOpenNode(supertagId)}
+                          prefix="#"
+                        >
+                          {tagName}
+                        </Chip>
+                      );
+                    })}
+                  </Flex>
+                )}
+              </Flex>
+            </List.Content>
           </List.Section>
 
           {(header.canMakeDiscoverable || !isProjected(field)) && (
-            <List.Section>
-              {header.canMakeDiscoverable && (
-                <List.Item
-                  disabled={closing}
-                  trailing={
+            <List.Section title={t("field.actions")}>
+              <List.Content>
+                <Flex align="center" gap="2" wrap="wrap">
+                  {header.canMakeDiscoverable && (
                     <Button disabled={closing} onClick={handleMakeDiscoverable} size="sm" variant="secondary">
                       <Icon glyph={Upload} size="xs" />
                       {t("field.makeDiscoverable")}
                     </Button>
-                  }
-                >
-                  {t("field.makeDiscoverable")}
-                </List.Item>
-              )}
-              {!isProjected(field) && (
-                <List.Item
-                  disabled={closing}
-                  trailing={
+                  )}
+                  {!isProjected(field) && (
                     <Button disabled={closing} onClick={handleDelete} size="sm" variant="destructive">
                       <Icon glyph={Trash2} size="xs" />
                       {t("field.delete")}
                     </Button>
-                  }
-                >
-                  {t("field.delete")}
-                </List.Item>
-              )}
+                  )}
+                </Flex>
+              </List.Content>
             </List.Section>
           )}
         </Flex>

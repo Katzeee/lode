@@ -207,7 +207,6 @@ export function SupertagConfigurePage({
               <Flex direction="column" gap="2">
                 <NodeView
                   forceViewType="outline"
-                  inset="inline"
                   isTemplateOrConfig
                   node={supertag}
                   nodePath={[stableAddressKey(replica, supertag)]}

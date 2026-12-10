@@ -20,9 +20,9 @@ export type FieldAndSearchMessages = Readonly<{
   "field.typeInteger": string;
   "field.typeUrl": string;
   "field.typeEmail": string;
-  "field.cardinalityLabel": string;
-  "field.cardinalitySingle": string;
-  "field.cardinalityList": string;
+  "field.generalSection": string;
+  "field.visibilitySection": string;
+  "field.allowMultipleValues": string;
   "field.predeterminedOptions": string;
   "field.addOptionPlaceholder": string;
   "field.addOption": string;
@@ -79,7 +79,6 @@ export type FieldAndSearchMessages = Readonly<{
   "field.hideAlways": string;
   "field.usedIn": string;
   "field.usageSummary": (nodes: number, supertags: number) => string;
-  "field.usedInSupertags": string;
   "field.actions": string;
   "field.hiddenCount": (count: number) => string;
   "field.revealHidden": (name: string) => string;

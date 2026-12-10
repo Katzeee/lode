@@ -77,7 +77,6 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
           {container !== undefined && (
             <NodeView
               forceViewType="outline"
-              inset="inline"
               isTemplateOrConfig
               node={container}
               nodePath={[stableAddressKey(replica, supertag), stableAddressKey(replica, container)]}
@@ -86,7 +85,7 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
           )}
 
           {inheritedFields.length > 0 && (
-            <Outline.Root inset="inline" label={t("configure.optionalTitle")}>
+            <Outline.Root label={t("configure.optionalTitle")}>
               {inheritedFields.map((entry) => (
                 <Outline.Item
                   bulletLabel={t("field.configure")}
