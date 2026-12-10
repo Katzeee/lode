@@ -76,7 +76,7 @@ export type { PeerHistories, PeerHistory } from "./workspace/peer-history.ts";
 export type { PeerLease, PeerLeaseAuthority, PeerRecord } from "./workspace/peers.ts";
 export type { NodeReference } from "./store/reference.ts";
 export type { SearchEntry, SearchIndexRecord } from "./workspace/search.ts";
-export type { NodeHeader, Outline, OutlineChildSummary, OutlineRow } from "./workspace/outline.ts";
+export type { FieldContainerRole, NodeHeader, Outline, OutlineChildSummary, OutlineRow } from "./workspace/outline.ts";
 export {
   coversVersion,
   type WorkspaceSnapshot,

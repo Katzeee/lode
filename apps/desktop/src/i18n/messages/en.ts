@@ -282,6 +282,7 @@ export const enMessages: MessageCatalog = {
     primaryNavigation: "Primary",
     moreActions: "More actions",
     breadcrumb: "Breadcrumb",
+    showMoreBreadcrumbs: (count) => `Show ${String(count)} more`,
     openOptions: "Open options",
     noMatchesFound: "No matches found.",
     resizeInspector: "Resize inspector",

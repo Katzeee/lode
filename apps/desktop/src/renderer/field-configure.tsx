@@ -1,4 +1,4 @@
-// Purpose: Renders the 2nd-level Configure Field page (field type, type-specific configuration, required/hide rules, usage summary, make discoverable, and delete).
+// Purpose: Renders the Configure Field page using uniform Cairn settings sections, inline type controls, usage summary, and lifecycle actions.
 
 import type { ReactNode } from "react";
 import {
@@ -15,25 +15,22 @@ import {
   type Workspace,
 } from "@lode/core";
 import {
-  Badge,
   Button,
-  Card,
   Chip,
   Flex,
-  Heading,
   Icon,
+  List,
   Page,
   SegmentedControl,
   Select,
-  Separator,
   Switch,
-  Text,
   toast,
   type BreadcrumbItem,
 } from "@cairn/ui";
 import { Trash2, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { PageHeaderTarget } from "./commands/types.ts";
+import { FieldConfigureOptionsSection } from "./field-configure-options.tsx";
 import { FieldConfigureTypeOptions } from "./field-configure-type-options.tsx";
 import { fieldDataTypeLabel, fieldHideRuleLabel } from "./field-helpers.ts";
 import { OutlinePageBar } from "./outline-header.tsx";
@@ -113,20 +110,12 @@ export function FieldConfigPage({
         replica={replica}
         root={field}
         title={title}
-        titleActions={
-          <Badge size="sm" tone="neutral">
-            {t("field.configureTitle")}
-          </Badge>
-        }
       />
       <Page.Content>
-        <Flex direction="column" gap="4">
-          <Card size="md">
-            <Flex direction="column" gap="4">
-              <Flex align="center" gap="3" justify="between">
-                <Heading as="h2" size="label">
-                  {t("field.typeLabel")}
-                </Heading>
+        <Flex direction="column" gap="5">
+          <List.Section>
+            <List.Item
+              control={
                 <Select.Root
                   disabled={closing}
                   onValueChange={(next) => {
@@ -146,66 +135,65 @@ export function FieldConfigPage({
                     ))}
                   </Select.Content>
                 </Select.Root>
-              </Flex>
+              }
+            >
+              {t("field.typeLabel")}
+            </List.Item>
 
-              {config.dataType !== "checkbox" && (
-                <>
-                  <Separator />
-                  <Flex align="center" gap="3" justify="between">
-                    <Heading as="h3" size="label">
-                      {t("field.cardinalityLabel")}
-                    </Heading>
-                    <SegmentedControl.Root
-                      aria-label={t("field.cardinalityLabel")}
-                      disabled={closing}
-                      onValueChange={(next) => {
-                        if (next === "single" || next === "list") {
-                          replica.execute(configureField, field, { cardinality: next });
-                        }
-                      }}
-                      size="sm"
-                      value={config.cardinality}
-                    >
-                      <SegmentedControl.Item value="single">{t("field.cardinalitySingle")}</SegmentedControl.Item>
-                      <SegmentedControl.Item value="list">{t("field.cardinalityList")}</SegmentedControl.Item>
-                    </SegmentedControl.Root>
-                  </Flex>
-                </>
-              )}
+            {config.dataType !== "checkbox" && (
+              <List.Item
+                control={
+                  <SegmentedControl.Root
+                    aria-label={t("field.cardinalityLabel")}
+                    disabled={closing}
+                    onValueChange={(next) => {
+                      if (next === "single" || next === "list") {
+                        replica.execute(configureField, field, { cardinality: next });
+                      }
+                    }}
+                    size="sm"
+                    value={config.cardinality}
+                  >
+                    <SegmentedControl.Item value="single">{t("field.cardinalitySingle")}</SegmentedControl.Item>
+                    <SegmentedControl.Item value="list">{t("field.cardinalityList")}</SegmentedControl.Item>
+                  </SegmentedControl.Root>
+                }
+              >
+                {t("field.cardinalityLabel")}
+              </List.Item>
+            )}
 
-              <FieldConfigureTypeOptions
-                closing={closing}
-                config={config}
-                field={field}
-                onOpenNode={onOpenNode}
-                replica={replica}
-              />
-            </Flex>
-          </Card>
+            <FieldConfigureTypeOptions closing={closing} config={config} field={field} replica={replica} />
+          </List.Section>
 
-          <Card size="md">
-            <Flex direction="column" gap="4">
-              {config.dataType !== "checkbox" && (
-                <>
-                  <Flex align="center" gap="3" justify="between">
-                    <Heading as="h2" size="label">
-                      {t("field.required")}
-                    </Heading>
-                    <Switch
-                      aria-label={t("field.required")}
-                      checked={config.required}
-                      disabled={closing}
-                      onCheckedChange={(checked) => void replica.execute(configureField, field, { required: checked })}
-                    />
-                  </Flex>
-                  <Separator />
-                </>
-              )}
+          {config.dataType === "options" && (
+            <FieldConfigureOptionsSection
+              closing={closing}
+              config={config}
+              field={field}
+              onOpenNode={onOpenNode}
+              replica={replica}
+            />
+          )}
 
-              <Flex align="center" gap="3" justify="between">
-                <Heading as="h2" size="label">
-                  {t("field.hideFieldLabel")}
-                </Heading>
+          <List.Section>
+            {config.dataType !== "checkbox" && (
+              <List.Item
+                control={
+                  <Switch
+                    aria-label={t("field.required")}
+                    checked={config.required}
+                    disabled={closing}
+                    onCheckedChange={(checked) => void replica.execute(configureField, field, { required: checked })}
+                  />
+                }
+              >
+                {t("field.required")}
+              </List.Item>
+            )}
+
+            <List.Item
+              control={
                 <Select.Root
                   disabled={closing}
                   onValueChange={(next) => {
@@ -225,21 +213,18 @@ export function FieldConfigPage({
                     ))}
                   </Select.Content>
                 </Select.Root>
-              </Flex>
-            </Flex>
-          </Card>
+              }
+            >
+              {t("field.hideFieldLabel")}
+            </List.Item>
+          </List.Section>
 
-          <Card size="md">
-            <Flex direction="column" gap="3">
-              <Flex align="center" gap="3" justify="between">
-                <Heading as="h2" size="label">
-                  {t("field.usedIn")}
-                </Heading>
-                <Text size="caption" tone="muted">
-                  {t("field.usageSummary", usage.nodeCount, usage.supertags.length)}
-                </Text>
-              </Flex>
-              {usage.supertags.length > 0 && (
+          <List.Section>
+            <List.Item trailing={t("field.usageSummary", usage.nodeCount, usage.supertags.length)}>
+              {t("field.usedIn")}
+            </List.Item>
+            {usage.supertags.length > 0 && (
+              <List.Content>
                 <Flex align="center" gap="1" wrap="wrap">
                   {usage.supertags.map((supertagId) => {
                     const tagName = plainText(replica.readNodeHeader(supertagId).name).trim() || t("nav.untitled");
@@ -257,28 +242,40 @@ export function FieldConfigPage({
                     );
                   })}
                 </Flex>
-              )}
+              </List.Content>
+            )}
+          </List.Section>
 
-              <Separator />
-
-              <Flex align="center" gap="2" justify="between" wrap="wrap">
-                <Flex gap="2" wrap="wrap">
-                  {header.canMakeDiscoverable && (
+          {(header.canMakeDiscoverable || !isProjected(field)) && (
+            <List.Section>
+              {header.canMakeDiscoverable && (
+                <List.Item
+                  disabled={closing}
+                  trailing={
                     <Button disabled={closing} onClick={handleMakeDiscoverable} size="sm" variant="secondary">
                       <Icon glyph={Upload} size="xs" />
                       {t("field.makeDiscoverable")}
                     </Button>
-                  )}
-                </Flex>
-                {!isProjected(field) && (
-                  <Button disabled={closing} onClick={handleDelete} size="sm" variant="destructive">
-                    <Icon glyph={Trash2} size="xs" />
-                    {t("field.delete")}
-                  </Button>
-                )}
-              </Flex>
-            </Flex>
-          </Card>
+                  }
+                >
+                  {t("field.makeDiscoverable")}
+                </List.Item>
+              )}
+              {!isProjected(field) && (
+                <List.Item
+                  disabled={closing}
+                  trailing={
+                    <Button disabled={closing} onClick={handleDelete} size="sm" variant="destructive">
+                      <Icon glyph={Trash2} size="xs" />
+                      {t("field.delete")}
+                    </Button>
+                  }
+                >
+                  {t("field.delete")}
+                </List.Item>
+              )}
+            </List.Section>
+          )}
         </Flex>
       </Page.Content>
     </Page.Root>

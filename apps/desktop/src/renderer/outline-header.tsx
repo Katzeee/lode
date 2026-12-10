@@ -234,7 +234,7 @@ export function OutlinePageBar({
       {back !== undefined && <PageBar.Back label={back.label} onSelect={back.onSelect} />}
       {breadcrumbs.length > 0 && (
         <PageBar.Breadcrumbs>
-          <Breadcrumbs items={breadcrumbs} />
+          <Breadcrumbs collapseFromEnd={2} collapseFromStart={1} items={breadcrumbs} />
         </PageBar.Breadcrumbs>
       )}
       {banner !== undefined && <PageBar.Banner>{banner}</PageBar.Banner>}

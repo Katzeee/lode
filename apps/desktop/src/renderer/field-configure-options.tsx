@@ -1,24 +1,27 @@
-// Purpose: Renders the Options-type field configuration section (pre-determined options, option sources, and auto-collected values).
+// Purpose: Renders the Options-type field configuration sections (pre-determined options outline, searchable option sources picker, and scrollable reference-list autocollected values).
 
-import { useState } from "react";
 import {
   addressKey,
-  addFieldOption,
   addFieldOptionSource,
   configureField,
   isProjected,
   sameAddress,
   type FieldConfig,
   type NodeAddress,
+  type NodeHeader,
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Button, Card, Chip, DropdownMenu, Flex, Heading, Icon, Separator, Switch, Text, TextField } from "@cairn/ui";
+import { Button, Icon, List, Outline, PickerPopover, Switch, Text, type SuggestionItem } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { nodeIconFor } from "./node-line.tsx";
 import { NodeView } from "./node-view-registry.tsx";
+import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, stableAddressKey } from "./workspace-helpers.ts";
+
+const AUTOCOLLECT_DISPLAY_CAP = 100;
 
 type FieldConfigureOptionsSectionProps = Readonly<{
   replica: Workspace;
@@ -26,6 +29,12 @@ type FieldConfigureOptionsSectionProps = Readonly<{
   config: FieldConfig;
   closing: boolean;
   onOpenNode: (node: NodeAddress) => void;
+}>;
+
+type AutoCollectedItem = Readonly<{
+  id: NodeId;
+  label: string;
+  header: NodeHeader;
 }>;
 
 export function FieldConfigureOptionsSection({
@@ -36,7 +45,6 @@ export function FieldConfigureOptionsSection({
   onOpenNode,
 }: FieldConfigureOptionsSectionProps) {
   const { t } = useI18n();
-  const [newOptionName, setNewOptionName] = useState("");
 
   const { optionsContainer, optionSourcesContainer, autoCollectedValues, eligibleSources } =
     useWorkspaceRead(replica, () => {
@@ -53,10 +61,14 @@ export function FieldConfigureOptionsSection({
       return {
         optionsContainer: nextOptions,
         optionSourcesContainer: nextSources,
-        autoCollectedValues: replica.readAutoCollectedFieldValues(field).map((id) => ({
-          id,
-          label: plainText(replica.readNodeHeader(id).name).trim() || t("nav.untitled"),
-        })),
+        autoCollectedValues: replica.readAutoCollectedFieldValues(field).map((id): AutoCollectedItem => {
+          const header = replica.readNodeHeader(id);
+          return {
+            id,
+            header,
+            label: plainText(header.name).trim() || t("nav.untitled"),
+          };
+        }),
         eligibleSources: replica
           .readOutline(replica.system.home)
           .rows.filter(
@@ -66,29 +78,20 @@ export function FieldConfigureOptionsSection({
               !sameAddress(row.node, field) &&
               !existingSourceIds.has(row.node),
           )
-          .map((row) => ({
+          .map((row): SuggestionItem => ({
             id: row.node as NodeId,
             label: plainText(row.name).trim() || t("nav.untitled"),
           })),
       };
     }, [addressKey(field), t]);
 
-  const handleAddOption = () => {
-    const trimmed = newOptionName.trim();
-    if (trimmed !== "" && replica.execute(addFieldOption, field, trimmed) !== undefined) {
-      setNewOptionName("");
-    }
-  };
+  const visibleCollected = autoCollectedValues.slice(0, AUTOCOLLECT_DISPLAY_CAP);
 
   return (
     <>
-      <Separator />
-      <Flex direction="column" gap="2">
-        <Heading as="h3" size="label">
-          {t("field.predeterminedOptions")}
-        </Heading>
-        {optionsContainer !== undefined && (
-          <Card size="sm" variant="muted">
+      {optionsContainer !== undefined && (
+        <List.Section title={t("field.predeterminedOptions")}>
+          <List.Content>
             <NodeView
               forceViewType="outline"
               inset="inline"
@@ -97,70 +100,33 @@ export function FieldConfigureOptionsSection({
               nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionsContainer)]}
               title={t("field.predeterminedOptions")}
             />
-          </Card>
-        )}
-        <Flex gap="2">
-          <TextField.Root
-            aria-label={t("field.predeterminedOptions")}
-            disabled={closing}
-            onChange={(event) => setNewOptionName(event.target.value)}
-            onKeyDown={(event) => {
-              if (!event.nativeEvent.isComposing && event.key === "Enter") {
-                event.preventDefault();
-                handleAddOption();
-              }
-            }}
-            placeholder={t("field.addOptionPlaceholder")}
-            size="sm"
-            value={newOptionName}
-          />
-          <Button
-            disabled={closing || newOptionName.trim() === ""}
-            onClick={handleAddOption}
-            size="sm"
-            variant="secondary"
-          >
-            <Icon glyph={Plus} size="xs" />
-            {t("field.addOption")}
-          </Button>
-        </Flex>
-      </Flex>
+          </List.Content>
+        </List.Section>
+      )}
 
-      <Separator />
-      <Flex direction="column" gap="2">
-        <Flex align="center" gap="2" justify="between">
-          <Heading as="h3" size="label">
-            {t("field.optionSources")}
-          </Heading>
-          <DropdownMenu.Root>
-            <DropdownMenu.Trigger>
-              <Button disabled={closing} size="sm" variant="secondary">
-                <Icon glyph={Plus} size="xs" />
-                {t("field.addOptionSource")}
-              </Button>
-            </DropdownMenu.Trigger>
-            <DropdownMenu.Content align="end">
-              {eligibleSources.length === 0 ? (
-                <DropdownMenu.Item disabled>
-                  <Text size="label" tone="muted">
-                    {t("field.noOptionSources")}
-                  </Text>
-                </DropdownMenu.Item>
-              ) : (
-                eligibleSources.map((source) => (
-                  <DropdownMenu.Item
-                    key={source.id}
-                    onSelect={() => void replica.execute(addFieldOptionSource, field, source.id)}
-                  >
-                    {source.label}
-                  </DropdownMenu.Item>
-                ))
-              )}
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
-        </Flex>
+      <List.Section>
+        <List.Item
+          control={
+            <PickerPopover
+              align="end"
+              emptyLabel={t("field.noOptionSources")}
+              items={eligibleSources}
+              label={t("field.addOptionSource")}
+              onSelect={(item) => void replica.execute(addFieldOptionSource, field, item.id as NodeId)}
+              placeholder={t("field.searchSourcesPlaceholder")}
+              trigger={
+                <Button disabled={closing} size="sm" variant="secondary">
+                  <Icon glyph={Plus} size="xs" />
+                  {t("field.addOptionSource")}
+                </Button>
+              }
+            />
+          }
+        >
+          {t("field.optionSources")}
+        </List.Item>
         {optionSourcesContainer !== undefined && (
-          <Card size="sm" variant="muted">
+          <List.Content>
             <NodeView
               forceViewType="outline"
               inset="inline"
@@ -169,38 +135,48 @@ export function FieldConfigureOptionsSection({
               nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionSourcesContainer)]}
               title={t("field.optionSources")}
             />
-          </Card>
+          </List.Content>
         )}
-      </Flex>
+      </List.Section>
 
-      <Separator />
-      <Flex direction="column" gap="2">
-        <Flex align="center" gap="3" justify="between">
-          <Heading as="h3" size="label">
-            {t("field.autocollect", autoCollectedValues.length)}
-          </Heading>
-          <Switch
-            aria-label={t("field.autocollect", autoCollectedValues.length)}
-            checked={config.autocollect}
-            disabled={closing}
-            onCheckedChange={(checked) => void replica.execute(configureField, field, { autocollect: checked })}
-          />
-        </Flex>
+      <List.Section title={t("field.autocollect", autoCollectedValues.length)}>
+        <List.Item
+          control={
+            <Switch
+              aria-label={t("field.autocollectInclude")}
+              checked={config.autocollect}
+              disabled={closing}
+              onCheckedChange={(checked) => void replica.execute(configureField, field, { autocollect: checked })}
+            />
+          }
+        >
+          {t("field.autocollectInclude")}
+        </List.Item>
         {config.autocollect &&
-          (autoCollectedValues.length > 0 ? (
-            <Flex align="center" gap="1" wrap="wrap">
-              {autoCollectedValues.map((item) => (
-                <Chip disabled={closing} inline key={item.id} onSelect={() => onOpenNode(item.id)}>
-                  {item.label}
-                </Chip>
-              ))}
-            </Flex>
+          (visibleCollected.length > 0 ? (
+            <List.Content maxHeight="sm">
+              <Outline.Root inset="inline" label={t("field.autocollect", autoCollectedValues.length)}>
+                {visibleCollected.map((item) => (
+                  <Outline.Item
+                    bulletLabel={t("outline.openReference")}
+                    content={item.label}
+                    hues={resolveRowBulletHues(item.id, item.header)}
+                    icon={nodeIconFor(item.header)}
+                    key={item.id}
+                    onBulletClick={() => onOpenNode(item.id)}
+                    reference
+                  />
+                ))}
+              </Outline.Root>
+            </List.Content>
           ) : (
-            <Text size="caption" tone="muted">
-              {t("field.autocollectEmpty")}
-            </Text>
+            <List.Content>
+              <Text size="label" tone="muted">
+                {t("field.autocollectEmpty")}
+              </Text>
+            </List.Content>
           ))}
-      </Flex>
+      </List.Section>
     </>
   );
 }

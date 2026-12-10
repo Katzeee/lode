@@ -1,4 +1,4 @@
-// Purpose: Renders the bidirectional Done-state field mapping editor inside the Supertag Configure Inspector.
+// Purpose: Renders the bidirectional Done-state field mapping editor inside Configure Supertag using unified Cairn pickers.
 
 import {
   clearDoneStateMapping,
@@ -10,8 +10,8 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Button, DropdownMenu, Flex, Icon, IconButton, Text } from "@cairn/ui";
-import { ChevronDown, Plus, Trash2, X } from "lucide-react";
+import { Button, DropdownMenu, Flex, Icon, IconButton, PickerPopover, Text, type SuggestionItem } from "@cairn/ui";
+import { Check, ChevronDown, Plus, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -70,36 +70,43 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
       {rules.map((rule, index) => {
         const opts = optionsOf(rule.field);
         const selectedValue = rule.action === "setValues" ? rule.values[0] : undefined;
+        const fieldItems: readonly SuggestionItem[] = candidateFields
+          .filter((field) => field === rule.field || !usedFields.has(field))
+          .map((field) => ({
+            id: field,
+            label: labelOf(field),
+            trailing: field === rule.field ? <Icon glyph={Check} size="xs" /> : undefined,
+          }));
+        const optionItems: readonly SuggestionItem[] = opts.map((opt) => ({
+          id: opt,
+          label: labelOf(opt),
+          trailing: opt === selectedValue ? <Icon glyph={Check} size="xs" /> : undefined,
+        }));
+
         return (
           <Flex align="center" gap="1" key={rule.field} wrap="wrap">
-            <DropdownMenu.Root>
-              <DropdownMenu.Trigger>
+            <PickerPopover
+              align="start"
+              items={fieldItems}
+              label={t("configure.selectField")}
+              onSelect={(item) => {
+                const field = item.id as NodeId;
+                const fieldOpts = optionsOf(field);
+                updateRule(
+                  index,
+                  rule.action === "setValues" && fieldOpts[0] !== undefined
+                    ? { field, action: "setValues", values: [fieldOpts[0]] }
+                    : { field, action: "clear" },
+                );
+              }}
+              placeholder={t("configure.selectField")}
+              trigger={
                 <Button disabled={closing} size="sm" variant="secondary">
                   {labelOf(rule.field)}
                   <Icon glyph={ChevronDown} size="xs" />
                 </Button>
-              </DropdownMenu.Trigger>
-              <DropdownMenu.Content align="start">
-                {candidateFields
-                  .filter((field) => field === rule.field || !usedFields.has(field))
-                  .map((field) => (
-                    <DropdownMenu.Item
-                      key={field}
-                      onSelect={() => {
-                        const fieldOpts = optionsOf(field);
-                        updateRule(
-                          index,
-                          rule.action === "setValues" && fieldOpts[0] !== undefined
-                            ? { field, action: "setValues", values: [fieldOpts[0]] }
-                            : { field, action: "clear" },
-                        );
-                      }}
-                    >
-                      {labelOf(field)}
-                    </DropdownMenu.Item>
-                  ))}
-              </DropdownMenu.Content>
-            </DropdownMenu.Root>
+              }
+            />
 
             <DropdownMenu.Root>
               <DropdownMenu.Trigger>
@@ -126,24 +133,22 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
             </DropdownMenu.Root>
 
             {rule.action === "setValues" && (
-              <DropdownMenu.Root>
-                <DropdownMenu.Trigger>
+              <PickerPopover
+                align="start"
+                emptyLabel={t("field.noOptions")}
+                items={optionItems}
+                label={t("configure.selectValue")}
+                onSelect={(item) =>
+                  updateRule(index, { field: rule.field, action: "setValues", values: [item.id as NodeId] })
+                }
+                placeholder={t("configure.selectValue")}
+                trigger={
                   <Button disabled={closing || opts.length === 0} size="sm" variant="secondary">
                     {selectedValue === undefined ? t("configure.selectValue") : labelOf(selectedValue)}
                     <Icon glyph={ChevronDown} size="xs" />
                   </Button>
-                </DropdownMenu.Trigger>
-                <DropdownMenu.Content align="start">
-                  {opts.map((opt) => (
-                    <DropdownMenu.Item
-                      key={opt}
-                      onSelect={() => updateRule(index, { field: rule.field, action: "setValues", values: [opt] })}
-                    >
-                      {labelOf(opt)}
-                    </DropdownMenu.Item>
-                  ))}
-                </DropdownMenu.Content>
-              </DropdownMenu.Root>
+                }
+              />
             )}
 
             <IconButton

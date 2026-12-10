@@ -1,20 +1,16 @@
 // Purpose: Renders the unified field value control shared by Outline horizontal tuples, Table cells, templates, and Search expressions.
 
-import { useState } from "react";
 import {
-  addFieldValue,
   addressKey,
   create,
   DEFAULT_FIELD_CONFIG,
   isProjected,
-  replaceFieldValue,
   sameAddress,
   toggleCheckboxField,
   type NodeAddress,
-  type NodeId,
 } from "@lode/core";
-import { Box, Button, Checkbox, DropdownMenu, Flex, Icon, IconButton, Outline, Text, Tooltip } from "@cairn/ui";
-import { ChevronDown, ExternalLink, Plus } from "lucide-react";
+import { Box, Checkbox, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
+import { ExternalLink, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { FieldDatePopover } from "./field-date-popover.tsx";
 import {
@@ -23,6 +19,7 @@ import {
   isCheckboxTupleChecked,
   type FieldValueContext,
 } from "./field-helpers.ts";
+import { FieldOptionPicker } from "./field-option-picker.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
@@ -46,24 +43,16 @@ export function FieldValueControl({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica } = pane;
-  const [optionsOpen, setOptionsOpen] = useState(false);
 
   const tupleKey = addressKey(tupleAddress);
   const fieldDefKey = fieldDefinition === undefined ? "" : addressKey(fieldDefinition);
-  const { config, valueNodes, checkboxLabel, checkboxChecked, openableUrl, optionItems } = useWorkspaceRead(
+  const { config, valueNodes, checkboxLabel, checkboxChecked, openableUrl } = useWorkspaceRead(
     replica,
     () => {
       const nextConfig =
         fieldDefinition === undefined ? DEFAULT_FIELD_CONFIG : replica.readFieldConfig(fieldDefinition);
       const nextValues = replica.readOutline(tupleAddress).rows.map((row) => row.node);
       const isCheckbox = nextConfig.dataType === "checkbox" && context !== "search";
-      const nextOptionItems =
-        optionsOpen && fieldDefinition !== undefined
-          ? replica.readFieldOptions(fieldDefinition).map((optionId) => ({
-              id: optionId,
-              label: plainText(replica.readNodeHeader(optionId).name).trim() || t("nav.untitled"),
-            }))
-          : [];
       return {
         config: nextConfig,
         valueNodes: nextValues,
@@ -77,10 +66,9 @@ export function FieldValueControl({
           nextConfig.dataType === "url" && nextValues.length > 0
             ? extractTupleHttpUrl(replica, tupleAddress)
             : undefined,
-        optionItems: nextOptionItems,
       };
     },
-    [tupleKey, fieldDefKey, context, optionsOpen, t],
+    [tupleKey, fieldDefKey, context, t],
     (a, b) =>
       a.config.dataType === b.config.dataType &&
       a.config.cardinality === b.config.cardinality &&
@@ -88,9 +76,7 @@ export function FieldValueControl({
       a.checkboxChecked === b.checkboxChecked &&
       a.openableUrl === b.openableUrl &&
       a.valueNodes.length === b.valueNodes.length &&
-      a.valueNodes.every((node, i) => sameAddress(node, b.valueNodes[i])) &&
-      a.optionItems.length === b.optionItems.length &&
-      a.optionItems.every((item, i) => item.id === b.optionItems[i]!.id && item.label === b.optionItems[i]!.label),
+      a.valueNodes.every((node, i) => sameAddress(node, b.valueNodes[i])),
   );
   const placeholder = fieldPlaceholderText(config, context, t);
   const hasValues = valueNodes.length > 0;
@@ -141,85 +127,26 @@ export function FieldValueControl({
     (config.dataType === "checkbox" && context === "search");
 
   if (isOptionsPicker) {
-    const applyPickedOption = (optionId: NodeId) => {
-      if (config.cardinality === "list" && context !== "search") {
-        replica.execute(addFieldValue, tupleAddress, optionId);
-        return;
-      }
-      replica.execute(replaceFieldValue, tupleAddress, optionId);
-    };
-
-    const searchPredicates: readonly Readonly<{ id: NodeId; label: string }>[] =
-      optionsOpen && context === "search"
-        ? [
-            { id: replica.system.searchSet, label: t("liveSearch.predicateSet") },
-            { id: replica.system.searchNotSet, label: t("liveSearch.predicateNotSet") },
-            { id: replica.system.searchDefined, label: t("liveSearch.predicateDefined") },
-            { id: replica.system.searchNotDefined, label: t("liveSearch.predicateNotDefined") },
-          ]
-        : [];
-
-    const menuItems = !optionsOpen ? null : (
-      <>
-        {searchPredicates.map((item) => (
-          <DropdownMenu.Item key={item.id} onSelect={() => applyPickedOption(item.id)}>
-            {item.label}
-          </DropdownMenu.Item>
-        ))}
-        {searchPredicates.length > 0 && optionItems.length > 0 && <DropdownMenu.Separator />}
-        {optionItems.length === 0 && searchPredicates.length === 0 ? (
-          <DropdownMenu.Item disabled>
-            <Text size="label" tone="muted">
-              {t("field.noOptions")}
-            </Text>
-          </DropdownMenu.Item>
-        ) : (
-          optionItems.map((option) => (
-            <DropdownMenu.Item key={addressKey(option.id)} onSelect={() => applyPickedOption(option.id)}>
-              {option.label}
-            </DropdownMenu.Item>
-          ))
-        )}
-        {config.dataType === "options" && context !== "search" && (
-          <>
-            <DropdownMenu.Separator />
-            <DropdownMenu.Item onSelect={addEmptyValue}>
-              <Icon glyph={Plus} size="xs" />
-              {t("field.addValue")}
-            </DropdownMenu.Item>
-          </>
-        )}
-      </>
+    const picker = (
+      <FieldOptionPicker
+        closing={closing}
+        config={config}
+        context={context}
+        fieldDefinition={fieldDefinition}
+        onAddEmptyValue={addEmptyValue}
+        placeholder={placeholder}
+        replica={replica}
+        tupleAddress={tupleAddress}
+        valueNodes={valueNodes}
+      />
     );
-
-    if (!hasValues) {
-      return (
-        <DropdownMenu.Root onOpenChange={setOptionsOpen} open={optionsOpen}>
-          <DropdownMenu.Trigger>
-            <Button disabled={closing} size="sm" variant="ghost">
-              <Text size="label" tone="subtle">
-                {placeholder}
-              </Text>
-              <Icon glyph={ChevronDown} size="xs" />
-            </Button>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Content align="start">{menuItems}</DropdownMenu.Content>
-        </DropdownMenu.Root>
-      );
-    }
-
-    return (
+    return hasValues ? (
       <Flex align="start" gap="1">
         {inlineValueList}
-        <DropdownMenu.Root onOpenChange={setOptionsOpen} open={optionsOpen}>
-          <DropdownMenu.Trigger>
-            <IconButton aria-label={t("view.tablePickOption")} disabled={closing} size="sm" variant="ghost">
-              <Icon glyph={ChevronDown} size="xs" />
-            </IconButton>
-          </DropdownMenu.Trigger>
-          <DropdownMenu.Content align="end">{menuItems}</DropdownMenu.Content>
-        </DropdownMenu.Root>
+        {picker}
       </Flex>
+    ) : (
+      picker
     );
   }
 

@@ -1,19 +1,19 @@
-// Purpose: Builds presentation-layer page breadcrumbs from a node's ancestor chain, hiding anonymous wrapper tuples and prefixing Supertags.
+// Purpose: Builds presentation-layer page breadcrumbs from a node's ancestor chain, hiding anonymous wrapper tuples, labeling field config containers, and prefixing Supertags.
 
 import { sameAddress, type NodeAddress, type NodeHeader, type NodeId, type Workspace } from "@lode/core";
 import type { BreadcrumbItem } from "@cairn/ui";
 import type { Locale, Translator } from "../i18n/types.ts";
 import { nodeDisplayLabel } from "./journal-format.ts";
 
-/** Returns `true` when `owner` is the anonymous wrapper tuple whose definition is `node`. */
+/** Returns `true` when `owner` is the anonymous wrapper tuple whose definition is `child`. */
 export function isFieldWrapperAncestor(
   replica: Workspace,
-  node: NodeAddress,
-  nodeHeader: NodeHeader,
+  child: NodeAddress,
+  childHeader: NodeHeader,
   owner: NodeId | undefined,
 ): boolean {
   return (
-    nodeHeader.isFieldDefinition && owner !== undefined && sameAddress(replica.readNodeHeader(owner).definition, node)
+    childHeader.isFieldDefinition && owner !== undefined && sameAddress(replica.readNodeHeader(owner).definition, child)
   );
 }
 
@@ -33,18 +33,31 @@ export function buildPageBreadcrumbs(
     onSelect: () => onOpenNode(replica.system.home),
     current: false,
   };
-  const displayAncestors = isFieldWrapperAncestor(replica, root, rootHeader, ancestors.at(-1))
-    ? ancestors.slice(0, -1)
-    : ancestors;
-  if (displayAncestors.length === 0) {
+  const ancestorHeaders = ancestors.map((ancestor) => replica.readNodeHeader(ancestor));
+  const displayEntries: { id: NodeId; header: NodeHeader }[] = [];
+  for (let index = 0; index < ancestors.length; index += 1) {
+    const ancestor = ancestors[index]!;
+    const child: NodeAddress = index + 1 < ancestors.length ? ancestors[index + 1]! : root;
+    const childHeader = index + 1 < ancestors.length ? ancestorHeaders[index + 1]! : rootHeader;
+    if (isFieldWrapperAncestor(replica, child, childHeader, ancestor)) {
+      continue;
+    }
+    displayEntries.push({ id: ancestor, header: ancestorHeaders[index]! });
+  }
+  if (displayEntries.length === 0) {
     return isSchemaRoot || isTrashRoot ? [homeCrumb] : [];
   }
-  const needsHomePrefix =
-    sameAddress(displayAncestors[0], replica.system.schema) || sameAddress(displayAncestors[0], replica.system.trash);
+  const firstId = displayEntries[0]!.id;
+  const needsHomePrefix = sameAddress(firstId, replica.system.schema) || sameAddress(firstId, replica.system.trash);
   return [
     ...(needsHomePrefix ? [homeCrumb] : []),
-    ...displayAncestors.map((ancestor) => {
-      const header = replica.readNodeHeader(ancestor);
+    ...displayEntries.map(({ id: ancestor, header }): BreadcrumbItem => {
+      if (header.fieldContainerRole === "options") {
+        return { label: t("field.optionsBreadcrumb"), current: false };
+      }
+      if (header.fieldContainerRole === "optionSources") {
+        return { label: t("field.optionSourcesBreadcrumb"), current: false };
+      }
       const baseLabel = nodeDisplayLabel(replica, ancestor, locale, t, "compact");
       const label = header.isSupertag ? t("outline.tag", baseLabel) : baseLabel;
       return {

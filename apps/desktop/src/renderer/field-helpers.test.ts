@@ -4,6 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   Workspace,
+  addFieldOption,
   addTag,
   becomeTuple,
   configureField,
@@ -190,6 +191,27 @@ test("field helpers read checkbox, date, http url values and format validation m
       crumbs.map((c) => c.label),
       ["FieldValueReadTest", "Schema", "#Task"],
     );
+
+    // Option nodes under a field hide intermediate wrapper tuples and label the options container as non-clickable "Options".
+    replica.execute(configureField, optField.field, { dataType: "options" });
+    const todoOption = replica.execute(addFieldOption, optField.field, "Todo")!;
+    const optionCrumbs = buildPageBreadcrumbs(
+      replica,
+      todoOption,
+      replica.readNodeHeader(todoOption),
+      [...replica.readAncestors(todoOption)].reverse(),
+      false,
+      false,
+      "en",
+      t,
+      () => {},
+    );
+    deepStrictEqual(
+      optionCrumbs.map((c) => c.label),
+      ["FieldValueReadTest", "Schema", "#Task", "DueDate", "Options"],
+    );
+    strictEqual(optionCrumbs.at(-1)?.onSelect, undefined);
+    ok(optionCrumbs.at(-2)?.onSelect !== undefined);
 
     strictEqual(defaultViewToolbarVisible(replica, host, replica.readNodeView(host)), false);
     strictEqual(viewToolbarCapabilities("outline").displayColumns, false);

@@ -30,7 +30,14 @@ export type FieldAndSearchMessages = Readonly<{
   "field.addOptionSource": string;
   "field.noOptionSources": string;
   "field.autocollect": (count: number) => string;
+  "field.autocollectInclude": string;
   "field.autocollectEmpty": string;
+  "field.optionsBreadcrumb": string;
+  "field.optionSourcesBreadcrumb": string;
+  "field.searchOptionsPlaceholder": string;
+  "field.createNamedOption": (name: string) => string;
+  "field.searchSourcesPlaceholder": string;
+  "field.searchSupertagsPlaceholder": string;
   "debug.inspectNode": string;
   "debug.inspectField": string;
   "debug.inspectSupertag": string;

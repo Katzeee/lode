@@ -279,6 +279,7 @@ export const zhCNMessages: MessageCatalog = {
     primaryNavigation: "主导航",
     moreActions: "更多操作",
     breadcrumb: "面包屑导航",
+    showMoreBreadcrumbs: (count) => `展开其余 ${String(count)} 项`,
     openOptions: "展开选项",
     noMatchesFound: "无匹配结果。",
     resizeInspector: "调整检查器宽度",
