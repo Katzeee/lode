@@ -1,15 +1,17 @@
 // Purpose: Enters or replaces field value references as single atomic commands with ownership, Trash, and done-state sync rules.
 
 import { syncDoneState } from "../done/sync.ts";
+import { hasName } from "../graph/content.ts";
 import { lists, listedNodes } from "../graph/occurrences.ts";
-import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
+import { descriptionRead, isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
+import { liveAssocRecords } from "../graph/relations.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import { isSearchValueSentinel, isSelectableSystemValue, isSystemNode } from "../graph/system-nodes.ts";
 import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
-import { isEmptyByValueAt } from "../projection/emptiness.ts";
 import { childrenOf, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
+import { activeTags } from "../tags/templates.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { canChangeOwner, canList } from "../operations/guards.ts";
 import { addChild, removeChild, unlistFrom } from "../operations/listing.ts";
@@ -139,7 +141,7 @@ export function addFieldValue(writer: Writer, tupleAddress: NodeAddress, target:
   const only = listed.length === 1 ? listed[0]! : undefined;
   const replaceEmptySlot =
     only !== undefined &&
-    (only === graph.system.emptyValue || (ownerOf(graph, only) === tuple && isEmptyByValueAt(graph, only)));
+    (only === graph.system.emptyValue || (ownerOf(graph, only) === tuple && isBlankPlaceholderNode(graph, only)));
   if (replaceEmptySlot) {
     replaceValue(writer, tuple, only, target);
     restoreFromTrash(writer, target, tuple);
@@ -150,6 +152,17 @@ export function addFieldValue(writer: Writer, tupleAddress: NodeAddress, target:
   }
   syncDoneState(writer, tuple);
   return lists(graph, tuple, target);
+}
+
+function isBlankPlaceholderNode(graph: Writer["graph"], node: NodeId): boolean {
+  return (
+    kindAt(graph, node) === undefined &&
+    !hasName(graph, node) &&
+    listedNodes(graph, node).length === 0 &&
+    activeTags(graph, node).length === 0 &&
+    liveAssocRecords(graph, node).length === 0 &&
+    descriptionRead(graph, node) === undefined
+  );
 }
 
 function restoreFromTrash(writer: Writer, target: NodeId, tuple: NodeId): void {

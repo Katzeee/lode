@@ -23,6 +23,7 @@ import {
   insertOptionalField,
   isProjected,
   makeFieldDiscoverable,
+  removeTag,
   replaceFieldValue,
   setDateValue,
   setDone,
@@ -776,4 +777,72 @@ test("addBlankTableColumn refuses protected system supertags, list options pick 
   const countBeforeExpiredWrite = w.readOutline(row).rows.length;
   equal(w.execute(editText, capturedExpiringValue, [{ insert: "should fail" }]), undefined);
   equal(w.readOutline(row).rows.length, countBeforeExpiredWrite);
+
+  // P1: Template-tuple-rooted emptyField stale address is refused with zero writes once row gains an explicit tuple for the field.
+  const tplTag = w.execute(createSupertag, "WorkItem");
+  const tplLeaf = w.execute(create, tplTag)!;
+  const tplTuple = w.execute(becomeTuple, { parent: tplTag, node: tplLeaf }, { name: "Stage" }, "")!;
+  const stageField = w.readNodeHeader(tplTuple).definition!;
+  ok(!isProjected(stageField));
+  const workInst = named(w, "Task 1");
+  ok(w.execute(addTag, [workInst], tplTag));
+  const inheritedStage = w.readTableCellTuple(workInst, stageField)!;
+  ok(isProjected(inheritedStage.tuple));
+  const inheritedStageVal = w.readOutline(inheritedStage.tuple).rows[0]!.node;
+  const explicitLeaf = w.execute(create, workInst)!;
+  const explicitStageTuple = w.execute(
+    becomeTuple,
+    { parent: workInst, node: explicitLeaf },
+    { id: stageField },
+    "existing",
+  )!;
+  const verBeforeTplStale = w.version();
+  equal(w.execute(editText, inheritedStageVal, [{ insert: "stale" }]), undefined);
+  deepStrictEqual(w.version(), verBeforeTplStale);
+  equal(w.readOutline(workInst).rows.length, 1);
+  equal(w.formatFieldValue(explicitStageTuple), "existing");
+
+  // P1: Removing the supertag retires a previously captured optional-field projection so writing to it is a zero-write refusal.
+  const optCreated = w.execute(createOptionalField, tplTag, "Effort")!;
+  const optInst = named(w, "Task 2");
+  ok(w.execute(addTag, [optInst], tplTag));
+  const capturedOpt = w.readTableCellTuple(optInst, optCreated.field)!;
+  ok(isProjected(capturedOpt.tuple));
+  const capturedOptVal = w.readOutline(capturedOpt.tuple).rows[0]!.node;
+  ok(w.execute(removeTag, [optInst], tplTag));
+  const verBeforeOptStale = w.version();
+  equal(w.execute(editText, capturedOptVal, [{ insert: "ghost" }]), undefined);
+  deepStrictEqual(w.version(), verBeforeOptStale);
+  equal(w.readOutline(optInst).rows.length, 0);
+
+  // P1: addFieldValue preserves a lone untitled value node that carries a tag (e.g. #Person) instead of trashing/replacing it.
+  const personTag = w.execute(createSupertag, "Person");
+  const listTupleLeaf = w.execute(create, row)!;
+  const listTuple = w.execute(becomeTuple, { parent: row, node: listTupleLeaf }, { id: optCol }, "")!;
+  const untitledTagged = w.readOutline(listTuple).rows[0]!.node;
+  ok(!isProjected(untitledTagged));
+  ok(w.execute(addTag, [untitledTagged], personTag));
+  ok(w.execute(addFieldValue, listTuple, blue));
+  deepStrictEqual(
+    w.readOutline(listTuple).rows.map((r) => r.node),
+    [untitledTagged, blue],
+  );
+  equal(w.readNodeDebugSnapshot(untitledTagged).inTrash, false);
+
+  // P2: readTableCellTuple returns undefined when a row already holds a tuple whose field definition was moved to Trash.
+  const trashableCol = w.execute(addBlankTableColumn, tableHost)!;
+  const trashableLeaf = w.execute(create, row)!;
+  ok(w.execute(becomeTuple, { parent: row, node: trashableLeaf }, { id: trashableCol }, "live value"));
+  ok(w.readTableCellTuple(row, trashableCol) !== undefined);
+  ok(w.execute(deleteFromOwner, trashableCol));
+  equal(w.readTableCellTuple(row, trashableCol), undefined);
+
+  // P2: NodeDebugSnapshot.physicalOwner and ancestors[0] both read the same physical tree parent even after Undo.
+  const undoneChild = w.execute(create, tableHost)!;
+  ok(w.undo());
+  const undoneSnap = w.readNodeDebugSnapshot(undoneChild);
+  equal(undoneSnap.present, false);
+  equal(undoneSnap.inTrash, true);
+  equal(undoneSnap.physicalOwner, tableHost);
+  equal(undoneSnap.ancestors[0], tableHost);
 });

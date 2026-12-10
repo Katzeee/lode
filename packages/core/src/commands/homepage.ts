@@ -151,29 +151,36 @@ export function addSupertagReferenceTab(writer: Writer, supertag: NodeAddress, t
  * Removes a tab from `supertag`'s homepage via standard occurrence deletion: an owned search/note tab
  * moves to Trash, while a referenced node only loses its homepage entry and stays intact at its owner.
  */
-export function removeSupertagTab(writer: Writer, supertag: NodeAddress, tabNode: NodeId): boolean {
+export function removeSupertagTab(writer: Writer, supertag: NodeAddress, tabNode: NodeAddress): boolean {
   const { graph } = writer;
   const resolved = resolveAddress(graph, supertag);
-  if (isProjected(resolved) || !canEditSupertagHomepage(graph, resolved)) {
+  const tab = resolveAddress(graph, tabNode);
+  if (isProjected(resolved) || isProjected(tab) || !canEditSupertagHomepage(graph, resolved)) {
     return false;
   }
   const container = homepageContainerOf(graph, resolved);
-  if (container === undefined || !lists(graph, container, tabNode)) {
+  if (container === undefined || !lists(graph, container, tab)) {
     return false;
   }
-  deleteMe(writer, tabNode, container);
-  return !lists(graph, container, tabNode);
+  deleteMe(writer, tab, container);
+  return !lists(graph, container, tab);
 }
 
 /** Reorders an existing tab within `supertag`'s homepage entries. */
-export function reorderSupertagTab(writer: Writer, supertag: NodeAddress, tabNode: NodeId, position: number): boolean {
+export function reorderSupertagTab(
+  writer: Writer,
+  supertag: NodeAddress,
+  tabNode: NodeAddress,
+  position: number,
+): boolean {
   const { graph } = writer;
   const resolved = resolveAddress(graph, supertag);
-  if (isProjected(resolved) || !canEditSupertagHomepage(graph, resolved)) {
+  const tab = resolveAddress(graph, tabNode);
+  if (isProjected(resolved) || isProjected(tab) || !canEditSupertagHomepage(graph, resolved)) {
     return false;
   }
   const container = homepageContainerOf(graph, resolved);
-  return container !== undefined && Number.isInteger(position) && position >= 0 && lists(graph, container, tabNode)
-    ? moveChildTo(writer, tabNode, container, container, position)
+  return container !== undefined && Number.isInteger(position) && position >= 0 && lists(graph, container, tab)
+    ? moveChildTo(writer, tab, container, container, position)
     : false;
 }

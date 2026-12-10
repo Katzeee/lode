@@ -9,7 +9,6 @@ import {
   sameAddress,
   type NodeAddress,
   type NodeId,
-  type SearchClauseSpec,
   type Workspace,
 } from "@lode/core";
 import { Button, Dialog, Icon, List, Text, TextField } from "@cairn/ui";
@@ -22,7 +21,6 @@ export type HomepageDialogMode = "search" | "note" | "reference" | undefined;
 type SupertagTabDialogsProps = Readonly<{
   replica: Workspace;
   supertag: NodeAddress;
-  supertagId: NodeId;
   existingTabIds: ReadonlySet<NodeId>;
   mode: HomepageDialogMode;
   onClose: () => void;
@@ -32,7 +30,6 @@ type SupertagTabDialogsProps = Readonly<{
 export function SupertagTabDialogs({
   replica,
   supertag,
-  supertagId,
   existingTabIds,
   mode,
   onClose,
@@ -54,10 +51,8 @@ export function SupertagTabDialogs({
     if (trimmed === "") {
       return;
     }
-    const clauses: readonly SearchClauseSpec[] = [{ type: "supertag", tag: supertagId }];
     const created = replica.execute(addSupertagSearchTab, supertag, {
       name: trimmed,
-      clauses,
       viewType: "table",
     });
     onClose();

@@ -89,7 +89,7 @@ export type RegistryCommandId =
 
 export type CommandHomepageView = Readonly<{
   supertag: NodeAddress;
-  activeTab: NodeId;
+  activeTab: NodeAddress;
   tabIndex: number;
   tabCount: number;
   onTabRemoved: () => void;

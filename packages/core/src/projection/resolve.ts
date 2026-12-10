@@ -14,6 +14,7 @@ import {
 } from "../graph/search-expression.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { isFieldDefinition } from "../tags/roles.ts";
+import { allTemplatesChildFirst } from "../tags/sources.ts";
 import {
   allocatedGenerations,
   fieldOptionsId,
@@ -183,40 +184,67 @@ function hasListedTupleForField(graph: Graph, instance: NodeId, fieldId: NodeId)
   );
 }
 
+/** True when `address` is a retired bare field-slot, template-tuple `emptyField`, or optional-field projection. */
+function isRetiredFieldProjection(graph: Graph, address: Projected): boolean {
+  const rootStored = storedNode(address.root);
+  if (address.mode === "emptyField") {
+    if (kindRead(graph, rootStored) !== "tuple") {
+      return (
+        !isPresent(graph, rootStored) ||
+        isInTrash(graph, rootStored) ||
+        isSystemNode(graph.system, rootStored) ||
+        !isFieldDefinition(graph, rootStored) ||
+        (!isProjected(address.instance) && hasListedTupleForField(graph, address.instance, rootStored))
+      );
+    }
+    const rootDef = tupleDefinitionRead(graph, rootStored);
+    return (
+      rootDef !== undefined &&
+      !isProjected(address.instance) &&
+      hasListedTupleForField(graph, address.instance, rootDef)
+    );
+  }
+  if (address.mode === "template" && kindRead(graph, rootStored) === "tuple") {
+    const rootOwner = ownerOf(graph, rootStored);
+    if (rootOwner !== undefined && isOptionalFieldsContainer(graph, rootOwner)) {
+      const rootDef = tupleDefinitionRead(graph, rootStored);
+      if (
+        !isPresent(graph, rootStored) ||
+        isInTrash(graph, rootStored) ||
+        rootDef === undefined ||
+        !isPresent(graph, rootDef) ||
+        isInTrash(graph, rootDef) ||
+        isSystemNode(graph.system, rootDef) ||
+        !isFieldDefinition(graph, rootDef)
+      ) {
+        return true;
+      }
+      if (!isProjected(address.instance)) {
+        if (hasListedTupleForField(graph, address.instance, rootDef)) {
+          return true;
+        }
+        const optionalTag = ownerOf(graph, rootOwner);
+        if (
+          optionalTag === undefined ||
+          (optionalTag !== address.instance && !allTemplatesChildFirst(graph, address.instance).includes(optionalTag))
+        ) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 /**
  * True when a still-projected address no longer represents a live projection: its source sits inside
  * a retired search expression, its root already materialized without binding it, its bare field-slot
- * definition is no longer a live field definition, or its instance already lists a live tuple for
- * that same field definition (preventing duplicate tuples on stale slot writes).
+ * definition or optional-field source is no longer active, or its instance already lists a live tuple
+ * for that same field definition (preventing duplicate tuples on stale slot writes).
  */
 export function isRetiredProjection(graph: Graph, address: Projected): boolean {
-  if (isInRetiredSearchExpression(graph, storedNode(address))) {
+  if (isInRetiredSearchExpression(graph, storedNode(address)) || isRetiredFieldProjection(graph, address)) {
     return true;
-  }
-  const rootStored = storedNode(address.root);
-  if (address.mode === "emptyField" && kindRead(graph, rootStored) !== "tuple") {
-    if (
-      !isPresent(graph, rootStored) ||
-      isInTrash(graph, rootStored) ||
-      isSystemNode(graph.system, rootStored) ||
-      !isFieldDefinition(graph, rootStored)
-    ) {
-      return true;
-    }
-    if (!isProjected(address.instance) && hasListedTupleForField(graph, address.instance, rootStored)) {
-      return true;
-    }
-  } else if (address.mode === "template" && !isProjected(address.instance) && kindRead(graph, rootStored) === "tuple") {
-    const rootOwner = ownerOf(graph, rootStored);
-    const rootDef = tupleDefinitionRead(graph, rootStored);
-    if (
-      rootOwner !== undefined &&
-      isOptionalFieldsContainer(graph, rootOwner) &&
-      rootDef !== undefined &&
-      hasListedTupleForField(graph, address.instance, rootDef)
-    ) {
-      return true;
-    }
   }
   if (!sameAddress(address.source, address.root)) {
     const rootResolved = resolveAddress(graph, {

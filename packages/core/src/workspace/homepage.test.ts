@@ -3,6 +3,7 @@
 import { deepStrictEqual, equal, ok } from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import {
+  addBlankTableColumn,
   addSupertagNoteTab,
   addSupertagReferenceTab,
   addSupertagSearchTab,
@@ -20,6 +21,7 @@ import {
   setViewColumns,
   setViewFilters,
   setViewType,
+  storedNode,
   Workspace,
   type NodeId,
 } from "../index.ts";
@@ -189,7 +191,7 @@ test("homepage supports owned search/note tabs, reference tabs, reordering, and 
 
   // Deleting the supertag definition moves its owned homepage tabs into Trash while referenced docs stay alive.
   ok(w.execute(deleteOccurrence, { parent: w.system.schema, node: tag }));
-  equal(w.canNavigateTo(defaultTab), false);
+  equal(w.canNavigateTo(storedNode(defaultTab)), false);
   equal(w.canNavigateTo(existingDoc), true);
 });
 
@@ -263,7 +265,7 @@ test("explicit reference tab of a rescued prior default search stays independent
   ok(newDefault !== oldDefault);
 
   // Adding oldDefault back as an explicit reference tab keeps both tabs visible and independent.
-  ok(w.execute(addSupertagReferenceTab, node, oldDefault));
+  ok(w.execute(addSupertagReferenceTab, node, storedNode(oldDefault)));
   const entries = w.readSupertagHomepage(node)!.entries;
   deepStrictEqual(
     entries.map((e) => [e.node, e.link]),
@@ -295,7 +297,7 @@ test("concurrent convertToSupertag with divergent prior undo histories keeps bot
 
   ok(a.execute(convertToSupertag, [node], a.system.home));
   const aTab = a.readSupertagHomepage(node)!.entries[0]!.node;
-  const aNote = named(a, "A offline note", aTab);
+  const aNote = named(a, "A offline note", storedNode(aTab));
   ok(a.execute(setViewType, aTab, "cards"));
 
   ok(b.execute(convertToSupertag, [node], b.system.home));
@@ -524,4 +526,40 @@ test("addSupertagSearchTab initializes up to 5 own and inherited template fields
   t.after(() => reopenedEmptyTag.close());
   ok(reopenedEmptyTag.execute(setViewType, emptyTableTab, "table"));
   deepStrictEqual(reopenedEmptyTag.readNodeView(emptyTableTab).config.columns, []);
+});
+
+test("addBlankTableColumn on a projected nested supertag homepage materializes the instance copy without mutating the source template or sibling instances", (t) => {
+  const w = open(t);
+  const containerTag = w.execute(createSupertag, "Container");
+  const nestedTag = named(w, "NestedTag", containerTag);
+  ok(w.execute(convertToSupertag, [nestedTag], containerTag));
+
+  const instA = named(w, "Instance A");
+  const instB = named(w, "Instance B");
+  ok(w.execute(addTag, [instA, instB], containerTag));
+
+  const projA = w.readOutline(instA).rows[0]!.node;
+  const projB = w.readOutline(instB).rows[0]!.node;
+  ok(isProjected(projA) && isProjected(projB));
+
+  const hpA = w.readSupertagHomepage(projA);
+  ok(hpA !== undefined && hpA.entries.length === 1);
+  ok(isProjected(hpA.supertag));
+  ok(isProjected(hpA.entries[0]!.node));
+
+  const addedField = w.execute(addBlankTableColumn, hpA.entries[0]!.node, undefined, hpA.supertag);
+  ok(addedField !== undefined);
+
+  // Instance A's projected supertag materialized with the new field and column; source & Instance B stay untouched.
+  const copyA = w.readOutline(instA).rows[0]!.node;
+  ok(!isProjected(copyA));
+  equal(
+    w.readOutline(copyA).rows.some((r) => r.definition === addedField),
+    true,
+  );
+  const copyHpA = w.readSupertagHomepage(copyA)!;
+  ok((copyHpA.entries[0]!.view.config.columns ?? []).includes(addedField));
+  equal(w.readOutline(nestedTag).rows.length, 0);
+  equal(w.readOutline(projB).rows.length, 0);
+  equal((w.readSupertagHomepage(nestedTag)!.entries[0]!.view.config.columns ?? []).length, 0);
 });

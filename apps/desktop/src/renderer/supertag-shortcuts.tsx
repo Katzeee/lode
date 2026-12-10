@@ -1,7 +1,7 @@
 // Purpose: Renders the Advanced options → Shortcuts section inside Configure Supertag for managing homepage note/reference entries.
 
 import { useState } from "react";
-import { addressKey, removeSupertagTab, type NodeAddress, type Workspace } from "@lode/core";
+import { addressKey, removeSupertagTab, storedNode, type NodeAddress, type Workspace } from "@lode/core";
 import { Button, Card, Flex, Heading, Icon, IconButton, Separator, Text, Tooltip } from "@cairn/ui";
 import { FileText, Link2, Trash2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -34,7 +34,7 @@ export function SupertagShortcutsSection({
   if (homepage === undefined) {
     return null;
   }
-  const existingTabIds = new Set(homepage.entries.map((entry) => entry.node));
+  const existingTabIds = new Set(homepage.entries.map((entry) => storedNode(entry.node)));
 
   return (
     <>
@@ -61,7 +61,7 @@ export function SupertagShortcutsSection({
                   const label = plainText(entry.header.name).trim() || t("nav.untitled");
                   const isSearch = entry.kind === "search" || entry.header.kind === "search";
                   return (
-                    <Flex align="center" gap="2" justify="between" key={entry.node}>
+                    <Flex align="center" gap="2" justify="between" key={addressKey(entry.node)}>
                       <Flex align="center" gap="2" minWidth="0">
                         <NodeBullet
                           header={{ ...entry.header, kind: isSearch ? "search" : undefined }}
@@ -110,7 +110,6 @@ export function SupertagShortcutsSection({
         onTabAdded={() => undefined}
         replica={replica}
         supertag={supertag}
-        supertagId={homepage.supertag}
       />
     </>
   );

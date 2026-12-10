@@ -76,7 +76,7 @@ export function collectCandidateFields(
   replica: Workspace,
   address: NodeAddress,
   viewItems: NodeViewItems,
-  extraSupertag?: NodeId,
+  extraSupertag?: NodeAddress,
 ): NodeId[] {
   const seen = new Set<NodeId>();
   const fields: NodeId[] = [];

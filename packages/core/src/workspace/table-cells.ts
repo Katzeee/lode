@@ -31,6 +31,9 @@ export type TableCellTuple = Readonly<{
  *    on the user's first edit, option pick, checkbox toggle, or date pick with zero orphan tuples.
  */
 export function readTableCellTuple(graph: Graph, row: NodeAddress, fieldId: NodeId): TableCellTuple | undefined {
+  if (!isUsableNewLocalField(graph, fieldId)) {
+    return undefined;
+  }
   const resolved = resolveAddress(graph, row);
   const rowId = storedNode(resolved);
   for (const line of outlineLines(graph, resolved)) {
@@ -54,7 +57,6 @@ export function readTableCellTuple(graph: Graph, row: NodeAddress, fieldId: Node
     isSearchExpressionContainer(graph, rowId) ||
     (isProjected(resolved) && !showsProjectedRow(graph, resolved)) ||
     !canList(graph, endOf(resolved)) ||
-    !isUsableNewLocalField(graph, fieldId) ||
     rowId === fieldId
   ) {
     return undefined;

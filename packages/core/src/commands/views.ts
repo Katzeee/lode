@@ -2,7 +2,7 @@
 
 import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
-import { isHomepageContainer } from "../graph/homepage.ts";
+import { homepageEntries, isHomepageContainer } from "../graph/homepage.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
@@ -10,10 +10,11 @@ import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { createBlankTableColumn } from "../operations/fields.ts";
 import { moveChildTo } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
-import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
+import { isProjected, storedNode, type NodeAddress, type Projected } from "../projection/address.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
-import { kindAt } from "../projection/readers.ts";
+import { kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
+import { isSupertagAt } from "../projection/tag-reads.ts";
 import { personalView, sharedView, tableFieldDefaults } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { initialTableColumnsForNode, isValidTableFieldDefault } from "../views/columns.ts";
@@ -35,6 +36,21 @@ import {
 } from "../views/view.ts";
 import { nodeForWrite } from "./address.ts";
 
+function isLiveProjectedHomepageEntry(graph: Graph, address: Projected): boolean {
+  const container = ownerAt(graph, address);
+  if (container === undefined || !isProjected(container) || !isHomepageContainer(graph, storedNode(container))) {
+    return false;
+  }
+  const tag = ownerAt(graph, container);
+  return (
+    tag !== undefined &&
+    isProjected(tag) &&
+    isSupertagAt(graph, tag) &&
+    showsProjectedRow(graph, tag) &&
+    homepageEntries(graph, storedNode(tag)).some((entry) => entry.node === storedNode(address))
+  );
+}
+
 export function canEditViewAt(graph: Graph, address: NodeAddress): boolean {
   const resolved = resolveAddress(graph, address);
   const node = storedNode(resolved);
@@ -45,7 +61,7 @@ export function canEditViewAt(graph: Graph, address: NodeAddress): boolean {
     !isHomepageContainer(graph, node) &&
     !isOptionalFieldsContainer(graph, node) &&
     !isInTrash(graph, node) &&
-    (!isProjected(resolved) || showsProjectedRow(graph, resolved))
+    (!isProjected(resolved) || showsProjectedRow(graph, resolved) || isLiveProjectedHomepageEntry(graph, resolved))
   );
 }
 

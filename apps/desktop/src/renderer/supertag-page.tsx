@@ -4,9 +4,10 @@ import { useEffect, useState, type ReactNode } from "react";
 import {
   addSupertagSearchTab,
   addTag,
+  addressKey,
   create,
+  storedNode,
   type NodeAddress,
-  type NodeId,
   type SupertagHomepage,
   type ViewType,
   type Workspace,
@@ -53,22 +54,27 @@ export function SupertagPage({
 }: SupertagPageProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
-  const [selectedTab, setSelectedTab] = useState<NodeId | undefined>(() => homepage.entries[0]?.node);
+  const [selectedTab, setSelectedTab] = useState<string | undefined>(() =>
+    homepage.entries[0] === undefined ? undefined : stableAddressKey(replica, homepage.entries[0].node),
+  );
   const [dialogMode, setDialogMode] = useState<HomepageDialogMode>();
   const [createRowSignal, setCreateRowSignal] = useState(0);
 
+  const rootKey = stableAddressKey(replica, homepage.supertag);
   useEffect(() => {
-    setSelectedTab(homepage.entries[0]?.node);
-  }, [replica, homepage.supertag]);
+    setSelectedTab(homepage.entries[0] === undefined ? undefined : stableAddressKey(replica, homepage.entries[0].node));
+  }, [replica, rootKey]);
 
-  const activeEntry = homepage.entries.find((entry) => entry.node === selectedTab) ?? homepage.entries[0];
+  const activeEntry =
+    homepage.entries.find((entry) => stableAddressKey(replica, entry.node) === selectedTab) ?? homepage.entries[0];
   const activeIndex = activeEntry === undefined ? -1 : homepage.entries.indexOf(activeEntry);
-  const activeTabValue = activeEntry?.node ?? "";
-  const existingTabIds = new Set(homepage.entries.map((entry) => entry.node));
+  const activeTabValue = activeEntry === undefined ? "" : stableAddressKey(replica, activeEntry.node);
+  const existingTabIds = new Set(homepage.entries.map((entry) => storedNode(entry.node)));
+  const activeEntryKey = activeEntry === undefined ? "" : addressKey(activeEntry.node);
   const activeViewItems = useWorkspaceRead(
     replica,
     () => (activeEntry === undefined ? undefined : replica.readViewItems(activeEntry.node, viewAccountFor(replica))),
-    [activeTabValue],
+    [activeEntryKey],
   );
   const isTable = activeViewItems?.view.config.viewType === "table";
   const tabViewKey = activeEntry === undefined ? undefined : `tab:${stableAddressKey(replica, activeEntry.node)}`;
@@ -107,7 +113,7 @@ export function SupertagPage({
   const createQuickSearchView = (viewType: ViewType) => {
     const created = replica.execute(addSupertagSearchTab, root, { viewType });
     if (created !== undefined) {
-      setSelectedTab(created);
+      setSelectedTab(stableAddressKey(replica, created));
     }
   };
 
@@ -118,7 +124,7 @@ export function SupertagPage({
     }
     const created = replica.execute(create, replica.system.home);
     if (created !== undefined) {
-      replica.execute(addTag, [created], homepage.supertag);
+      replica.execute(addTag, [created], storedNode(homepage.supertag));
       onOpenNode(created);
     }
   };
@@ -155,11 +161,14 @@ export function SupertagPage({
 
   const tabsRow = (
     <PageBar.TabList variant="underline">
-      {homepage.entries.map((entry) => (
-        <Tabs.Trigger key={entry.node} value={entry.node}>
-          {plainText(entry.header.name).trim() || t("nav.untitled")}
-        </Tabs.Trigger>
-      ))}
+      {homepage.entries.map((entry) => {
+        const entryValue = stableAddressKey(replica, entry.node);
+        return (
+          <Tabs.Trigger key={entryValue} value={entryValue}>
+            {plainText(entry.header.name).trim() || t("nav.untitled")}
+          </Tabs.Trigger>
+        );
+      })}
       {addTabMenu}
     </PageBar.TabList>
   );
@@ -179,7 +188,7 @@ export function SupertagPage({
 
   return (
     <>
-      <Tabs.Root onValueChange={(next) => setSelectedTab(next as NodeId)} value={activeTabValue}>
+      <Tabs.Root onValueChange={setSelectedTab} value={activeTabValue}>
         <Page.Root width={isTable ? "wide" : "standard"}>
           <OutlinePageBar
             banner={banner}
@@ -225,7 +234,7 @@ export function SupertagPage({
                 onTabRemoved={() => setSelectedTab(undefined)}
                 replica={replica}
                 root={root}
-                supertagId={homepage.supertag}
+                supertag={homepage.supertag}
                 viewKey={tabViewKey}
               />
             )}
@@ -238,7 +247,7 @@ export function SupertagPage({
         mode={dialogMode}
         onClose={() => setDialogMode(undefined)}
         onTabAdded={(tabId) => {
-          setSelectedTab(tabId);
+          setSelectedTab(stableAddressKey(replica, tabId));
           if (dialogMode === "search") {
             pane.setQueryEditorOpen(
               `query:${stableAddressKey(replica, root)}/${stableAddressKey(replica, tabId)}`,
@@ -248,7 +257,6 @@ export function SupertagPage({
         }}
         replica={replica}
         supertag={root}
-        supertagId={homepage.supertag}
       />
     </>
   );

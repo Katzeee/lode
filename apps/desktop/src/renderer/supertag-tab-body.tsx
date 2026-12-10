@@ -5,7 +5,6 @@ import {
   editText,
   setViewType,
   type NodeAddress,
-  type NodeId,
   type SupertagHomepageEntry,
   type Workspace,
 } from "@lode/core";
@@ -30,7 +29,7 @@ import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 type SupertagTabBodyProps = Readonly<{
   replica: Workspace;
   root: NodeAddress;
-  supertagId: NodeId;
+  supertag: NodeAddress;
   entry: SupertagHomepageEntry;
   entryIndex: number;
   entryCount: number;
@@ -45,7 +44,7 @@ type SupertagTabBodyProps = Readonly<{
 export function SupertagTabBody({
   replica,
   root,
-  supertagId,
+  supertag,
   entry,
   entryIndex,
   entryCount,
@@ -64,7 +63,7 @@ export function SupertagTabBody({
     return { viewAccount: account, viewItems: replica.readViewItems(entry.node, account) };
   }, [addressKey(entry.node)]);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
-  const resolveCandidateFields = () => collectCandidateFields(replica, entry.node, viewItems, supertagId);
+  const resolveCandidateFields = () => collectCandidateFields(replica, entry.node, viewItems, supertag);
   const isSearchTab = entry.kind === "search" || entry.header.kind === "search";
   const isTable = viewItems.view.config.viewType === "table";
   const tabPath = [stableAddressKey(replica, root), stableAddressKey(replica, entry.node)];
@@ -225,7 +224,7 @@ export function SupertagTabBody({
 
       <NodeView
         createRowSignal={createRowSignal}
-        homepageSupertag={supertagId}
+        homepageSupertag={supertag}
         node={entry.node}
         nodePath={tabPath}
         title={tabTitle}

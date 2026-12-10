@@ -9,7 +9,7 @@ import type { Graph } from "../graph/graph.ts";
 import { homepageContainerOf } from "../graph/homepage.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { optionalFieldsContainerOf } from "../graph/optional-fields.ts";
-import { descriptionRead, isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { descriptionRead, isInTrash, isPresent, tupleDefinitionRead } from "../graph/presence.ts";
 import { referrers } from "../graph/referrers.ts";
 import { searchExpressionContainerOf } from "../graph/search-expression.ts";
 import type { JournalDate } from "../journal/date.ts";
@@ -128,7 +128,7 @@ export function readNodeDebugSnapshot(graph: Graph, address: NodeAddress, accoun
     present: isPresent(graph, stored),
     inTrash: isInTrash(graph, stored),
     kind: kindAt(graph, resolved),
-    physicalOwner: ownerOf(graph, stored),
+    physicalOwner: graph.store.ownership.physicalOwner(stored),
     ancestors,
     tupleDefinitionId,
     tupleVertical: isTupleVertical(graph, resolved),
