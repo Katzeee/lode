@@ -8,6 +8,7 @@ import {
   addSupertagReferenceTab,
   addSupertagSearchTab,
   addTag,
+  appendSearchClause,
   convertToSupertag,
   create,
   createSupertag,
@@ -562,4 +563,25 @@ test("addBlankTableColumn on a projected nested supertag homepage materializes t
   equal(w.readOutline(nestedTag).rows.length, 0);
   equal(w.readOutline(projB).rows.length, 0);
   equal((w.readSupertagHomepage(nestedTag)!.entries[0]!.view.config.columns ?? []).length, 0);
+
+  // First search clause edit on an unmaterialized projected homepage tab materializes only that instance (leaving source & sibling untouched).
+  const instC = named(w, "Instance C");
+  ok(w.execute(addTag, [instC], containerTag));
+  const projC = w.readOutline(instC).rows[0]!.node;
+  ok(isProjected(projC));
+  const hpB = w.readSupertagHomepage(projB)!;
+  ok(isProjected(hpB.entries[0]!.node));
+  const appended = w.execute(appendSearchClause, hpB.entries[0]!.node, { type: "done", done: false });
+  ok(appended !== undefined);
+  const copyB = w.readOutline(instB).rows[0]!.node;
+  ok(!isProjected(copyB));
+  const copyBTab = w.readSupertagHomepage(copyB)!.entries[0]!.node;
+  const copyBExpr = w.readSearchExpressionContainer(copyBTab);
+  ok(copyBExpr !== undefined);
+  equal(w.readOutline(copyBExpr).rows.length, 2);
+  const sourceTab = w.readSupertagHomepage(nestedTag)!.entries[0]!.node;
+  const sourceExpr = w.readSearchExpressionContainer(sourceTab);
+  ok(sourceExpr !== undefined);
+  equal(w.readOutline(sourceExpr).rows.length, 1);
+  ok(isProjected(w.readOutline(instC).rows[0]!.node));
 });

@@ -1,11 +1,13 @@
 // Purpose: Reads the lines an outline shows under a node: its template children when the content gate is open, then its own children.
 
 import type { Graph } from "../graph/graph.ts";
-import { addressKey, isProjected, sameAddress, type NodeAddress, type Projected } from "./address.ts";
+import { homepageEntries } from "../graph/homepage.ts";
+import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress, type Projected } from "./address.ts";
 import { isPresent } from "../graph/presence.ts";
 import { mergedList, type MergedEntry } from "./merged.ts";
-import { childrenOf, ownerAt, type Line } from "./readers.ts";
-import { hasValidTemplateAt, templateSourcesAt } from "./tag-reads.ts";
+import { contextOf } from "./proxy.ts";
+import { childrenOf, ownerAt, throughBoundary, type Line } from "./readers.ts";
+import { hasValidTemplateAt, isSupertagAt, templateSourcesAt } from "./tag-reads.ts";
 import { isRetiredProjection, resolveAddress } from "./resolve.ts";
 
 /** An outline line, with the template child it stands for when it comes from the merged list. */
@@ -33,7 +35,7 @@ export function outlineLines(graph: Graph, node: NodeAddress): OutlineLine[] {
   ];
 }
 
-/** A projected row remains editable only while its instance still shows it in this projection context. */
+/** A projected node remains editable only while its instance still shows it (in its outline or a projected supertag's homepage). */
 export function showsProjectedRow(graph: Graph, row: Projected): boolean {
   const instance = resolveAddress(graph, row.instance);
   if (isProjected(instance) ? !showsProjectedRow(graph, instance) : !isPresent(graph, instance)) {
@@ -42,20 +44,34 @@ export function showsProjectedRow(graph: Graph, row: Projected): boolean {
   const target = addressKey(row);
   const seen = new Set<string>();
   const pending = [instance];
+  const visit = (node: NodeAddress): boolean => {
+    // A nested projection checks its own instance separately. Shared nodes can leave this context.
+    if (!isProjected(node) || !sameAddress(node.instance, instance)) {
+      return false;
+    }
+    const key = addressKey(node);
+    if (key === target) {
+      return true;
+    }
+    if (!seen.has(key)) {
+      seen.add(key);
+      pending.push(node);
+    }
+    return false;
+  };
   while (pending.length > 0) {
     const parent = pending.pop()!;
     for (const { node } of outlineLines(graph, parent)) {
-      // A nested projection checks its own instance separately. Shared nodes can leave this context.
-      if (!isProjected(node) || !sameAddress(node.instance, instance)) {
-        continue;
-      }
-      const key = addressKey(node);
-      if (key === target) {
+      if (visit(node)) {
         return true;
       }
-      if (!seen.has(key)) {
-        seen.add(key);
-        pending.push(node);
+    }
+    if (isProjected(parent) && isSupertagAt(graph, parent)) {
+      const context = contextOf(parent);
+      for (const { node } of homepageEntries(graph, storedNode(parent))) {
+        if (visit(throughBoundary(graph, context, node))) {
+          return true;
+        }
       }
     }
   }

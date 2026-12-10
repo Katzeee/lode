@@ -23,6 +23,7 @@ import {
   insertOptionalField,
   isProjected,
   makeFieldDiscoverable,
+  removeOptionalField,
   removeTag,
   replaceFieldValue,
   setDateValue,
@@ -836,6 +837,64 @@ test("addBlankTableColumn refuses protected system supertags, list options pick 
   ok(w.readTableCellTuple(row, trashableCol) !== undefined);
   ok(w.execute(deleteFromOwner, trashableCol));
   equal(w.readTableCellTuple(row, trashableCol), undefined);
+
+  // P1: Trashing a template tuple's field definition retires its captured emptyField value address with zero writes.
+  const tplTrashTag = w.execute(createSupertag, "Release");
+  const tplTrashLeaf = w.execute(create, tplTrashTag)!;
+  const tplTrashTuple = w.execute(becomeTuple, { parent: tplTrashTag, node: tplTrashLeaf }, { name: "Channel" }, "")!;
+  const channelField = w.readNodeHeader(tplTrashTuple).definition!;
+  ok(!isProjected(channelField));
+  const releaseInst = named(w, "v1.0");
+  ok(w.execute(addTag, [releaseInst], tplTrashTag));
+  const capturedChannel = w.readTableCellTuple(releaseInst, channelField)!;
+  ok(isProjected(capturedChannel.tuple));
+  const capturedChannelVal = w.readOutline(capturedChannel.tuple).rows[0]!.node;
+  ok(w.execute(deleteFromOwner, channelField));
+  equal(w.readTableCellTuple(releaseInst, channelField), undefined);
+  const verBeforeTrashedTpl = w.version();
+  equal(w.execute(editText, capturedChannelVal, [{ insert: "beta" }]), undefined);
+  deepStrictEqual(w.version(), verBeforeTrashedTpl);
+  equal(
+    w.readOutline(releaseInst).rows.some((r) => !isProjected(r.node)),
+    false,
+  );
+
+  // P1: removeOptionalField retires a previously captured optional-field value address with zero writes.
+  const optRemoved = w.execute(createOptionalField, tplTrashTag, "Owner")!;
+  const optRemovedInst = named(w, "v1.1");
+  ok(w.execute(addTag, [optRemovedInst], tplTrashTag));
+  const capturedRemovedOpt = w.readTableCellTuple(optRemovedInst, optRemoved.field)!;
+  ok(isProjected(capturedRemovedOpt.tuple));
+  const capturedRemovedOptVal = w.readOutline(capturedRemovedOpt.tuple).rows[0]!.node;
+  ok(w.execute(removeOptionalField, tplTrashTag, optRemoved.field));
+  const verBeforeRemovedOpt = w.version();
+  equal(w.execute(editText, capturedRemovedOptVal, [{ insert: "ghost-owner" }]), undefined);
+  deepStrictEqual(w.version(), verBeforeRemovedOpt);
+  equal(
+    w.readOutline(optRemovedInst).rows.some((r) => !isProjected(r.node)),
+    false,
+  );
+
+  // P1: addFieldValue preserves a lone untitled checkbox/done task node instead of trashing it; Undo removes only the appended option.
+  const doneListLeaf = w.execute(create, row)!;
+  const doneListTuple = w.execute(becomeTuple, { parent: row, node: doneListLeaf }, { id: optCol }, "")!;
+  const untitledDone = w.readOutline(doneListTuple).rows[0]!.node;
+  ok(!isProjected(untitledDone));
+  ok(w.execute(setShowCheckbox, untitledDone, true));
+  ok(w.execute(setDone, untitledDone, true));
+  ok(w.execute(addFieldValue, doneListTuple, blue));
+  deepStrictEqual(
+    w.readOutline(doneListTuple).rows.map((r) => r.node),
+    [untitledDone, blue],
+  );
+  equal(w.readDoneState(untitledDone).isDone, true);
+  equal(w.readNodeDebugSnapshot(untitledDone).inTrash, false);
+  ok(w.undo());
+  deepStrictEqual(
+    w.readOutline(doneListTuple).rows.map((r) => r.node),
+    [untitledDone],
+  );
+  equal(w.readDoneState(untitledDone).isDone, true);
 
   // P2: NodeDebugSnapshot.physicalOwner and ancestors[0] both read the same physical tree parent even after Undo.
   const undoneChild = w.execute(create, tableHost)!;

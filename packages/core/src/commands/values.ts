@@ -1,5 +1,6 @@
 // Purpose: Enters or replaces field value references as single atomic commands with ownership, Trash, and done-state sync rules.
 
+import { ownDoneRecord, ownShowCheckbox } from "../done/reads.ts";
 import { syncDoneState } from "../done/sync.ts";
 import { hasName } from "../graph/content.ts";
 import { lists, listedNodes } from "../graph/occurrences.ts";
@@ -161,7 +162,9 @@ function isBlankPlaceholderNode(graph: Writer["graph"], node: NodeId): boolean {
     listedNodes(graph, node).length === 0 &&
     activeTags(graph, node).length === 0 &&
     liveAssocRecords(graph, node).length === 0 &&
-    descriptionRead(graph, node) === undefined
+    descriptionRead(graph, node) === undefined &&
+    ownShowCheckbox(graph, node) !== true &&
+    !ownDoneRecord(graph, node).done
   );
 }
 

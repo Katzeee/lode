@@ -184,39 +184,38 @@ function hasListedTupleForField(graph: Graph, instance: NodeId, fieldId: NodeId)
   );
 }
 
+function isLiveFieldDefinition(graph: Graph, id: NodeId): boolean {
+  return (
+    isPresent(graph, id) && !isInTrash(graph, id) && !isSystemNode(graph.system, id) && isFieldDefinition(graph, id)
+  );
+}
+
 /** True when `address` is a retired bare field-slot, template-tuple `emptyField`, or optional-field projection. */
 function isRetiredFieldProjection(graph: Graph, address: Projected): boolean {
   const rootStored = storedNode(address.root);
+  if (!isPresent(graph, rootStored) || isInTrash(graph, rootStored)) {
+    return true;
+  }
   if (address.mode === "emptyField") {
     if (kindRead(graph, rootStored) !== "tuple") {
       return (
-        !isPresent(graph, rootStored) ||
-        isInTrash(graph, rootStored) ||
-        isSystemNode(graph.system, rootStored) ||
-        !isFieldDefinition(graph, rootStored) ||
+        !isLiveFieldDefinition(graph, rootStored) ||
         (!isProjected(address.instance) && hasListedTupleForField(graph, address.instance, rootStored))
       );
     }
     const rootDef = tupleDefinitionRead(graph, rootStored);
     return (
-      rootDef !== undefined &&
-      !isProjected(address.instance) &&
-      hasListedTupleForField(graph, address.instance, rootDef)
+      rootDef === undefined ||
+      !isPresent(graph, rootDef) ||
+      isInTrash(graph, rootDef) ||
+      (!isProjected(address.instance) && hasListedTupleForField(graph, address.instance, rootDef))
     );
   }
   if (address.mode === "template" && kindRead(graph, rootStored) === "tuple") {
     const rootOwner = ownerOf(graph, rootStored);
     if (rootOwner !== undefined && isOptionalFieldsContainer(graph, rootOwner)) {
       const rootDef = tupleDefinitionRead(graph, rootStored);
-      if (
-        !isPresent(graph, rootStored) ||
-        isInTrash(graph, rootStored) ||
-        rootDef === undefined ||
-        !isPresent(graph, rootDef) ||
-        isInTrash(graph, rootDef) ||
-        isSystemNode(graph.system, rootDef) ||
-        !isFieldDefinition(graph, rootDef)
-      ) {
+      if (rootDef === undefined || !isPresent(graph, rootDef) || isInTrash(graph, rootDef)) {
         return true;
       }
       if (!isProjected(address.instance)) {
