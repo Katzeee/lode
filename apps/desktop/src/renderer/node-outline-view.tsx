@@ -10,6 +10,7 @@ import type { NodeViewProps } from "./node-view-registry.tsx";
 import { OutlineRow } from "./outline-row.tsx";
 import { useOutlineTree } from "./use-outline-tree.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
+import { pathKeyOf } from "./workspace-helpers.ts";
 
 export function NodeOutlineView({
   node,
@@ -66,6 +67,7 @@ export function NodeOutlineView({
       onMouseDown={inTableCell || inFieldValue ? undefined : tree.onRootMouseDown}
       ref={tree.rootRef}
     >
+      <HiddenFieldsSection closing={closing} hiddenRows={hiddenRoots} parentPathKey={pathKeyOf(nodePath)} />
       {visibleRoots.map((row) => (
         <OutlineRow
           actionContextRef={tree.actionContextRef}
@@ -79,7 +81,6 @@ export function NodeOutlineView({
           selection={tree.selection}
         />
       ))}
-      <HiddenFieldsSection closing={closing} hiddenRows={hiddenRoots} onReveal={pane.revealHiddenField} />
       {showPlaceholder && tree.offersChildInput && tree.renderPlaceholder(node, nodePath)}
     </Outline.Root>
   );

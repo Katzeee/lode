@@ -81,6 +81,8 @@ export type FieldAndSearchMessages = Readonly<{
   "field.usageSummary": (nodes: number, supertags: number) => string;
   "field.actions": string;
   "field.hiddenCount": (count: number) => string;
+  "field.showHiddenCount": (count: number) => string;
+  "field.hideHiddenCount": (count: number) => string;
   "field.revealHidden": (name: string) => string;
   "field.placeholderOption": string;
   "field.placeholderDate": string;

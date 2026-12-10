@@ -216,8 +216,8 @@ export function OutlineRowChildren({
       <>
         {inlineQueryEditor}
         {inlineToolbar}
+        <HiddenFieldsSection closing={closing} hiddenRows={hidden} parentPathKey={pathKey} />
         {visible.map(renderChildRow)}
-        <HiddenFieldsSection closing={closing} hiddenRows={hidden} onReveal={pane.revealHiddenField} />
         {optionalInsertRow}
       </>
     );

@@ -1,6 +1,7 @@
 // Purpose: Shared helpers for generic Node View sorting, field discovery, and live-search supertag resolution.
 
 import {
+  isProjected,
   setViewSort,
   type NodeAddress,
   type NodeId,
@@ -111,15 +112,14 @@ export function collectCandidateFields(
   return fields;
 }
 
-export function collectWorkspaceFields(replica: Workspace): NodeId[] {
+/** Lists workspace-discoverable field definitions published under `Schema` (aligned with the reference `limitToSchemaOrShared`). */
+export function collectDiscoverableFields(replica: Workspace): NodeId[] {
   const seen = new Set<NodeId>();
   const fields: NodeId[] = [];
-  for (const tag of replica.readPublishedSupertags()) {
-    for (const field of replica.readCandidateFields(tag.node)) {
-      if (!seen.has(field)) {
-        seen.add(field);
-        fields.push(field);
-      }
+  for (const row of replica.readOutline(replica.system.schema).rows) {
+    if (!isProjected(row.node) && row.isFieldDefinition && !seen.has(row.node)) {
+      seen.add(row.node);
+      fields.push(row.node);
     }
   }
   return fields;

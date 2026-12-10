@@ -61,6 +61,8 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "field.usageSummary": (nodes, supertags) => `${String(nodes)} 个节点，${String(supertags)} 个 Supertag`,
   "field.actions": "操作",
   "field.hiddenCount": (count) => `${String(count)} 个隐藏字段`,
+  "field.showHiddenCount": (count) => `显示 ${String(count)} 个隐藏字段`,
+  "field.hideHiddenCount": (count) => `收起 ${String(count)} 个隐藏字段`,
   "field.revealHidden": (name) => `显示「${name}」`,
   "field.placeholderOption": "选择选项",
   "field.placeholderDate": "选择日期",

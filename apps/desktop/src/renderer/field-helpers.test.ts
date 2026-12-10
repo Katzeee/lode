@@ -13,6 +13,7 @@ import {
   createOptionalField,
   createSupertag,
   editText,
+  makeFieldDiscoverable,
   setDateValue,
   setTupleVertical,
   toggleCheckboxField,
@@ -29,10 +30,11 @@ import {
   formatValidationMessage,
   isCheckboxTupleChecked,
   partitionHiddenFields,
+  tupleHasNonEmptyValue,
 } from "./field-helpers.ts";
 import { inlineDateDayIso, inlineDateItems } from "./line-document.ts";
 import { buildNodePickerItem, matchesNodePickerQuery } from "./node-picker-data.ts";
-import { viewToolbarCapabilities } from "./node-view-helpers.ts";
+import { collectDiscoverableFields, viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
 import { buildOutlineTree, plainText, runsTextLength } from "./workspace-helpers.ts";
@@ -97,7 +99,7 @@ test("horizontal tuples stay unexpanded in buildOutlineTree while vertical tuple
   }
 });
 
-test("partitionHiddenFields hides configured fields on instances, honors temporary reveal, and never hides in templates", () => {
+test("partitionHiddenFields hides configured fields on instances, honors per-pathKey reveal, and never hides in templates", () => {
   const replica = Workspace.create(1n, { name: "HiddenFieldsTest" });
   try {
     const host = replica.execute(create, replica.system.home)!;
@@ -105,6 +107,7 @@ test("partitionHiddenFields hides configured fields on instances, honors tempora
     const tuple = replica.execute(becomeTuple, { parent: host, node: leaf }, { name: "Notes" }, "")!;
     const def = replica.readOutline(host).rows[0]!.definition!;
     ok(replica.execute(configureField, def, { hideField: "when-empty" }));
+    strictEqual(tupleHasNonEmptyValue(replica, tuple), false);
 
     const tree = buildOutlineTree(replica, host, new Map());
     const initial = partitionHiddenFields(replica, tree.roots, false, new Set());
@@ -112,13 +115,36 @@ test("partitionHiddenFields hides configured fields on instances, honors tempora
     strictEqual(initial.hidden.length, 1);
     strictEqual(initial.hidden[0]!.line.node, tuple);
 
-    const revealed = partitionHiddenFields(replica, tree.roots, false, new Set([tree.roots[0]!.key]));
+    const revealed = partitionHiddenFields(replica, tree.roots, false, new Set([tree.roots[0]!.pathKey]));
     strictEqual(revealed.visible.length, 1);
     strictEqual(revealed.hidden.length, 0);
 
     const inTemplate = partitionHiddenFields(replica, tree.roots, true, new Set());
     strictEqual(inTemplate.visible.length, 1);
     strictEqual(inTemplate.hidden.length, 0);
+
+    // Populated value flips tupleHasNonEmptyValue to true
+    const valueNode = replica.readOutline(tuple).rows[0]!.node;
+    replica.execute(editText, valueNode, [{ insert: "Details" }]);
+    strictEqual(tupleHasNonEmptyValue(replica, tuple), true);
+  } finally {
+    replica.close();
+  }
+});
+
+test("collectDiscoverableFields lists only Schema-published fields so Make discoverable feeds Insert existing field", () => {
+  const replica = Workspace.create(1n, { name: "DiscoverableFieldsTest" });
+  try {
+    const tag = replica.execute(createSupertag, "Task");
+    const leaf = replica.execute(create, tag)!;
+    replica.execute(becomeTuple, { parent: tag, node: leaf }, { name: "Priority" }, "");
+    const fieldDef = replica.readOutline(tag).rows[0]!.definition!;
+
+    // Local private field is excluded until published to Schema
+    deepStrictEqual(collectDiscoverableFields(replica), []);
+
+    ok(replica.execute(makeFieldDiscoverable, fieldDef));
+    deepStrictEqual(collectDiscoverableFields(replica), [fieldDef]);
   } finally {
     replica.close();
   }

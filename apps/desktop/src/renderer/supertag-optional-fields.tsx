@@ -14,7 +14,7 @@ import { Chip, Flex, List, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { fieldDataTypeIcon } from "./field-helpers.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { collectWorkspaceFields } from "./node-view-helpers.ts";
+import { collectDiscoverableFields } from "./node-view-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { TemplateFieldActions } from "./template-field-actions.tsx";
@@ -46,7 +46,7 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
           sourceTagName: plainText(replica.readNodeHeader(entry.sourceTag).name).trim() || t("nav.untitled"),
           dataType: replica.readFieldConfig(entry.field).dataType,
         })),
-      existingFieldCandidates: collectWorkspaceFields(replica).filter((field) => !optionalFieldIds.has(field)),
+      existingFieldCandidates: collectDiscoverableFields(replica).filter((field) => !optionalFieldIds.has(field)),
     };
   }, [addressKey(supertag), t]);
 
@@ -74,7 +74,7 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
     <List.Section title={t("configure.optionalTitle")}>
       <List.Content>
         <Flex direction="column" gap="2">
-          {container !== undefined && (
+          {container !== undefined ? (
             <NodeView
               forceViewType="outline"
               isTemplateOrConfig
@@ -82,6 +82,14 @@ export function SupertagOptionalFieldsSection({ replica, supertag, closing }: Op
               nodePath={[stableAddressKey(replica, supertag), stableAddressKey(replica, container)]}
               title={t("configure.optionalTitle")}
             />
+          ) : (
+            <Outline.Root label={t("configure.optionalTitle")}>
+              <Outline.Placeholder
+                disabled={closing}
+                label={t("configure.newField")}
+                onActivate={() => handleCreateField("plain")}
+              />
+            </Outline.Root>
           )}
 
           {inheritedFields.length > 0 && (

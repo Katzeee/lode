@@ -1,53 +1,65 @@
-// Purpose: Renders the collapsible "N hidden field(s)" strip below a node's visible fields with click-to-reveal.
+// Purpose: Renders the reference-aligned hairline hidden-fields disclosure above a node's visible fields with value-state icons and reveal-and-focus interaction.
 
-import { useState } from "react";
-import { Box, Button, Chip, Flex, Icon } from "@cairn/ui";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { Button, Icon, Outline } from "@cairn/ui";
+import { Circle, CircleDot } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { plainText, type TreeRow } from "./workspace-helpers.ts";
+import { tupleHasNonEmptyValue } from "./field-helpers.ts";
+import { useNodeTreePane } from "./node-tree-context.tsx";
+import { extendPath, pathKeyOf, plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
 
 type HiddenFieldsSectionProps = Readonly<{
+  parentPathKey: string;
   hiddenRows: readonly TreeRow[];
   closing: boolean;
-  onReveal: (rowKey: string) => void;
 }>;
 
-export function HiddenFieldsSection({ hiddenRows, closing, onReveal }: HiddenFieldsSectionProps) {
+export function HiddenFieldsSection({ parentPathKey, hiddenRows, closing }: HiddenFieldsSectionProps) {
   const { t } = useI18n();
-  const [expanded, setExpanded] = useState(false);
+  const pane = useNodeTreePane();
 
   if (hiddenRows.length === 0) {
     return null;
   }
 
+  const open = pane.expandedHiddenSections.has(parentPathKey);
+  const count = hiddenRows.length;
+
+  const revealAndFocus = (row: TreeRow) => {
+    pane.revealHiddenField(row.pathKey);
+    const firstValue = pane.replica.readOutline(row.line.node).rows[0]?.node;
+    if (firstValue !== undefined) {
+      const valuePath = pathKeyOf(extendPath(row.path, stableAddressKey(pane.replica, firstValue)));
+      pane.directFocus(firstValue, 0, undefined, valuePath);
+      return;
+    }
+    pane.directFocus(row.line.node, 0, undefined, row.pathKey);
+  };
+
   return (
-    <Box py="1">
-      <Flex direction="column" gap="1">
-        <Box>
+    <Outline.HiddenSection
+      disabled={closing}
+      label={t("field.hiddenCount", count)}
+      onOpenChange={(next) => pane.setHiddenSectionExpanded(parentPathKey, next)}
+      open={open}
+      toggleLabel={open ? t("field.hideHiddenCount", count) : t("field.showHiddenCount", count)}
+    >
+      {hiddenRows.map((row) => {
+        const label = plainText(row.line.name).trim() || t("nav.untitled");
+        const hasValue = tupleHasNonEmptyValue(pane.replica, row.line.node);
+        return (
           <Button
-            aria-expanded={expanded}
+            aria-label={t("field.revealHidden", label)}
             disabled={closing}
-            onClick={() => setExpanded((open) => !open)}
+            key={row.pathKey}
+            onClick={() => revealAndFocus(row)}
             size="sm"
             variant="ghost"
           >
-            <Icon glyph={expanded ? ChevronDown : ChevronRight} size="xs" />
-            {t("field.hiddenCount", hiddenRows.length)}
+            <Icon glyph={hasValue ? CircleDot : Circle} size="xs" />
+            {label}
           </Button>
-        </Box>
-        {expanded && (
-          <Flex align="center" gap="1" wrap="wrap">
-            {hiddenRows.map((row) => {
-              const label = plainText(row.line.name).trim() || t("nav.untitled");
-              return (
-                <Chip disabled={closing} inline key={row.pathKey} onSelect={() => onReveal(row.key)}>
-                  {label}
-                </Chip>
-              );
-            })}
-          </Flex>
-        )}
-      </Flex>
-    </Box>
+        );
+      })}
+    </Outline.HiddenSection>
   );
 }

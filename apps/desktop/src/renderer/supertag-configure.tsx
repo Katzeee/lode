@@ -23,7 +23,7 @@ import { useI18n } from "../i18n/react.tsx";
 import type { PageHeaderTarget } from "./commands/types.ts";
 import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { collectWorkspaceFields } from "./node-view-helpers.ts";
+import { collectDiscoverableFields } from "./node-view-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { DoneMappingEditor } from "./supertag-done-mapping.tsx";
@@ -76,7 +76,7 @@ export function SupertagConfigurePage({
         doneState: replica.readDoneState(supertag),
         doneMapping: replica.readDoneStateMapping(supertag),
         candidateFields: replica.readCandidateFields(supertag),
-        existingTemplateFieldCandidates: collectWorkspaceFields(replica).filter(
+        existingTemplateFieldCandidates: collectDiscoverableFields(replica).filter(
           (fieldId) => !presentFieldIds.has(fieldId),
         ),
       };

@@ -62,6 +62,8 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
     `${String(nodes)} node${nodes === 1 ? "" : "s"}, ${String(supertags)} supertag${supertags === 1 ? "" : "s"}`,
   "field.actions": "Actions",
   "field.hiddenCount": (count) => `${String(count)} hidden field${count === 1 ? "" : "s"}`,
+  "field.showHiddenCount": (count) => `Show ${String(count)} hidden field${count === 1 ? "" : "s"}`,
+  "field.hideHiddenCount": (count) => `Hide ${String(count)} hidden field${count === 1 ? "" : "s"}`,
   "field.revealHidden": (name) => `Show ${name}`,
   "field.placeholderOption": "Select option",
   "field.placeholderDate": "Add date",

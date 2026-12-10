@@ -1,5 +1,6 @@
 // Purpose: Renders the Options-type field configuration sections (pre-determined options Outliner, Node-first option sources picker, and tagged reference-list autocollected values).
 
+import { useState } from "react";
 import {
   addressKey,
   addFieldOption,
@@ -50,6 +51,7 @@ export function FieldConfigureOptionsSection({
 }: FieldConfigureOptionsSectionProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
+  const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
 
   const { optionsContainer, optionSourcesContainer, autoCollectedValues, eligibleSources } =
     useWorkspaceRead(replica, () => {
@@ -109,7 +111,7 @@ export function FieldConfigureOptionsSection({
       <List.Section title={t("field.predeterminedOptions")}>
         <List.Content>
           <Flex direction="column" gap="2">
-            {optionsContainer !== undefined && (
+            {optionsContainer !== undefined ? (
               <NodeView
                 forceViewType="outline"
                 isTemplateOrConfig
@@ -117,6 +119,10 @@ export function FieldConfigureOptionsSection({
                 nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionsContainer)]}
                 title={t("field.predeterminedOptions")}
               />
+            ) : (
+              <Outline.Root label={t("field.predeterminedOptions")}>
+                <Outline.Placeholder disabled={closing} label={t("field.addOption")} onActivate={handleAddOption} />
+              </Outline.Root>
             )}
             <Flex align="center" gap="1" wrap="wrap">
               <Button disabled={closing} onClick={handleAddOption} size="sm" variant="ghost">
@@ -131,7 +137,7 @@ export function FieldConfigureOptionsSection({
       <List.Section title={t("field.optionSources")}>
         <List.Content>
           <Flex direction="column" gap="2">
-            {optionSourcesContainer !== undefined && (
+            {optionSourcesContainer !== undefined ? (
               <NodeView
                 forceViewType="outline"
                 isTemplateOrConfig
@@ -139,6 +145,14 @@ export function FieldConfigureOptionsSection({
                 nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionSourcesContainer)]}
                 title={t("field.optionSources")}
               />
+            ) : (
+              <Outline.Root label={t("field.optionSources")}>
+                <Outline.Placeholder
+                  disabled={closing}
+                  label={t("field.addOptionSource")}
+                  onActivate={() => setSourcePickerOpen(true)}
+                />
+              </Outline.Root>
             )}
             <Flex align="center" gap="1" wrap="wrap">
               <PickerPopover
@@ -146,7 +160,9 @@ export function FieldConfigureOptionsSection({
                 emptyLabel={t("field.noOptionSources")}
                 items={eligibleSources}
                 label={t("field.addOptionSource")}
+                onOpenChange={setSourcePickerOpen}
                 onSelect={(item) => void replica.execute(addFieldOptionSource, field, item.id as NodeId)}
+                open={sourcePickerOpen}
                 placeholder={t("field.searchSourcesPlaceholder")}
                 renderItem={renderNodePickerItem}
                 size="md"

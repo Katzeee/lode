@@ -41,11 +41,13 @@ export type NodeTreePane = Readonly<{
   isSchemaRoot: boolean;
   expandedByPath: ReadonlyMap<string, boolean>;
   revealedHiddenFields: ReadonlySet<string>;
+  expandedHiddenSections: ReadonlySet<string>;
   openQueryEditors: ReadonlySet<string>;
   focusController: FocusController;
   draftPathKey: string | undefined;
   setExpanded: (pathKey: string, open: boolean) => void;
-  revealHiddenField: (fieldKey: string) => void;
+  revealHiddenField: (rowPathKey: string) => void;
+  setHiddenSectionExpanded: (parentPathKey: string, open: boolean) => void;
   setQueryEditorOpen: (pathKey: string, open: boolean) => void;
   toggleQueryEditor: (pathKey: string) => void;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;

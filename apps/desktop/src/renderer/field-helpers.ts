@@ -172,12 +172,26 @@ export function canTriggerBecomeTuple(row: TreeRow, inTableCell: boolean, isTras
   );
 }
 
+/** Whether a field tuple currently stores at least one non-empty value (drives hidden-field indicator icons). */
+export function tupleHasNonEmptyValue(replica: Workspace, tupleAddress: NodeAddress): boolean {
+  const rows = replica.readOutline(tupleAddress).rows;
+  return rows.some((row) =>
+    sameAddress(row.node, replica.system.emptyValue) || sameAddress(row.node, replica.system.no)
+      ? false
+      : sameAddress(row.node, replica.system.yes) ||
+        plainText(row.name).trim() !== "" ||
+        row.hasChildren ||
+        row.tags.length > 0 ||
+        row.link === "reference",
+  );
+}
+
 /** Splits sibling rows into rendered rows and collapsed hidden-field rows (never hiding in templates/config). */
 export function partitionHiddenFields(
   replica: Workspace,
   rows: readonly TreeRow[],
   isTemplateOrConfig: boolean,
-  revealedKeys: ReadonlySet<string>,
+  revealedPathKeys: ReadonlySet<string>,
 ): Readonly<{ visible: readonly TreeRow[]; hidden: readonly TreeRow[] }> {
   if (isTemplateOrConfig) {
     return { visible: rows, hidden: [] };
@@ -187,7 +201,7 @@ export function partitionHiddenFields(
   for (const row of rows) {
     if (
       row.line.kind === "tuple" &&
-      !revealedKeys.has(row.key) &&
+      !revealedPathKeys.has(row.pathKey) &&
       replica.shouldHideField(row.line.node, { isTemplateOrConfig: false })
     ) {
       hidden.push(row);

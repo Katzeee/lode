@@ -12,10 +12,12 @@ export function usePaneEphemeralState(
     () => initialExpanded?.() ?? new Map<string, boolean>(),
   );
   const [revealedHiddenFields, setRevealedHiddenFields] = useState<ReadonlySet<string>>(() => new Set());
+  const [expandedHiddenSections, setExpandedHiddenSections] = useState<ReadonlySet<string>>(() => new Set());
   const [openQueryEditors, setOpenQueryEditors] = useState<ReadonlySet<string>>(() => new Set());
 
   useEffect(() => {
     setRevealedHiddenFields(new Set());
+    setExpandedHiddenSections(new Set());
     setOpenQueryEditors(new Set());
   }, [replica, paneRoot]);
 
@@ -23,8 +25,23 @@ export function usePaneEphemeralState(
     setExpandedByPath((current) => (current.get(pathKey) === open ? current : new Map(current).set(pathKey, open)));
   }, []);
 
-  const revealHiddenField = useCallback((fieldKey: string) => {
-    setRevealedHiddenFields((current) => (current.has(fieldKey) ? current : new Set(current).add(fieldKey)));
+  const revealHiddenField = useCallback((rowPathKey: string) => {
+    setRevealedHiddenFields((current) => (current.has(rowPathKey) ? current : new Set(current).add(rowPathKey)));
+  }, []);
+
+  const setHiddenSectionExpanded = useCallback((parentPathKey: string, open: boolean) => {
+    setExpandedHiddenSections((current) => {
+      if (current.has(parentPathKey) === open) {
+        return current;
+      }
+      const next = new Set(current);
+      if (open) {
+        next.add(parentPathKey);
+      } else {
+        next.delete(parentPathKey);
+      }
+      return next;
+    });
   }, []);
 
   const setQueryEditorOpen = useCallback((pathKey: string, open: boolean) => {
@@ -58,18 +75,22 @@ export function usePaneEphemeralState(
     () => ({
       expandedByPath,
       revealedHiddenFields,
+      expandedHiddenSections,
       openQueryEditors,
       setExpanded,
       revealHiddenField,
+      setHiddenSectionExpanded,
       setQueryEditorOpen,
       toggleQueryEditor,
     }),
     [
       expandedByPath,
       revealedHiddenFields,
+      expandedHiddenSections,
       openQueryEditors,
       setExpanded,
       revealHiddenField,
+      setHiddenSectionExpanded,
       setQueryEditorOpen,
       toggleQueryEditor,
     ],
