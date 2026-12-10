@@ -5,11 +5,12 @@ import {
   insertOptionalField,
   isProjected,
   moveFieldToOptional,
+  promoteOptionalFieldToTemplate,
   toggleDone,
   toggleShowCheckbox,
   type NodeAddress,
 } from "@lode/core";
-import { ArrowDownToLine, CheckSquare, Plus, Square } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, CheckSquare, Plus, Square } from "lucide-react";
 import { plainText } from "../workspace-helpers.ts";
 import {
   singleOutlineRow,
@@ -145,6 +146,36 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
       const row = singleOutlineRow(ctx);
       if (row !== undefined && !isProjected(row.line.node)) {
         ctx.replica.execute(moveFieldToOptional, row.line.parent, row.line.node);
+      }
+    },
+  },
+  {
+    id: "field.promoteToTemplate",
+    group: "fields",
+    placements: ["command-line"],
+    icon: ArrowUpToLine,
+    label: (ctx) => ctx.t("optionalField.promoteToTemplate"),
+    keywords: () => ["promote field", "template field", "optional field", "移至模板", "模板字段"],
+    when: (ctx) => {
+      const row = singleOutlineRow(ctx);
+      return (
+        ctx.target.kind === "outline-rows" &&
+        !ctx.target.isTrashRoot &&
+        row !== undefined &&
+        row.line.kind === "tuple" &&
+        !isProjected(row.line.node) &&
+        ctx.replica.readNodeHeader(row.line.parent).containerRole === "optionalFields"
+      );
+    },
+    disabled: (ctx) => ctx.closing,
+    run: (ctx) => {
+      const row = singleOutlineRow(ctx);
+      if (row === undefined || isProjected(row.line.node)) {
+        return;
+      }
+      const ownerTag = ctx.replica.readAncestors(row.line.parent)[0];
+      if (ownerTag !== undefined) {
+        ctx.replica.execute(promoteOptionalFieldToTemplate, ownerTag, row.line.node);
       }
     },
   },

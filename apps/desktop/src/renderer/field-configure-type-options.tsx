@@ -1,4 +1,4 @@
-// Purpose: Renders inline type-specific field configuration rows (instance supertag picker, numeric bounds, and date auto-initialize) inside FieldConfigPage's primary List.Section.
+// Purpose: Renders inline type-specific field configuration rows (Node-first instance supertag picker, numeric bounds, and date auto-initialize) inside FieldConfigPage.
 
 import {
   configureField,
@@ -9,10 +9,12 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Button, Icon, List, PickerPopover, Select, TextField, type SuggestionItem } from "@cairn/ui";
-import { Check, ChevronDown, Hash } from "lucide-react";
+import { Button, Chip, Icon, List, PickerPopover, Select, TextField } from "@cairn/ui";
+import { Check, ChevronDown } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { fieldAutoInitLabel } from "./field-helpers.ts";
+import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
+import { supertagHue } from "./supertag-hue.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -46,22 +48,21 @@ export function FieldConfigureTypeOptions({ replica, field, config, closing }: F
   };
 
   if (config.dataType === "instance") {
-    const selectedLabel =
+    const selectedTagName =
       config.sourceSupertag === undefined
-        ? t("field.sourceSupertagNone")
-        : t("outline.tag", plainText(replica.readNodeHeader(config.sourceSupertag).name).trim() || t("nav.untitled"));
-    const items: readonly SuggestionItem[] = [
+        ? undefined
+        : plainText(replica.readNodeHeader(config.sourceSupertag).name).trim() || t("nav.untitled");
+    const items: readonly NodePickerSuggestionItem[] = [
       {
         id: NONE_SENTINEL,
         label: t("field.sourceSupertagNone"),
         trailing: config.sourceSupertag === undefined ? <Icon glyph={Check} size="xs" /> : undefined,
       },
-      ...publishedTags.map((entry) => ({
-        id: entry.node,
-        label: t("outline.tag", entry.name),
-        leading: <Icon glyph={Hash} size="xs" />,
-        trailing: config.sourceSupertag === entry.node ? <Icon glyph={Check} size="xs" /> : undefined,
-      })),
+      ...publishedTags.map((entry) =>
+        buildNodePickerItem(replica, entry.node, t, {
+          selected: config.sourceSupertag === entry.node,
+        }),
+      ),
     ];
 
     return (
@@ -77,9 +78,16 @@ export function FieldConfigureTypeOptions({ replica, field, config, closing }: F
               });
             }}
             placeholder={t("field.searchSupertagsPlaceholder")}
+            renderItem={renderNodePickerItem}
             trigger={
               <Button disabled={closing} size="sm" variant="secondary">
-                {selectedLabel}
+                {config.sourceSupertag !== undefined && selectedTagName !== undefined ? (
+                  <Chip hue={supertagHue(config.sourceSupertag, selectedTagName)} inline prefix="#">
+                    {selectedTagName}
+                  </Chip>
+                ) : (
+                  t("field.sourceSupertagNone")
+                )}
                 <Icon glyph={ChevronDown} size="xs" />
               </Button>
             }

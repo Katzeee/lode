@@ -49,6 +49,7 @@ export type RegistryCommandId =
   | "done.toggleDone"
   | "outline.cycleDone"
   | "field.moveToOptional"
+  | "field.promoteToTemplate"
   | "field.insertOptional"
   | "field.configure"
   | "field.toggleVertical"

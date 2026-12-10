@@ -10,9 +10,10 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Button, DropdownMenu, Flex, Icon, IconButton, PickerPopover, Text, type SuggestionItem } from "@cairn/ui";
-import { Check, ChevronDown, Plus, Trash2, X } from "lucide-react";
+import { Button, DropdownMenu, Flex, Icon, IconButton, PickerPopover, Text } from "@cairn/ui";
+import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
 type RuleListProps = Readonly<{
@@ -28,11 +29,15 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
   const { t } = useI18n();
 
   const labelOf = (node: NodeId): string => plainText(replica.readNodeHeader(node).name).trim() || t("nav.untitled");
-  const optionsOf = (field: NodeId): NodeId[] =>
-    replica
-      .readOutline(field)
-      .rows.filter((row) => row.kind !== "tuple" && !isProjected(row.node))
-      .map((row) => row.node as NodeId);
+  const optionsOf = (field: NodeId): NodeId[] => {
+    const fieldOptions = replica.readFieldOptions(field);
+    return fieldOptions.length > 0
+      ? fieldOptions
+      : replica
+          .readOutline(field)
+          .rows.filter((row) => row.kind !== "tuple" && !isProjected(row.node))
+          .map((row) => row.node as NodeId);
+  };
 
   const usedFields = new Set(rules.map((rule) => rule.field));
   const unusedFields = candidateFields.filter((field) => !usedFields.has(field));
@@ -70,18 +75,12 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
       {rules.map((rule, index) => {
         const opts = optionsOf(rule.field);
         const selectedValue = rule.action === "setValues" ? rule.values[0] : undefined;
-        const fieldItems: readonly SuggestionItem[] = candidateFields
+        const fieldItems: readonly NodePickerSuggestionItem[] = candidateFields
           .filter((field) => field === rule.field || !usedFields.has(field))
-          .map((field) => ({
-            id: field,
-            label: labelOf(field),
-            trailing: field === rule.field ? <Icon glyph={Check} size="xs" /> : undefined,
-          }));
-        const optionItems: readonly SuggestionItem[] = opts.map((opt) => ({
-          id: opt,
-          label: labelOf(opt),
-          trailing: opt === selectedValue ? <Icon glyph={Check} size="xs" /> : undefined,
-        }));
+          .map((field) => buildNodePickerItem(replica, field, t, { selected: field === rule.field }));
+        const optionItems: readonly NodePickerSuggestionItem[] = opts.map((opt) =>
+          buildNodePickerItem(replica, opt, t, { selected: opt === selectedValue }),
+        );
 
         return (
           <Flex align="center" gap="1" key={rule.field} wrap="wrap">
@@ -100,6 +99,7 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
                 );
               }}
               placeholder={t("configure.selectField")}
+              renderItem={renderNodePickerItem}
               trigger={
                 <Button disabled={closing} size="sm" variant="secondary">
                   {labelOf(rule.field)}
@@ -142,6 +142,7 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
                   updateRule(index, { field: rule.field, action: "setValues", values: [item.id as NodeId] })
                 }
                 placeholder={t("configure.selectValue")}
+                renderItem={renderNodePickerItem}
                 trigger={
                   <Button disabled={closing || opts.length === 0} size="sm" variant="secondary">
                     {selectedValue === undefined ? t("configure.selectValue") : labelOf(selectedValue)}

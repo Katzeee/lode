@@ -52,10 +52,10 @@ export function buildPageBreadcrumbs(
   return [
     ...(needsHomePrefix ? [homeCrumb] : []),
     ...displayEntries.map(({ id: ancestor, header }): BreadcrumbItem => {
-      if (header.fieldContainerRole === "options") {
+      if (header.containerRole === "options") {
         return { label: t("field.optionsBreadcrumb"), current: false };
       }
-      if (header.fieldContainerRole === "optionSources") {
+      if (header.containerRole === "optionSources") {
         return { label: t("field.optionSourcesBreadcrumb"), current: false };
       }
       const baseLabel = nodeDisplayLabel(replica, ancestor, locale, t, "compact");

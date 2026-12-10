@@ -1,6 +1,8 @@
 // Purpose: Reads the rows and field input an outline shows at one address.
 
 import { isFieldOptionsContainer, isFieldOptionSourcesContainer } from "../graph/field-containers.ts";
+import { isHomepageContainer } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import type { Graph } from "../graph/graph.ts";
 import { lists } from "../graph/occurrences.ts";
 import { descriptionRead, isPresent, ownerOf } from "../graph/presence.ts";
@@ -18,7 +20,7 @@ import { isRetiredProjection, resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt, tagBadgesAt } from "../projection/tag-reads.ts";
 import type { Kind } from "../store/kinds.ts";
 
-export type FieldContainerRole = "options" | "optionSources";
+export type ContainerRole = "options" | "optionSources" | "optionalFields" | "homepage";
 
 export type NodeHeader = {
   name: OutlineNameRun[];
@@ -29,7 +31,7 @@ export type NodeHeader = {
   tags: { node: NodeAddress; name: OutlineNameRun[] }[];
   isSupertag: boolean;
   isFieldDefinition: boolean;
-  fieldContainerRole: FieldContainerRole | undefined;
+  containerRole: ContainerRole | undefined;
   canTag: boolean;
   canRemoveTags: boolean;
   canConvertToSupertag: boolean;
@@ -78,13 +80,17 @@ function readHeader(
   const supertag = isSupertagAt(graph, node);
   const fieldDefinition = isFieldDefinitionAt(graph, node);
   const stored = storedNode(node);
-  const fieldContainerRole: FieldContainerRole | undefined = isProjected(node)
+  const containerRole: ContainerRole | undefined = isProjected(node)
     ? undefined
     : isFieldOptionsContainer(graph, stored)
       ? "options"
       : isFieldOptionSourcesContainer(graph, stored)
         ? "optionSources"
-        : undefined;
+        : isOptionalFieldsContainer(graph, stored)
+          ? "optionalFields"
+          : isHomepageContainer(graph, stored)
+            ? "homepage"
+            : undefined;
   const { schema } = graph.system;
   const alreadyPublished = !isProjected(node) && ownerOf(graph, node) === schema && lists(graph, schema, node);
   const canMoveToSchema =
@@ -98,7 +104,7 @@ function readHeader(
     tags: tagBadgesAt(graph, node).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
     isSupertag: supertag,
     isFieldDefinition: fieldDefinition,
-    fieldContainerRole,
+    containerRole,
     canTag: offersTagging(graph, node),
     canRemoveTags: canTag(graph, endOf(node)),
     canConvertToSupertag: offersConvertToSupertag(graph, [node]),

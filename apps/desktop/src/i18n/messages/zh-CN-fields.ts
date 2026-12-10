@@ -40,6 +40,8 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "field.createNamedOption": (name) => `新建「${name}」`,
   "field.searchSourcesPlaceholder": "筛选来源…",
   "field.searchSupertagsPlaceholder": "筛选 Supertag…",
+  "configure.newField": "新建字段",
+  "configure.insertExistingField": "插入已有字段",
   "field.sourceSupertag": "来源 Supertag",
   "field.sourceSupertagNone": "未指定",
   "field.minValue": "最小值",

@@ -2,10 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
-import { Chip, CommandPalette, Flex, Icon, type SuggestionItem } from "@cairn/ui";
-import { FileText, Hash, Search } from "lucide-react";
+import { Chip, CommandPalette, Flex, Icon, Outline, Text, type SuggestionItem } from "@cairn/ui";
+import { Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { SearchHit } from "./session-search.ts";
 import { supertagHueByName } from "./supertag-hue.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -16,7 +15,8 @@ type SearchDialogProps = Readonly<{
   onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
 }>;
 
-type SearchPaletteItem = SuggestionItem & Readonly<{ hit: SearchHit }>;
+type WindowSearchEntry = WindowSearch["entries"][number];
+type SearchPaletteItem = SuggestionItem & Readonly<{ hit: WindowSearchEntry }>;
 
 export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: SearchDialogProps) {
   const { t } = useI18n();
@@ -69,21 +69,48 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
       results.map((entry) => ({
         id: `${entry.workspace}:${entry.node}`,
         label: entry.name.trim() === "" ? t("nav.untitled") : entry.name,
-        leading: <Icon glyph={entry.isSupertag ? Hash : FileText} size="xs" />,
-        trailing:
-          entry.tags.length > 0 ? (
-            <Flex gap="1">
-              {entry.tags.slice(0, 2).map((tag) => (
-                <Chip hue={supertagHueByName(tag)} inline key={tag} prefix="#">
-                  {tag}
-                </Chip>
-              ))}
-            </Flex>
-          ) : undefined,
         hit: entry,
       })),
     [results, t],
   );
+
+  const renderSearchHit = (item: SearchPaletteItem) => {
+    const entry = item.hit;
+    const rawName = entry.name.trim();
+    const displayName = rawName === "" ? t("nav.untitled") : rawName;
+    if (entry.isSupertag) {
+      return (
+        <Flex align="center" flexGrow="1" gap="1" minWidth="0">
+          <Chip hue={supertagHueByName(displayName)} inline prefix="#">
+            {displayName}
+          </Chip>
+        </Flex>
+      );
+    }
+    const hues = entry.tags
+      .map((tag) => supertagHueByName(tag))
+      .filter((hue): hue is NonNullable<typeof hue> => hue !== undefined)
+      .slice(0, 4);
+    return (
+      <>
+        <span aria-hidden className="cairn-SuggestionLeading">
+          <Outline.Bullet hues={hues} />
+        </span>
+        <span className="cairn-SuggestionText">
+          <Flex align="center" gap="1" minWidth="0" wrap="wrap">
+            <Text size="label" tone={rawName === "" ? "subtle" : "default"}>
+              {displayName}
+            </Text>
+            {entry.tags.slice(0, 3).map((tag) => (
+              <Chip hue={supertagHueByName(tag)} inline key={tag} prefix="#">
+                {tag}
+              </Chip>
+            ))}
+          </Flex>
+        </span>
+      </>
+    );
+  };
 
   const choose = async (item: SearchPaletteItem) => {
     opening.current?.abort();
@@ -126,6 +153,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
       open={open}
       placeholder={t("search.placeholder")}
       query={query}
+      renderItem={renderSearchHit}
       size="md"
       status={statusText}
     />

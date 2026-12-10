@@ -40,6 +40,8 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
   "field.createNamedOption": (name) => `Create "${name}"`,
   "field.searchSourcesPlaceholder": "Filter sources…",
   "field.searchSupertagsPlaceholder": "Filter supertags…",
+  "configure.newField": "New field",
+  "configure.insertExistingField": "Insert existing field",
   "field.sourceSupertag": "Source supertag",
   "field.sourceSupertagNone": "Any supertag",
   "field.minValue": "Min",

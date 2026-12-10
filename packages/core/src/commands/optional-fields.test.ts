@@ -240,6 +240,16 @@ test("moveFieldToOptional and promoteOptionalFieldToTemplate preserve tuple iden
 
   // Move template field to optional fields.
   ok(w.execute(moveFieldToOptional, tag, ownerField.field));
+  const optionalContainer = w.readSupertagOptionalFieldsContainer(tag);
+  ok(optionalContainer !== undefined);
+  equal(w.readNodeHeader(optionalContainer).containerRole, "optionalFields");
+  deepStrictEqual(
+    w.readOutline(optionalContainer).rows.map((r) => r.node),
+    [ownerField.tuple],
+  );
+  const homepageContainer = w.readSupertagHomepageContainer(tag);
+  ok(homepageContainer !== undefined);
+  equal(w.readNodeHeader(homepageContainer).containerRole, "homepage");
   deepStrictEqual(
     w.readOutline(tag).rows.map((r) => r.node),
     [templateNote],

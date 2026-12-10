@@ -5,6 +5,7 @@ import { addTag, createAndApplyTag, type NodeAddress, type Workspace } from "@lo
 import { CommandPalette, Icon } from "@cairn/ui";
 import { Hash } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { renderNodePickerItem } from "./node-picker-item.tsx";
 import { buildTagOptions, useTagQuery, type TagOption } from "./tag-picker.tsx";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -63,6 +64,7 @@ export function AddTagDialog({ sessions, replica, hosts, onOpenChange }: AddTagD
       open={open}
       placeholder={t("tag.addPlaceholder")}
       query={query}
+      renderItem={renderNodePickerItem}
       size="sm"
     />
   );

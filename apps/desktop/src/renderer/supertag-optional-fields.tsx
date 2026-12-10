@@ -1,35 +1,25 @@
-// Purpose: Renders the Optional fields settings section inside Configure Supertag with searchable existing-field picker.
+// Purpose: Renders the Optional fields section as a true Outliner over optionalFieldsContainer plus inherited optional field references and symmetric field creation actions.
 
-import { useState } from "react";
 import {
   addressKey,
   addOptionalField,
+  configureField,
   createOptionalField,
-  promoteOptionalFieldToTemplate,
-  removeOptionalField,
+  type FieldDataType,
   type NodeAddress,
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import {
-  Badge,
-  Box,
-  Button,
-  Flex,
-  Icon,
-  IconButton,
-  List,
-  PickerPopover,
-  TextField,
-  Tooltip,
-  type SuggestionItem,
-} from "@cairn/ui";
-import { ArrowUpToLine, Plus, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Chip, Flex, List, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import { fieldDataTypeIcon } from "./field-helpers.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectWorkspaceFields } from "./node-view-helpers.ts";
+import { NodeView } from "./node-view-registry.tsx";
+import { supertagHue } from "./supertag-hue.ts";
+import { TemplateFieldActions } from "./template-field-actions.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type OptionalFieldsSectionProps = Readonly<{
   replica: Workspace;
@@ -40,129 +30,87 @@ type OptionalFieldsSectionProps = Readonly<{
 export function SupertagOptionalFieldsSection({ replica, supertag, closing }: OptionalFieldsSectionProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
-  const [newOptionalName, setNewOptionalName] = useState("");
 
-  const { optionalFields, existingFieldCandidates } = useWorkspaceRead(replica, () => {
-    const nextOptional = replica.readSupertagOptionalFields(supertag);
-    const optionalFieldIds = new Set(nextOptional.map((entry) => entry.field));
+  const { container, inheritedFields, existingFieldCandidates } = useWorkspaceRead(replica, () => {
+    const nextContainer = replica.readSupertagOptionalFieldsContainer(supertag);
+    const allOptional = replica.readSupertagOptionalFields(supertag);
+    const optionalFieldIds = new Set(allOptional.map((entry) => entry.field));
     return {
-      optionalFields: nextOptional,
-      existingFieldCandidates: collectWorkspaceFields(replica)
-        .filter((field) => !optionalFieldIds.has(field))
-        .map((fieldId): SuggestionItem => ({
-          id: fieldId,
-          label: plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled"),
+      container: nextContainer,
+      inheritedFields: allOptional
+        .filter((entry) => entry.inherited)
+        .map((entry) => ({
+          field: entry.field,
+          sourceTag: entry.sourceTag,
+          fieldName: plainText(replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled"),
+          sourceTagName: plainText(replica.readNodeHeader(entry.sourceTag).name).trim() || t("nav.untitled"),
+          dataType: replica.readFieldConfig(entry.field).dataType,
         })),
+      existingFieldCandidates: collectWorkspaceFields(replica).filter((field) => !optionalFieldIds.has(field)),
     };
   }, [addressKey(supertag), t]);
 
-  const submitNewOptional = () => {
-    const trimmed = newOptionalName.trim();
-    if (trimmed === "") {
+  const handleCreateField = (dataType: FieldDataType) => {
+    const created = replica.execute(createOptionalField, supertag, "");
+    if (created === undefined) {
       return;
     }
-    if (replica.execute(createOptionalField, supertag, trimmed) !== undefined) {
-      setNewOptionalName("");
+    if (dataType !== "plain") {
+      replica.execute(configureField, created.field, { dataType });
     }
+    const nextContainer = replica.readSupertagOptionalFieldsContainer(supertag);
+    if (nextContainer !== undefined) {
+      const basePath = [stableAddressKey(replica, supertag), stableAddressKey(replica, nextContainer)];
+      const targetPath = pathKeyOf(extendPath(basePath, stableAddressKey(replica, created.tuple)));
+      pane.directFocus(created.tuple, 0, undefined, targetPath);
+    }
+  };
+
+  const handleInsertExistingField = (fieldId: NodeId) => {
+    replica.execute(addOptionalField, supertag, fieldId);
   };
 
   return (
     <List.Section title={t("configure.optionalTitle")}>
-      {optionalFields.map((entry) => {
-        const fieldName = plainText(replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled");
-        return (
-          <List.Item
-            key={entry.field}
-            trailing={
-              <Flex align="center" gap="1">
-                <Tooltip content={t("field.configure")}>
-                  <IconButton
-                    aria-label={t("field.configure")}
-                    disabled={closing}
-                    onClick={() => pane.onOpenConfigure(entry.field)}
-                    size="sm"
-                    variant="ghost"
-                  >
-                    <Icon glyph={SlidersHorizontal} size="xs" />
-                  </IconButton>
-                </Tooltip>
-                {entry.inherited ? (
-                  <Badge size="sm" tone="neutral">
-                    {t("configure.inheritedBadge")}
-                  </Badge>
-                ) : (
-                  <>
-                    <Tooltip content={t("configure.promoteToTemplate")}>
-                      <IconButton
-                        aria-label={t("configure.promoteToTemplate")}
-                        disabled={closing}
-                        onClick={() => void replica.execute(promoteOptionalFieldToTemplate, supertag, entry.field)}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        <Icon glyph={ArrowUpToLine} size="xs" />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip content={t("configure.removeOptional")}>
-                      <IconButton
-                        aria-label={t("configure.removeOptional")}
-                        disabled={closing}
-                        onClick={() => void replica.execute(removeOptionalField, supertag, entry.field)}
-                        size="sm"
-                        variant="ghost"
-                      >
-                        <Icon glyph={Trash2} size="xs" />
-                      </IconButton>
-                    </Tooltip>
-                  </>
-                )}
-              </Flex>
-            }
-          >
-            {fieldName}
-          </List.Item>
-        );
-      })}
-
       <List.Content>
-        <Flex align="center" gap="2" wrap="wrap">
-          <Box flexGrow="1" minWidth="0">
-            <TextField.Root
-              aria-label={t("configure.createOptional")}
-              disabled={closing}
-              onChange={(event) => setNewOptionalName(event.target.value)}
-              onKeyDown={(event) => {
-                if (!event.nativeEvent.isComposing && event.key === "Enter") {
-                  event.preventDefault();
-                  submitNewOptional();
-                }
-              }}
-              placeholder={t("configure.newOptionalPlaceholder")}
-              size="sm"
-              value={newOptionalName}
+        <Flex direction="column" gap="2">
+          {container !== undefined && (
+            <NodeView
+              forceViewType="outline"
+              inset="inline"
+              isTemplateOrConfig
+              node={container}
+              nodePath={[stableAddressKey(replica, supertag), stableAddressKey(replica, container)]}
+              title={t("configure.optionalTitle")}
             />
-          </Box>
-          <Button
-            disabled={closing || newOptionalName.trim() === ""}
-            onClick={submitNewOptional}
-            size="sm"
-            variant="secondary"
-          >
-            {t("configure.createOptional")}
-          </Button>
-          <PickerPopover
-            align="end"
-            emptyLabel={t("configure.noExistingFields")}
-            items={existingFieldCandidates}
-            label={t("configure.addExistingField")}
-            onSelect={(item) => void replica.execute(addOptionalField, supertag, item.id as NodeId)}
-            placeholder={t("configure.addExistingField")}
-            trigger={
-              <Button disabled={closing} size="sm" variant="ghost">
-                <Icon glyph={Plus} size="xs" />
-                {t("configure.addExistingField")}
-              </Button>
-            }
+          )}
+
+          {inheritedFields.length > 0 && (
+            <Outline.Root inset="inline" label={t("configure.optionalTitle")}>
+              {inheritedFields.map((entry) => (
+                <Outline.Item
+                  bulletLabel={t("field.configure")}
+                  content={entry.fieldName}
+                  icon={fieldDataTypeIcon(entry.dataType)}
+                  key={entry.field}
+                  onBulletClick={() => pane.onOpenConfigure(entry.field)}
+                  reference
+                  tags={
+                    <Chip disabled={closing} hue={supertagHue(entry.sourceTag, entry.sourceTagName)} inline prefix="#">
+                      {entry.sourceTagName}
+                    </Chip>
+                  }
+                />
+              ))}
+            </Outline.Root>
+          )}
+
+          <TemplateFieldActions
+            closing={closing}
+            existingFieldIds={existingFieldCandidates}
+            onCreateField={handleCreateField}
+            onInsertExistingField={handleInsertExistingField}
+            replica={replica}
           />
         </Flex>
       </List.Content>

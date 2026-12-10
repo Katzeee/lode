@@ -10,10 +10,11 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Button, Chip, Dialog, DropdownMenu, Flex, Icon, List, Text, TextField } from "@cairn/ui";
+import { Button, Chip, Dialog, Flex, Icon, List, PickerPopover, TextField } from "@cairn/ui";
 import { Hash, Plus, Sparkles } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { MessageKey } from "../i18n/types.ts";
+import { buildNodePickerItem, renderNodePickerItem } from "./node-picker-item.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
@@ -157,33 +158,21 @@ export function JournalDefaultsSection({ replica, closing, onOpenNode }: Journal
                     {tagName}
                   </Chip>
                 ))}
-                <DropdownMenu.Root>
-                  <DropdownMenu.Trigger>
+                <PickerPopover
+                  align="end"
+                  emptyLabel={t("schema.noAvailableTags")}
+                  items={available.map((entry) => buildNodePickerItem(replica, entry.node, t))}
+                  label={t("schema.addDefaultTag")}
+                  onSelect={(item) => void replica.execute(addJournalDefaultTag, key, item.id as NodeId)}
+                  placeholder={t("field.searchSupertagsPlaceholder")}
+                  renderItem={renderNodePickerItem}
+                  trigger={
                     <Button disabled={closing} size="sm" variant="ghost">
                       <Icon glyph={Plus} size="xs" />
                       {t("schema.addDefaultTag")}
                     </Button>
-                  </DropdownMenu.Trigger>
-                  <DropdownMenu.Content align="end">
-                    {available.length === 0 ? (
-                      <DropdownMenu.Item disabled>
-                        <Text size="label" tone="muted">
-                          {t("schema.noAvailableTags")}
-                        </Text>
-                      </DropdownMenu.Item>
-                    ) : (
-                      available.map((entry) => (
-                        <DropdownMenu.Item
-                          key={entry.node}
-                          onSelect={() => void replica.execute(addJournalDefaultTag, key, entry.node)}
-                        >
-                          <Icon glyph={Hash} size="sm" />
-                          {t("outline.tag", entry.name)}
-                        </DropdownMenu.Item>
-                      ))
-                    )}
-                  </DropdownMenu.Content>
-                </DropdownMenu.Root>
+                  }
+                />
               </Flex>
             }
           >

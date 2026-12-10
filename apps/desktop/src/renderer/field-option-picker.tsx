@@ -1,4 +1,4 @@
-// Purpose: Renders the searchable PickerPopover for Options, Instance, and Search-predicate field values with inline option creation.
+// Purpose: Renders the Node-first PickerPopover for Options, Instance, and Search-predicate field values with Supertag/bullet identity and inline option creation.
 
 import { useState, type ReactElement } from "react";
 import {
@@ -12,14 +12,20 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Button, Icon, IconButton, PickerPopover, Text, type SuggestionItem } from "@cairn/ui";
+import { Button, Icon, IconButton, PickerPopover, Text } from "@cairn/ui";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { FieldValueContext } from "./field-helpers.ts";
+import {
+  buildNodePickerItem,
+  matchesNodePickerQuery,
+  renderNodePickerItem,
+  type NodePickerSuggestionItem,
+} from "./node-picker-item.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
-type OptionPickerEntry = SuggestionItem &
+type OptionPickerEntry = NodePickerSuggestionItem &
   (
     | Readonly<{ kind: "option"; node: NodeId }>
     | Readonly<{ kind: "create-option"; name: string }>
@@ -54,17 +60,11 @@ export function FieldOptionPicker({
   const [query, setQuery] = useState("");
 
   const fieldDefKey = fieldDefinition === undefined ? "" : addressKey(fieldDefinition);
-  const optionItems = useWorkspaceRead(
+  const optionIds = useWorkspaceRead(
     replica,
-    () =>
-      open && fieldDefinition !== undefined
-        ? replica.readFieldOptions(fieldDefinition).map((optionId) => ({
-            id: optionId,
-            label: plainText(replica.readNodeHeader(optionId).name).trim() || t("nav.untitled"),
-          }))
-        : [],
-    [fieldDefKey, open, t],
-    (a, b) => a.length === b.length && a.every((item, i) => item.id === b[i]!.id && item.label === b[i]!.label),
+    () => (open && fieldDefinition !== undefined ? replica.readFieldOptions(fieldDefinition) : []),
+    [fieldDefKey, open],
+    (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
   );
 
   const applyPickedOption = (optionId: NodeId) => {
@@ -102,21 +102,20 @@ export function FieldOptionPicker({
       }
     }
 
-    for (const option of optionItems) {
-      if (needle === "" || option.label.toLowerCase().includes(needle)) {
-        entries.push({
-          id: addressKey(option.id),
-          label: option.label,
-          group: context === "search" ? t("field.optionsBreadcrumb") : undefined,
-          trailing: selectedIds.has(option.id) ? <Icon glyph={Check} size="xs" /> : undefined,
-          kind: "option",
-          node: option.id,
-        });
+    for (const optionId of optionIds) {
+      const built = buildNodePickerItem(replica, optionId, t, {
+        group: context === "search" ? t("field.optionsBreadcrumb") : undefined,
+        selected: selectedIds.has(optionId),
+      });
+      if (matchesNodePickerQuery(built, query)) {
+        entries.push({ ...built, kind: "option", node: optionId });
       }
     }
 
     if (config.dataType === "options" && context !== "search" && fieldDefinition !== undefined) {
-      const hasExactMatch = optionItems.some((option) => option.label.toLowerCase() === needle);
+      const hasExactMatch = optionIds.some(
+        (id) => (plainText(replica.readNodeHeader(id).name).trim() || t("nav.untitled")).toLowerCase() === needle,
+      );
       if (trimmedQuery !== "" && !hasExactMatch) {
         entries.push({
           id: "__create_option__",
@@ -177,6 +176,8 @@ export function FieldOptionPicker({
       open={open}
       placeholder={t("field.searchOptionsPlaceholder")}
       query={query}
+      renderItem={renderNodePickerItem}
+      size="md"
       trigger={trigger}
     />
   );

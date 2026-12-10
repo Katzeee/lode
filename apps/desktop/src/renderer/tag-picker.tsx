@@ -4,15 +4,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { addressKey, tagFromText, type NodeAddress, type NodeId, type SearchEntry, type Workspace } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
 import { Icon, SuggestionList, useSuggestionList, type SuggestionItem, type SuggestionListController } from "@cairn/ui";
-import { Hash, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { renderNodePickerItem, supertagPickerVisual, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
 import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type SuggestionKeyEvent = Parameters<SuggestionListController<SuggestionItem>["handleKeyDown"]>[0];
 
-export type TagOption = SuggestionItem &
+export type TagOption = NodePickerSuggestionItem &
   (Readonly<{ kind: "existing"; node: NodeId }> | Readonly<{ kind: "create"; name: string }>);
 
 export type TagAnchorRect = Readonly<{ left: number; top: number; bottom: number }>;
@@ -87,7 +88,7 @@ export function buildTagOptions(
   const options: TagOption[] = entries.map((entry) => ({
     id: entry.node,
     label: entry.name,
-    leading: <Icon glyph={Hash} size="xs" />,
+    nodeVisual: supertagPickerVisual(entry.name, entry.node),
     kind: "existing",
     node: entry.node,
   }));
@@ -187,6 +188,7 @@ export function InlineTagPopup({
       items={items}
       label={t("tag.pickerLabel")}
       panelRef={panelRef}
+      renderItem={renderNodePickerItem}
     />
   );
 }

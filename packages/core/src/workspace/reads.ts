@@ -12,10 +12,11 @@ import {
 import type { FieldConfig, FieldUsage, FieldValidationResult } from "../fields/types.ts";
 import { formatFieldValue, shouldHideField, validateFieldValue } from "../fields/validate.ts";
 import { fieldOptionsContainerOf, fieldOptionSourcesContainerOf } from "../graph/field-containers.ts";
+import { homepageContainerOf } from "../graph/homepage.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import type { Graph } from "../graph/graph.ts";
 import { canNavigateTo } from "../graph/navigation.ts";
-import type { OptionalFieldEntry } from "../graph/optional-fields.ts";
+import { optionalFieldsContainerOf, type OptionalFieldEntry } from "../graph/optional-fields.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
@@ -174,6 +175,28 @@ export abstract class WorkspaceReads {
     const graph = this.committedGraph();
     const resolved = resolveAddress(graph, field);
     const container = fieldOptionSourcesContainerOf(graph, storedNode(resolved));
+    return container === undefined
+      ? undefined
+      : isProjected(resolved)
+        ? project(graph, contextOf(resolved), container)
+        : container;
+  }
+
+  readSupertagOptionalFieldsContainer(supertag: NodeAddress): NodeAddress | undefined {
+    const graph = this.committedGraph();
+    const resolved = resolveAddress(graph, supertag);
+    const container = optionalFieldsContainerOf(graph, storedNode(resolved));
+    return container === undefined
+      ? undefined
+      : isProjected(resolved)
+        ? project(graph, contextOf(resolved), container)
+        : container;
+  }
+
+  readSupertagHomepageContainer(supertag: NodeAddress): NodeAddress | undefined {
+    const graph = this.committedGraph();
+    const resolved = resolveAddress(graph, supertag);
+    const container = homepageContainerOf(graph, storedNode(resolved));
     return container === undefined
       ? undefined
       : isProjected(resolved)

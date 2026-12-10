@@ -1,4 +1,4 @@
-// Purpose: Renders the Options-type field configuration sections (pre-determined options outline, searchable option sources picker, and scrollable reference-list autocollected values).
+// Purpose: Renders the Options-type field configuration sections (pre-determined options Outliner, Node-first option sources picker, and tagged reference-list autocollected values).
 
 import {
   addressKey,
@@ -12,12 +12,14 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { Button, Icon, List, Outline, PickerPopover, Switch, Text, type SuggestionItem } from "@cairn/ui";
+import { Button, Icon, List, Outline, PickerPopover, Switch, Text } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { nodeIconFor } from "./node-line.tsx";
+import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
+import { TagChips } from "./tag-chips.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, stableAddressKey } from "./workspace-helpers.ts";
 
@@ -78,10 +80,9 @@ export function FieldConfigureOptionsSection({
               !sameAddress(row.node, field) &&
               !existingSourceIds.has(row.node),
           )
-          .map((row): SuggestionItem => ({
-            id: row.node as NodeId,
-            label: plainText(row.name).trim() || t("nav.untitled"),
-          })),
+          .map((row): NodePickerSuggestionItem =>
+            buildNodePickerItem(replica, row.node as NodeId, t, { showPath: true }),
+          ),
       };
     }, [addressKey(field), t]);
 
@@ -114,6 +115,8 @@ export function FieldConfigureOptionsSection({
               label={t("field.addOptionSource")}
               onSelect={(item) => void replica.execute(addFieldOptionSource, field, item.id as NodeId)}
               placeholder={t("field.searchSourcesPlaceholder")}
+              renderItem={renderNodePickerItem}
+              size="md"
               trigger={
                 <Button disabled={closing} size="sm" variant="secondary">
                   <Icon glyph={Plus} size="xs" />
@@ -165,6 +168,18 @@ export function FieldConfigureOptionsSection({
                     key={item.id}
                     onBulletClick={() => onOpenNode(item.id)}
                     reference
+                    tags={
+                      item.header.tags.length > 0 ? (
+                        <TagChips
+                          canRemove={false}
+                          closing={closing}
+                          host={item.id}
+                          onOpenNode={onOpenNode}
+                          replica={replica}
+                          tags={item.header.tags}
+                        />
+                      ) : undefined
+                    }
                   />
                 ))}
               </Outline.Root>

@@ -31,6 +31,7 @@ import {
   partitionHiddenFields,
 } from "./field-helpers.ts";
 import { inlineDateDayIso, inlineDateItems } from "./line-document.ts";
+import { buildNodePickerItem, matchesNodePickerQuery } from "./node-picker-data.ts";
 import { viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
@@ -212,6 +213,27 @@ test("field helpers read checkbox, date, http url values and format validation m
     );
     strictEqual(optionCrumbs.at(-1)?.onSelect, undefined);
     ok(optionCrumbs.at(-2)?.onSelect !== undefined);
+
+    // NodePickerItem preserves full node identity (Supertag chip, Field data-type/owner meta, and tagged Node).
+    const supertagItem = buildNodePickerItem(replica, taskForCrumb, t);
+    strictEqual(supertagItem.nodeVisual?.kind, "supertag");
+    const fieldItem = buildNodePickerItem(replica, optField.field, t, { showFieldMeta: true });
+    strictEqual(fieldItem.nodeVisual?.kind, "field");
+    strictEqual(fieldItem.nodeVisual.dataType, "options");
+    ok(fieldItem.nodeVisual.meta?.includes("#Task"));
+    const personTag = replica.execute(createSupertag, "Person");
+    const alice = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, alice, [{ insert: "Alice" }]);
+    replica.execute(addTag, [alice], personTag);
+    const aliceItem = buildNodePickerItem(replica, alice, t);
+    strictEqual(aliceItem.nodeVisual?.kind, "node");
+    deepStrictEqual(
+      aliceItem.nodeVisual.tags.map((tag) => tag.name),
+      ["Person"],
+    );
+    strictEqual(matchesNodePickerQuery(aliceItem, "person"), true);
+    strictEqual(matchesNodePickerQuery(aliceItem, "alice"), true);
+    strictEqual(matchesNodePickerQuery(aliceItem, "unrelated"), false);
 
     strictEqual(defaultViewToolbarVisible(replica, host, replica.readNodeView(host)), false);
     strictEqual(viewToolbarCapabilities("outline").displayColumns, false);

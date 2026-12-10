@@ -1,41 +1,39 @@
-// Purpose: Renders the Configure Supertag page using uniform Cairn settings sections (Extend from, Default content, Optional fields, Checkbox & done state, and Shortcuts).
+// Purpose: Renders the Configure Supertag page with Node-first pickers and uniform Outliners for Default content, Optional fields, and Shortcuts.
 
 import { useEffect, useState, type ReactNode } from "react";
 import {
   addressKey,
   addTag,
+  becomeTuple,
   clearDoneStateMapping,
+  configureField,
+  create,
   removeTag,
   sameAddress,
   setShowCheckbox,
+  storedNode,
+  type FieldDataType,
   type NodeAddress,
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import {
-  Button,
-  Chip,
-  Flex,
-  Icon,
-  List,
-  Page,
-  PickerPopover,
-  Switch,
-  type BreadcrumbItem,
-  type SuggestionItem,
-} from "@cairn/ui";
-import { Hash, Plus } from "lucide-react";
+import { Button, Chip, Flex, Icon, List, Page, PickerPopover, Switch, type BreadcrumbItem } from "@cairn/ui";
+import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { PageHeaderTarget } from "./commands/types.ts";
+import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
+import { useNodeTreePane } from "./node-tree-context.tsx";
+import { collectWorkspaceFields } from "./node-view-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { DoneMappingEditor } from "./supertag-done-mapping.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { SupertagOptionalFieldsSection } from "./supertag-optional-fields.tsx";
 import { SupertagShortcutsSection } from "./supertag-shortcuts.tsx";
+import { TemplateFieldActions } from "./template-field-actions.tsx";
 import { usePageCommandContext } from "./use-page-command-context.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText, stableAddressKey } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagConfigurePageProps = Readonly<{
   replica: Workspace;
@@ -63,28 +61,33 @@ export function SupertagConfigurePage({
   onBack,
 }: SupertagConfigurePageProps) {
   const { t } = useI18n();
-  const { header, publishedTags, doneState, doneMapping, candidateFields } = useWorkspaceRead(
-    replica,
-    () => ({
-      header: replica.readNodeHeader(supertag),
-      publishedTags: replica.readPublishedSupertags(),
-      doneState: replica.readDoneState(supertag),
-      doneMapping: replica.readDoneStateMapping(supertag),
-      candidateFields: replica.readCandidateFields(supertag),
-    }),
-    [addressKey(supertag)],
-  );
+  const pane = useNodeTreePane();
+  const { header, publishedTags, doneState, doneMapping, candidateFields, existingTemplateFieldCandidates } =
+    useWorkspaceRead(replica, () => {
+      const outlineRows = replica.readOutline(supertag).rows;
+      const presentFieldIds = new Set(
+        outlineRows
+          .filter((row) => row.kind === "tuple" && row.definition !== undefined)
+          .map((row) => storedNode(row.definition!)),
+      );
+      return {
+        header: replica.readNodeHeader(supertag),
+        publishedTags: replica.readPublishedSupertags(),
+        doneState: replica.readDoneState(supertag),
+        doneMapping: replica.readDoneStateMapping(supertag),
+        candidateFields: replica.readCandidateFields(supertag),
+        existingTemplateFieldCandidates: collectWorkspaceFields(replica).filter(
+          (fieldId) => !presentFieldIds.has(fieldId),
+        ),
+      };
+    }, [addressKey(supertag)]);
   const supertagName = plainText(header.name).trim() || t("nav.untitled");
   const appliedTags = header.tags;
-  const availableParentTags: readonly SuggestionItem[] = publishedTags
+  const availableParentTags: readonly NodePickerSuggestionItem[] = publishedTags
     .filter(
       (entry) => !sameAddress(entry.node, supertag) && !appliedTags.some((tag) => sameAddress(tag.node, entry.node)),
     )
-    .map((entry) => ({
-      id: entry.node,
-      label: t("outline.tag", entry.name),
-      leading: <Icon glyph={Hash} size="xs" />,
-    }));
+    .map((entry) => buildNodePickerItem(replica, entry.node, t));
   const hasStoredMapping = doneMapping.checked.length > 0 || doneMapping.unchecked.length > 0;
   const [mappingOpen, setMappingOpen] = useState(hasStoredMapping);
 
@@ -111,6 +114,31 @@ export function SupertagConfigurePage({
     setMappingOpen(checked);
     if (!checked && hasStoredMapping) {
       replica.execute(clearDoneStateMapping, supertag);
+    }
+  };
+
+  const handleCreateTemplateField = (dataType: FieldDataType) => {
+    const leaf = replica.execute(create, supertag);
+    if (leaf === undefined) {
+      return;
+    }
+    const tuple = replica.execute(becomeTuple, { parent: supertag, node: leaf }, { name: "" });
+    if (tuple === undefined) {
+      return;
+    }
+    const def = replica.readNodeHeader(tuple).definition;
+    if (dataType !== "plain" && def !== undefined) {
+      replica.execute(configureField, def, { dataType });
+    }
+    const basePath = [stableAddressKey(replica, supertag)];
+    const targetPath = pathKeyOf(extendPath(basePath, stableAddressKey(replica, tuple)));
+    pane.directFocus(tuple, 0, undefined, targetPath);
+  };
+
+  const handleInsertExistingTemplateField = (fieldId: NodeId) => {
+    const leaf = replica.execute(create, supertag);
+    if (leaf !== undefined) {
+      replica.execute(becomeTuple, { parent: supertag, node: leaf }, { id: fieldId });
     }
   };
 
@@ -162,6 +190,7 @@ export function SupertagConfigurePage({
                   label={t("configure.addParentTag")}
                   onSelect={(item) => void replica.execute(addTag, [supertag], item.id as NodeId)}
                   placeholder={t("field.searchSupertagsPlaceholder")}
+                  renderItem={renderNodePickerItem}
                   trigger={
                     <Button disabled={closing} size="sm" variant="secondary">
                       <Icon glyph={Plus} size="xs" />
@@ -175,14 +204,23 @@ export function SupertagConfigurePage({
 
           <List.Section title={t("configure.defaultContent")}>
             <List.Content>
-              <NodeView
-                forceViewType="outline"
-                inset="inline"
-                isTemplateOrConfig
-                node={supertag}
-                nodePath={[stableAddressKey(replica, supertag)]}
-                title={supertagName}
-              />
+              <Flex direction="column" gap="2">
+                <NodeView
+                  forceViewType="outline"
+                  inset="inline"
+                  isTemplateOrConfig
+                  node={supertag}
+                  nodePath={[stableAddressKey(replica, supertag)]}
+                  title={supertagName}
+                />
+                <TemplateFieldActions
+                  closing={closing}
+                  existingFieldIds={existingTemplateFieldCandidates}
+                  onCreateField={handleCreateTemplateField}
+                  onInsertExistingField={handleInsertExistingTemplateField}
+                  replica={replica}
+                />
+              </Flex>
             </List.Content>
           </List.Section>
 
@@ -231,7 +269,7 @@ export function SupertagConfigurePage({
             )}
           </List.Section>
 
-          <SupertagShortcutsSection closing={closing} onOpenNode={onOpenNode} replica={replica} supertag={supertag} />
+          <SupertagShortcutsSection closing={closing} replica={replica} supertag={supertag} />
         </Flex>
       </Page.Content>
     </Page.Root>
