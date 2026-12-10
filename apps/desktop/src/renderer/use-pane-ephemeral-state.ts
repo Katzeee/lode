@@ -149,3 +149,5 @@ export function usePaneEphemeralState(
     ],
   );
 }
+
+export type PaneEphemeralState = ReturnType<typeof usePaneEphemeralState>;

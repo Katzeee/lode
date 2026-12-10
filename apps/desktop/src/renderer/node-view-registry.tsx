@@ -31,10 +31,28 @@ export type NodeViewProps = Readonly<{
 
 export type NodeViewComponent = ComponentType<NodeViewProps>;
 
-const registry = new Map<ViewType, NodeViewComponent>();
+export type NodeViewRegistrationOptions = Readonly<{
+  /** True for non-outline renderers whose host own-fields should be rendered above them by `NodeOwnFields`. */
+  separatesOwnFields?: boolean;
+}>;
 
-export function registerNodeView(viewType: ViewType, component: NodeViewComponent): void {
-  registry.set(viewType, component);
+type RegisteredNodeView = Readonly<{
+  component: NodeViewComponent;
+  separatesOwnFields: boolean;
+}>;
+
+const registry = new Map<ViewType, RegisteredNodeView>();
+
+export function registerNodeView(
+  viewType: ViewType,
+  component: NodeViewComponent,
+  options: NodeViewRegistrationOptions = {},
+): void {
+  registry.set(viewType, { component, separatesOwnFields: options.separatesOwnFields === true });
+}
+
+export function nodeViewSeparatesOwnFields(viewType: ViewType): boolean {
+  return (registry.get(viewType) ?? registry.get("outline"))?.separatesOwnFields === true;
 }
 
 /**
@@ -49,12 +67,13 @@ export function NodeView(props: NodeViewProps): ReactNode {
     () => explicitViewType ?? replica.readNodeView(props.node, viewAccountFor(replica)).config.viewType,
     [explicitViewType, addressKey(props.node)],
   );
-  const ViewComponent = registry.get(effectiveViewType) ?? registry.get("outline");
-  if (ViewComponent === undefined) {
+  const entry = registry.get(effectiveViewType) ?? registry.get("outline");
+  if (entry === undefined) {
     return null;
   }
+  const ViewComponent = entry.component;
   const wrapOwnFields =
-    effectiveViewType !== "outline" && !props.inTableCell && !props.inFieldValue && !props.isTemplateOrConfig;
+    entry.separatesOwnFields && !props.inTableCell && !props.inFieldValue && !props.isTemplateOrConfig;
   if (!wrapOwnFields) {
     return <ViewComponent {...props} />;
   }

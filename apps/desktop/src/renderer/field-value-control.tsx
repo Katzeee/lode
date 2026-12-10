@@ -32,6 +32,7 @@ type FieldValueControlProps = Readonly<{
   fieldDefinition: NodeAddress | undefined;
   context: FieldValueContext;
   closing: boolean;
+  onFocusControl?: () => void;
 }>;
 
 export function FieldValueControl({
@@ -40,6 +41,7 @@ export function FieldValueControl({
   fieldDefinition,
   context,
   closing,
+  onFocusControl,
 }: FieldValueControlProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
@@ -114,6 +116,7 @@ export function FieldValueControl({
           checked={checkboxChecked}
           disabled={closing}
           onCheckedChange={() => void replica.execute(toggleCheckboxField, tupleAddress)}
+          onFocus={onFocusControl}
           ref={checkboxRef}
           size="sm"
         />

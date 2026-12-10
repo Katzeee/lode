@@ -10,6 +10,7 @@ import { isSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isCustomJournalName } from "../journal/date.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
+import { associatedSubjectAt } from "../projection/holders.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, nameKey, ownerAt, sourceAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -175,6 +176,12 @@ export function isFieldVisibilityConfiguration(graph: Graph, host: NodeAddress):
     const kind = kindAt(graph, current);
     if (kind === "command" || kind === "metanode" || kind === "attrDef" || kind === "viewDef") {
       return true;
+    }
+    if (kind === "associatedData") {
+      const subject = associatedSubjectAt(graph, current);
+      if (subject !== undefined && kindAt(graph, subject) === "command") {
+        return true;
+      }
     }
     if (!isProjected(current)) {
       const id = storedNode(current);

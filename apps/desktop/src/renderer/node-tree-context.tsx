@@ -16,14 +16,12 @@ import { toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { readReferenceClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
-import type { HiddenFieldCommands } from "./commands/types.ts";
 import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
-import type { HiddenFieldsController, HideFieldAction } from "./hidden-fields-state.ts";
 import type { CopyReferencePayload, FocusFallback, LineRange } from "./line-editor.tsx";
 import { pasteReference } from "./reference-dialogs.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
-import { usePaneEphemeralState } from "./use-pane-ephemeral-state.ts";
+import { usePaneEphemeralState, type PaneEphemeralState } from "./use-pane-ephemeral-state.ts";
 import {
   extendPath,
   pathKeyOf,
@@ -35,46 +33,34 @@ import {
 
 export { draftFocusKey } from "./focus-controller.ts";
 
-export type NodeTreePane = Readonly<{
-  replica: Workspace;
-  paneRoot: NodeAddress;
-  closing: boolean;
-  isTrashRoot: boolean;
-  isSchemaRoot: boolean;
-  expandedByPath: ReadonlyMap<string, boolean>;
-  hiddenFields: HiddenFieldsController;
-  hiddenFieldsVersion: number;
-  hiddenFieldCommands: HiddenFieldCommands;
-  openQueryEditors: ReadonlySet<string>;
-  focusController: FocusController;
-  draftPathKey: string | undefined;
-  setExpanded: (pathKey: string, open: boolean) => void;
-  showHiddenField: (parentPathKey: string, fieldKey: string) => void;
-  hideField: (parentPathKey: string, fieldKey: string) => void;
-  setHideFieldState: (parent: NodeAddress, parentPathKey: string, action: HideFieldAction) => void;
-  setHiddenSectionExpanded: (parentPathKey: string, open: boolean) => void;
-  toggleHiddenSectionExpanded: (parentPathKey: string) => void;
-  setQueryEditorOpen: (pathKey: string, open: boolean) => void;
-  toggleQueryEditor: (pathKey: string) => void;
-  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string, fallback?: FocusFallback) => void;
-  focusPath: (pathKey: string, offset: number, end?: number) => void;
-  moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
-  moveFocusVerticalPath: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
-  resolveVerticalTarget: (pathKey: string, direction: "up" | "down") => string | undefined;
-  needsCaretX: () => boolean;
-  resetGoal: () => void;
-  activateDraft: (parentPathKey: string) => void;
-  clearDraft: () => void;
-  copyReference: (node: NodeAddress, label: string, writeOs: boolean) => CopyReferencePayload | undefined;
-  pasteInParent: (parent: NodeAddress, parentPath: NodePath, explicit?: NodeReference) => void;
-  pasteAtRow: (row: TreeRow, explicit?: NodeReference) => void;
-  handleTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
-  onOpenNode: (node: NodeAddress) => void;
-  onOpenConfigure: (node: NodeAddress) => void;
-  onZoomOut: () => void;
-  onRestoreFromTrash: (node: NodeAddress) => void;
-  history: (action: "undo" | "redo") => void;
-}>;
+export type NodeTreePane = PaneEphemeralState &
+  Readonly<{
+    replica: Workspace;
+    paneRoot: NodeAddress;
+    closing: boolean;
+    isTrashRoot: boolean;
+    isSchemaRoot: boolean;
+    focusController: FocusController;
+    draftPathKey: string | undefined;
+    directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string, fallback?: FocusFallback) => void;
+    focusPath: (pathKey: string, offset: number, end?: number) => void;
+    moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
+    moveFocusVerticalPath: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
+    resolveVerticalTarget: (pathKey: string, direction: "up" | "down") => string | undefined;
+    needsCaretX: () => boolean;
+    resetGoal: () => void;
+    activateDraft: (parentPathKey: string) => void;
+    clearDraft: () => void;
+    copyReference: (node: NodeAddress, label: string, writeOs: boolean) => CopyReferencePayload | undefined;
+    pasteInParent: (parent: NodeAddress, parentPath: NodePath, explicit?: NodeReference) => void;
+    pasteAtRow: (row: TreeRow, explicit?: NodeReference) => void;
+    handleTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
+    onOpenNode: (node: NodeAddress) => void;
+    onOpenConfigure: (node: NodeAddress) => void;
+    onZoomOut: () => void;
+    onRestoreFromTrash: (node: NodeAddress) => void;
+    history: (action: "undo" | "redo") => void;
+  }>;
 
 const NodeTreePaneContext = createContext<NodeTreePane | undefined>(undefined);
 

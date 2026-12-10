@@ -5,7 +5,7 @@ import { NodeTableView } from "./node-table-view.tsx";
 import { registerNodeView } from "./node-view-registry.tsx";
 
 registerNodeView("outline", NodeOutlineView);
-registerNodeView("table", NodeTableView);
+registerNodeView("table", NodeTableView, { separatesOwnFields: true });
 registerNodeView("cards", NodeOutlineView);
 registerNodeView("calendar", NodeOutlineView);
 registerNodeView("tabs", NodeOutlineView);

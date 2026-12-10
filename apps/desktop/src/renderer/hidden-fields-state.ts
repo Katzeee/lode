@@ -291,15 +291,16 @@ function pruneDetachedDirectFields(
   if (trackedKeys.every((key) => visibleDirectTuples.has(key))) {
     return;
   }
-  // Check actual graph ownership rather than view-filtered `lines`, so filter round-trips preserve manual reveals.
-  const ownedDirectKeys = new Set(
+  // Check actual graph ownership (`row.link === "original"`) regardless of whether a tag temporarily merged
+  // the tuple into template children or a view filter omitted it, matching `nr_ownerId !== parent.id`.
+  const ownedTupleKeys = new Set(
     replica
       .readOutline(parent)
-      .rows.filter((row) => row.kind === "tuple" && row.template === undefined && row.link === "original")
+      .rows.filter((row) => row.kind === "tuple" && row.link === "original")
       .map((row) => stableAddressKey(replica, row.node)),
   );
   for (const key of trackedKeys) {
-    if (!ownedDirectKeys.has(key)) {
+    if (!ownedTupleKeys.has(key)) {
       entry.directConditions.delete(key);
       entry.hiddenKeys.delete(key);
     }

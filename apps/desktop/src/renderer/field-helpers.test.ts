@@ -15,8 +15,10 @@ import {
   deleteOccurrence,
   editText,
   makeFieldDiscoverable,
+  removeTag,
   setDateValue,
   setTupleVertical,
+  storedNode,
   toggleCheckboxField,
   type NodeAddress,
 } from "@lode/core";
@@ -432,6 +434,20 @@ test("non-outline rootTupleMode splits host own fields from view rows, and filte
     strictEqual(restored.hiddenItems.length, 0);
     deepStrictEqual(
       restored.visibleLines.map((r) => plainText(r.name)),
+      ["FieldA", "FieldB", "RowItem"],
+    );
+
+    // #3b: Adding and then removing a supertag sharing FieldA's definition must keep FieldA's direct reveal intact.
+    const phaseTag = replica.execute(createSupertag, "PhaseTag");
+    const phaseTplLeaf = replica.execute(create, phaseTag)!;
+    replica.execute(becomeTuple, { parent: phaseTag, node: phaseTplLeaf }, { id: storedNode(defA) }, "");
+    ok(replica.execute(addTag, [host], phaseTag));
+    controller.partitionLines(replica, host, hostPath, replica.readOutline(host).rows);
+    ok(replica.execute(removeTag, [host], phaseTag));
+    const afterTagRoundTrip = controller.partitionLines(replica, host, hostPath, replica.readOutline(host).rows);
+    strictEqual(afterTagRoundTrip.hiddenItems.length, 0);
+    deepStrictEqual(
+      afterTagRoundTrip.visibleLines.map((r) => plainText(r.name)),
       ["FieldA", "FieldB", "RowItem"],
     );
 

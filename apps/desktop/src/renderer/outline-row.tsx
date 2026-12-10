@@ -167,6 +167,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       checked={doneState.isDone}
       disabled={closing}
       onCheckedChange={() => void replica.execute(toggleDone, line.node)}
+      onFocus={() => interactions.onRowFocus(row)}
       size="sm"
     />
   ) : undefined;
@@ -212,6 +213,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
         closing={closing}
         context={insideSearch ? "search" : isTemplateOrConfig ? "template" : "outline"}
         fieldDefinition={line.definition}
+        onFocusControl={() => interactions.onRowFocus(row)}
         tupleAddress={line.node}
         tuplePath={path}
       />

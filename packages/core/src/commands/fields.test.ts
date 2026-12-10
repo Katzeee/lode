@@ -522,6 +522,31 @@ test("field visibility rejects bare field-def refs in when-default, distinguishe
     equal(w.isFieldVisibilityConfiguration(configChild), true);
     equal(w.shouldHideField(childTuple, { host: configChild }), false);
   }
+
+  // Associated-data holder whose subject is a command also suppresses field hiding (`isFieldConfigurationRoot`).
+  const cmdNode = newNodeId();
+  const holderHost = named(w, "OrdinaryHost");
+  const assocHolder = newNodeId();
+  const assocChild = newNodeId();
+  const assocTuple = newNodeId();
+  const assocVal = newNodeId();
+  w.execute(
+    editorCommand((writer) => {
+      writer.create(
+        [
+          { id: cmdNode, parent: w.system.home, listed: true, kind: "command" },
+          { id: assocHolder, parent: holderHost, listed: false, kind: "associatedData" },
+          { id: assocChild, parent: assocHolder, listed: true },
+          { id: assocTuple, parent: assocChild, listed: true, kind: "tuple", tupleDefinitionId: descDef },
+          { id: assocVal, parent: assocTuple, listed: true },
+        ],
+        [{ host: holderHost, relation: { type: "assoc", subject: cmdNode, holder: assocHolder } }],
+      );
+    }),
+  );
+  equal(w.isFieldVisibilityConfiguration(assocHolder), true);
+  equal(w.isFieldVisibilityConfiguration(assocChild), true);
+  equal(w.shouldHideField(assocTuple, { host: assocChild }), false);
 });
 
 test("toggleCheckboxField syncs bidirectional Done state via system yes/no nodes, and autoInit fills date marks", (t) => {
