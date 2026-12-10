@@ -12,6 +12,7 @@ import {
   create,
   createOptionalField,
   createSupertag,
+  deleteOccurrence,
   editText,
   makeFieldDiscoverable,
   setDateValue,
@@ -30,7 +31,7 @@ import {
   formatValidationMessage,
   isCheckboxTupleChecked,
 } from "./field-helpers.ts";
-import { HiddenFieldsController } from "./hidden-fields-state.ts";
+import { canHideFieldRow, HiddenFieldsController } from "./hidden-fields-state.ts";
 import { inlineDateDayIso, inlineDateItems } from "./line-document.ts";
 import { buildNodePickerItem, matchesNodePickerQuery } from "./node-picker-data.ts";
 import { collectDiscoverableFields, viewToolbarCapabilities } from "./node-view-helpers.ts";
@@ -336,8 +337,110 @@ test("hidden-field Command Registry commands align with reference visibility act
       tree.hiddenRoots.map((i) => plainText(i.line.name)),
       ["EmptyField"],
     );
+
+    // #4b: Direct field on an untagged node is NOT eligible for `Hide field` (matches reference `BU`).
+    const untagged = replica.execute(create, replica.system.home)!;
+    const directLeaf = replica.execute(create, untagged)!;
+    const directTuple = replica.execute(becomeTuple, { parent: untagged, node: directLeaf }, { name: "DirectA" }, "")!;
+    const directDef = replica.readOutline(untagged).rows.find((r) => r.node === directTuple)!.definition!;
+    ok(replica.execute(configureField, directDef, { hideField: "always" }));
+    const directCtrl = new HiddenFieldsController();
+    const untaggedPath = [stableAddressKey(replica, untagged)];
+    const untaggedTree1 = buildOutlineTree(replica, untagged, new Map(), {
+      rootPath: untaggedPath,
+      hiddenFields: directCtrl,
+    });
+    strictEqual(untaggedTree1.hiddenRoots.length, 1);
+    ok(directCtrl.showField(pathKeyOf(untaggedPath), untaggedTree1.hiddenRoots[0]!.fieldKey));
+    const untaggedTree2 = buildOutlineTree(replica, untagged, new Map(), {
+      rootPath: untaggedPath,
+      hiddenFields: directCtrl,
+    });
+    strictEqual(untaggedTree2.roots.length, 1);
+    strictEqual(canHideFieldRow(replica, untagged, untaggedTree2.roots[0]!.line), false);
+    const directRowCtx = makeContext(replica, {
+      target: {
+        kind: "outline-rows",
+        root: untagged,
+        rootPath: untaggedPath,
+        focusedRow: untaggedTree2.roots[0],
+        selectedRows: [],
+        isTrashRoot: false,
+        hiddenFields: hiddenFieldCommands,
+      },
+    });
+    strictEqual(executeRegistryCommand("field.hide", directRowCtx), false);
   } finally {
     resetUiPreferences();
+    replica.close();
+  }
+});
+
+test("non-outline rootTupleMode splits host own fields from view rows, and filter round-trips preserve manual direct-field reveals", () => {
+  const replica = Workspace.create(1n, { name: "TableOwnFieldsAndFilterTest" });
+  try {
+    const host = replica.execute(create, replica.system.home)!;
+    const leafA = replica.execute(create, host)!;
+    const tupleA = replica.execute(becomeTuple, { parent: host, node: leafA }, { name: "FieldA" }, "")!;
+    const defA = replica.readOutline(host).rows.find((r) => r.node === tupleA)!.definition!;
+    ok(replica.execute(configureField, defA, { hideField: "always" }));
+
+    const leafB = replica.execute(create, host)!;
+    replica.execute(becomeTuple, { parent: host, node: leafB }, { name: "FieldB" }, "ValB");
+
+    const itemC = replica.execute(create, host)!;
+    replica.execute(editText, itemC, [{ insert: "RowItem" }]);
+
+    const controller = new HiddenFieldsController();
+    const hostPath = [stableAddressKey(replica, host)];
+    const hostPathKey = pathKeyOf(hostPath);
+
+    // #1: Non-outline wrapper (`rootTupleMode: "only"`) surfaces hidden FieldA and visible FieldB;
+    // collection body (`rootTupleMode: "exclude"`) renders only RowItem without clobbering `findNearestHiddenSection`.
+    const ownFields = buildOutlineTree(replica, host, new Map(), {
+      rootPath: hostPath,
+      hiddenFields: controller,
+      rootTupleMode: "only",
+    });
+    const tableBody = buildOutlineTree(replica, host, new Map(), {
+      rootPath: hostPath,
+      hiddenFields: controller,
+      rootTupleMode: "exclude",
+    });
+    deepStrictEqual(
+      ownFields.roots.map((r) => plainText(r.line.name)),
+      ["FieldB"],
+    );
+    deepStrictEqual(
+      ownFields.hiddenRoots.map((i) => plainText(i.line.name)),
+      ["FieldA"],
+    );
+    deepStrictEqual(
+      tableBody.roots.map((r) => plainText(r.line.name)),
+      ["RowItem"],
+    );
+    strictEqual(tableBody.hiddenRoots.length, 0);
+    strictEqual(controller.findNearestHiddenSection(hostPath), hostPathKey);
+
+    // #3: Reveal direct FieldA (`always`), simulate a filter round-trip omitting FieldA, then restore all rows -> FieldA stays revealed!
+    const fieldAKey = ownFields.hiddenRoots[0]!.fieldKey;
+    ok(controller.showField(hostPathKey, fieldAKey));
+    const allHostRows = replica.readOutline(host).rows;
+    const filteredOnlyB = allHostRows.filter((row) => plainText(row.name) === "FieldB");
+    controller.partitionLines(replica, host, hostPath, filteredOnlyB);
+    const restored = controller.partitionLines(replica, host, hostPath, allHostRows);
+    strictEqual(restored.hiddenItems.length, 0);
+    deepStrictEqual(
+      restored.visibleLines.map((r) => plainText(r.name)),
+      ["FieldA", "FieldB", "RowItem"],
+    );
+
+    // Actually deleting FieldA from host prunes its tracked state cleanly.
+    ok(replica.execute(deleteOccurrence, { parent: host, node: tupleA }));
+    const afterDelete = controller.partitionLines(replica, host, hostPath, replica.readOutline(host).rows);
+    strictEqual(afterDelete.hiddenItems.length, 0);
+    strictEqual(controller.getHiddenKeys(hostPathKey).has(fieldAKey), false);
+  } finally {
     replica.close();
   }
 });

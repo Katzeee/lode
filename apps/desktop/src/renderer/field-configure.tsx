@@ -91,10 +91,9 @@ export function FieldConfigPage({
         banner={banner}
         breadcrumbs={breadcrumbs}
         closing={closing}
-        offersChildInput={false}
+        headerTarget={headerTarget}
         onHistory={onHistory}
         onOpenNode={onOpenNode}
-        onPasteReferenceInRoot={onPasteReferenceInRoot}
         replica={replica}
         root={field}
         title={title}

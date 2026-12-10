@@ -4,6 +4,7 @@ import { isEmptyByValue } from "../graph/emptiness.ts";
 import { nameLength } from "../store/text.ts";
 import { nameOf } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
+import { descriptionRead } from "../graph/presence.ts";
 import { addressKey, isProjected, storedNode, type NodeAddress } from "./address.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, type Line } from "./readers.ts";
 import { resolveAddress } from "./resolve.ts";
@@ -24,14 +25,23 @@ export function isEmptyByValueAt(graph: Graph, address: NodeAddress): boolean {
   if (isTupleAt(graph, address)) {
     const [first, ...rest] = children;
     return (
-      rest.length === 0 && first !== undefined && first.link === "original" && isStrictlyEmptyAt(graph, first.node)
+      rest.length === 0 &&
+      first !== undefined &&
+      first.link === "original" &&
+      isStrictlyEmptyAt(graph, first.node) &&
+      !hasVisiblePropsAt(graph, first.node)
     );
   }
   return (
     !hasNameAt(graph, address) &&
+    !hasVisiblePropsAt(graph, address) &&
     children.every((line) => kindAt(graph, line.node) === "tuple") &&
     !hasNamedTupleValue(graph, children)
   );
+}
+
+function hasVisiblePropsAt(graph: Graph, address: NodeAddress): boolean {
+  return (descriptionRead(graph, storedNode(address))?.trim() ?? "") !== "";
 }
 
 function isStrictlyEmptyAt(graph: Graph, address: NodeAddress): boolean {

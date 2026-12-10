@@ -23,7 +23,7 @@ import {
 import { formatShortcut, isNavigationAction, lineAction } from "./line-shortcuts.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
-export type { CopyReferencePayload, Focus, LineRange } from "./line-editor-events.ts";
+export type { CopyReferencePayload, Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
 
 export function LineEditor(props: LineEditorProps) {
   const { t } = useI18n();

@@ -51,12 +51,16 @@ export function holderIsEmpty(graph: Graph, holder: NodeId): boolean {
   );
 }
 
+function hasVisibleProps(graph: Graph, id: NodeId): boolean {
+  return (descriptionRead(graph, id)?.trim() ?? "") !== "";
+}
+
 function tupleIsEmpty(graph: Graph, id: NodeId, checkDefinition: boolean): boolean {
   const value = tupleValue(graph, id);
   if (isTupleList(graph, id) || (value && !isInputPosition(value) && value.link === "reference")) {
     return false;
   }
-  if (!value || !isStrictlyEmpty(graph, value)) {
+  if (!value || !isStrictlyEmpty(graph, value) || (!isInputPosition(value) && hasVisibleProps(graph, value.node))) {
     return false;
   }
   const definition = tupleDefinitionRead(graph, id);
@@ -64,7 +68,7 @@ function tupleIsEmpty(graph: Graph, id: NodeId, checkDefinition: boolean): boole
 }
 
 function nodeIsEmpty(graph: Graph, id: NodeId): boolean {
-  if (!exists(graph, id) || hasName(graph, id)) {
+  if (!exists(graph, id) || hasName(graph, id) || hasVisibleProps(graph, id)) {
     return false;
   }
   const children = listedNodes(graph, id);

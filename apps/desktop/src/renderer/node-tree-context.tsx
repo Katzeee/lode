@@ -19,7 +19,7 @@ import { useCommandHost } from "./command-host-context.tsx";
 import type { HiddenFieldCommands } from "./commands/types.ts";
 import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
 import type { HiddenFieldsController, HideFieldAction } from "./hidden-fields-state.ts";
-import type { CopyReferencePayload, LineRange } from "./line-editor.tsx";
+import type { CopyReferencePayload, FocusFallback, LineRange } from "./line-editor.tsx";
 import { pasteReference } from "./reference-dialogs.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
@@ -56,7 +56,7 @@ export type NodeTreePane = Readonly<{
   toggleHiddenSectionExpanded: (parentPathKey: string) => void;
   setQueryEditorOpen: (pathKey: string, open: boolean) => void;
   toggleQueryEditor: (pathKey: string) => void;
-  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
+  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string, fallback?: FocusFallback) => void;
   focusPath: (pathKey: string, offset: number, end?: number) => void;
   moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
   moveFocusVerticalPath: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
@@ -153,12 +153,14 @@ export function NodeTreeProvider({
   const resetGoal = useCallback(() => void (goalColumn.current = undefined), []);
 
   const directFocus = useCallback(
-    (node: NodeAddress, offset: number, end?: number, pathKey?: string) => {
+    (node: NodeAddress, offset: number, end?: number, pathKey?: string, fallback?: FocusFallback) => {
       goalColumn.current = undefined;
-      const key = stableAddressKey(replica, node);
-      const waitForCommit = pendingCommitRef.current;
-      focusController.focusAfterCommit({ key, pathKey, offset, end, sequence: ++focusSequence.current }, waitForCommit);
-      if (waitForCommit) {
+      const wait = pendingCommitRef.current;
+      focusController.focusAfterCommit(
+        { key: stableAddressKey(replica, node), pathKey, offset, end, fallback, sequence: ++focusSequence.current },
+        wait,
+      );
+      if (wait) {
         setFocusFlushTick((tick) => tick + 1);
       }
     },

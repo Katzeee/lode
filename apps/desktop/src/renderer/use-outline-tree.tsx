@@ -26,6 +26,7 @@ type Options = Readonly<{
   inTableCell?: boolean;
   inSearchExpression?: boolean;
   suppressHiddenFields?: boolean;
+  rootTupleMode?: "all" | "only" | "exclude";
   createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
 }>;
 
@@ -38,26 +39,14 @@ export function useOutlineTree({
   inTableCell = false,
   inSearchExpression = false,
   suppressHiddenFields = false,
+  rootTupleMode = "all",
   createDraftNode,
 }: Options) {
   const host = useCommandHost();
   const pane = useNodeTreePane();
-  const {
-    replica,
-    isTrashRoot,
-    expandedByPath,
-    hiddenFields,
-    hiddenFieldsVersion,
-    hiddenFieldCommands,
-    focusController,
-    directFocus,
-    moveFocusVertical,
-    moveFocusVerticalPath,
-    resetGoal,
-    setExpanded,
-    setQueryEditorOpen,
-    toggleQueryEditor,
-  } = pane;
+  const { replica, isTrashRoot, expandedByPath, hiddenFields, hiddenFieldsVersion, hiddenFieldCommands } = pane;
+  const { focusController, directFocus, moveFocusVertical, moveFocusVerticalPath, resetGoal, setExpanded } = pane;
+  const { setQueryEditorOpen, toggleQueryEditor } = pane;
   const surfaceId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const prevTreeRef = useRef<ReconcileCache | undefined>(undefined);
@@ -76,6 +65,7 @@ export function useOutlineTree({
       isTrashRoot,
       inSearchExpression,
       hiddenFields: suppressHiddenFields ? undefined : hiddenFields,
+      rootTupleMode,
       defaultCollapseTopLevel,
       excludeFieldDefinitions,
     });
@@ -87,6 +77,7 @@ export function useOutlineTree({
     hiddenFields,
     hiddenFieldsVersion,
     suppressHiddenFields,
+    rootTupleMode,
     inSearchExpression,
     viewItems,
     isTrashRoot,

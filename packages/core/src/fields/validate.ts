@@ -5,7 +5,9 @@ import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
+import { journalDateRead } from "../graph/presence.ts";
 import { isSearchExpressionContainer } from "../graph/search-expression.ts";
+import { isCustomJournalName } from "../journal/date.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
 import { outlineLines } from "../projection/outline.ts";
@@ -170,6 +172,10 @@ export function isFieldVisibilityConfiguration(graph: Graph, host: NodeAddress):
     if (isSupertagAt(graph, current) || isFieldDefinitionAt(graph, current)) {
       return true;
     }
+    const kind = kindAt(graph, current);
+    if (kind === "command" || kind === "metanode" || kind === "attrDef" || kind === "viewDef") {
+      return true;
+    }
     if (!isProjected(current)) {
       const id = storedNode(current);
       if (
@@ -271,14 +277,12 @@ function isTupleAtDefaultValue(
   for (const tpl of hostTemplates) {
     for (const line of outlineLines(graph, tpl)) {
       const candidate = resolveAddress(graph, line.node);
-      if (isTupleAt(graph, candidate)) {
-        const candidateDef = definitionAt(graph, candidate);
-        if (candidateDef !== undefined && addressKey(candidateDef) === defKey) {
-          defaultNames = tupleValueDisplayNames(graph, candidate);
-          break;
-        }
-      } else if (isFieldDefinitionAt(graph, candidate) && addressKey(candidate) === defKey) {
-        defaultNames = [""];
+      if (!isTupleAt(graph, candidate)) {
+        continue;
+      }
+      const candidateDef = definitionAt(graph, candidate);
+      if (candidateDef !== undefined && addressKey(candidateDef) === defKey) {
+        defaultNames = tupleValueDisplayNames(graph, candidate);
         break;
       }
     }
@@ -294,10 +298,30 @@ function isTupleAtDefaultValue(
 }
 
 function tupleValueDisplayNames(graph: Graph, tuple: NodeAddress): string[] {
-  return childrenOf(graph, tuple).map((child) => {
-    const value = resolveAddress(graph, child.node);
-    return storedNode(value) === graph.system.emptyValue ? "" : nameKey(graph, value);
-  });
+  return childrenOf(graph, tuple).map((child) => valueDisplayNameKey(graph, resolveAddress(graph, child.node)));
+}
+
+/**
+ * Locale-independent display-name key for `when-default` value comparison: encodes unrenamed day/month
+ * journal nodes by their canonical `journalDate` identity (matching the reference `nr_nameOrComputedName → Qd`
+ * distinction from plain text nodes that happen to share the stored ISO label) and falls back to `nameKey`.
+ */
+function valueDisplayNameKey(graph: Graph, value: NodeAddress): string {
+  const id = storedNode(value);
+  if (id === graph.system.emptyValue) {
+    return "";
+  }
+  if (kindAt(graph, value) === "journalPart") {
+    const journal = journalDateRead(graph, id);
+    if (
+      journal !== undefined &&
+      (journal.granularity === "day" || journal.granularity === "month") &&
+      !isCustomJournalName(journal, nameString(graph, id))
+    ) {
+      return `<journal ${journal.granularity}=${journal.date}/>`;
+    }
+  }
+  return nameKey(graph, value);
 }
 
 function isValidUrl(value: string): boolean {

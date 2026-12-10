@@ -1,9 +1,21 @@
 // Purpose: Manages reference-aligned per-pane hidden-field visibility sets, direct-field rule tracking, reveal/hide transitions, and hide-state commands.
 
 import type { FieldHideRule, NodeAddress, OutlineRow, Workspace } from "@lode/core";
+import {
+  fieldKeyWithinParent,
+  isHidingSuppressed,
+  type HiddenFieldScopeOptions,
+  type HideFieldAction,
+} from "./hidden-fields-rules.ts";
 import { extendPath, pathKeyOf, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
 
-export type HideFieldAction = "hide-all" | "show-all" | "show-non-empty" | "reset";
+export {
+  canHideFieldRow,
+  canRunHideFieldStateAction,
+  hiddenFieldKeyForRow,
+  type HiddenFieldScopeOptions,
+  type HideFieldAction,
+} from "./hidden-fields-rules.ts";
 
 export type HiddenFieldItem = Readonly<{
   /** Key in the parent path's hidden set (`definitionKey` for template fields, `tupleKey` for direct fields). */
@@ -15,11 +27,6 @@ export type HiddenFieldItem = Readonly<{
   hasValue: boolean;
 }>;
 
-export type HiddenFieldScopeOptions = Readonly<{
-  isTrashRoot?: boolean;
-  inSearchExpression?: boolean;
-}>;
-
 type ParentHiddenEntry = {
   hiddenKeys: Set<string>;
   initializedTemplates: boolean;
@@ -28,79 +35,6 @@ type ParentHiddenEntry = {
 };
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
-
-function isHidingSuppressed(replica: Workspace, parent: NodeAddress, options: HiddenFieldScopeOptions): boolean {
-  return (
-    options.isTrashRoot === true ||
-    options.inSearchExpression === true ||
-    replica.isFieldVisibilityConfiguration(parent)
-  );
-}
-
-/**
- * Computes the reference-aligned hidden-field key for `line` under `parent`:
- * - Template fields (other than a supertag template's own direct fields) key by field definition;
- * - Direct owned fields on non-template nodes key by tuple address;
- * - All other rows (or rows inside config/search/trash scopes) return `undefined`.
- */
-export function hiddenFieldKeyForRow(
-  replica: Workspace,
-  parent: NodeAddress,
-  line: OutlineRow,
-  options: HiddenFieldScopeOptions = {},
-): string | undefined {
-  if (isHidingSuppressed(replica, parent, options) || line.kind !== "tuple" || line.definition === undefined) {
-    return undefined;
-  }
-  if (line.template !== undefined) {
-    return replica.isOwnTemplateField(parent, line.node) ? undefined : stableAddressKey(replica, line.definition);
-  }
-  return replica.readNodeHeader(parent).isSupertag || line.link !== "original"
-    ? undefined
-    : stableAddressKey(replica, line.node);
-}
-
-/** Matches the reference `D0e` context guard for `Show all` / `Hide all` / `Show non-empty` / `Reset hide field state`. */
-export function canRunHideFieldStateAction(
-  replica: Workspace,
-  host: NodeAddress,
-  action: HideFieldAction,
-  options: HiddenFieldScopeOptions = {},
-): boolean {
-  if (isHidingSuppressed(replica, host, options)) {
-    return false;
-  }
-  const header = replica.readNodeHeader(host);
-  if (header.tags.length > 0) {
-    return true;
-  }
-  return action === "reset" && !header.isSupertag
-    ? replica
-        .readOutline(host)
-        .rows.some(
-          (row) =>
-            row.kind === "tuple" &&
-            row.template === undefined &&
-            row.link === "original" &&
-            row.definition !== undefined &&
-            replica.readFieldConfig(row.definition).hideField !== "never",
-        )
-    : false;
-}
-
-/** Matches the reference `BU` (`Hide field`) guard: template fields (non-own) or direct fields with an active hide rule. */
-export function canHideFieldRow(
-  replica: Workspace,
-  parent: NodeAddress,
-  line: OutlineRow,
-  options: HiddenFieldScopeOptions = {},
-): boolean {
-  const key = hiddenFieldKeyForRow(replica, parent, line, options);
-  if (key === undefined || line.definition === undefined) {
-    return false;
-  }
-  return line.template !== undefined ? true : replica.readFieldConfig(line.definition).hideField !== "never";
-}
 
 /**
  * Pane-scoped hidden-field visibility state mirroring the reference `PanelUIState.hiddenNodes` and
@@ -150,6 +84,7 @@ export class HiddenFieldsController {
     if (templateTuples.length === 0 && directTuples.size === 0) {
       const existing = this.entries.get(parentPathKey);
       if (existing !== undefined) {
+        pruneDetachedDirectFields(replica, parent, isSupertag, existing, directTuples);
         existing.lastHiddenCount = 0;
       }
       return { visibleLines: lines, hiddenItems: [] };
@@ -168,12 +103,7 @@ export class HiddenFieldsController {
     }
 
     // Sync direct fields only when first seen with a non-never rule or when their hideField rule changes (`initializeDirectFieldVisibility`).
-    for (const key of [...entry.directConditions.keys()]) {
-      if (isSupertag || !directTuples.has(key)) {
-        entry.directConditions.delete(key);
-        entry.hiddenKeys.delete(key);
-      }
-    }
+    pruneDetachedDirectFields(replica, parent, isSupertag, entry, directTuples);
     for (const [key, { line, rule }] of directTuples) {
       const prevRule = entry.directConditions.get(key);
       if (prevRule === rule || (prevRule === undefined && rule === "never")) {
@@ -195,7 +125,6 @@ export class HiddenFieldsController {
 
     const hiddenByKey = new Map<string, HiddenFieldItem>();
     const visibleLines: OutlineRow[] = [];
-
     for (const line of lines) {
       const fieldKey = fieldKeyWithinParent(replica, parent, isSupertag, line);
       if (fieldKey !== undefined && hiddenKeys.has(fieldKey) && !hiddenByKey.has(fieldKey)) {
@@ -211,7 +140,6 @@ export class HiddenFieldsController {
         visibleLines.push(line);
       }
     }
-
     // Follow `hiddenKeys` insertion order, matching the reference `[...hiddenNodes].map(...)`.
     const hiddenItems = [...hiddenKeys].flatMap((key) => {
       const item = hiddenByKey.get(key);
@@ -342,17 +270,38 @@ export class HiddenFieldsController {
   }
 }
 
-function fieldKeyWithinParent(
+function pruneDetachedDirectFields(
   replica: Workspace,
   parent: NodeAddress,
   isSupertag: boolean,
-  line: OutlineRow,
-): string | undefined {
-  if (line.kind !== "tuple" || line.definition === undefined) {
-    return undefined;
+  entry: ParentHiddenEntry,
+  visibleDirectTuples: ReadonlyMap<string, unknown>,
+): void {
+  if (entry.directConditions.size === 0) {
+    return;
   }
-  if (line.template !== undefined) {
-    return replica.isOwnTemplateField(parent, line.node) ? undefined : stableAddressKey(replica, line.definition);
+  if (isSupertag) {
+    for (const key of entry.directConditions.keys()) {
+      entry.hiddenKeys.delete(key);
+    }
+    entry.directConditions.clear();
+    return;
   }
-  return !isSupertag && line.link === "original" ? stableAddressKey(replica, line.node) : undefined;
+  const trackedKeys = [...entry.directConditions.keys()];
+  if (trackedKeys.every((key) => visibleDirectTuples.has(key))) {
+    return;
+  }
+  // Check actual graph ownership rather than view-filtered `lines`, so filter round-trips preserve manual reveals.
+  const ownedDirectKeys = new Set(
+    replica
+      .readOutline(parent)
+      .rows.filter((row) => row.kind === "tuple" && row.template === undefined && row.link === "original")
+      .map((row) => stableAddressKey(replica, row.node)),
+  );
+  for (const key of trackedKeys) {
+    if (!ownedDirectKeys.has(key)) {
+      entry.directConditions.delete(key);
+      entry.hiddenKeys.delete(key);
+    }
+  }
 }

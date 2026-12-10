@@ -1,6 +1,5 @@
 // Purpose: Renders the reference-aligned hidden-fields strip above visible fields (inline buttons by default, hairline disclosure when `collapseHiddenFields` is enabled).
 
-import { DEFAULT_FIELD_CONFIG } from "@lode/core";
 import { Button, Icon, Outline } from "@cairn/ui";
 import { CirclePlus, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -33,12 +32,13 @@ export function HiddenFieldsSection({ parentPathKey, hiddenItems, closing }: Hid
     if (replica.isTupleVertical(item.line.node)) {
       pane.setExpanded(item.pathKey, true);
     }
-    const config =
-      item.line.definition === undefined ? DEFAULT_FIELD_CONFIG : replica.readFieldConfig(item.line.definition);
     const firstValue = replica.readOutline(item.line.node).rows[0]?.node;
-    if (firstValue !== undefined && config.dataType !== "checkbox") {
+    if (firstValue !== undefined) {
       const valuePath = pathKeyOf(extendPath(item.path, stableAddressKey(replica, firstValue)));
-      pane.directFocus(firstValue, 0, undefined, valuePath);
+      pane.directFocus(firstValue, 0, undefined, valuePath, {
+        key: stableAddressKey(replica, item.line.node),
+        pathKey: item.pathKey,
+      });
       return;
     }
     pane.directFocus(item.line.node, 0, undefined, item.pathKey);

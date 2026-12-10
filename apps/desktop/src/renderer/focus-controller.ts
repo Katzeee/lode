@@ -103,14 +103,28 @@ export class FocusController {
     if (this.#pending === undefined) {
       return false;
     }
-    const target = this.#resolve(this.#pending);
-    if (target === undefined) {
-      return false;
-    }
     const request = this.#pending;
-    this.#pending = undefined;
-    this.#dispatch(target, request);
-    return true;
+    const primary = this.#resolve(request);
+    if (primary !== undefined) {
+      this.#pending = undefined;
+      this.#dispatch(primary, request);
+      return true;
+    }
+    if (request.fallback !== undefined) {
+      const fallbackRequest: Focus = {
+        key: request.fallback.key,
+        pathKey: request.fallback.pathKey,
+        offset: request.fallback.offset ?? 0,
+        sequence: request.sequence,
+      };
+      const fallbackTarget = this.#resolve(fallbackRequest);
+      if (fallbackTarget !== undefined) {
+        this.#pending = undefined;
+        this.#dispatch(fallbackTarget, fallbackRequest);
+        return true;
+      }
+    }
+    return false;
   }
 
   /** Cancels a queued focus request when the user manually moves focus elsewhere. */

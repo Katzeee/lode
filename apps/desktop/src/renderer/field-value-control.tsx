@@ -1,5 +1,6 @@
 // Purpose: Renders the unified field value control shared by Outline horizontal tuples, Table cells, templates, and Search expressions.
 
+import { useLayoutEffect, useRef } from "react";
 import {
   addressKey,
   create,
@@ -80,6 +81,20 @@ export function FieldValueControl({
   );
   const placeholder = fieldPlaceholderText(config, context, t);
   const hasValues = valueNodes.length > 0;
+  const isCheckboxControl = config.dataType === "checkbox" && context !== "search";
+  const checkboxRef = useRef<HTMLSpanElement>(null);
+  const firstValueKey = valueNodes[0] === undefined ? undefined : stableAddressKey(replica, valueNodes[0]);
+  const firstValuePathKey = firstValueKey === undefined ? undefined : pathKeyOf(extendPath(tuplePath, firstValueKey));
+
+  // Register horizontal Checkbox in layout phase (matching LineEditor) so FocusController sees it before post-commit flush.
+  useLayoutEffect(() => {
+    if (!isCheckboxControl || firstValuePathKey === undefined) {
+      return;
+    }
+    return pane.focusController.register(firstValuePathKey, firstValueKey, () => {
+      checkboxRef.current?.focus();
+    });
+  }, [firstValueKey, firstValuePathKey, isCheckboxControl, pane.focusController]);
 
   const addEmptyValue = () => {
     const created = replica.execute(create, tupleAddress);
@@ -91,7 +106,7 @@ export function FieldValueControl({
 
   // Matches the reference `d0 -> sdt`: Checkbox renders an interactive checkbox outside search expressions,
   // and falls back to the options picker (Yes / No / SET / NOT SET / DEFINED / NOT DEFINED) inside search queries.
-  if (config.dataType === "checkbox" && context !== "search") {
+  if (isCheckboxControl) {
     return (
       <Flex align="center">
         <Checkbox
@@ -99,6 +114,7 @@ export function FieldValueControl({
           checked={checkboxChecked}
           disabled={closing}
           onCheckedChange={() => void replica.execute(toggleCheckboxField, tupleAddress)}
+          ref={checkboxRef}
           size="sm"
         />
       </Flex>

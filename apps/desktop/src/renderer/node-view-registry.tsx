@@ -3,6 +3,7 @@
 import type { ComponentType, ReactNode } from "react";
 import { addressKey, type NodeAddress, type NodeId, type NodeViewItems, type ViewType } from "@lode/core";
 import type { OutlineInset } from "@cairn/ui";
+import { NodeOwnFields } from "./node-own-fields.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
@@ -22,6 +23,8 @@ export type NodeViewProps = Readonly<{
   inFieldValue?: boolean;
   isTemplateOrConfig?: boolean;
   inSearchExpression?: boolean;
+  /** Excludes root-level host field tuples already rendered by the enclosing `NodeOwnFields` wrapper. */
+  excludeOwnFields?: boolean;
   showPlaceholder?: boolean;
   createRowSignal?: number;
 }>;
@@ -47,5 +50,23 @@ export function NodeView(props: NodeViewProps): ReactNode {
     [explicitViewType, addressKey(props.node)],
   );
   const ViewComponent = registry.get(effectiveViewType) ?? registry.get("outline");
-  return ViewComponent === undefined ? null : <ViewComponent {...props} />;
+  if (ViewComponent === undefined) {
+    return null;
+  }
+  const wrapOwnFields =
+    effectiveViewType !== "outline" && !props.inTableCell && !props.inFieldValue && !props.isTemplateOrConfig;
+  if (!wrapOwnFields) {
+    return <ViewComponent {...props} />;
+  }
+  return (
+    <>
+      <NodeOwnFields
+        inSearchExpression={props.inSearchExpression}
+        inset={props.inset}
+        node={props.node}
+        nodePath={props.nodePath}
+      />
+      <ViewComponent {...props} excludeOwnFields />
+    </>
+  );
 }

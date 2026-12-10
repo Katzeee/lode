@@ -95,12 +95,15 @@ export function SupertagConfigurePage({
     setMappingOpen(hasStoredMapping);
   }, [replica, supertag, hasStoredMapping]);
 
+  const supertagPath = [stableAddressKey(replica, supertag)];
   const headerTarget: PageHeaderTarget = {
     kind: "page-header",
     node: supertag,
+    nodePath: supertagPath,
     title,
     offersChildInput: false,
     isSchemaRoot: false,
+    hiddenFields: pane.isTrashRoot ? undefined : pane.hiddenFieldCommands,
     onPasteInRoot: onPasteReferenceInRoot,
   };
   usePageCommandContext(true, headerTarget, undefined);
@@ -149,10 +152,9 @@ export function SupertagConfigurePage({
         banner={banner}
         breadcrumbs={configureBreadcrumbs}
         closing={closing}
-        offersChildInput={false}
+        headerTarget={headerTarget}
         onHistory={onHistory}
         onOpenNode={onOpenNode}
-        onPasteReferenceInRoot={onPasteReferenceInRoot}
         replica={replica}
         root={supertag}
         title={title}

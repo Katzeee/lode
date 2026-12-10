@@ -194,10 +194,9 @@ export function SupertagPage({
             banner={banner}
             breadcrumbs={breadcrumbs}
             closing={closing}
-            offersChildInput={false}
+            headerTarget={headerTarget}
             onHistory={onHistory}
             onOpenNode={onOpenNode}
-            onPasteReferenceInRoot={onPasteReferenceInRoot}
             replica={replica}
             root={root}
             tabs={tabsRow}

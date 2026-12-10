@@ -67,6 +67,8 @@ export type BuildOutlineOptions = Readonly<{
   inSearchExpression?: boolean;
   /** Pane-scoped hidden-field visibility state; when provided, hidden fields are excluded from `visible` and returned in `hiddenRoots` / `row.hiddenFields`. */
   hiddenFields?: HiddenFieldsController;
+  /** Filters depth-0 host field tuples (`"only"` for host own-fields zone above non-outline views, `"exclude"` for the non-outline view body). */
+  rootTupleMode?: "all" | "only" | "exclude";
   /** Table rows start collapsed at top level (depth 0) until explicitly expanded, matching the reference system. */
   defaultCollapseTopLevel?: boolean;
   /** Tuple definitions already shown as columns in an enclosing Table are omitted from depth-0 expanded children. */
@@ -137,6 +139,7 @@ export function buildOutlineTree(
     isTrashRoot = false,
     inSearchExpression = false,
     hiddenFields,
+    rootTupleMode = "all",
     defaultCollapseTopLevel = false,
     excludeFieldDefinitions,
   } = options;
@@ -150,10 +153,17 @@ export function buildOutlineTree(
     depth: number,
     grandparent?: NodeAddress,
   ): { rows: TreeRow[]; hiddenItems: readonly HiddenFieldItem[] } {
+    const scopedLines =
+      depth !== 0 || rootTupleMode === "all"
+        ? rawLines
+        : rootTupleMode === "only"
+          ? rawLines.filter((line) => line.kind === "tuple" && line.definition !== undefined)
+          : rawLines.filter((line) => !(line.kind === "tuple" && line.definition !== undefined));
+    const skipHiddenPartition = depth === 0 && rootTupleMode === "exclude";
     const partitioned =
-      hiddenFields === undefined
-        ? { visibleLines: rawLines, hiddenItems: [] as readonly HiddenFieldItem[] }
-        : hiddenFields.partitionLines(replica, parent, parentPath, rawLines, {
+      hiddenFields === undefined || skipHiddenPartition
+        ? { visibleLines: scopedLines, hiddenItems: [] as readonly HiddenFieldItem[] }
+        : hiddenFields.partitionLines(replica, parent, parentPath, scopedLines, {
             isTrashRoot,
             inSearchExpression,
           });

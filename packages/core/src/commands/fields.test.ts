@@ -21,6 +21,7 @@ import {
   editText,
   findOrCreateJournalPart,
   insertOptionalField,
+  insertReference,
   isProjected,
   makeFieldDiscoverable,
   removeOptionalField,
@@ -38,6 +39,7 @@ import {
   type NodeId,
 } from "../index.ts";
 import { removeTemplate } from "../operations/tags.ts";
+import { newNodeId } from "../store/node-id.ts";
 import { editorCommand } from "../workspace/command-scope.ts";
 
 function open(t: TestContext, peer = 1n): Workspace {
@@ -444,6 +446,82 @@ test("when-default compares ordered multi-value defaults, handles materialized e
   equal(w.isFieldValueEmpty(checkTuple), false);
   ok(w.execute(toggleCheckboxField, checkTuple));
   equal(w.isFieldValueEmpty(checkTuple), false);
+});
+
+test("field visibility rejects bare field-def refs in when-default, distinguishes journal computed names, counts descriptions as non-empty, and exempts command/metanode/viewDef roots", (t) => {
+  const w = open(t);
+
+  // #5: Bare field-definition reference listed in a template is not a template tuple; instance empty tuple must not hide under when-default.
+  const tag = w.execute(createSupertag, "Brief");
+  const ownerNote = named(w, "Seed");
+  const seedLeaf = w.execute(create, ownerNote)!;
+  const seedTuple = w.execute(becomeTuple, { parent: ownerNote, node: seedLeaf }, { name: "RefField" }, "")!;
+  const refFieldDef = w.readOutline(ownerNote).rows.find((r) => r.node === seedTuple)!.definition as NodeId;
+  ok(w.execute(makeFieldDiscoverable, refFieldDef));
+  ok(w.execute(configureField, refFieldDef, { hideField: "when-default" }));
+  ok(w.execute(insertReference, { workspace: w.id, node: refFieldDef }, { kind: "insert", parent: tag }));
+  const inst = named(w, "Brief 1");
+  ok(w.execute(addTag, [inst], tag));
+  const instLeaf = w.execute(create, inst)!;
+  const instTuple = w.execute(becomeTuple, { parent: inst, node: instLeaf }, { id: refFieldDef }, "")!;
+  equal(w.shouldHideField(instTuple, { host: inst }), false);
+
+  // #6: Day journal node (2026-04-18) matches same day journal node but does not collide with a plain node named "2026-04-18 - Saturday".
+  const dayNode = w.execute(findOrCreateJournalPart, "2026-04-18", "day");
+  const dayTplLeaf = w.execute(create, tag)!;
+  const dayTplTuple = w.execute(becomeTuple, { parent: tag, node: dayTplLeaf }, { name: "TargetDay" }, "")!;
+  const dayDef = w.readOutline(tag).rows.find((r) => r.node === dayTplTuple)!.definition as NodeId;
+  ok(w.execute(replaceFieldValue, dayTplTuple, dayNode));
+  ok(w.execute(configureField, dayDef, { hideField: "when-default" }));
+
+  const inst2 = named(w, "Brief 2");
+  ok(w.execute(addTag, [inst2], tag));
+  const inst2DayTuple = w.readOutline(inst2).rows.find((r) => r.definition === dayDef)!.node;
+  equal(w.shouldHideField(inst2DayTuple, { host: inst2 }), true);
+
+  const plainSameLabel = named(w, "2026-04-18 - Saturday");
+  ok(w.execute(replaceFieldValue, inst2DayTuple, plainSameLabel));
+  equal(w.shouldHideField(inst2DayTuple, { host: inst2 }), false);
+
+  // #7: Empty-title node with non-empty description counts as non-empty for isFieldValueEmpty and when-empty/when-not-empty.
+  const descOnlyId = newNodeId();
+  w.execute(
+    editorCommand((writer) => {
+      writer.create([{ id: descOnlyId, parent: w.system.home, listed: true, description: "Has details" }]);
+    }),
+  );
+  const descHost = named(w, "DescHost");
+  const descLeaf = w.execute(create, descHost)!;
+  const descTuple = w.execute(becomeTuple, { parent: descHost, node: descLeaf }, { name: "Details" }, "")!;
+  const descDef = w.readOutline(descHost).rows.find((r) => r.node === descTuple)!.definition as NodeId;
+  ok(w.execute(replaceFieldValue, descTuple, descOnlyId));
+  equal(w.isFieldValueEmpty(descTuple), false);
+  ok(w.execute(configureField, descDef, { hideField: "when-empty" }));
+  equal(w.shouldHideField(descTuple, { host: descHost }), false);
+  ok(w.execute(configureField, descDef, { hideField: "when-not-empty" }));
+  equal(w.shouldHideField(descTuple, { host: descHost }), true);
+
+  // #8: command, metanode, and viewDef roots (and their descendants) suppress field hiding.
+  ok(w.execute(configureField, descDef, { hideField: "always" }));
+  for (const kind of ["command", "metanode", "viewDef"] as const) {
+    const configRoot = newNodeId();
+    const configChild = newNodeId();
+    const childTuple = newNodeId();
+    const childVal = newNodeId();
+    w.execute(
+      editorCommand((writer) => {
+        writer.create([
+          { id: configRoot, parent: w.system.home, listed: true, kind },
+          { id: configChild, parent: configRoot, listed: true },
+          { id: childTuple, parent: configChild, listed: true, kind: "tuple", tupleDefinitionId: descDef },
+          { id: childVal, parent: childTuple, listed: true },
+        ]);
+      }),
+    );
+    equal(w.isFieldVisibilityConfiguration(configRoot), true);
+    equal(w.isFieldVisibilityConfiguration(configChild), true);
+    equal(w.shouldHideField(childTuple, { host: configChild }), false);
+  }
 });
 
 test("toggleCheckboxField syncs bidirectional Done state via system yes/no nodes, and autoInit fills date marks", (t) => {

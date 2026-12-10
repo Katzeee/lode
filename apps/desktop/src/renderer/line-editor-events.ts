@@ -13,6 +13,11 @@ import { detectTagTriggerText, type TagTrigger } from "./tag-trigger.ts";
 
 export type LineRange = { start: number; end: number; caretX?: number };
 export type CopyReferencePayload = Readonly<{ reference: NodeReference; label: string }>;
+export type FocusFallback = Readonly<{
+  key: string;
+  pathKey?: string;
+  offset?: number;
+}>;
 export type Focus = {
   key: string;
   /** Exact occurrence pathKey when targeting one occurrence of a node that may appear multiple times. */
@@ -21,6 +26,8 @@ export type Focus = {
   end?: number;
   targetX?: number;
   fromDirection?: "up" | "down";
+  /** Optional target used on post-commit flush when the primary value target is not mounted. */
+  fallback?: FocusFallback;
   sequence: number;
 };
 

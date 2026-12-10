@@ -122,6 +122,7 @@ export function NodeTableView({
   title,
   viewItems: providedViewItems,
   homepageSupertag,
+  excludeOwnFields = false,
   createRowSignal = 0,
 }: NodeViewProps) {
   const { t } = useI18n();
@@ -160,6 +161,7 @@ export function NodeTableView({
     viewItems,
     defaultCollapseTopLevel: true,
     excludeFieldDefinitions: columnSet,
+    rootTupleMode: excludeOwnFields ? "exclude" : "all",
     createDraftNode:
       queryTag === undefined
         ? undefined

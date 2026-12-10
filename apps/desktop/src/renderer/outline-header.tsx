@@ -167,8 +167,7 @@ type OutlinePageBarProps = Readonly<{
   title: string;
   breadcrumbs: readonly BreadcrumbItem[];
   closing: boolean;
-  offersChildInput: boolean;
-  isSchemaRoot?: boolean;
+  headerTarget: PageHeaderTarget;
   viewContext?: CommandViewContext;
   banner?: ReactNode;
   back?: Readonly<{ label: string; onSelect: () => void }>;
@@ -178,7 +177,6 @@ type OutlinePageBarProps = Readonly<{
   onHistory: (action: "undo" | "redo") => void;
   onOpenNode: (node: NodeAddress) => void;
   onOpenCreateSupertag?: () => void;
-  onPasteReferenceInRoot: () => void;
 }>;
 
 export function OutlinePageBar({
@@ -187,8 +185,7 @@ export function OutlinePageBar({
   title,
   breadcrumbs,
   closing,
-  offersChildInput,
-  isSchemaRoot = false,
+  headerTarget,
   viewContext,
   banner,
   back,
@@ -198,7 +195,6 @@ export function OutlinePageBar({
   onHistory,
   onOpenNode,
   onOpenCreateSupertag,
-  onPasteReferenceInRoot,
 }: OutlinePageBarProps) {
   const { t } = useI18n();
   const commandHost = useCommandHost();
@@ -213,14 +209,6 @@ export function OutlinePageBar({
   );
   const hasFormattedDate = journalDate !== undefined && !isCustomJournalName(journalDate, plainText(header.name));
 
-  const headerTarget: PageHeaderTarget = {
-    kind: "page-header",
-    node: root,
-    title,
-    offersChildInput,
-    isSchemaRoot,
-    onPasteInRoot: onPasteReferenceInRoot,
-  };
   const activateHeaderSurface = useHeaderCommandSurface(headerTarget, viewContext);
   const contextMenu = (
     <CommandMenuItems

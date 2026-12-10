@@ -50,6 +50,29 @@ export function isoWeek(day: Date): { year: number; number: number; monday: Date
   return { year, number, monday };
 }
 
+/** Canonical stored name generated for a journal period node before any user rename. */
+export function canonicalJournalName(journal: JournalDate): string {
+  const day = parseJournalDate(journal.date);
+  switch (journal.granularity) {
+    case "year":
+      return String(isoWeek(day).year).padStart(4, "0");
+    case "month":
+      return journal.date.slice(0, 7);
+    case "week":
+      return `Week ${String(isoWeek(day).number).padStart(2, "0")}`;
+    case "day": {
+      const weekday = new Intl.DateTimeFormat("en", { weekday: "long", timeZone: "UTC" }).format(day);
+      return `${journal.date} - ${weekday}`;
+    }
+  }
+}
+
+/** Whether a journal period node's stored name was customized away from its canonical period label. */
+export function isCustomJournalName(journal: JournalDate, rawName: string): boolean {
+  const trimmed = rawName.trim();
+  return trimmed !== "" && trimmed !== canonicalJournalName(journal);
+}
+
 /** Moves by whole periods, including across ISO week-years, leap days and short months. */
 export function shiftJournalDate(date: string, granularity: JournalGranularity, offset: number): JournalDate {
   if (!Number.isSafeInteger(offset)) {

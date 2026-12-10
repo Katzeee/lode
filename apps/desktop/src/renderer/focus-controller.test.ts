@@ -61,3 +61,44 @@ test("abortPending cancels a queued target on manual focus while ignoring focus 
   controller.register("home/b", "b", (focus) => seen.push(focus));
   deepStrictEqual(seen, [req("home/a", "a", 2, 1)]);
 });
+
+test("flushPending falls back to fallback target only when the primary value target is not mounted", () => {
+  const controller = new FocusController();
+  const valueSeen: Focus[] = [];
+  const labelSeen: Focus[] = [];
+
+  controller.register("home/tuple", "tuple", (focus) => labelSeen.push(focus));
+
+  // Primary value target missing after commit -> falls back cleanly to tuple label.
+  controller.focusAfterCommit(
+    {
+      key: "val",
+      pathKey: "home/tuple/val",
+      offset: 0,
+      sequence: 1,
+      fallback: { key: "tuple", pathKey: "home/tuple" },
+    },
+    true,
+  );
+  strictEqual(controller.flushPending(), true);
+  strictEqual(valueSeen.length, 0);
+  strictEqual(labelSeen.length, 1);
+  strictEqual(labelSeen[0]!.pathKey, "home/tuple");
+
+  // When primary value target mounts (e.g. vertical Checkbox LineEditor or horizontal Checkbox control), primary wins.
+  controller.register("home/tuple/val", "val", (focus) => valueSeen.push(focus));
+  controller.focusAfterCommit(
+    {
+      key: "val",
+      pathKey: "home/tuple/val",
+      offset: 0,
+      sequence: 2,
+      fallback: { key: "tuple", pathKey: "home/tuple" },
+    },
+    true,
+  );
+  strictEqual(controller.flushPending(), true);
+  strictEqual(valueSeen.length, 1);
+  strictEqual(valueSeen[0]!.pathKey, "home/tuple/val");
+  strictEqual(labelSeen.length, 1);
+});

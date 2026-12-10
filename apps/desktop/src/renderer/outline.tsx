@@ -205,12 +205,10 @@ function OutlinePageBody({
         banner={pageBanner}
         breadcrumbs={breadcrumbItems}
         closing={closing}
-        isSchemaRoot={isSchemaRoot}
-        offersChildInput={rootHeader.offersChildInput}
+        headerTarget={pageHeaderTarget}
         onHistory={pane.history}
         onOpenCreateSupertag={isSchemaRoot ? commandHost.ui.openCreateSupertag : undefined}
         onOpenNode={onOpenNode}
-        onPasteReferenceInRoot={() => pane.pasteInParent(root, rootPath)}
         replica={replica}
         root={root}
         title={title}
