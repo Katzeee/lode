@@ -88,7 +88,6 @@ type TableFieldCellProps = Readonly<{
   fieldId: NodeId;
   tupleAddress: NodeAddress | undefined;
   tupleDefinition: NodeAddress | undefined;
-  onFocusControl?: () => void;
 }>;
 
 function sameOptionalAddress(a: NodeAddress | undefined, b: NodeAddress | undefined): boolean {
@@ -109,7 +108,6 @@ export const TableFieldCell = memo(function TableFieldCellImpl({
   fieldId,
   tupleAddress,
   tupleDefinition,
-  onFocusControl,
 }: TableFieldCellProps) {
   const { replica, closing } = useNodeTreePane();
 
@@ -130,7 +128,6 @@ export const TableFieldCell = memo(function TableFieldCellImpl({
           closing={closing}
           context="table"
           fieldDefinition={tupleDefinition ?? fieldId}
-          onFocusControl={onFocusControl}
           tupleAddress={tupleAddress}
           tuplePath={tuplePath}
         />

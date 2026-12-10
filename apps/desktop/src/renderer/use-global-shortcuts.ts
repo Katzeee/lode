@@ -8,6 +8,39 @@ import type { CommandContext, CommandTarget, CommandViewContext, RegistryCommand
 import { matchCommand } from "./keybindings.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
+const INTERACTIVE_CONTROL_SELECTOR = [
+  "button",
+  "a[href]",
+  "select",
+  "input",
+  "textarea",
+  '[contenteditable="true"]',
+  '[role="button"]',
+  '[role="checkbox"]',
+  '[role="switch"]',
+  '[role="combobox"]',
+  '[role="menuitem"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
+  '[role="option"]',
+  '[role="radio"]',
+  '[role="slider"]',
+  '[role="spinbutton"]',
+  '[role="tab"]',
+].join(", ");
+
+type FocusTargetLike = Readonly<{
+  closest: (selector: string) => unknown;
+  isContentEditable?: boolean;
+}>;
+
+/** True when keyboard focus sits inside an interactive control or editable surface that owns its own Backspace/Delete/key handling. */
+export function isInteractiveControlTarget(target: FocusTargetLike | null): boolean {
+  return (
+    target !== null && (target.isContentEditable === true || target.closest(INTERACTIVE_CONTROL_SELECTOR) !== null)
+  );
+}
+
 type Options = Readonly<{
   sessions: WorkspaceSessions | undefined;
   activeWorkspace: Workspace | undefined;
@@ -74,8 +107,13 @@ export function useGlobalShortcuts({
         return;
       }
 
-      // Selection-mode shortcuts when focus is outside a LineEditor textbox.
-      if (activeTarget?.kind === "outline-rows" && activeTarget.selectedRows.length > 0) {
+      // Selection-mode shortcuts only apply when focus is outside interactive controls and text editors
+      // (selected LineEditors handle their own keydown; blurred selection lives on body/containers).
+      if (
+        !isInteractiveControlTarget(target) &&
+        activeTarget?.kind === "outline-rows" &&
+        activeTarget.selectedRows.length > 0
+      ) {
         if (outlineCmd === "outline.selectUp" || outlineCmd === "outline.selectDown") {
           if (surface?.stepSelection?.(outlineCmd === "outline.selectUp" ? "up" : "down") === true) {
             event.preventDefault();

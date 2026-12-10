@@ -32,7 +32,6 @@ type FieldValueControlProps = Readonly<{
   fieldDefinition: NodeAddress | undefined;
   context: FieldValueContext;
   closing: boolean;
-  onFocusControl?: () => void;
 }>;
 
 export function FieldValueControl({
@@ -41,7 +40,6 @@ export function FieldValueControl({
   fieldDefinition,
   context,
   closing,
-  onFocusControl,
 }: FieldValueControlProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
@@ -116,7 +114,6 @@ export function FieldValueControl({
           checked={checkboxChecked}
           disabled={closing}
           onCheckedChange={() => void replica.execute(toggleCheckboxField, tupleAddress)}
-          onFocus={onFocusControl}
           ref={checkboxRef}
           size="sm"
         />
@@ -147,19 +144,17 @@ export function FieldValueControl({
 
   if (isOptionsPicker) {
     const picker = (
-      <Box onFocus={onFocusControl}>
-        <FieldOptionPicker
-          closing={closing}
-          config={config}
-          context={context}
-          fieldDefinition={fieldDefinition}
-          onAddEmptyValue={addEmptyValue}
-          placeholder={placeholder}
-          replica={replica}
-          tupleAddress={tupleAddress}
-          valueNodes={valueNodes}
-        />
-      </Box>
+      <FieldOptionPicker
+        closing={closing}
+        config={config}
+        context={context}
+        fieldDefinition={fieldDefinition}
+        onAddEmptyValue={addEmptyValue}
+        placeholder={placeholder}
+        replica={replica}
+        tupleAddress={tupleAddress}
+        valueNodes={valueNodes}
+      />
     );
     return hasValues ? (
       <Flex align="start" gap="1">
@@ -173,15 +168,13 @@ export function FieldValueControl({
 
   if (config.dataType === "date") {
     const datePopover = (
-      <Box onFocus={onFocusControl}>
-        <FieldDatePopover
-          closing={closing}
-          hasValues={hasValues}
-          placeholder={placeholder}
-          replica={replica}
-          tupleAddress={tupleAddress}
-        />
-      </Box>
+      <FieldDatePopover
+        closing={closing}
+        hasValues={hasValues}
+        placeholder={placeholder}
+        replica={replica}
+        tupleAddress={tupleAddress}
+      />
     );
     return hasValues ? (
       <Flex align="start" gap="1">
@@ -195,11 +188,9 @@ export function FieldValueControl({
 
   if (!hasValues) {
     return (
-      <Box onFocus={onFocusControl}>
-        <Outline.Root inset="inline">
-          <Outline.Placeholder disabled={closing} label={placeholder} onActivate={addEmptyValue} />
-        </Outline.Root>
-      </Box>
+      <Outline.Root inset="inline">
+        <Outline.Placeholder disabled={closing} label={placeholder} onActivate={addEmptyValue} />
+      </Outline.Root>
     );
   }
 
@@ -214,7 +205,6 @@ export function FieldValueControl({
           <IconButton
             aria-label={t("field.openUrl")}
             onClick={() => void window.open(openableUrl, "_blank", "noopener,noreferrer")}
-            onFocus={onFocusControl}
             size="sm"
             variant="ghost"
           >
@@ -224,13 +214,7 @@ export function FieldValueControl({
       )}
       {canAddExtraValue && (
         <Tooltip content={t("field.addValue")}>
-          <IconButton
-            aria-label={t("field.addValue")}
-            onClick={addEmptyValue}
-            onFocus={onFocusControl}
-            size="sm"
-            variant="ghost"
-          >
+          <IconButton aria-label={t("field.addValue")} onClick={addEmptyValue} size="sm" variant="ghost">
             <Icon glyph={Plus} size="xs" />
           </IconButton>
         </Tooltip>

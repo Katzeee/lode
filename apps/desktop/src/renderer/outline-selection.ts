@@ -190,15 +190,22 @@ export function isRowEffectivelySelected(selection: OutlineSelection, pathKey: s
   return selection.paths.has(pathKey) || hasSelectedAncestor(selection.paths, pathKey);
 }
 
-export type RowFocusMode = "row" | "control";
+export type FocusRetentionContext = Readonly<{
+  inOverlay: boolean;
+  isOwnRowTextbox: boolean;
+  rowPathKey?: string;
+}>;
 
-/** Row selection stays intact only when focus returns to an explicitly selected row's own editor. */
-export function shouldClearSelectionOnRowFocus(
+/** Keeps selection alive only for overlays (Command Line, menus) or returning focus to an explicitly selected row's editor. */
+export function shouldClearSelectionOnFocusTarget(
   selection: OutlineSelection,
-  pathKey: string,
-  mode: RowFocusMode = "row",
+  context: FocusRetentionContext,
 ): boolean {
-  return hasSelection(selection) && (mode === "control" || !selection.paths.has(pathKey));
+  return (
+    hasSelection(selection) &&
+    !context.inOverlay &&
+    !(context.isOwnRowTextbox && context.rowPathKey !== undefined && selection.paths.has(context.rowPathKey))
+  );
 }
 
 /** Every explicitly selected row in visible order (used by node-property commands like Done and Tag). */

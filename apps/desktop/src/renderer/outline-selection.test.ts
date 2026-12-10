@@ -28,10 +28,11 @@ import {
   selectAllVisibleRows,
   selectPathRange,
   selectSinglePath,
-  shouldClearSelectionOnRowFocus,
+  shouldClearSelectionOnFocusTarget,
   stepShiftSelection,
   toggleSelectedPath,
 } from "./outline-selection.ts";
+import { isInteractiveControlTarget } from "./use-global-shortcuts.ts";
 import { viewAccountFor } from "./node-view-helpers.ts";
 import { buildOutlineTree } from "./workspace-helpers.ts";
 
@@ -276,18 +277,58 @@ test("materialization-invariant copyId pathKey keeps selection and expandedOverr
   }
 });
 
-test("row focus clears selection on descendant rows and interactive controls, preserving only an explicitly selected row editor", () => {
+test("focus-target selection boundary preserves overlays and explicitly selected row editors, clears controls and descendants, and global shortcut guard blocks interactive controls", () => {
   const parentSelected = selectSinglePath("root/parent");
-  strictEqual(shouldClearSelectionOnRowFocus(EMPTY_SELECTION, "root/parent", "row"), false);
-  strictEqual(shouldClearSelectionOnRowFocus(EMPTY_SELECTION, "root/parent", "control"), false);
-  // Returning focus to the explicitly selected row's own editor keeps row selection intact (e.g. closing command palette).
-  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/parent", "row"), false);
-  // Focusing an interactive control on the selected row itself (leading Done checkbox or Table cell control) exits row selection.
-  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/parent", "control"), true);
-  // Focusing a descendant row (e.g. revealed child field or value editor) exits ancestor selection even though the descendant is visually highlighted.
+  // No selection -> never clears.
+  strictEqual(shouldClearSelectionOnFocusTarget(EMPTY_SELECTION, { inOverlay: false, isOwnRowTextbox: false }), false);
+  // Overlays (Command Line dialog, context menus, option listboxes) preserve selection while open.
+  strictEqual(shouldClearSelectionOnFocusTarget(parentSelected, { inOverlay: true, isOwnRowTextbox: false }), false);
+  // Returning focus to the explicitly selected row's own editor preserves selection (e.g. closing Ctrl+K).
+  strictEqual(
+    shouldClearSelectionOnFocusTarget(parentSelected, {
+      inOverlay: false,
+      isOwnRowTextbox: true,
+      rowPathKey: "root/parent",
+    }),
+    false,
+  );
+  // Focusing any interactive control (hidden-fields toggle button, checkbox, tag chip, toolbar button) exits selection.
+  strictEqual(shouldClearSelectionOnFocusTarget(parentSelected, { inOverlay: false, isOwnRowTextbox: false }), true);
+  // Focusing a descendant row's editor exits ancestor selection even though the descendant is visually highlighted.
   strictEqual(isRowEffectivelySelected(parentSelected, "root/parent/field"), true);
-  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/parent/field", "row"), true);
-  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/parent/field", "control"), true);
-  // Focusing an unrelated row also clears selection.
-  strictEqual(shouldClearSelectionOnRowFocus(parentSelected, "root/sibling", "row"), true);
+  strictEqual(
+    shouldClearSelectionOnFocusTarget(parentSelected, {
+      inOverlay: false,
+      isOwnRowTextbox: true,
+      rowPathKey: "root/parent/field",
+    }),
+    true,
+  );
+  // Focusing an unrelated or non-row textbox (e.g. column header, search query, another surface) exits selection.
+  strictEqual(
+    shouldClearSelectionOnFocusTarget(parentSelected, {
+      inOverlay: false,
+      isOwnRowTextbox: true,
+      rowPathKey: "root/sibling",
+    }),
+    true,
+  );
+  strictEqual(
+    shouldClearSelectionOnFocusTarget(parentSelected, {
+      inOverlay: false,
+      isOwnRowTextbox: false,
+      rowPathKey: undefined,
+    }),
+    true,
+  );
+
+  // Global shortcut interactive-control guard: blocks controls & contenteditable, allows body / non-interactive targets.
+  const match = (matched: boolean, isContentEditable = false) => ({
+    closest: () => (matched ? {} : null),
+    isContentEditable,
+  });
+  strictEqual(isInteractiveControlTarget(null), false);
+  strictEqual(isInteractiveControlTarget(match(false)), false);
+  strictEqual(isInteractiveControlTarget(match(true)), true);
+  strictEqual(isInteractiveControlTarget(match(false, true)), true);
 });

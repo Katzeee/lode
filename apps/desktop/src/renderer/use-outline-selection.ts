@@ -21,11 +21,10 @@ import {
   selectAllVisibleRows,
   selectPathRange,
   selectSinglePath,
-  shouldClearSelectionOnRowFocus,
+  shouldClearSelectionOnFocusTarget,
   stepShiftSelection,
   toggleSelectedPath,
   type OutlineSelection,
-  type RowFocusMode,
   type RowVerticalBounds,
 } from "./outline-selection.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
@@ -86,6 +85,41 @@ export function useOutlineSelection({
   const selectedTopLevel = useMemo(() => resolveTopLevelRows(selection, visible), [selection, visible]);
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
+  const selectionActive = hasSelection(selection);
+
+  // Single selection-lifetime boundary: while rows are selected, focusing any non-overlay element
+  // outside an explicitly selected row's own textbox exits row selection (matching reference behavior
+  // without coupling individual controls like hidden-field toggles, checkboxes, or chips to selection).
+  useEffect(() => {
+    if (!selectionActive) {
+      return;
+    }
+    const onDocumentFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (!(target instanceof HTMLElement) || target === document.body || target === document.documentElement) {
+        return;
+      }
+      const container = rootRef.current;
+      const inOverlay = target.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null;
+      const textbox = target.closest<HTMLElement>('[role="textbox"]');
+      const rowEl =
+        textbox !== null && container !== null && container.contains(textbox)
+          ? textbox.closest<HTMLElement>("[data-outline-row]")
+          : null;
+      const isOwnRowTextbox = rowEl !== null && container !== null && container.contains(rowEl);
+      if (
+        shouldClearSelectionOnFocusTarget(selectionRef.current, {
+          inOverlay,
+          isOwnRowTextbox,
+          rowPathKey: isOwnRowTextbox ? rowEl.dataset.outlineRow : undefined,
+        })
+      ) {
+        setRawSelection(EMPTY_SELECTION);
+      }
+    };
+    document.addEventListener("focusin", onDocumentFocusIn);
+    return () => document.removeEventListener("focusin", onDocumentFocusIn);
+  }, [rootRef, selectionActive]);
 
   const getFocusedPathKey = useCallback(() => focusedPathKeyRef.current, []);
   const clearSelection = useCallback(() => setRawSelection(EMPTY_SELECTION), []);
@@ -132,9 +166,9 @@ export function useOutlineSelection({
   }, []);
 
   const onRowFocus = useCallback(
-    (row: TreeRow, mode: RowFocusMode = "row") => {
+    (row: TreeRow) => {
       focusController.abortPending();
-      if (shouldClearSelectionOnRowFocus(selectionRef.current, row.pathKey, mode)) {
+      if (hasSelection(selectionRef.current) && !selectionRef.current.paths.has(row.pathKey)) {
         setRawSelection(EMPTY_SELECTION);
       }
       focusedPathKeyRef.current = row.pathKey;
