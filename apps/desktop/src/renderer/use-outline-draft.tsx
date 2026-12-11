@@ -7,15 +7,9 @@ import { useI18n } from "../i18n/react.tsx";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type LineAction } from "./line-editor.tsx";
 import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
+import { runDraftAction } from "./outline-actions.ts";
 import { interceptDraftTextInput } from "./outline-row-controls.tsx";
-import {
-  extendPath,
-  pathKeyOf,
-  runsTextLength,
-  stableAddressKey,
-  type NodePath,
-  type TreeRow,
-} from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, stableAddressKey, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
   root: NodeAddress;
@@ -55,7 +49,7 @@ export function useOutlineDraft({
     caret: number,
     openTagAnchor?: number,
   ) => {
-    if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
+    if (closing || !delta.some((op) => "insert" in op && op.insert.length > 0)) {
       return;
     }
     let node: NodeAddress | undefined;
@@ -75,45 +69,18 @@ export function useOutlineDraft({
     }
   };
 
-  const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction): boolean => {
-    if (action === "outline.enter") {
-      // On a live search container, pressing Enter on an empty draft keeps the draft editable
-      // instead of creating an empty untitled node that may not stay visible or focused.
-      if (replica.readNodeHeader(parent).kind === "search") {
-        return true;
-      }
-      const created = spawnDraft(parent);
-      if (created !== undefined) {
-        pane.clearDraft();
-        const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, created)));
-        pane.directFocus(created, 0, undefined, targetPath);
-      }
-      return true;
-    }
-    if (action === "outline.undo" || action === "outline.redo") {
-      pane.history(action === "outline.undo" ? "undo" : "redo");
-      return true;
-    }
-    if (action === "outline.escape" || action === "nav.zoomOut") {
-      pane.clearDraft();
-      if (action === "nav.zoomOut") {
-        pane.onZoomOut();
-      }
-      return true;
-    }
-    if (action === "outline.backspaceStart" || action === "outline.moveUp") {
-      pane.clearDraft();
-      const parentPathKey = pathKeyOf(parentPath);
-      const target = sameAddress(parent, root) ? visible.at(-1) : visible.find((row) => row.pathKey === parentPathKey);
-      if (target !== undefined) {
-        pane.directFocus(target.line.node, runsTextLength(target.line.name), undefined, target.pathKey);
-      } else if (!sameAddress(parent, root)) {
-        pane.directFocus(parent, 0, undefined, parentPathKey);
-      }
-      return true;
-    }
-    return false;
-  };
+  const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction): boolean =>
+    runDraftAction(parent, parentPath, action, {
+      replica,
+      root,
+      visible,
+      closing,
+      spawnDraft,
+      history: pane.history,
+      clearDraft: pane.clearDraft,
+      directFocus: pane.directFocus,
+      onZoomOut: pane.onZoomOut,
+    });
 
   const activateDraftSurface = () => {
     clearSelection();

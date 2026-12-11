@@ -24,7 +24,6 @@ type ColumnHeaderEditorProps = Readonly<{
   replica: Workspace;
   fieldId: NodeId;
   runs: readonly OutlineNameRun[];
-  closing?: boolean;
   writable: boolean;
   autoFocus?: boolean;
   onAutoFocused?: () => void;
@@ -34,12 +33,12 @@ export function ColumnHeaderEditor({
   replica,
   fieldId,
   runs,
-  closing = false,
   writable,
   autoFocus = false,
   onAutoFocused,
 }: ColumnHeaderEditorProps) {
   const { t } = useI18n();
+  const pane = useNodeTreePane();
   const [focus, setFocus] = useState<Focus>();
   const fieldTarget: PageHeaderTarget = {
     kind: "page-header",
@@ -64,15 +63,8 @@ export function ColumnHeaderEditor({
   return (
     <LineEditor
       act={(action) => {
-        if (closing) {
-          return false;
-        }
-        if (action === "outline.undo") {
-          replica.undo();
-          return true;
-        }
-        if (action === "outline.redo") {
-          replica.redo();
+        if (action === "outline.undo" || action === "outline.redo") {
+          pane.history(action === "outline.undo" ? "undo" : "redo");
           return true;
         }
         return false;

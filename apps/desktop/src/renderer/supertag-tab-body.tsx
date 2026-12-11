@@ -176,12 +176,8 @@ export function SupertagTabBody({
         content={
           <LineEditor
             act={(action) => {
-              if (!closing && action === "outline.undo") {
-                replica.undo();
-                return true;
-              }
-              if (!closing && action === "outline.redo") {
-                replica.redo();
+              if (action === "outline.undo" || action === "outline.redo") {
+                pane.history(action === "outline.undo" ? "undo" : "redo");
                 return true;
               }
               if (action === "nav.zoomIn") {

@@ -2,6 +2,8 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { EditorState, TextSelection } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import {
   addTag,
   convertToSearch,
@@ -21,7 +23,10 @@ import { createTranslator } from "../i18n/index.ts";
 import { createPinFor } from "./commands/pin.ts";
 import { executeRegistryCommand } from "./commands/registry.ts";
 import type { CommandContext, RegistryCommandId } from "./commands/types.ts";
-import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
+import { lineDocument, lineSchema } from "./line-document.ts";
+import type { CompositionState, LineEditorProps } from "./line-editor-events.ts";
+import { handleLineKeyDown } from "./line-shortcuts.ts";
+import { runDraftAction, runOutlineAction, runWorkspaceHistory, type ActionContext } from "./outline-actions.ts";
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
 import { buildOutlineTree, plainText, type BuildOutlineOptions, type TreeRow } from "./workspace-helpers.ts";
 
@@ -382,6 +387,92 @@ test("reordering under hidden table columns resolves the real unfiltered target 
     deepStrictEqual(
       hostRow.children.map((child) => plainText(child.line.name)),
       ["ItemA", "ItemB", "ItemC"],
+    );
+  } finally {
+    workspace.close();
+  }
+});
+
+test("focused draft blocks undo/redo once window enters closing, while an open read-only label still supports undo", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const home = workspace.system.home;
+    const item = workspace.execute(create, home)!;
+    workspace.execute(editText, item, [{ insert: "Created" }]);
+    const versionBeforeClose = workspace.version();
+
+    const doc = lineDocument([]);
+    const view = {
+      composing: false,
+      state: EditorState.create({ schema: lineSchema, doc, selection: TextSelection.create(doc, 1) }),
+      endOfTextblock: () => true,
+    } as unknown as EditorView;
+    const mod = process.platform === "darwin" ? { metaKey: true } : { ctrlKey: true };
+    const undoKey = {
+      key: "z",
+      code: "KeyZ",
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      isComposing: false,
+      keyCode: 0,
+      preventDefault: () => {},
+      ...mod,
+    } as KeyboardEvent;
+    const redoKey = { ...undoKey, shiftKey: true } as KeyboardEvent;
+    const ime: CompositionState = { phase: "idle", baseline: null, timer: undefined };
+    const callbacks = { flushComposition: () => {}, dismissSelectionToolbar: () => {} };
+
+    let closing = true;
+    const draftProps = (): LineEditorProps => ({
+      runs: [],
+      writable: !closing,
+      act: (action) =>
+        runDraftAction(home, [home], action, {
+          replica: workspace,
+          root: home,
+          visible: [],
+          closing,
+          spawnDraft: (parent) => workspace.execute(create, parent),
+          history: (kind) => runWorkspaceHistory(workspace, kind, closing),
+          clearDraft: () => {},
+          directFocus: () => {},
+          onZoomOut: () => {},
+        }),
+    });
+
+    // While closing, Undo/Redo on a focused draft are consumed without mutating the workspace.
+    strictEqual(handleLineKeyDown(view, undoKey, draftProps(), ime, callbacks), true);
+    strictEqual(handleLineKeyDown(view, redoKey, draftProps(), ime, callbacks), true);
+    deepStrictEqual(workspace.version(), versionBeforeClose);
+    deepStrictEqual(
+      workspace.readOutline(home).rows.map((row) => plainText(row.name)),
+      ["Created"],
+    );
+
+    // While open, a read-only label (writable: false) still routes Undo/Redo through the shared history guard.
+    closing = false;
+    const readOnlyLabelProps: LineEditorProps = {
+      runs: [{ text: "Stage" }],
+      writable: false,
+      act: (action) => {
+        if (action === "outline.undo" || action === "outline.redo") {
+          runWorkspaceHistory(workspace, action === "outline.undo" ? "undo" : "redo", closing);
+          return true;
+        }
+        return false;
+      },
+    };
+    strictEqual(handleLineKeyDown(view, undoKey, readOnlyLabelProps, ime, callbacks), true);
+    deepStrictEqual(
+      workspace.readOutline(home).rows.map((row) => plainText(row.name)),
+      [""],
+    );
+    strictEqual(handleLineKeyDown(view, redoKey, readOnlyLabelProps, ime, callbacks), true);
+    deepStrictEqual(
+      workspace.readOutline(home).rows.map((row) => plainText(row.name)),
+      ["Created"],
     );
   } finally {
     workspace.close();

@@ -8,6 +8,7 @@ import { writeReferenceClipboard } from "./clipboard.ts";
 import type { ActiveCommandSurface, CommandHostApi, CommandHostProviderProps, HostEnv } from "./command-host-types.ts";
 import { CommandLineDialog } from "./command-line-dialog.tsx";
 import { executeRegistryCommand } from "./commands/registry.ts";
+import { runWorkspaceHistory } from "./outline-actions.ts";
 import type {
   CommandContext,
   CommandTarget,
@@ -93,13 +94,8 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       },
       history: (action) => {
         const { activeWorkspace: replica, closing: isClosing } = envRef.current;
-        if (replica === undefined || isClosing) {
-          return;
-        }
-        if (action === "undo") {
-          replica.undo();
-        } else {
-          replica.redo();
+        if (replica !== undefined) {
+          runWorkspaceHistory(replica, action, isClosing);
         }
       },
     }),
@@ -119,7 +115,9 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
           : {
               ...ui,
               copyReference: (node, label) => copyReference(replicaOverride, node, label),
-              history: (action) => (action === "undo" ? replicaOverride.undo() : replicaOverride.redo()),
+              history: (action) => {
+                runWorkspaceHistory(replicaOverride, action, envRef.current.closing);
+              },
             };
       return {
         sessions: env.sessions,

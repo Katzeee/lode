@@ -153,7 +153,6 @@ export function TableFieldColumnHead({
             <Box flexGrow="1" minWidth="0">
               <ColumnHeaderEditor
                 autoFocus={autoFocus}
-                closing={closing}
                 fieldId={fieldId}
                 onAutoFocused={onAutoFocused}
                 replica={replica}

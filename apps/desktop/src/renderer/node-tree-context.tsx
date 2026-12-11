@@ -7,6 +7,7 @@ import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { FocusController } from "./focus-controller.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
+import { runWorkspaceHistory } from "./outline-actions.ts";
 import { pasteClipboardRow } from "./reference-dialogs.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
@@ -117,17 +118,22 @@ export function NodeTreeProvider({
   markPendingRef.current = focus.markPendingCommit;
   const callbacksRef = useRef({ onOpenNode, onOpenConfigure, onZoomOut, onRestoreFromTrash });
   callbacksRef.current = { onOpenNode, onOpenConfigure, onZoomOut, onRestoreFromTrash };
+  const closingRef = useRef(closing);
+  closingRef.current = closing;
 
   const stableOpenNode = useCallback((node: NodeAddress) => callbacksRef.current.onOpenNode(node), []);
   const stableOpenConfigure = useCallback((node: NodeAddress) => callbacksRef.current.onOpenConfigure(node), []);
   const stableZoomOut = useCallback(() => callbacksRef.current.onZoomOut(), []);
   const stableRestoreFromTrash = useCallback((node: NodeAddress) => callbacksRef.current.onRestoreFromTrash(node), []);
   const history = useCallback(
-    (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo()),
+    (action: "undo" | "redo") => runWorkspaceHistory(replica, action, closingRef.current),
     [replica],
   );
   const pasteInParent = useCallback(
     (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => {
+      if (closingRef.current) {
+        return;
+      }
       const inserted = pasteClipboardRow(replica, item, { kind: "insert", parent }, t);
       if (inserted !== undefined) {
         focus.clearDraft();
@@ -144,6 +150,9 @@ export function NodeTreeProvider({
   );
   const pasteAtRow = useCallback(
     (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => {
+      if (closingRef.current) {
+        return;
+      }
       const inserted = pasteClipboardRow(replica, item, { kind: "atRow", row: row.line }, t, options);
       if (inserted !== undefined) {
         const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, inserted.node)));

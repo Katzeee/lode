@@ -18,8 +18,74 @@ import {
   plainText,
   runsTextLength,
   stableAddressKey,
+  type NodePath,
   type TreeRow,
 } from "./workspace-helpers.ts";
+
+/** Runs workspace Undo/Redo only while the window is open, blocking mutations during close flush. */
+export function runWorkspaceHistory(replica: Workspace, action: "undo" | "redo", closing: boolean): boolean {
+  if (closing) {
+    return false;
+  }
+  return action === "undo" ? replica.undo() : replica.redo();
+}
+
+export type DraftActionContext = Readonly<{
+  replica: Workspace;
+  root: NodeAddress;
+  visible: readonly TreeRow[];
+  closing: boolean;
+  spawnDraft: (parent: NodeAddress) => NodeAddress | undefined;
+  history: (action: "undo" | "redo") => void;
+  clearDraft: () => void;
+  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
+  onZoomOut: () => void;
+}>;
+
+/** Handles keyboard actions on an active draft placeholder without bypassing pane closing/history guards. */
+export function runDraftAction(
+  parent: NodeAddress,
+  parentPath: NodePath,
+  action: LineAction,
+  context: DraftActionContext,
+): boolean {
+  const { replica, root, visible, closing, spawnDraft, history, clearDraft, directFocus, onZoomOut } = context;
+  if (action === "outline.enter") {
+    if (closing || replica.readNodeHeader(parent).kind === "search") {
+      return true;
+    }
+    const created = spawnDraft(parent);
+    if (created !== undefined) {
+      clearDraft();
+      const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, created)));
+      directFocus(created, 0, undefined, targetPath);
+    }
+    return true;
+  }
+  if (action === "outline.undo" || action === "outline.redo") {
+    history(action === "outline.undo" ? "undo" : "redo");
+    return true;
+  }
+  if (action === "outline.escape" || action === "nav.zoomOut") {
+    clearDraft();
+    if (action === "nav.zoomOut") {
+      onZoomOut();
+    }
+    return true;
+  }
+  if (action === "outline.backspaceStart" || action === "outline.moveUp") {
+    clearDraft();
+    const parentPathKey = pathKeyOf(parentPath);
+    const target = sameAddress(parent, root) ? visible.at(-1) : visible.find((row) => row.pathKey === parentPathKey);
+    if (target !== undefined) {
+      directFocus(target.line.node, runsTextLength(target.line.name), undefined, target.pathKey);
+    } else if (!sameAddress(parent, root)) {
+      directFocus(parent, 0, undefined, parentPathKey);
+    }
+    return true;
+  }
+  return false;
+}
 
 export type ActionContext = Readonly<{
   replica: Workspace;
