@@ -9,7 +9,13 @@ import type { FocusController } from "./focus-controller.ts";
 import { inlineAnchorEdit, lineDelta, type AnchorEdit, type LineDelta } from "./line-document.ts";
 import type { LineAction } from "./line-shortcuts.ts";
 import type { TagAnchorRect } from "./tag-picker.tsx";
-import { detectTagTriggerText, type TagTrigger } from "./tag-trigger.ts";
+import {
+  activeTagTrigger,
+  closeTagSessionTransaction,
+  detectOpenedAnchorFromDocs,
+  setTagSessionMeta,
+  type TagTrigger,
+} from "./tag-trigger.ts";
 
 export type LineRange = { start: number; end: number; caretX?: number };
 export type FocusFallback = Readonly<{
@@ -27,6 +33,8 @@ export type Focus = {
   fromDirection?: "up" | "down";
   /** Optional target used on post-commit flush when the primary value target is not mounted. */
   fallback?: FocusFallback;
+  /** Opens a `#tag` completion session anchored at this UTF-16 offset after focus lands (e.g. draft `#` first key). */
+  openTagAnchor?: number;
   sequence: number;
 };
 
@@ -49,7 +57,7 @@ export type LineEditorProps = {
   onResetGoal?: () => void;
   onClearSelection?: () => void;
   onKeyIntercept?: (event: KeyboardEvent) => boolean;
-  onTagTrigger?: (trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
+  onTagTrigger?: (trigger: TagTrigger | undefined, anchor?: TagAnchorRect, dismiss?: () => void) => void;
   onAnchorEdit?: (edit: AnchorEdit) => void;
   onCopyRows?: (event: ClipboardEvent) => boolean;
   onPasteRow?: (item: OutlineClipboard, options?: PasteOutlineOptions) => void;
@@ -80,8 +88,10 @@ export function sameRuns(a: readonly OutlineNameRun[] | undefined, b: readonly O
       left.text !== right.text ||
       left.bold !== right.bold ||
       left.italic !== right.italic ||
+      left.underline !== right.underline ||
       left.strike !== right.strike ||
       left.code !== right.code ||
+      left.highlight !== right.highlight ||
       left.link !== right.link ||
       left.date !== right.date ||
       left.caption !== right.caption ||
@@ -131,7 +141,11 @@ export function applyEditorFocus(view: EditorView, request: Focus): void {
       // Fall back to character offset when coordinates are unavailable.
     }
   }
-  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, anchorPos, headPos)).scrollIntoView());
+  let tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, anchorPos, headPos)).scrollIntoView();
+  if (request.openTagAnchor !== undefined) {
+    tr = setTagSessionMeta(tr, { type: "open", anchor: request.openTagAnchor });
+  }
+  view.dispatch(tr);
 }
 
 export function editorAttributes(
@@ -163,21 +177,26 @@ export function emitTagTrigger(active: EditorView, props: LineEditorProps, ime: 
   if (report === undefined) {
     return;
   }
-  const { doc, selection } = active.state;
-  if (!props.writable || !selection.empty || active.composing || ime.phase !== "idle") {
+  if (!props.writable) {
     report(undefined);
     return;
   }
-  const paragraph = doc.firstChild;
-  const text = paragraph === null ? "" : paragraph.textBetween(0, paragraph.content.size, "", "\uFFFC");
-  const trigger = detectTagTriggerText(text, selection.head - 1);
+  if (active.composing || ime.phase !== "idle") {
+    return;
+  }
+  const trigger = activeTagTrigger(active.state);
   if (trigger === undefined) {
     report(undefined);
     return;
   }
   try {
     const coords = active.coordsAtPos(trigger.start + 1);
-    report(trigger, { left: coords.left, top: coords.top, bottom: coords.bottom });
+    report(trigger, { left: coords.left, top: coords.top, bottom: coords.bottom }, () => {
+      const closeTr = closeTagSessionTransaction(active.state);
+      if (closeTr !== undefined) {
+        active.dispatch(closeTr);
+      }
+    });
   } catch {
     report(undefined);
   }
@@ -212,7 +231,20 @@ export function flushLineComposition(active: EditorView, ime: CompositionState, 
   } catch {
     const end = baseline.content.size - 1;
     const head = Math.min(active.state.selection.head, end);
-    active.updateState(EditorState.create({ doc: baseline, selection: TextSelection.create(baseline, head) }));
+    active.updateState(
+      EditorState.create({
+        doc: baseline,
+        selection: TextSelection.create(baseline, head),
+        plugins: active.state.plugins,
+      }),
+    );
+  }
+  if (activeTagTrigger(active.state) === undefined) {
+    const opened = detectOpenedAnchorFromDocs(baseline, active.state);
+    if (opened !== undefined) {
+      active.dispatch(setTagSessionMeta(active.state.tr, { type: "open", anchor: opened }));
+      return;
+    }
   }
   emitTagTrigger(active, props, ime);
 }
@@ -254,7 +286,7 @@ export function handleLinePaste(active: EditorView, event: ClipboardEvent, props
   }
   const text = event.clipboardData?.getData("text/plain").replace(/[\r\n\t]+/g, " ");
   if (text !== undefined && text !== "") {
-    active.dispatch(active.state.tr.insertText(text));
+    active.dispatch(setTagSessionMeta(active.state.tr.insertText(text), { type: "ignore" }));
   }
   return true;
 }

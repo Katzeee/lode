@@ -156,10 +156,10 @@ export function extractTupleHttpUrl(replica: Workspace, tupleAddress: NodeAddres
 }
 
 /** Matches the reference `FW` (`create attribute`) guard for `>` on an empty ordinary leaf node. */
-export function canTriggerBecomeTuple(row: TreeRow, inTableCell: boolean, isTrashRoot: boolean): boolean {
+export function canTriggerBecomeTuple(row: TreeRow, inTable: boolean, isTrashRoot: boolean): boolean {
   const { line } = row;
   return (
-    !inTableCell &&
+    !inTable &&
     !isTrashRoot &&
     line.kind === undefined &&
     !line.isSupertag &&
@@ -170,4 +170,17 @@ export function canTriggerBecomeTuple(row: TreeRow, inTableCell: boolean, isTras
     !line.hasChildren &&
     !row.expanded
   );
+}
+
+/** Matches the reference `FW` (`ALLOW_IF_GHOST_NODE`) guard for `>` on an empty draft placeholder row. */
+export function canTriggerDraftBecomeTuple(
+  replica: Workspace,
+  parent: NodeAddress,
+  options: Readonly<{ inTable: boolean; isTrashRoot: boolean; hasCustomDraftFactory?: boolean }>,
+): boolean {
+  if (options.inTable || options.isTrashRoot || options.hasCustomDraftFactory) {
+    return false;
+  }
+  const header = replica.readNodeHeader(parent);
+  return header.kind !== "search" && header.offersChildInput;
 }

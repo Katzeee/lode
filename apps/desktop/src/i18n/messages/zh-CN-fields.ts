@@ -145,4 +145,12 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "view.sortAscending": "升序排列",
   "view.sortDescending": "降序排列",
   "commandLine.groupDebug": "调试",
+  "format.toolbarLabel": "文本格式",
+  "format.bold": "粗体",
+  "format.italic": "斜体",
+  "format.underline": "下划线",
+  "format.strike": "删除线",
+  "format.code": "行内代码",
+  "format.highlight": "高亮",
+  "format.removeFormatting": "清除格式",
 };

@@ -3,6 +3,15 @@
 import type { OutlineNameRun } from "@lode/core";
 import { Fragment, Schema, type Mark, type Node } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
+import {
+  clearFormattingTransaction as clearLineMarks,
+  FORMAT_MARKS,
+  selectionFormatSnapshot as snapshotLineMarks,
+  toggleFormatTransaction as toggleLineMark,
+  type FormatMark,
+  type SelectionFormatState,
+} from "./line-format.ts";
+export { FORMAT_MARKS, type FormatMark, type SelectionFormatState } from "./line-format.ts";
 export {
   inlineDateDayIso,
   inlineDateItems,
@@ -33,14 +42,13 @@ export const lineSchema = new Schema({
   marks: {
     bold: { toDOM: () => ["strong", 0] },
     italic: { toDOM: () => ["em", 0] },
+    underline: { toDOM: () => ["u", 0] },
     strike: { toDOM: () => ["s", 0] },
     code: { toDOM: () => ["code", 0] },
+    highlight: { toDOM: () => ["mark", 0] },
     link: { attrs: { href: {} }, toDOM: () => ["span", { class: "lode-inline-link" }, 0] },
   },
 });
-
-const formats = ["bold", "italic", "strike", "code"] as const;
-export type FormatMark = (typeof formats)[number];
 
 export type DeltaAttributes = Record<string, string | true | null>;
 export type LineDelta =
@@ -57,7 +65,7 @@ export type AnchorEdit = Readonly<{
 export function lineDocument(runs: readonly OutlineNameRun[]): Node {
   const content: Node[] = [];
   for (const run of runs) {
-    const marks: Mark[] = formats.filter((key) => run[key]).map((key) => lineSchema.mark(key));
+    const marks: Mark[] = FORMAT_MARKS.filter((key) => run[key]).map((key) => lineSchema.mark(key));
     if (run.link !== undefined) {
       marks.push(lineSchema.mark("link", { href: run.link }));
     }
@@ -148,45 +156,15 @@ export function lineDelta(before: Node, after: Node): LineDelta[] {
 }
 
 export function toggleFormatTransaction(state: EditorState, format: FormatMark): Transaction | undefined {
-  const markType = lineSchema.marks[format];
-  if (markType === undefined) {
-    return undefined;
-  }
-  const { from, to, empty } = state.selection;
-  if (empty) {
-    const active = (state.storedMarks ?? state.selection.$from.marks()).some((mark) => mark.type === markType);
-    return active ? state.tr.removeStoredMark(markType) : state.tr.addStoredMark(markType.create());
-  }
-  let hasText = false;
-  let allMarked = true;
-  state.doc.nodesBetween(from, to, (node) => {
-    if (node.isText) {
-      hasText = true;
-      if (!markType.isInSet(node.marks)) {
-        allMarked = false;
-      }
-    }
-  });
-  if (!hasText) {
-    return undefined;
-  }
-  const tr = state.tr;
-  // Apply/remove only across text runs, leaving inline anchor atoms untouched.
-  state.doc.nodesBetween(from, to, (node, pos) => {
-    if (!node.isText) {
-      return;
-    }
-    const segFrom = Math.max(from, pos);
-    const segTo = Math.min(to, pos + node.nodeSize);
-    if (segTo > segFrom) {
-      if (allMarked) {
-        tr.removeMark(segFrom, segTo, markType);
-      } else {
-        tr.addMark(segFrom, segTo, markType.create());
-      }
-    }
-  });
-  return tr;
+  return toggleLineMark(state, lineSchema, format);
+}
+
+export function selectionFormatSnapshot(state: EditorState): SelectionFormatState {
+  return snapshotLineMarks(state, lineSchema);
+}
+
+export function clearFormattingTransaction(state: EditorState): Transaction | undefined {
+  return clearLineMarks(state, lineSchema);
 }
 
 type Segment = { len: number; marks: Record<string, string | true> };

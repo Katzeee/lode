@@ -43,8 +43,10 @@ export type CommandId =
   | "tag.add"
   | "format.bold"
   | "format.italic"
+  | "format.underline"
   | "format.strike"
-  | "format.code";
+  | "format.code"
+  | "format.highlight";
 
 export type KeybindingDefinition = Readonly<{
   command: CommandId;
@@ -158,6 +160,7 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
   { command: "tag.add", scope: "outline", all: [{ key: "t", ctrl: true, shift: true }] },
   { command: "format.bold", scope: "format", all: [{ key: "b", mod: true }] },
   { command: "format.italic", scope: "format", all: [{ key: "i", mod: true }] },
+  { command: "format.underline", scope: "format", all: [{ key: "u", mod: true }] },
   { command: "format.strike", scope: "format", all: [{ key: "x", mod: true, shift: true }] },
   {
     command: "format.code",
@@ -167,6 +170,7 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
       { key: "`", code: "Backquote", mod: true },
     ],
   },
+  { command: "format.highlight", scope: "format", all: [{ key: "h", ctrl: true }] },
 ];
 
 const BY_COMMAND: ReadonlyMap<CommandId, KeybindingDefinition> = new Map(

@@ -1,12 +1,13 @@
 // Purpose: Manages inline draft-node placeholders in a NodeView tree, materializing empty rows on first keystroke or Enter using pane-scoped pathKeys.
 
 import { useCallback, useRef, type ReactNode } from "react";
-import { create, editText, sameAddress, type NodeAddress } from "@lode/core";
+import { create, createWithText, editText, sameAddress, type NodeAddress } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type LineAction } from "./line-editor.tsx";
 import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
+import { interceptDraftShortcutKey } from "./outline-row-controls.tsx";
 import {
   extendPath,
   pathKeyOf,
@@ -19,6 +20,8 @@ import {
 type Options = Readonly<{
   root: NodeAddress;
   visible: readonly TreeRow[];
+  inTable?: boolean;
+  inTableCell?: boolean;
   clearSelection: () => void;
   clearFocus: () => void;
   onActivateSurface: () => void;
@@ -28,6 +31,8 @@ type Options = Readonly<{
 export function useOutlineDraft({
   root,
   visible,
+  inTable = false,
+  inTableCell = false,
   clearSelection,
   clearFocus,
   onActivateSurface,
@@ -37,21 +42,33 @@ export function useOutlineDraft({
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
 
+  const hasCustomFactoryFor = (parent: NodeAddress): boolean =>
+    createDraftNode !== undefined && sameAddress(parent, root);
+
   const spawnDraft = (parent: NodeAddress): NodeAddress | undefined =>
-    createDraftNode !== undefined && sameAddress(parent, root)
-      ? createDraftNode(parent)
-      : replica.execute(create, parent);
+    hasCustomFactoryFor(parent) ? createDraftNode!(parent) : replica.execute(create, parent);
 
   const materializeDraft = (parent: NodeAddress, parentPath: NodePath, delta: LineDelta[], caret: number) => {
     if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
       return;
     }
-    const node = spawnDraft(parent);
+    let node: NodeAddress | undefined;
+    if (hasCustomFactoryFor(parent)) {
+      node = createDraftNode!(parent);
+      if (node !== undefined) {
+        replica.execute(editText, node, delta);
+      }
+    } else {
+      node = replica.execute(createWithText, parent, delta);
+    }
     if (node !== undefined) {
-      replica.execute(editText, node, delta);
+      const insertedText = delta.map((op) => ("insert" in op ? op.insert : "")).join("");
+      const hashIndex = insertedText.lastIndexOf("#");
+      const openTagAnchor =
+        hashIndex >= 0 && caret >= hashIndex + 1 && replica.canTagFromText(node) ? hashIndex : undefined;
       pane.clearDraft();
       const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, node)));
-      pane.directFocus(node, caret, undefined, targetPath);
+      pane.directFocus(node, caret, undefined, targetPath, undefined, openTagAnchor);
     }
   };
 
@@ -101,8 +118,15 @@ export function useOutlineDraft({
     onActivateSurface();
   };
 
-  const handlersRef = useRef({ actDraft, materializeDraft, activateDraftSurface });
-  handlersRef.current = { actDraft, materializeDraft, activateDraftSurface };
+  const interceptDraftKey = (event: KeyboardEvent, parent: NodeAddress, parentPath: NodePath): boolean =>
+    interceptDraftShortcutKey(event, parent, parentPath, pane, {
+      inTable,
+      inTableCell,
+      hasCustomDraftFactory: hasCustomFactoryFor(parent),
+    });
+
+  const handlersRef = useRef({ actDraft, materializeDraft, activateDraftSurface, interceptDraftKey });
+  handlersRef.current = { actDraft, materializeDraft, activateDraftSurface, interceptDraftKey };
 
   const renderPlaceholder = useCallback(
     (parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode => {
@@ -120,6 +144,7 @@ export function useOutlineDraft({
                 focusPathKey={key}
                 onBlur={pane.clearDraft}
                 onFocus={() => handlersRef.current.activateDraftSurface()}
+                onKeyIntercept={(event) => handlersRef.current.interceptDraftKey(event, parent, parentPath)}
                 onPasteRow={closing ? undefined : (item) => pane.pasteInParent(parent, parentPath, item)}
                 onResetGoal={pane.resetGoal}
                 placeholder={t("outline.emptyHint")}

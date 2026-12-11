@@ -50,6 +50,7 @@ export const addFieldOptionSource = editorCommand(fields.addFieldOptionSource);
 export const makeFieldDiscoverable = editorCommand(fields.makeFieldDiscoverable);
 export const setTupleVertical = editorCommand(tuples.setTupleVertical);
 export const toggleCheckboxField = editorCommand(tuples.toggleCheckboxField);
+export const createTuple = editorCommand(tuples.createTuple);
 export const becomeTuple = editorCommand(tuples.becomeTuple);
 
 export const setNodeView = editorCommand(views.setNodeView);
@@ -95,6 +96,7 @@ export const unlink = editorCommand(inline.unlink);
 export const mergeBackward = editorCommand(merge.mergeBackward);
 export const mergeForward = editorCommand(merge.mergeForward);
 export const create = editorCommand(outline.create);
+export const createWithText = editorCommand(text.createWithText);
 export const indent = editorCommand(outline.indent);
 export const indentOccurrences = editorCommand(outlineBatch.indentOccurrences);
 export const move = editorCommand(outline.move);

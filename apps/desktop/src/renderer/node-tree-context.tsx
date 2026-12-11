@@ -41,7 +41,14 @@ export type NodeTreePane = PaneEphemeralState &
     isSchemaRoot: boolean;
     focusController: FocusController;
     draftPathKey: string | undefined;
-    directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string, fallback?: FocusFallback) => void;
+    directFocus: (
+      node: NodeAddress,
+      offset: number,
+      end?: number,
+      pathKey?: string,
+      fallback?: FocusFallback,
+      openTagAnchor?: number,
+    ) => void;
     focusPath: (pathKey: string, offset: number, end?: number) => void;
     moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
     moveFocusVerticalPath: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
@@ -52,7 +59,12 @@ export type NodeTreePane = PaneEphemeralState &
     clearDraft: () => void;
     pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
     pasteAtRow: (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => void;
-    handleTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
+    handleTagTrigger: (
+      row: TreeRow,
+      trigger: TagTrigger | undefined,
+      anchor?: TagAnchorRect,
+      onDismissEditor?: () => void,
+    ) => void;
     onOpenNode: (node: NodeAddress) => void;
     onOpenConfigure: (node: NodeAddress) => void;
     onZoomOut: () => void;
@@ -137,11 +149,26 @@ export function NodeTreeProvider({
   const resetGoal = useCallback(() => void (goalColumn.current = undefined), []);
 
   const directFocus = useCallback(
-    (node: NodeAddress, offset: number, end?: number, pathKey?: string, fallback?: FocusFallback) => {
+    (
+      node: NodeAddress,
+      offset: number,
+      end?: number,
+      pathKey?: string,
+      fallback?: FocusFallback,
+      openTagAnchor?: number,
+    ) => {
       goalColumn.current = undefined;
       const wait = pendingCommitRef.current;
       focusController.focusAfterCommit(
-        { key: stableAddressKey(replica, node), pathKey, offset, end, fallback, sequence: ++focusSequence.current },
+        {
+          key: stableAddressKey(replica, node),
+          pathKey,
+          offset,
+          end,
+          fallback,
+          openTagAnchor,
+          sequence: ++focusSequence.current,
+        },
         wait,
       );
       if (wait) {
@@ -231,15 +258,22 @@ export function NodeTreeProvider({
     [directFocus, replica, t],
   );
   const handleTagTrigger = useCallback(
-    (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => {
-      host.handleTagTrigger(replica, row.line.node, trigger, anchor, (acceptedHost, caret) => {
-        const updated = isProjected(acceptedHost)
-          ? replica
-              .readOutline(row.line.parent)
-              .rows.find((candidate) => stableAddressKey(replica, candidate.node) === row.key)
-          : undefined;
-        directFocus(updated?.node ?? acceptedHost, caret, undefined, row.pathKey);
-      });
+    (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect, onDismissEditor?: () => void) => {
+      host.handleTagTrigger(
+        replica,
+        row.line.node,
+        trigger,
+        anchor,
+        (acceptedHost, caret) => {
+          const updated = isProjected(acceptedHost)
+            ? replica
+                .readOutline(row.line.parent)
+                .rows.find((candidate) => stableAddressKey(replica, candidate.node) === row.key)
+            : undefined;
+          directFocus(updated?.node ?? acceptedHost, caret, undefined, row.pathKey);
+        },
+        onDismissEditor,
+      );
     },
     [directFocus, host, replica],
   );

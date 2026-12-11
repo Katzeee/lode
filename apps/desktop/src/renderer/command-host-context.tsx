@@ -18,6 +18,7 @@ import type {
 } from "./commands/types.ts";
 import { OutlineOverlays } from "./outline-overlays.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
+import { SelectionToolbarProvider } from "./selection-toolbar-context.tsx";
 import { useGlobalShortcuts } from "./use-global-shortcuts.ts";
 import { useInlineTagHost } from "./use-inline-tag-host.ts";
 import { useViewToolbarController, type ViewToolbarController } from "./view-toolbar-controller.ts";
@@ -261,7 +262,9 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   return (
     <ViewToolbarContext.Provider value={toolbar}>
       <CommandHostContext.Provider value={api}>
-        {children}
+        <SelectionToolbarProvider activeWorkspace={activeWorkspace} closing={closing}>
+          {children}
+        </SelectionToolbarProvider>
         {sessions !== undefined && activeWorkspace !== undefined && (
           <>
             <OutlineOverlays

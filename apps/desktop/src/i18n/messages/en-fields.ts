@@ -147,4 +147,12 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
   "view.sortAscending": "Sort ascending",
   "view.sortDescending": "Sort descending",
   "commandLine.groupDebug": "Debug",
+  "format.toolbarLabel": "Text formatting",
+  "format.bold": "Bold",
+  "format.italic": "Italic",
+  "format.underline": "Underline",
+  "format.strike": "Strikethrough",
+  "format.code": "Format as code",
+  "format.highlight": "Highlight",
+  "format.removeFormatting": "Remove formatting",
 };

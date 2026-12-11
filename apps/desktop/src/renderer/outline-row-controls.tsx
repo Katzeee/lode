@@ -1,11 +1,18 @@
 // Purpose: Provides modular row-level controls (optional field insert menu, search query toggle button, row focus matching, and tuple/field keyboard interception) for OutlineRow.
 
 import type { ReactNode } from "react";
-import { becomeTuple, create, insertOptionalField, type NodeAddress, type OptionalFieldEntry } from "@lode/core";
+import {
+  becomeTuple,
+  create,
+  createTuple,
+  insertOptionalField,
+  type NodeAddress,
+  type OptionalFieldEntry,
+} from "@lode/core";
 import { Box, Button, DropdownMenu, Icon, IconButton, Tooltip } from "@cairn/ui";
 import { Plus, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { canTriggerBecomeTuple } from "./field-helpers.ts";
+import { canTriggerBecomeTuple, canTriggerDraftBecomeTuple } from "./field-helpers.ts";
 import { HiddenFieldsSection } from "./hidden-fields-section.tsx";
 import { todayIsoDate } from "./journal-format.ts";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
@@ -26,13 +33,13 @@ export function interceptRowShortcutKey(
   event: KeyboardEvent,
   row: TreeRow,
   pane: NodeTreePane,
-  options: Readonly<{ isHorizontalTuple: boolean; inTableCell: boolean }>,
+  options: Readonly<{ isHorizontalTuple: boolean; inTable: boolean; inTableCell: boolean }>,
 ): boolean {
   const { replica, closing, isTrashRoot } = pane;
   if (closing || event.ctrlKey || event.metaKey || event.altKey) {
     return false;
   }
-  if (event.key === ">" && canTriggerBecomeTuple(row, options.inTableCell, isTrashRoot)) {
+  if (event.key === ">" && canTriggerBecomeTuple(row, options.inTable || options.inTableCell, isTrashRoot)) {
     const converted = replica.execute(
       becomeTuple,
       { parent: row.line.parent, node: row.line.node },
@@ -54,6 +61,37 @@ export function interceptRowShortcutKey(
     }
   }
   return false;
+}
+
+/** Handles first-key `>` field creation on a draft placeholder row using the same guard and focus path as existing rows. */
+export function interceptDraftShortcutKey(
+  event: KeyboardEvent,
+  parent: NodeAddress,
+  parentPath: NodePath,
+  pane: NodeTreePane,
+  options: Readonly<{ inTable: boolean; inTableCell: boolean; hasCustomDraftFactory?: boolean }>,
+): boolean {
+  const { replica, closing, isTrashRoot } = pane;
+  if (closing || event.ctrlKey || event.metaKey || event.altKey || event.key !== ">") {
+    return false;
+  }
+  if (
+    !canTriggerDraftBecomeTuple(replica, parent, {
+      inTable: options.inTable || options.inTableCell,
+      isTrashRoot,
+      hasCustomDraftFactory: options.hasCustomDraftFactory,
+    })
+  ) {
+    return false;
+  }
+  const created = replica.execute(createTuple, parent, { name: "" }, "", todayIsoDate());
+  if (created === undefined) {
+    return false;
+  }
+  pane.clearDraft();
+  const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, created)));
+  pane.directFocus(created, 0, undefined, targetPath);
+  return true;
 }
 
 type OptionalFieldInsertMenuProps = Readonly<{

@@ -36,7 +36,12 @@ import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RowInteractionHandlers = Readonly<{
   onKeyIntercept: (event: KeyboardEvent) => boolean;
-  onTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
+  onTagTrigger: (
+    row: TreeRow,
+    trigger: TagTrigger | undefined,
+    anchor?: TagAnchorRect,
+    onDismissEditor?: () => void,
+  ) => void;
   onCopyRows: (event: ClipboardEvent, focused?: TreeRow) => boolean;
   onPasteRow: (row: TreeRow, item: OutlineClipboard, options?: PasteOutlineOptions) => void;
   onRowFocus: (row: TreeRow) => void;
@@ -188,11 +193,15 @@ export const OutlineRow = memo(function OutlineRowImpl({
       onFocus={() => interactions.onRowFocus(row)}
       onKeyIntercept={(event) =>
         interactions.onKeyIntercept(event) ||
-        interceptRowShortcutKey(event, row, pane, { isHorizontalTuple, inTableCell })
+        interceptRowShortcutKey(event, row, pane, { isHorizontalTuple, inTable, inTableCell })
       }
       onPasteRow={closing || isTrashRoot ? undefined : (item, options) => interactions.onPasteRow(row, item, options)}
       onResetGoal={pane.resetGoal}
-      onTagTrigger={canInlineTag ? (trigger, anchor) => interactions.onTagTrigger(row, trigger, anchor) : undefined}
+      onTagTrigger={
+        canInlineTag
+          ? (trigger, anchor, dismiss) => interactions.onTagTrigger(row, trigger, anchor, dismiss)
+          : undefined
+      }
       placeholder={tags === undefined ? placeholder : undefined}
       runs={rowRuns}
       writable={!closing && line.canEditName && formattedDate === undefined}

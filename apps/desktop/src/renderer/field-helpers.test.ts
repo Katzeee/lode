@@ -28,6 +28,7 @@ import { executeRegistryCommand, resolveCommandLineItems } from "./commands/regi
 import type { CommandContext } from "./commands/types.ts";
 import {
   canTriggerBecomeTuple,
+  canTriggerDraftBecomeTuple,
   extractTupleDateIso,
   extractTupleHttpUrl,
   formatValidationMessage,
@@ -498,6 +499,35 @@ test("canTriggerBecomeTuple allows empty ordinary leaves and blocks non-empty, t
     strictEqual(canTriggerBecomeTuple(namedRow, false, false), false);
     strictEqual(canTriggerBecomeTuple(tupleRow, false, false), false);
     strictEqual(emptyRow.line.node, emptyLeaf);
+
+    // Template-projected empty child inside a projected section also satisfies `>` field creation guard.
+    const tag = replica.execute(createSupertag, "Tpl");
+    const tplSection = replica.execute(create, tag)!;
+    replica.execute(editText, tplSection, [{ insert: "Section" }]);
+    replica.execute(create, tplSection);
+    const inst = replica.execute(create, replica.system.home)!;
+    replica.execute(addTag, [inst], tag);
+    const projectedSection = replica.readOutline(inst).rows[0]!.node;
+    const sectionTree = buildOutlineTree(replica, projectedSection, new Map());
+    ok(sectionTree.roots[0] !== undefined);
+    strictEqual(canTriggerBecomeTuple(sectionTree.roots[0], false, false), true);
+
+    // Draft placeholder guard matches reference `ALLOW_IF_GHOST_NODE` (allows outline & projected parents; blocks table/trash/search).
+    const searchNode = replica.execute(create, replica.system.home)!;
+    replica.execute(convertToSearch, { parent: replica.system.home, node: searchNode }, [], "Search");
+    strictEqual(canTriggerDraftBecomeTuple(replica, replica.system.home, { inTable: false, isTrashRoot: false }), true);
+    strictEqual(canTriggerDraftBecomeTuple(replica, projectedSection, { inTable: false, isTrashRoot: false }), true);
+    strictEqual(canTriggerDraftBecomeTuple(replica, replica.system.home, { inTable: true, isTrashRoot: false }), false);
+    strictEqual(canTriggerDraftBecomeTuple(replica, replica.system.home, { inTable: false, isTrashRoot: true }), false);
+    strictEqual(canTriggerDraftBecomeTuple(replica, searchNode, { inTable: false, isTrashRoot: false }), false);
+    strictEqual(
+      canTriggerDraftBecomeTuple(replica, replica.system.home, {
+        inTable: false,
+        isTrashRoot: false,
+        hasCustomDraftFactory: true,
+      }),
+      false,
+    );
   } finally {
     replica.close();
   }

@@ -15,17 +15,19 @@ import { endOf } from "../operations/command-guards.ts";
 import { applyFieldAutoInit } from "../operations/fields.ts";
 import { canEditName, canList } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
-import { sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
+import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
+import { isSearchAt } from "../search/reads.ts";
 import { fieldNursery, kindEdits, tagEntries, tupleDefinitionEdits, tupleVertical } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
+import { createAt, visiblePositionAt } from "./outline.ts";
 import { replaceFieldValue } from "./values.ts";
 
 export type BecomeTupleField = { readonly id: NodeId } | { readonly name: string };
@@ -73,6 +75,40 @@ export function toggleCheckboxField(writer: Writer, tupleAddress: NodeAddress): 
 }
 
 /**
+ * Creates a new node owned and listed by `parentAddress` and initializes it as a field tuple in one
+ * atomic command (matching the reference system's Ghost Placeholder `>` create-field flow, reverting
+ * cleanly in one Undo step).
+ */
+export function createTuple(
+  writer: Writer,
+  parentAddress: NodeAddress,
+  field: BecomeTupleField,
+  initialValue = "",
+  todayIso?: string,
+  position?: number,
+): NodeId | undefined {
+  const { graph } = writer;
+  const parent = resolveAddress(graph, parentAddress);
+  const storedParent = storedNode(parent);
+  if (
+    (!isProjected(parent) && !isPresent(graph, parent)) ||
+    !canList(graph, endOf(parent)) ||
+    storedParent === graph.system.trash ||
+    isInTrash(graph, storedParent) ||
+    isSearchAt(graph, parent) ||
+    !isValidBecomeTupleField(graph, field)
+  ) {
+    return undefined;
+  }
+  const owner = nodeForWrite(writer, parent);
+  if (owner === undefined || !canList(graph, owner)) {
+    return undefined;
+  }
+  const tuple = createAt(writer, owner, () => visiblePositionAt(graph, owner, position));
+  return populateTuple(writer, tuple, field, initialValue, todayIso);
+}
+
+/**
  * Converts an empty leaf plain node in-place into a field tuple (`>` shortcut), binding either an
  * existing live field definition or creating a new local field definition owned by the tuple, and
  * attaching an initial value node (applying `autoInit` if configured). Reverts cleanly in one Undo step.
@@ -116,23 +152,33 @@ export function becomeTuple(
     return undefined;
   }
 
-  if (
-    "id" in field &&
-    (!graph.store.has(field.id) ||
-      !isPresent(graph, field.id) ||
-      isInTrash(graph, field.id) ||
-      isSystemNode(graph.system, field.id) ||
-      !isFieldDefinition(graph, field.id) ||
-      sameAddress(address, field.id))
-  ) {
+  if (!isValidBecomeTupleField(graph, field, address)) {
     return undefined;
   }
 
   const tuple = nodeForWrite(writer, address);
-  if (tuple === undefined) {
-    return undefined;
-  }
+  return tuple === undefined ? undefined : populateTuple(writer, tuple, field, initialValue, todayIso);
+}
 
+function isValidBecomeTupleField(graph: Writer["graph"], field: BecomeTupleField, address?: NodeAddress): boolean {
+  return !("id" in field)
+    ? true
+    : graph.store.has(field.id) &&
+        isPresent(graph, field.id) &&
+        !isInTrash(graph, field.id) &&
+        !isSystemNode(graph.system, field.id) &&
+        isFieldDefinition(graph, field.id) &&
+        (address === undefined || !sameAddress(address, field.id));
+}
+
+function populateTuple(
+  writer: Writer,
+  tuple: NodeId,
+  field: BecomeTupleField,
+  initialValue: string,
+  todayIso?: string,
+): NodeId {
+  const { graph } = writer;
   let fieldDefId: NodeId;
   if ("id" in field) {
     fieldDefId = field.id;

@@ -2,7 +2,8 @@
 
 import type { EditorView } from "prosemirror-view";
 import { matchCommand, type CommandId } from "./keybindings.ts";
-import type { FormatMark } from "./line-document.ts";
+import { toggleFormatTransaction, type FormatMark } from "./line-document.ts";
+import type { CompositionState, LineEditorProps } from "./line-editor-events.ts";
 
 export type LineAction = Extract<
   CommandId,
@@ -33,8 +34,10 @@ export type LineAction = Extract<
 const FORMAT_COMMANDS: Readonly<Partial<Record<CommandId, FormatMark>>> = {
   "format.bold": "bold",
   "format.italic": "italic",
+  "format.underline": "underline",
   "format.strike": "strike",
   "format.code": "code",
+  "format.highlight": "highlight",
 };
 
 export function isNavigationAction(action: LineAction): boolean {
@@ -100,4 +103,66 @@ export function lineAction(view: EditorView, event: KeyboardEvent, hasRowSelecti
     }
   }
   return command;
+}
+
+export function handleLineKeyDown(
+  active: EditorView,
+  event: KeyboardEvent,
+  props: LineEditorProps,
+  ime: CompositionState,
+  callbacks: Readonly<{ flushComposition: () => void; dismissSelectionToolbar: () => void }>,
+): boolean {
+  if (active.composing || event.isComposing || event.keyCode === 229) {
+    return false;
+  }
+  if (ime.phase === "ending") {
+    callbacks.flushComposition();
+  }
+  if (event.key === "Escape") {
+    callbacks.dismissSelectionToolbar();
+  }
+  if (props.onKeyIntercept?.(event)) {
+    event.preventDefault();
+    return true;
+  }
+  if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+    props.onResetGoal?.();
+  }
+  const format = formatShortcut(active, event);
+  if (format !== undefined) {
+    if (props.writable) {
+      const tr = toggleFormatTransaction(active.state, format);
+      if (tr !== undefined) {
+        active.dispatch(tr);
+      }
+    }
+    return true;
+  }
+  const action = lineAction(active, event, props.hasRowSelection === true);
+  if (action === "outline.enter" && props.act === undefined) {
+    return true;
+  }
+  if (
+    action === undefined ||
+    props.act === undefined ||
+    (!props.writable && (action === "outline.undo" || action === "outline.redo"))
+  ) {
+    if (props.hasRowSelection === true && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) {
+      props.onClearSelection?.();
+    }
+    return false;
+  }
+  if (!props.writable && !isNavigationAction(action)) {
+    return action === "outline.enter";
+  }
+  const { from, to, head } = active.state.selection;
+  let caretX: number | undefined;
+  if ((action === "outline.moveUp" || action === "outline.moveDown") && (props.needsCaretX?.() ?? true)) {
+    try {
+      caretX = active.coordsAtPos(head).left;
+    } catch {
+      caretX = undefined;
+    }
+  }
+  return props.act(action, { start: from - 1, end: to - 1, caretX }) || action === "outline.enter";
 }

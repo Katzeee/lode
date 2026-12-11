@@ -7,15 +7,7 @@ import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { referrers } from "../graph/referrers.ts";
 import type { NodeId } from "../store/node-id.ts";
-import {
-  dateInsert,
-  inlineDates,
-  inlineMentions,
-  nameLength,
-  parseIsoDateMark,
-  runs,
-  type Format,
-} from "../store/text.ts";
+import { dateInsert, FORMATS, inlineDates, inlineMentions, nameLength, parseIsoDateMark, runs } from "../store/text.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { mentionCaption } from "../projection/line-text.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -27,8 +19,6 @@ import { canEditName } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { inlineRangeForWrite, nodeForWrite, type InlineRange } from "./address.ts";
 import { applied } from "./text.ts";
-
-const FORMATS: readonly Format[] = ["bold", "italic", "strike", "code"];
 
 /**
  * Deletes the text `range` covers from the host's name, mentions and dates included, as one command; a

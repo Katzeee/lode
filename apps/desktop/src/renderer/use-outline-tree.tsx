@@ -24,6 +24,7 @@ type Options = Readonly<{
   viewItems?: NodeViewItems;
   defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
+  inTable?: boolean;
   inTableCell?: boolean;
   inSearchExpression?: boolean;
   suppressHiddenFields?: boolean;
@@ -37,6 +38,7 @@ export function useOutlineTree({
   viewItems,
   defaultCollapseTopLevel,
   excludeFieldDefinitions,
+  inTable = false,
   inTableCell = false,
   inSearchExpression = false,
   suppressHiddenFields = false,
@@ -102,6 +104,8 @@ export function useOutlineTree({
   const draft = useOutlineDraft({
     root,
     visible,
+    inTable,
+    inTableCell,
     clearSelection: sel.clearSelection,
     clearFocus: sel.clearFocus,
     onActivateSurface,

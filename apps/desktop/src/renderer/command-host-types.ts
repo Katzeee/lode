@@ -55,6 +55,7 @@ export type CommandHostApi = Readonly<{
     trigger: TagTrigger | undefined,
     anchor: TagAnchorRect | undefined,
     onAccepted: (host: NodeAddress, caret: number) => void,
+    onDismissEditor?: () => void,
   ) => void;
   clearInlineTag: () => void;
 }>;

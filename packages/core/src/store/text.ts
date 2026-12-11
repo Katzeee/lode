@@ -18,15 +18,18 @@ export function configureText(doc: LoroDoc): void {
   doc.configTextStyle({
     bold: { expand: "after" },
     italic: { expand: "after" },
+    underline: { expand: "after" },
     strike: { expand: "after" },
     code: { expand: "none" },
+    highlight: { expand: "after" },
     link: { expand: "none" },
     ref: { expand: "none" },
     date: { expand: "none" },
   });
 }
 
-export type Format = "bold" | "italic" | "strike" | "code";
+export const FORMATS = ["bold", "italic", "underline", "strike", "code", "highlight"] as const;
+export type Format = (typeof FORMATS)[number];
 
 /**
  * The character an inline mention or date marks. Loro has no embed type; a mark on one anchor
@@ -39,8 +42,10 @@ export type Run = {
   text: string;
   bold?: true;
   italic?: true;
+  underline?: true;
   strike?: true;
   code?: true;
+  highlight?: true;
   link?: string;
   /** An inline mention: the run is the anchor and names its target. */
   ref?: NodeId;
@@ -193,7 +198,7 @@ export function nameLength(name: readonly Delta<string>[]): number {
 function toRun(delta: Delta<string>): Run {
   const run: Run = { text: typeof delta.insert === "string" ? delta.insert : "" };
   const marks = delta.attributes ?? {};
-  for (const key of ["bold", "italic", "strike", "code"] as const) {
+  for (const key of FORMATS) {
     if (marks[key] === true) {
       run[key] = true;
     }

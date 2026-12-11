@@ -16,6 +16,8 @@ import {
   create,
   createOptionalField,
   createSupertag,
+  createTuple,
+  createWithText,
   deleteFromOwner,
   deleteOccurrence,
   editText,
@@ -1154,4 +1156,82 @@ test("addBlankTableColumn refuses protected system supertags, list options pick 
   equal(undoneSnap.inTrash, true);
   equal(undoneSnap.physicalOwner, tableHost);
   equal(undoneSnap.ancestors[0], tableHost);
+});
+
+test("createTuple, createWithText, and projected template rows execute atomically and revert in one Undo step", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Project");
+  const tplSection = named(w, "Notes", tag);
+  const tplEmptyChild = w.execute(create, tplSection)!;
+
+  // 1. Atomic draft field creation on home reverts completely in one Undo step.
+  const homeTuple = w.execute(createTuple, w.system.home, { name: "" }, "", "2026-12-11")!;
+  ok(homeTuple);
+  equal(w.readOutline(w.system.home).rows.length, 1);
+  equal(w.readOutline(w.system.home).rows[0]!.kind, "tuple");
+  ok(w.undo());
+  equal(w.readOutline(w.system.home).rows.length, 0);
+  ok(w.redo());
+  equal(w.readOutline(w.system.home).rows[0]!.node, homeTuple);
+
+  // 2. Atomic draft text creation reverts in one Undo step and preserves underline & highlight marks.
+  const textNode = w.execute(createWithText, w.system.home, [
+    { insert: "Hello " },
+    { insert: "world", attributes: { underline: true, highlight: true } },
+  ])!;
+  ok(textNode);
+  deepStrictEqual(w.readNodeHeader(textNode).name, [
+    { text: "Hello " },
+    { text: "world", underline: true, highlight: true },
+  ]);
+  ok(w.undo());
+  equal(
+    w.readOutline(w.system.home).rows.some((r) => r.node === textNode),
+    false,
+  );
+
+  // 3. Supertag instance:
+  //    (a) createTuple under a projected template parent materializes and creates the tuple in one Undo step.
+  const inst = w.execute(create, w.system.home)!;
+  ok(w.execute(addTag, [inst], tag));
+  const projectedSection = w.readOutline(inst).rows[0]!;
+  ok(isProjected(projectedSection.node));
+
+  const tupleInProjectedParent = w.execute(createTuple, projectedSection.node, { name: "Stage" }, "", "2026-12-11")!;
+  ok(tupleInProjectedParent && !isProjected(tupleInProjectedParent));
+  ok(!isProjected(w.readOutline(inst).rows[0]!.node));
+  ok(w.undo());
+  ok(isProjected(w.readOutline(inst).rows[0]!.node));
+
+  //    (b) becomeTuple on a projected empty leaf inside a projected template parent reverts back to projection in one Undo step.
+  const projectedEmpty = w.readOutline(w.readOutline(inst).rows[0]!.node).rows[0]!;
+  ok(isProjected(projectedEmpty.node));
+  equal(projectedEmpty.name.length, 0);
+  const convertedProjected = w.execute(
+    becomeTuple,
+    { parent: w.readOutline(inst).rows[0]!.node, node: projectedEmpty.node },
+    { name: "Detail" },
+    "",
+    "2026-12-11",
+  )!;
+  ok(convertedProjected && !isProjected(convertedProjected));
+  equal(w.readOutline(w.readOutline(inst).rows[0]!.node).rows[0]!.kind, "tuple");
+  ok(w.undo());
+  ok(isProjected(w.readOutline(inst).rows[0]!.node));
+  equal(w.readOutline(tplSection).rows[0]!.node, tplEmptyChild);
+
+  //    (c) createTuple directly on instance registers local field and reverts in one Undo step.
+  const draftOnInst = w.execute(createTuple, inst, { name: "Owner" }, "", "2026-12-11")!;
+  ok(draftOnInst);
+  equal(w.readOutline(inst).rows.length, 2);
+  ok(w.undo());
+  equal(w.readOutline(inst).rows.length, 1);
+
+  // 4. createTuple refuses trash and live search containers without writing.
+  const searchNode = w.execute(create, w.system.home)!;
+  ok(w.execute(convertToSearch, { parent: w.system.home, node: searchNode }, [], "Search"));
+  const verBefore = w.version();
+  equal(w.execute(createTuple, w.system.trash, { name: "" }), undefined);
+  equal(w.execute(createTuple, searchNode, { name: "" }), undefined);
+  deepStrictEqual(w.version(), verBefore);
 });

@@ -5,7 +5,7 @@ import type { OutlineNameRun } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { useI18n } from "../i18n/react.tsx";
-import { lineDocument, lineSchema, toggleFormatTransaction } from "./line-document.ts";
+import { lineDocument, lineSchema } from "./line-document.ts";
 import {
   applyEditorFocus,
   commitLineChange,
@@ -20,19 +20,26 @@ import {
   type CompositionState,
   type LineEditorProps,
 } from "./line-editor-events.ts";
-import { formatShortcut, isNavigationAction, lineAction } from "./line-shortcuts.ts";
+import { handleLineKeyDown } from "./line-shortcuts.ts";
+import { createPointerSelectionTracker, reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
+import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
+import { closeTagSessionTransaction, TAG_SESSION_KEY, tagSessionPlugin } from "./tag-trigger.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
 export type { Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
 
 export function LineEditor(props: LineEditorProps) {
   const { t } = useI18n();
+  const selectionToolbar = useOptionalSelectionToolbar();
   const nodeInputLabel = props.label ?? t("outline.nodeInput");
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(null);
+  const editorIdRef = useRef(Symbol("line-editor"));
   const composition = useRef<CompositionState>({ phase: "idle", baseline: null, timer: undefined });
   const lastRuns = useRef<readonly OutlineNameRun[] | undefined>(undefined);
   const lastAttributes = useRef<Record<string, string> | undefined>(undefined);
+  const toolbarRef = useRef(selectionToolbar);
+  toolbarRef.current = selectionToolbar;
   const current = useRef({ props, nodeInputLabel });
   current.current = { props, nodeInputLabel };
 
@@ -40,7 +47,9 @@ export function LineEditor(props: LineEditorProps) {
     if (host.current === null) {
       return;
     }
+    const editorId = editorIdRef.current;
     const ime = composition.current;
+    const pointer = createPointerSelectionTracker();
     const clearFlushTimer = () => {
       if (ime.timer !== undefined) {
         clearTimeout(ime.timer);
@@ -70,7 +79,7 @@ export function LineEditor(props: LineEditorProps) {
       initialDoc.content.size <= 2,
     );
     const view = new EditorView(host.current, {
-      state: EditorState.create({ schema: lineSchema, doc: initialDoc }),
+      state: EditorState.create({ schema: lineSchema, doc: initialDoc, plugins: [tagSessionPlugin()] }),
       attributes: initialAttributes,
       // Keep the browser's caret and selection on a locked name.
       handleDOMEvents: {
@@ -85,20 +94,38 @@ export function LineEditor(props: LineEditorProps) {
           current.current.props.onFocus?.();
           return false;
         },
-        mousedown: (_active, event) => {
+        mousedown: (active, event) => {
           current.current.props.onResetGoal?.();
           if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
             current.current.props.onClearSelection?.();
+          }
+          const closeTr = closeTagSessionTransaction(active.state);
+          if (closeTr !== undefined) {
+            active.dispatch(closeTr);
+          }
+          if (event.button === 0 && current.current.props.writable) {
+            toolbarRef.current?.dismiss(editorId);
+            pointer.begin(active, () => {
+              if (editor.current === active) {
+                reportLineSelectionToolbar(active, editorId, current.current.props, ime, toolbarRef.current, "pointer");
+              }
+            });
           }
           return false;
         },
         click: (active, event) => handleInlineAnchorClick(active, event, current.current.props),
         copy: (active, event) => handleRowCopy(active, event, current.current.props),
         blur: (active) => {
+          pointer.clear();
           if (ime.phase !== "idle") {
             flushLineComposition(active, ime, current.current.props);
           }
+          const closeTr = closeTagSessionTransaction(active.state);
+          if (closeTr !== undefined) {
+            active.dispatch(closeTr);
+          }
           current.current.props.onTagTrigger?.(undefined);
+          toolbarRef.current?.dismiss(editorId);
           current.current.props.onBlur?.();
           return false;
         },
@@ -124,69 +151,11 @@ export function LineEditor(props: LineEditorProps) {
         },
       },
       handlePaste: (active, event) => handleLinePaste(active, event, current.current.props),
-      handleKeyDown: (active, event) => {
-        if (active.composing || event.isComposing || event.keyCode === 229) {
-          return false;
-        }
-        if (ime.phase === "ending") {
-          flushLineComposition(active, ime, current.current.props);
-        }
-        if (current.current.props.onKeyIntercept?.(event)) {
-          event.preventDefault();
-          return true;
-        }
-        if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
-          current.current.props.onResetGoal?.();
-        }
-        const format = formatShortcut(active, event);
-        if (format !== undefined) {
-          if (current.current.props.writable) {
-            const tr = toggleFormatTransaction(active.state, format);
-            if (tr !== undefined) {
-              active.dispatch(tr);
-            }
-          }
-          return true;
-        }
-        const action = lineAction(active, event, current.current.props.hasRowSelection === true);
-        if (action === "outline.enter" && current.current.props.act === undefined) {
-          return true;
-        }
-        if (
-          action === undefined ||
-          current.current.props.act === undefined ||
-          (!current.current.props.writable && (action === "outline.undo" || action === "outline.redo"))
-        ) {
-          if (
-            current.current.props.hasRowSelection === true &&
-            !event.ctrlKey &&
-            !event.metaKey &&
-            !event.altKey &&
-            event.key.length === 1
-          ) {
-            current.current.props.onClearSelection?.();
-          }
-          return false;
-        }
-        if (!current.current.props.writable && !isNavigationAction(action)) {
-          return action === "outline.enter";
-        }
-        const { from, to, head } = active.state.selection;
-        let caretX: number | undefined;
-        if (
-          (action === "outline.moveUp" || action === "outline.moveDown") &&
-          (current.current.props.needsCaretX?.() ?? true)
-        ) {
-          try {
-            caretX = active.coordsAtPos(head).left;
-          } catch {
-            caretX = undefined;
-          }
-        }
-        return (
-          current.current.props.act(action, { start: from - 1, end: to - 1, caretX }) || action === "outline.enter"
-        );
-      },
+      handleKeyDown: (active, event) =>
+        handleLineKeyDown(active, event, current.current.props, ime, {
+          flushComposition: () => flushLineComposition(active, ime, current.current.props),
+          dismissSelectionToolbar: () => toolbarRef.current?.dismiss(editorId),
+        }),
       dispatchTransaction: (transaction) => {
         const before = view.state;
         if (transaction.docChanged && !current.current.props.writable) {
@@ -216,8 +185,12 @@ export function LineEditor(props: LineEditorProps) {
             view.updateState(before);
           }
         }
-        if (transaction.docChanged || transaction.selectionSet) {
+        if (transaction.docChanged || transaction.selectionSet || transaction.getMeta(TAG_SESSION_KEY) !== undefined) {
           emitTagTrigger(view, current.current.props, ime);
+        }
+        if (!pointer.isSelecting() && (transaction.docChanged || transaction.selectionSet)) {
+          const modality = transaction.docChanged && !transaction.selectionSet ? "sync" : "keyboard";
+          reportLineSelectionToolbar(view, editorId, current.current.props, ime, toolbarRef.current, modality);
         }
       },
     });
@@ -225,7 +198,9 @@ export function LineEditor(props: LineEditorProps) {
     lastAttributes.current = initialAttributes;
     editor.current = view;
     return () => {
+      pointer.clear();
       clearFlushTimer();
+      toolbarRef.current?.dismiss(editorId);
       ime.phase = "idle";
       ime.baseline = null;
       lastRuns.current = undefined;
@@ -242,11 +217,13 @@ export function LineEditor(props: LineEditorProps) {
     }
     const composing = view.composing || composition.current.phase !== "idle";
     let activeDoc = view.state.doc;
+    let docUpdated = false;
     if (!composing && !sameRuns(lastRuns.current, props.runs)) {
       const next = lineDocument(props.runs);
       lastRuns.current = props.runs;
       if (!next.eq(view.state.doc)) {
         activeDoc = next;
+        docUpdated = true;
         const end = next.content.size - 1;
         const { anchor, head } = view.state.selection;
         view.updateState(
@@ -254,6 +231,7 @@ export function LineEditor(props: LineEditorProps) {
             doc: next,
             selection: TextSelection.create(next, Math.min(anchor, end), Math.min(head, end)),
             storedMarks: view.state.storedMarks,
+            plugins: view.state.plugins,
           }),
         );
       }
@@ -263,7 +241,19 @@ export function LineEditor(props: LineEditorProps) {
       lastAttributes.current = nextAttributes;
       view.setProps({ attributes: nextAttributes });
     }
-  }, [props.runs, props.writable, props.placeholder, props.immediatePlaceholder, nodeInputLabel]);
+    if (!props.writable || props.hasRowSelection === true) {
+      toolbarRef.current?.dismiss(editorIdRef.current);
+    } else if (docUpdated) {
+      reportLineSelectionToolbar(view, editorIdRef.current, props, composition.current, toolbarRef.current, "sync");
+    }
+  }, [
+    props.runs,
+    props.writable,
+    props.hasRowSelection,
+    props.placeholder,
+    props.immediatePlaceholder,
+    nodeInputLabel,
+  ]);
 
   useLayoutEffect(() => {
     const controller = props.focusController;

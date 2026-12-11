@@ -28,6 +28,15 @@
 .lode-line-editor .ProseMirror strong {
   font-weight: var(--cairn-weight-semibold);
 }
+.lode-line-editor .ProseMirror u {
+  text-decoration: underline;
+}
+.lode-line-editor .ProseMirror mark {
+  padding-inline: var(--cairn-space-1);
+  border-radius: var(--cairn-radius-indicator);
+  background-color: var(--cairn-warning-subtle);
+  color: inherit;
+}
 .lode-line-editor .ProseMirror code {
   padding-inline: var(--cairn-space-1);
   border-radius: var(--cairn-radius-indicator);
@@ -75,4 +84,13 @@
 .lode-inline-anchor[data-inline-kind="mention"]:hover,
 .lode-inline-anchor[data-inline-kind="date"]:hover {
   text-decoration: underline;
+}
+.lode-selection-toolbar {
+  position: fixed;
+  z-index: var(--cairn-layer-popup);
+  padding: var(--cairn-space-1);
+  border: var(--cairn-border-width) solid var(--cairn-color-border);
+  border-radius: var(--cairn-radius-panel);
+  background-color: var(--cairn-color-overlay);
+  box-shadow: var(--cairn-elevation-popover);
 }

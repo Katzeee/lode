@@ -143,4 +143,12 @@ export type FieldAndSearchMessages = Readonly<{
   "liveSearch.predicateNotSet": string;
   "liveSearch.predicateDefined": string;
   "liveSearch.predicateNotDefined": string;
+  "format.toolbarLabel": string;
+  "format.bold": string;
+  "format.italic": string;
+  "format.underline": string;
+  "format.strike": string;
+  "format.code": string;
+  "format.highlight": string;
+  "format.removeFormatting": string;
 }>;

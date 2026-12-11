@@ -161,6 +161,7 @@ export function NodeTableView({
     viewItems,
     defaultCollapseTopLevel: true,
     excludeFieldDefinitions: columnSet,
+    inTable: true,
     rootTupleMode: excludeOwnFields ? "exclude" : "all",
     createDraftNode:
       queryTag === undefined

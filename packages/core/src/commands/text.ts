@@ -2,16 +2,18 @@
 
 import { LoroDoc, type Delta } from "loro-crdt";
 import { nameOf, writableName } from "../graph/content.ts";
+import { isPresent } from "../graph/presence.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { ANCHOR, configureText, nameLength } from "../store/text.ts";
 import { lineTextTarget } from "../projection/line-text.ts";
 import { endOf } from "../operations/command-guards.ts";
-import { canEditName } from "../operations/guards.ts";
+import { canEditName, canList } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
 import { removeAliasFor, storedHolder } from "./alias.ts";
+import { createAt, visiblePositionAt } from "./outline.ts";
 
 /**
  * Applies `edit`, a text delta of inserts, deletes and mark changes, to the name of the node at
@@ -23,6 +25,37 @@ import { removeAliasFor, storedHolder } from "./alias.ts";
  * Inline mentions and dates are written and removed by the inline commands, which also clean up what a
  * removed mention leaves; an edit that adds, removes or marks an inline anchor is refused here.
  */
+/**
+ * Creates a node owned and listed by `parent` and applies initial `edit` text delta in one atomic
+ * command (matching the reference system's Ghost Placeholder first-keystroke write, reverting in one Undo).
+ */
+export function createWithText(
+  writer: Writer,
+  parent: NodeAddress,
+  edit: readonly Delta<string>[],
+  position?: number,
+): NodeId | undefined {
+  const { graph } = writer;
+  const resolved = resolveAddress(graph, parent);
+  if ((!isProjected(resolved) && !isPresent(graph, resolved)) || !canList(graph, endOf(resolved))) {
+    return undefined;
+  }
+  const [before, after] = applied([], edit);
+  if (!equalTextData(anchors(before), anchors(after)) || edit.some(marksInline)) {
+    throw new Error("a text edit leaves inline mentions and dates to the inline commands");
+  }
+  if (equalTextData(before, after)) {
+    return undefined;
+  }
+  const owner = nodeForWrite(writer, resolved);
+  if (owner === undefined || !canList(graph, owner)) {
+    return undefined;
+  }
+  const created = createAt(writer, owner, () => visiblePositionAt(graph, owner, position));
+  write(writer, created, edit);
+  return created;
+}
+
 export function editText(
   writer: Writer,
   address: NodeAddress,

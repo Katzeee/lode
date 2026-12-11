@@ -1,17 +1,19 @@
 // Purpose: Guards Unicode offsets, inline mark retain deltas, format toggling, and Loro round-tripping at the ProseMirror boundary.
 
-import { deepStrictEqual } from "node:assert/strict";
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { Workspace, create, editText, type NodeId, type OutlineNameRun } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
 import {
+  clearFormattingTransaction,
+  FORMAT_MARKS,
   inlineAnchorEdit,
   inlineMentionItems,
   lineDelta,
   lineDocument,
   lineSchema,
+  selectionFormatSnapshot,
   toggleFormatTransaction,
-  type FormatMark,
 } from "./line-document.ts";
 
 test("replacing an emoji never splits a surrogate pair", () => {
@@ -26,14 +28,13 @@ test("an insertion in a marked run carries its mark without rewriting adjacent t
   deepStrictEqual(lineDelta(before, after), [{ retain: 2 }, { insert: "中", attributes: { italic: true } }]);
 });
 
-test("toggling bold, italic, strike, and code emits retain attribute deltas and round-trips through Lode", () => {
+test("toggling bold, italic, underline, strike, code, and highlight emits retain attribute deltas, round-trips through Lode, and reverts in one Undo", () => {
   const workspace = Workspace.create(1n, { name: "FormatTest" });
   try {
     const node = workspace.execute(create, workspace.system.home)!;
     workspace.execute(editText, node, [{ insert: "Hello 中文 world" }]);
 
-    const formats: readonly FormatMark[] = ["bold", "italic", "strike", "code"];
-    for (const format of formats) {
+    for (const format of FORMAT_MARKS) {
       const runsBefore = workspace.readNodeHeader(node).name;
       const docBefore = lineDocument(runsBefore);
       const state = EditorState.create({
@@ -43,6 +44,8 @@ test("toggling bold, italic, strike, and code emits retain attribute deltas and 
       });
       const applyTr = toggleFormatTransaction(state, format)!;
       const afterApply = state.apply(applyTr);
+      strictEqual(afterApply.selection.from, 7);
+      strictEqual(afterApply.selection.to, 9);
       const applyDelta = lineDelta(state.doc, afterApply.doc);
       deepStrictEqual(applyDelta, [{ retain: 6 }, { retain: 2, attributes: { [format]: true } }]);
 
@@ -52,6 +55,16 @@ test("toggling bold, italic, strike, and code emits retain attribute deltas and 
         { text: "中文", [format]: true },
         { text: " world" },
       ]);
+
+      // Single Undo reverts the format cleanly.
+      strictEqual(workspace.undo(), true);
+      const undoneRuns = workspace.readNodeHeader(node).name;
+      deepStrictEqual(lineDocument(undoneRuns).eq(lineDocument([{ text: "Hello 中文 world" }])), true);
+      deepStrictEqual(
+        undoneRuns.every((run) => FORMAT_MARKS.every((key) => run[key] === undefined)),
+        true,
+      );
+      strictEqual(workspace.redo(), true);
 
       const removeState = EditorState.create({
         schema: lineSchema,
@@ -67,16 +80,48 @@ test("toggling bold, italic, strike, and code emits retain attribute deltas and 
       const clearedRuns = workspace.readNodeHeader(node).name;
       deepStrictEqual(lineDocument(clearedRuns).eq(lineDocument([{ text: "Hello 中文 world" }])), true);
       deepStrictEqual(
-        clearedRuns.every(
-          (run) =>
-            run.bold === undefined && run.italic === undefined && run.strike === undefined && run.code === undefined,
-        ),
+        clearedRuns.every((run) => FORMAT_MARKS.every((key) => run[key] === undefined)),
         true,
       );
     }
   } finally {
     workspace.close();
   }
+});
+
+test("selectionFormatSnapshot and clearFormattingTransaction inspect marks, clear all formats in one step, and preserve inline anchors", () => {
+  const runs: OutlineNameRun[] = [
+    { text: "A ", bold: true, underline: true },
+    { text: "\uFFFC", ref: "n1" as NodeId, caption: "Ref", bold: true },
+    { text: " B", bold: true, highlight: true, strike: true },
+  ];
+  const doc = lineDocument(runs);
+
+  // Selecting only the inline anchor reports hasText: false (toolbar stays hidden).
+  const anchorOnly = EditorState.create({ schema: lineSchema, doc, selection: TextSelection.create(doc, 3, 4) });
+  strictEqual(selectionFormatSnapshot(anchorOnly).hasText, false);
+  strictEqual(clearFormattingTransaction(anchorOnly), undefined);
+
+  // Selecting across "A [anchor] B": bold covers all text runs, underline/highlight/strike are partial.
+  const full = EditorState.create({ schema: lineSchema, doc, selection: TextSelection.create(doc, 1, 6) });
+  const snap = selectionFormatSnapshot(full);
+  strictEqual(snap.hasText, true);
+  strictEqual(snap.hasAnyFormat, true);
+  strictEqual(snap.active.bold, true);
+  strictEqual(snap.active.underline, false);
+  strictEqual(snap.active.highlight, false);
+
+  const clearTr = clearFormattingTransaction(full)!;
+  const cleared = full.apply(clearTr);
+  strictEqual(cleared.selection.from, 1);
+  strictEqual(cleared.selection.to, 6);
+  strictEqual(selectionFormatSnapshot(cleared).hasAnyFormat, false);
+  // The inline anchor atom itself is preserved untouched.
+  strictEqual(cleared.doc.nodeAt(3)?.type.name, "anchor");
+  strictEqual(
+    cleared.doc.nodeAt(3)?.marks.some((mark) => mark.type.name === "bold"),
+    true,
+  );
 });
 
 test("toggling a mark on a collapsed selection toggles storedMarks for subsequent typing", () => {
