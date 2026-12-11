@@ -202,14 +202,9 @@ export function buildOutlineTree(
                   !excludeAtDepth.has(child.definition),
               )
           : line.hasChildren;
-      const collapseByDefault = defaultCollapseTopLevel && depth === 0;
-      // Nested live searches stay collapsed by default so mutually-matching searches only evaluate on explicit user expand.
-      const defaultExpanded =
-        !isHorizontalTuple &&
-        !collapseByDefault &&
-        (hasVisibleChildren || isCustomView) &&
-        line.kind !== "journal" &&
-        !isSearchLine;
+      // The reference system opens vertical fields by default. Ordinary rows, including projected
+      // template children and inline field values, reveal their children only when expanded.
+      const defaultExpanded = line.kind === "tuple" && hasVisibleChildren && !(defaultCollapseTopLevel && depth === 0);
       const canExpand =
         !isHorizontalTuple &&
         (hasVisibleChildren || line.offersChildInput || hasInlineView) &&

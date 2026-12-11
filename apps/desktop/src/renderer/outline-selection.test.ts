@@ -52,7 +52,8 @@ test("occurrence-path selection distinguishes duplicate occurrences and filters 
       { kind: "insert", parent: workspace.system.home },
     );
 
-    const { visible } = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const expanded = new Map([[`${workspace.system.home}/${parent}`, true]]);
+    const { visible } = buildOutlineTree(workspace, workspace.system.home, expanded);
     strictEqual(visible.length, 4);
     const [rowParent, rowChild, rowSibling, rowChildRef] = visible;
     strictEqual(rowChild!.key, rowChildRef!.key);
@@ -172,12 +173,16 @@ test("materialization-invariant copyId pathKey keeps selection and expandedOverr
     workspace.execute(addTag, [inst], tag);
 
     const beforeTree = buildOutlineTree(workspace, inst, new Map());
-    const rowB = beforeTree.visible.find((row) => row.line.name[0]?.text === "Second")!;
+    const rowR = beforeTree.roots.find((row) => row.line.name[0]?.text === "Section")!;
+    const expandedSection = new Map([[rowR.pathKey, true]]);
+    const rowB = buildOutlineTree(workspace, inst, expandedSection).visible.find(
+      (row) => row.line.name[0]?.text === "Second",
+    )!;
     const rowLeaf = beforeTree.visible.find((row) => row.line.name[0]?.text === "Leaf")!;
 
     const moved = workspace.execute(moveOccurrencesUp, [rowB.line]);
     const remapped = remapMovedSelectionPaths(workspace, selectSinglePath(rowB.pathKey), [rowB], moved, "move");
-    const afterMoveTree = buildOutlineTree(workspace, inst, new Map());
+    const afterMoveTree = buildOutlineTree(workspace, inst, expandedSection);
     const rowBAfter = afterMoveTree.visible.find((row) => row.line.name[0]?.text === "Second")!;
     deepStrictEqual(remapped, [rowBAfter.pathKey]);
 
@@ -214,7 +219,14 @@ test("materialization-invariant copyId pathKey keeps selection and expandedOverr
     workspace.execute(insertReference, { workspace: workspace.id, node: p }, { kind: "insert", parent: g2 });
     workspace.execute(insertReference, { workspace: workspace.id, node: x }, { kind: "insert", parent: g2 });
 
-    const dualBefore = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const { home } = workspace.system;
+    const expandedBranches = new Map([
+      [`${home}/${g1}`, true],
+      [`${home}/${g1}/${p}`, true],
+      [`${home}/${g2}`, true],
+      [`${home}/${g2}/${p}`, true],
+    ]);
+    const dualBefore = buildOutlineTree(workspace, home, expandedBranches);
     const g1PX = dualBefore.visible.find((r) => r.pathKey === `${workspace.system.home}/${g1}/${p}/${x}`)!;
     const g2PX = dualBefore.visible.find((r) => r.pathKey === `${workspace.system.home}/${g2}/${p}/${x}`)!;
     const g2DirectXPath = `${workspace.system.home}/${g2}/${x}`;
@@ -228,7 +240,7 @@ test("materialization-invariant copyId pathKey keeps selection and expandedOverr
     strictEqual(dualRemapped.includes(g2DirectXPath), false);
 
     // Deleting the remapped selection deletes ONLY G1/X; unselected direct reference G2/X remains listed under G2.
-    const dualAfterOutdent = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const dualAfterOutdent = buildOutlineTree(workspace, home, expandedBranches);
     const remappedRows = dualAfterOutdent.visible.filter((r) => dualRemapped.includes(r.pathKey));
     workspace.execute(
       deleteOccurrences,

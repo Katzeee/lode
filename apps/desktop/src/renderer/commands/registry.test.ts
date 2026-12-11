@@ -364,7 +364,8 @@ test("done commands include explicitly selected child rows, openLine forwards tr
     const child = replica.execute(create, parent)!;
     replica.execute(editText, child, [{ insert: "Child" }]);
 
-    const { visible } = buildOutlineTree(replica, replica.system.home, new Map());
+    const expandedPaths = new Map([[`${replica.system.home}/${parent}`, true]]);
+    const { visible } = buildOutlineTree(replica, replica.system.home, expandedPaths);
     const [rowParent, rowChild] = visible;
     ok(rowParent !== undefined && rowChild !== undefined);
 

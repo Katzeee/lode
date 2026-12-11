@@ -124,7 +124,6 @@ export function FieldValueControl({
   const inlineValueList = (
     <Box flexGrow="1" minWidth="0">
       <NodeView
-        defaultCollapseTopLevel={context === "table"}
         forceViewType="outline"
         inFieldValue
         inSearchExpression={context === "search"}

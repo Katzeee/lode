@@ -168,7 +168,7 @@ test("delete-node sends an original with children to Trash, while batch delete r
     strictEqual(typeof promote, "function");
 
     // Batch cycleDone & batch delete on top-level rows [original, sibling] undo in single steps.
-    const topRows = [ctx2.visible[0]!, ctx2.visible[2]!];
+    const topRows = ctx2.visible.filter((row) => row.depth === 0);
     const batchCtx = createContext(workspace, workspace.system.home, topRows);
     runOutlineAction("outline.cycleDone", topRows[0]!, { start: 0, end: 0 }, batchCtx.context);
     deepStrictEqual(
@@ -232,7 +232,13 @@ test("duplicate references to the same node have distinct occurrence paths for i
     const afterB = workspace.execute(create, rowB)!;
     workspace.execute(editText, afterB, [{ insert: "After B" }]);
 
-    const initial = createContext(workspace, home);
+    const expanded = new Map([
+      [`${home}/${rowA}`, true],
+      [`${home}/${rowB}`, true],
+      [`${home}/${rowA}/${shared}`, true],
+      [`${home}/${rowB}/${shared}`, true],
+    ]);
+    const initial = createContext(workspace, home, [], expanded);
     const sharedRows = initial.visible.filter((row) => plainText(row.line.name) === "共享节点");
     strictEqual(sharedRows.length, 3);
     const refInA = sharedRows[1]!;
@@ -240,7 +246,7 @@ test("duplicate references to the same node have distinct occurrence paths for i
     strictEqual(refInA.pathKey === refInB.pathKey, false);
 
     // Collapsing only refInB leaves refInA expanded, and moving down from refInB focuses After B (not After A).
-    const collapsed = new Map<string, boolean>([[refInB.pathKey, false]]);
+    const collapsed = new Map(expanded).set(refInB.pathKey, false);
     const afterCollapse = createContext(workspace, home, [], collapsed);
     const refInAAfter = afterCollapse.visible.find((row) => row.pathKey === refInA.pathKey)!;
     const refInBAfter = afterCollapse.visible.find((row) => row.pathKey === refInB.pathKey)!;

@@ -17,7 +17,6 @@ export type NodeViewProps = Readonly<{
   homepageSupertag?: NodeAddress;
   forceViewType?: ViewType;
   inset?: OutlineInset;
-  defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
   inTableCell?: boolean;
   inFieldValue?: boolean;

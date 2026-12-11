@@ -131,13 +131,14 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
 
     const controller = new HiddenFieldsController();
     const cacheRef: { current: ReconcileCache | undefined } = { current: undefined };
+    const expanded = new Map([[pathKeyOf([replica.system.home, inst]), true]]);
 
     // Initial build: both `when-default` template fields (empty projection + materialized "High") are hidden
     // and omitted from `visible`, while `Daily notes` and empty `Scratch` stay visible.
     const step1 = applyTreeReconcile(
       cacheRef,
       replica,
-      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
     );
     const instRow1 = step1.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
@@ -162,7 +163,7 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     const step2 = applyTreeReconcile(
       cacheRef,
       replica,
-      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
     );
     const instRow2 = step2.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
@@ -176,7 +177,7 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     const step3 = applyTreeReconcile(
       cacheRef,
       replica,
-      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
     );
     const instRow3 = step3.roots.find((row) => row.line.node === inst)!;
     ok(instRow3 !== instRow2);
@@ -196,7 +197,7 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     const step4 = applyTreeReconcile(
       cacheRef,
       replica,
-      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
     );
     const instRow4 = step4.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
@@ -209,7 +210,7 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     const step5 = applyTreeReconcile(
       cacheRef,
       replica,
-      buildOutlineTree(replica, replica.system.home, new Map(), { hiddenFields: controller }),
+      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
     );
     const instRow5 = step5.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
