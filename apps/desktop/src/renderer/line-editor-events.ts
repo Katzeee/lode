@@ -112,20 +112,8 @@ export function sameRuns(a: readonly OutlineNameRun[] | undefined, b: readonly O
 }
 
 export function sameAttributes(a: Record<string, string> | undefined, b: Record<string, string>): boolean {
-  if (a === undefined) {
-    return false;
-  }
-  const keysA = Object.keys(a);
-  const keysB = Object.keys(b);
-  if (keysA.length !== keysB.length) {
-    return false;
-  }
-  for (const key of keysB) {
-    if (a[key] !== b[key]) {
-      return false;
-    }
-  }
-  return true;
+  const keys = Object.keys(b);
+  return a !== undefined && Object.keys(a).length === keys.length && keys.every((key) => a[key] === b[key]);
 }
 
 export function applyEditorFocus(view: EditorView, request: Focus): void {
@@ -306,6 +294,10 @@ export function handleRowCopy(active: EditorView, event: ClipboardEvent, props: 
 }
 
 export function handleLinePaste(active: EditorView, event: ClipboardEvent, props: LineEditorProps): boolean {
+  if (!props.writable) {
+    event.preventDefault();
+    return true;
+  }
   const html = event.clipboardData?.getData("text/html") ?? "";
   const item = html === "" ? undefined : parseClipboardRows(html);
   if (item !== undefined && props.onPasteRow !== undefined) {

@@ -5,16 +5,23 @@ import type { Graph } from "../graph/graph.ts";
 import { runs, type Run } from "../store/text.ts";
 import { addressKey, storedNode, type NodeAddress } from "./address.ts";
 import { namedAssociationAt, namedHolderAt } from "./holders.ts";
-import { definitionAt, inlineTargetAt } from "./readers.ts";
+import { definitionAt, inlineTargetAt, kindAt } from "./readers.ts";
 import { resolveAddress } from "./resolve.ts";
 
-type LineTextTarget = { address: NodeAddress; kind: "alias" | "name" };
+export type LineTextTarget =
+  | { readonly address: NodeAddress; readonly kind: "alias" }
+  | { readonly address: NodeAddress; readonly kind: "field" }
+  | { readonly address: NodeAddress; readonly kind: "name" };
 
 export function lineTextTarget(graph: Graph, parent: NodeAddress, node: NodeAddress): LineTextTarget {
-  const alias = namedHolderAt(graph, parent, node);
-  return alias === undefined
-    ? { address: definitionAt(graph, node) ?? node, kind: "name" }
-    : { address: alias, kind: "alias" };
+  const host = resolveAddress(graph, parent);
+  const target = resolveAddress(graph, node);
+  const alias = namedHolderAt(graph, host, target);
+  if (alias !== undefined) {
+    return { address: alias, kind: "alias" };
+  }
+  const definition = kindAt(graph, target) === "tuple" ? definitionAt(graph, target) : undefined;
+  return definition !== undefined ? { address: definition, kind: "field" } : { address: target, kind: "name" };
 }
 
 type NameRun = Omit<Run, "ref">;

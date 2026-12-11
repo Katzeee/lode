@@ -26,6 +26,7 @@ import { canNavigateTo } from "../graph/navigation.ts";
 import { optionalFieldsContainerOf, type OptionalFieldEntry } from "../graph/optional-fields.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
+import { canEditTableColumnName } from "../operations/command-guards.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import {
@@ -90,6 +91,11 @@ export abstract class WorkspaceReads {
   /** Resolves or projects a Table cell tuple for `(row, fieldId)` so empty cells materialize atomically on first edit. */
   readTableCellTuple(row: NodeAddress, fieldId: NodeId): TableCellTuple | undefined {
     return readTableCellTuple(this.committedGraph(), row, fieldId);
+  }
+
+  /** Whether a Table column header may rename `fieldId` in place under `tableNode` / `supertag`. */
+  canEditTableColumnName(tableNode: NodeAddress, fieldId: NodeId, supertag?: NodeAddress): boolean {
+    return canEditTableColumnName(this.committedGraph(), tableNode, fieldId, supertag);
   }
 
   /** The exact NodeId this address holds now or will allocate on next materialization (generation-aware). */

@@ -9,7 +9,7 @@ import { lists } from "../graph/occurrences.ts";
 import { descriptionRead, isPresent, ownerOf } from "../graph/presence.ts";
 import { isInputPosition, valueSlots } from "../graph/tuples.ts";
 import { canAssociate } from "../operations/alias-guards.ts";
-import { canDeleteOutlineLine, canOwn, endOf } from "../operations/command-guards.ts";
+import { canDeleteOutlineLine, canEditOutlineLineText, canOwn, endOf } from "../operations/command-guards.ts";
 import { canEditName, canList } from "../operations/guards.ts";
 import { canTag, offersConvertToSupertag, offersTagging } from "../operations/tag-guards.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
@@ -70,7 +70,10 @@ export function readNodeHeader(graph: Graph, address: NodeAddress): NodeHeader {
   const node = resolveAddress(graph, address);
   const definition = kindAt(graph, node) === "tuple" ? definitionAt(graph, node) : undefined;
   const label = definition ?? node;
-  return readHeader(graph, node, label, definition);
+  // A tuple's standalone page header displays its field definition label read-only (matching the
+  // reference system's full-width tuple title); rename a field at its definition node instead.
+  const canEditLabel = definition === undefined && canEditName(graph, endOf(node));
+  return readHeader(graph, node, label, definition, canEditLabel);
 }
 
 function readHeader(
@@ -78,6 +81,7 @@ function readHeader(
   node: NodeAddress,
   label: NodeAddress,
   definition: NodeAddress | undefined,
+  canEditLabel: boolean,
 ): NodeHeader {
   const supertag = isSupertagAt(graph, node);
   const fieldDefinition = isFieldDefinitionAt(graph, node);
@@ -101,7 +105,7 @@ function readHeader(
     name: outlineName(graph, label),
     kind: kindAt(graph, node),
     definition,
-    canEditName: canEditName(graph, endOf(resolveAddress(graph, label))),
+    canEditName: canEditLabel,
     description: descriptionRead(graph, stored),
     tags: tagBadgesAt(graph, node).map((tag) => ({ node: tag, name: outlineName(graph, tag) })),
     isSupertag: supertag,
@@ -129,13 +133,13 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
     : undefined;
   const rows = outlineLines(graph, node).map((line): OutlineRow => {
     const target = resolveAddress(graph, line.node);
-    const definition = definitionAt(graph, target);
+    const definition = kindAt(graph, target) === "tuple" ? definitionAt(graph, target) : undefined;
     const label = lineTextTarget(graph, node, target).address;
     const owner = ownerAt(graph, target);
     const canSetAlias = aliasEligibleKeys !== undefined && aliasEligibleKeys.has(addressKey(target));
     return {
       ...line,
-      ...readHeader(graph, target, label, definition),
+      ...readHeader(graph, target, label, definition, canEditOutlineLineText(graph, line)),
       hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
       canBecomeTuple: canBecomeTupleRow(graph, node, target),
       offersChildInput: offersChildInput(graph, target),

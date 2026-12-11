@@ -8,7 +8,7 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import { resolveAddress } from "../projection/resolve.ts";
 import { ANCHOR, configureText, nameLength } from "../store/text.ts";
 import { lineTextTarget } from "../projection/line-text.ts";
-import { endOf } from "../operations/command-guards.ts";
+import { canEditLineText, endOf } from "../operations/command-guards.ts";
 import { canEditName, canList } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
@@ -78,9 +78,11 @@ export function editText(
 /**
  * Applies `edit` to the text the line of `line.node` under `line.parent` shows. A line showing an alias,
  * a named holder of the pair where the node is listed as a reference or mentioned, edits the holder's
- * name. A field line edits its definition's title and any other line edits its node. The holder
- * is read before any materialization, so an unchanged edit writes nothing;
- * then the host materializes and the pair's stored holder takes the edit. Returns the address written.
+ * name. A non-template field line whose tuple owns its definition edits that definition's title, a
+ * field definition edits its name under its own owner, and any other line edits its node. Inherited or
+ * referenced field labels are refused without materializing. The holder is read before any
+ * materialization, so an unchanged edit writes nothing; then the host materializes and the pair's
+ * stored holder takes the edit. Returns the address written.
  *
  * Intentional difference from the reference system: an edit emptying the alias leaves its holder
  * associated with no name, so the line shows the node again while an empty holder stays. Here emptying
@@ -91,8 +93,11 @@ export function editLineText(
   line: OccurrenceAddress,
   edit: readonly Delta<string>[],
 ): NodeAddress | undefined {
+  if (!canEditLineText(writer.graph, line.parent, line.node)) {
+    return undefined;
+  }
   const target = lineTextTarget(writer.graph, line.parent, line.node);
-  if (target.kind === "name") {
+  if (target.kind !== "alias") {
     return editText(writer, target.address, edit);
   }
   const holder = target.address;

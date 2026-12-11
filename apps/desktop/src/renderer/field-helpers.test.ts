@@ -12,7 +12,9 @@ import {
   create,
   createOptionalField,
   createSupertag,
+  createTuple,
   deleteOccurrence,
+  editLineText,
   editText,
   makeFieldDiscoverable,
   removeTag,
@@ -36,6 +38,7 @@ import {
 } from "./field-helpers.ts";
 import { canHideFieldRow, HiddenFieldsController } from "./hidden-fields-state.ts";
 import { inlineDateDayIso, inlineDateItems } from "./line-document.ts";
+import { editorAttributes, handleLinePaste, type LineEditorProps } from "./line-editor-events.ts";
 import { buildNodePickerItem, matchesNodePickerQuery } from "./node-picker-data.ts";
 import { collectDiscoverableFields, viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
@@ -791,6 +794,80 @@ test("field and search Command Registry commands configure fields, toggle layout
     ok(executeRegistryCommand("search.convertToPlain", convertPlainCtx));
     strictEqual(replica.readNodeHeader(searchLeaf).kind, undefined);
     strictEqual(replica.execute(convertToSearch, { parent: replica.system.home, node: searchLeaf }, []), searchLeaf);
+  } finally {
+    replica.close();
+  }
+});
+
+test("inherited field rows expose read-only LineEditor attributes and block paste, while owned manual fields remain writable and search-hit field definitions stay read-only", () => {
+  const replica = Workspace.create(1n);
+  try {
+    const tag = replica.execute(createSupertag, "Project");
+    const tmplTuple = replica.execute(createTuple, tag, { name: "Stage" })!;
+    const fieldDef = replica.readOutline(tag).rows.find((row) => row.node === tmplTuple)!.definition!;
+    const inst = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, inst, [{ insert: "Alpha" }]);
+    ok(replica.execute(addTag, [inst], tag));
+    const manualTuple = replica.execute(createTuple, inst, { name: "Local" })!;
+
+    const treeBefore = buildOutlineTree(replica, inst, new Map());
+    const inheritedBefore = treeBefore.roots.find((row) => plainText(row.line.name) === "Stage")!;
+    const manualRow = treeBefore.roots.find((row) => row.line.node === manualTuple)!;
+    strictEqual(inheritedBefore.line.canEditName, false);
+    strictEqual(manualRow.line.canEditName, true);
+
+    const readOnlyAttrs = editorAttributes(
+      "Node",
+      { runs: inheritedBefore.line.name, writable: inheritedBefore.line.canEditName },
+      false,
+    );
+    strictEqual(readOnlyAttrs.role, "textbox");
+    strictEqual(readOnlyAttrs["aria-readonly"], "true");
+
+    let prevented = false;
+    let pasteRowCalled = false;
+    const pasteProps: LineEditorProps = {
+      runs: inheritedBefore.line.name,
+      writable: false,
+      onPasteRow: () => {
+        pasteRowCalled = true;
+      },
+    };
+    const fakeEvent = {
+      preventDefault: () => {
+        prevented = true;
+      },
+      clipboardData: {
+        getData: (type: string) => (type === "text/plain" ? "Overwrite" : ""),
+      },
+    } as unknown as ClipboardEvent;
+    strictEqual(handleLinePaste({} as never, fakeEvent, pasteProps), true);
+    strictEqual(prevented, true);
+    strictEqual(pasteRowCalled, false);
+
+    // Fill a value on Alpha to materialize the inherited tuple; its label remains read-only.
+    const valueRow = replica.readOutline(inheritedBefore.line.node).rows[0]!;
+    ok(replica.execute(editLineText, valueRow, [{ insert: "Done" }]));
+    const treeAfter = buildOutlineTree(replica, inst, new Map());
+    const inheritedAfter = treeAfter.roots.find((row) => plainText(row.line.name) === "Stage")!;
+    strictEqual(inheritedAfter.line.canEditName, false);
+
+    // Live search returning a Schema-published field definition marks the search hit read-only.
+    ok(replica.execute(makeFieldDiscoverable, fieldDef));
+    const searchNode = replica.execute(create, replica.system.home)!;
+    ok(
+      replica.execute(
+        convertToSearch,
+        { parent: replica.system.home, node: searchNode },
+        [{ type: "text", text: "Stage" }],
+        "Find Stage",
+      ),
+    );
+    const viewItems = replica.readViewItems(searchNode);
+    const searchTree = buildOutlineTree(replica, searchNode, new Map(), { viewItems });
+    const fieldHit = searchTree.roots.find((row) => row.line.node === storedNode(fieldDef));
+    ok(fieldHit);
+    strictEqual(fieldHit.line.canEditName, false);
   } finally {
     replica.close();
   }

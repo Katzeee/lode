@@ -12,17 +12,24 @@ import { editText as modelEditText } from "../commands/text.ts";
 import { writableName } from "../graph/content.ts";
 import { addTemplate } from "../operations/tags.ts";
 import {
+  addBlankTableColumn,
   addTag,
   create,
   createAndApplyTag,
+  createOptionalField,
+  createSupertag,
+  createTuple,
   deleteOccurrence,
   editLineText,
   editText,
+  insertOptionalField,
   isProjected,
+  makeFieldDiscoverable,
   move,
   promote,
   removeTag,
   setAlias,
+  setViewType,
   unlink,
   Workspace,
   type CommandScope,
@@ -671,7 +678,7 @@ test("inline targets outside the outline and their aliases refresh captions with
   deepStrictEqual(names(views.at(-1)!), ["See Edited alias"]);
 });
 
-test("editing an outline field row renames the shared definition and Undo restores both labels", (t) => {
+test("renaming a shared field definition at its owner updates every referencing tuple and Undo restores all labels, while referencing tuples refuse inline rename", (t) => {
   const a = workspace(t);
   const { home, schema } = a.system;
   const other = namedChild(a, home, "Other");
@@ -688,12 +695,174 @@ test("editing an outline field row renames the shared definition and Undo restor
   );
   const row = a.readOutline(home).rows.find(({ node }) => node === tuple);
   ok(row);
+  strictEqual(row.canEditName, false);
+  strictEqual(a.readNodeHeader(tuple).canEditName, false);
+  strictEqual(a.execute(editLineText, row, [{ insert: "Blocked " }]), undefined);
+  deepStrictEqual(names(a.readOutline(home)), ["Other", "Field"]);
+
+  const schemaRow = a.readOutline(schema).rows.find(({ node }) => node === definition);
+  ok(schemaRow);
+  strictEqual(schemaRow.canEditName, true);
   const { views } = observe(a, other);
-  strictEqual(a.execute(editLineText, row, [{ insert: "New " }]), definition);
+  strictEqual(a.execute(editLineText, schemaRow, [{ insert: "New " }]), definition);
   deepStrictEqual(names(a.readOutline(home)), ["Other", "New Field"]);
   strictEqual(a.undo(), true);
   deepStrictEqual(names(a.readOutline(home)), ["Other", "Field"]);
   deepStrictEqual(views.map(names), [["New Field"], ["Field"]]);
+});
+
+test("Supertag instance field labels stay read-only before and after filling values while values stay independent, owned manual/template fields edit in place, and definition renames propagate", (t) => {
+  const a = workspace(t);
+  const { home, schema } = a.system;
+  const tag = a.execute(createSupertag, "WorkItem");
+  const templateTuple = a.execute(createTuple, tag, { name: "Stage" });
+  ok(templateTuple);
+  const fieldDef = a.readOutline(tag).rows.find(({ node }) => node === templateTuple)?.definition;
+  ok(fieldDef && !isProjected(fieldDef));
+
+  const nodeA = namedChild(a, home, "A");
+  const nodeB = namedChild(a, home, "B");
+  ok(a.execute(addTag, [nodeA, nodeB], tag));
+
+  // 1. Before filling values on A: inherited field is projected and read-only; editLineText refuses without materializing.
+  const projectedRowA = a.readOutline(nodeA).rows.find((row) => row.kind === "tuple");
+  ok(projectedRowA);
+  strictEqual(isProjected(projectedRowA.node), true);
+  strictEqual(projectedRowA.canEditName, false);
+  strictEqual(a.readNodeHeader(projectedRowA.node).canEditName, false);
+  const versionBeforeRefused = a.version();
+  strictEqual(a.execute(editLineText, projectedRowA, [{ insert: "X" }]), undefined);
+  deepStrictEqual(a.version(), versionBeforeRefused);
+  deepStrictEqual(
+    [names(a.readOutline(tag)), names(a.readOutline(nodeA)), names(a.readOutline(nodeB))],
+    [["Stage"], ["Stage"], ["Stage"]],
+  );
+
+  // 2. Filling a value on A materializes only A's tuple; A's value changes while B stays empty, and A's field label stays read-only.
+  const projectedValueA = a.readOutline(projectedRowA.node).rows[0];
+  ok(projectedValueA);
+  strictEqual(projectedValueA.canEditName, true);
+  ok(a.execute(editLineText, projectedValueA, [{ insert: "In Progress" }]));
+  const materializedRowA = a.readOutline(nodeA).rows.find((row) => row.kind === "tuple");
+  ok(materializedRowA);
+  strictEqual(isProjected(materializedRowA.node), false);
+  strictEqual(materializedRowA.canEditName, false);
+  strictEqual(a.readNodeHeader(materializedRowA.node).canEditName, false);
+  deepStrictEqual(names(a.readOutline(materializedRowA.node)), ["In Progress"]);
+  const rowB = a.readOutline(nodeB).rows.find((row) => row.kind === "tuple");
+  ok(rowB);
+  strictEqual(isProjected(rowB.node), true);
+  deepStrictEqual(names(a.readOutline(rowB.node)), [""]);
+  strictEqual(a.execute(editLineText, materializedRowA, [{ insert: "Y" }]), undefined);
+  deepStrictEqual(
+    [names(a.readOutline(tag)), names(a.readOutline(nodeA)), names(a.readOutline(nodeB))],
+    [["Stage"], ["Stage"], ["Stage"]],
+  );
+
+  // 3. Even after removing the Supertag from A, the retained materialized tuple still does not own the shared definition.
+  ok(a.execute(removeTag, [nodeA], tag));
+  const orphanedRowA = a.readOutline(nodeA).rows.find((row) => row.kind === "tuple");
+  ok(orphanedRowA);
+  strictEqual(orphanedRowA.canEditName, false);
+  strictEqual(a.execute(editLineText, orphanedRowA, [{ insert: "Z" }]), undefined);
+  ok(a.execute(addTag, [nodeA], tag));
+
+  // 4. Renaming at the owning template field row or directly at the field definition updates template, A, and B.
+  const templateRow = a.readOutline(tag).rows.find(({ node }) => node === templateTuple);
+  ok(templateRow);
+  strictEqual(templateRow.canEditName, true);
+  strictEqual(a.execute(editLineText, templateRow, [{ retain: 5 }, { insert: " 1" }]), fieldDef);
+  deepStrictEqual(
+    [names(a.readOutline(tag)), names(a.readOutline(nodeA)), names(a.readOutline(nodeB))],
+    [["Stage 1"], ["Stage 1"], ["Stage 1"]],
+  );
+  strictEqual(a.readNodeHeader(fieldDef).canEditName, true);
+  strictEqual(a.execute(editText, fieldDef, [{ delete: 7 }, { insert: "Status" }]), fieldDef);
+  deepStrictEqual(
+    [names(a.readOutline(tag)), names(a.readOutline(nodeA)), names(a.readOutline(nodeB))],
+    [["Status"], ["Status"], ["Status"]],
+  );
+
+  // 5. Manually created field owned by its tuple on A can be named in-place; reusing an existing field on B stays read-only.
+  const manualTuple = a.execute(createTuple, nodeA, { name: "" });
+  ok(manualTuple);
+  const manualRow = a.readOutline(nodeA).rows.find(({ node }) => node === manualTuple);
+  ok(manualRow);
+  strictEqual(manualRow.canEditName, true);
+  ok(a.execute(editLineText, manualRow, [{ insert: "Notes" }]));
+  deepStrictEqual(names(a.readOutline(nodeA)), ["Status", "Notes"]);
+
+  const reusedTuple = a.execute(createTuple, nodeB, { id: fieldDef });
+  ok(reusedTuple);
+  const reusedRow = a.readOutline(nodeB).rows.find(({ node }) => node === reusedTuple);
+  ok(reusedRow);
+  strictEqual(reusedRow.canEditName, false);
+  strictEqual(a.execute(editLineText, reusedRow, [{ insert: "Bad" }]), undefined);
+
+  // 6. Optional field owned by the supertag's optional tuple is editable there, but read-only once inserted on an instance.
+  const createdOpt = a.execute(createOptionalField, tag, "Priority");
+  ok(createdOpt);
+  const optContainer = a.readSupertagOptionalFieldsContainer(tag);
+  ok(optContainer);
+  const optTemplateRow = a.readOutline(optContainer).rows.find(({ node }) => node === createdOpt.tuple);
+  ok(optTemplateRow);
+  strictEqual(optTemplateRow.canEditName, true);
+  const insertedOpt = a.execute(insertOptionalField, nodeA, createdOpt.field);
+  ok(insertedOpt);
+  const insertedOptRow = a.readOutline(nodeA).rows.find(({ node }) => node === insertedOpt);
+  ok(insertedOptRow);
+  strictEqual(insertedOptRow.canEditName, false);
+  strictEqual(a.execute(editLineText, insertedOptRow, [{ insert: "Bad" }]), undefined);
+
+  // 7. Extended supertag inherits parent fields read-only; Table headers follow the same ownership rule.
+  const subTag = a.execute(createSupertag, "SubWorkItem");
+  ok(a.execute(addTag, [subTag], tag));
+  const inheritedOnSub = a.readOutline(subTag).rows.find((row) => row.kind === "tuple");
+  ok(inheritedOnSub);
+  strictEqual(inheritedOnSub.canEditName, false);
+  strictEqual(a.execute(editLineText, inheritedOnSub, [{ insert: "Bad" }]), undefined);
+
+  const tableHost = namedChild(a, home, "TableHost");
+  ok(a.execute(setViewType, tableHost, "table"));
+  const localCol = a.execute(addBlankTableColumn, tableHost);
+  ok(localCol);
+  strictEqual(a.canEditTableColumnName(tableHost, localCol), true);
+  strictEqual(a.canEditTableColumnName(tableHost, fieldDef), false);
+  strictEqual(a.canEditTableColumnName(tableHost, fieldDef, tag), true);
+  strictEqual(a.canEditTableColumnName(tableHost, fieldDef, subTag), false);
+
+  // 8. Publishing to Schema transfers ownership to Schema: Schema row and direct definition edit remain writable,
+  // while the template tuple, table header, and non-owner references become read-only.
+  ok(a.execute(makeFieldDiscoverable, fieldDef));
+  const templateRowAfterPublish = a.readOutline(tag).rows.find(({ node }) => node === templateTuple);
+  ok(templateRowAfterPublish);
+  strictEqual(templateRowAfterPublish.canEditName, false);
+  strictEqual(a.canEditTableColumnName(tableHost, fieldDef, tag), false);
+  strictEqual(a.readNodeHeader(fieldDef).canEditName, true);
+  const schemaFieldRow = a.readOutline(schema).rows.find(({ node }) => node === fieldDef);
+  ok(schemaFieldRow);
+  strictEqual(schemaFieldRow.canEditName, true);
+  a.execute(editorCommand((writer) => listUnder(writer, fieldDef, home)));
+  const refFieldRow = a.readOutline(home).rows.find(({ node }) => node === fieldDef);
+  ok(refFieldRow);
+  strictEqual(refFieldRow.canEditName, false);
+  strictEqual(a.execute(editLineText, refFieldRow, [{ insert: "Bad" }]), undefined);
+  strictEqual(a.execute(editLineText, schemaFieldRow, [{ retain: 6 }, { insert: "!" }]), fieldDef);
+  deepStrictEqual(names(a.readOutline(nodeB)), ["Status!"]);
+
+  // 9. A template-referenced tuple that owns its definition is still read-only when shown from a template on an instance.
+  const donor = namedChild(a, home, "Donor");
+  const ownedTuple = a.execute(createTuple, donor, { name: "DonorField" });
+  ok(ownedTuple);
+  const refTag = a.execute(createSupertag, "RefTag");
+  a.execute(editorCommand((writer) => listUnder(writer, ownedTuple, refTag)));
+  const refInstance = namedChild(a, home, "RefInstance");
+  ok(a.execute(addTag, [refInstance], refTag));
+  const refTemplateRow = a.readOutline(refInstance).rows.find(({ node }) => node === ownedTuple);
+  ok(refTemplateRow);
+  strictEqual(refTemplateRow.canEditName, false);
+  strictEqual(a.execute(editLineText, refTemplateRow, [{ insert: "Bad" }]), undefined);
+  deepStrictEqual(names(a.readOutline(donor)), ["DonorField"]);
 });
 
 test("close and failed open release every registered Loro subscription", (t) => {

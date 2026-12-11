@@ -191,7 +191,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       inline={tags !== undefined}
       navKey={inTableCell ? undefined : pathKey}
       needsCaretX={needsCaretX}
-      onAnchorEdit={line.hasAlias ? undefined : handleAnchorEdit}
+      onAnchorEdit={line.hasAlias || !line.canEditName ? undefined : handleAnchorEdit}
       onClearSelection={interactions.onClearSelection}
       onClickDate={line.hasAlias ? undefined : handleClickDate}
       onClickMention={line.hasAlias ? undefined : handleClickMention}

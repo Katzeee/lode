@@ -6,10 +6,12 @@ import { ownerOf } from "../graph/presence.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { addressKey, isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { holderAt } from "../projection/holders.ts";
+import { lineTextTarget } from "../projection/line-text.ts";
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
-import { childrenOf, inlineAt, ownerAt } from "../projection/readers.ts";
+import { childrenOf, inlineAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { canDelete, canList, canRemoveChild, COPY, protectsOwnerIdentity, type End } from "./guards.ts";
+import { isFieldDefinitionAt } from "../projection/tag-reads.ts";
+import { canDelete, canEditName, canList, canRemoveChild, COPY, protectsOwnerIdentity, type End } from "./guards.ts";
 
 /**
  * The nodes a write to `parent` lists, in order. A projected parent is read through its source, whose
@@ -139,6 +141,81 @@ export function canDeleteOccurrence(graph: Graph, node: NodeAddress, parent: Nod
   const subject = resolveAddress(graph, node);
   const host = resolveAddress(graph, parent);
   return shownUnder(graph, host, subject) && canDeleteOutlineLine(graph, subject, host);
+}
+
+/**
+ * Whether an outline line's displayed text may be edited in place, matching the reference system's
+ * template-origin and field-definition ownership rules:
+ * - An alias line edits its contextual holder whenever the holder's name is writable.
+ * - A field tuple line edits its definition only when the line is not from a template and the tuple
+ *   itself owns that definition (`ownerAt(definition) === tuple`).
+ * - A non-tuple field definition line edits its name only under its owner (such as Schema).
+ * - Any other node edits its own name whenever `canEditName` allows it.
+ */
+export function canEditOutlineLineText(graph: Graph, line: OutlineLine): boolean {
+  const parent = resolveAddress(graph, line.parent);
+  const node = resolveAddress(graph, line.node);
+  const target = lineTextTarget(graph, parent, node);
+  const resolvedTarget = resolveAddress(graph, target.address);
+  if (!canEditName(graph, endOf(resolvedTarget))) {
+    return false;
+  }
+  switch (target.kind) {
+    case "alias":
+      return true;
+    case "field":
+      return line.template === undefined && sameAddress(ownerAt(graph, resolvedTarget), node);
+    case "name":
+      return !isFieldDefinitionAt(graph, node) || sameAddress(ownerAt(graph, node), parent);
+  }
+}
+
+/**
+ * Occurrence-level guard for `editLineText`. Looks up the shown outline line under `parent` so
+ * template origin is preserved even after an inherited field tuple materializes; falls back to the
+ * resolved pair for non-outline occurrences such as live search hits.
+ */
+export function canEditLineText(graph: Graph, parent: NodeAddress, node: NodeAddress): boolean {
+  const resolvedParent = resolveAddress(graph, parent);
+  const resolvedNode = resolveAddress(graph, node);
+  const shown = lineAt(graph, resolvedParent, resolvedNode);
+  return canEditOutlineLineText(
+    graph,
+    shown ?? {
+      parent: resolvedParent,
+      node: resolvedNode,
+      link: sameAddress(ownerAt(graph, resolvedNode), resolvedParent) ? "original" : "reference",
+    },
+  );
+}
+
+/**
+ * Whether a Table column header may rename `fieldId` in place: allowed only when the table host
+ * owns the column definition directly or (on a Supertag homepage table) a tuple owned by that
+ * Supertag owns the field definition.
+ */
+export function canEditTableColumnName(
+  graph: Graph,
+  tableNode: NodeAddress,
+  fieldId: NodeId,
+  supertag?: NodeAddress,
+): boolean {
+  if (!canEditName(graph, fieldId)) {
+    return false;
+  }
+  const owner = ownerAt(graph, fieldId);
+  if (owner === undefined) {
+    return false;
+  }
+  if (sameAddress(owner, resolveAddress(graph, tableNode))) {
+    return true;
+  }
+  if (supertag === undefined) {
+    return false;
+  }
+  const resolvedSupertag = resolveAddress(graph, supertag);
+  const grandOwner = ownerAt(graph, owner);
+  return kindAt(graph, owner) === "tuple" && grandOwner !== undefined && sameAddress(grandOwner, resolvedSupertag);
 }
 
 /** Applies the delete guard to resolved addresses already known to form an outline line. */

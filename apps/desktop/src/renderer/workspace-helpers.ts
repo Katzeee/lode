@@ -100,6 +100,7 @@ function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeVi
       node: item.address,
       link: item.link,
       ...header,
+      canEditName: header.canEditName && (!header.isFieldDefinition || item.link === "original"),
       kind: isSearch ? "search" : undefined,
       definition: undefined,
       hasChildren: sub.rows.length > 0 || sub.input !== undefined || isSearch,

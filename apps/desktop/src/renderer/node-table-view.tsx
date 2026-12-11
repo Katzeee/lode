@@ -140,7 +140,11 @@ export function NodeTableView({
       return {
         viewAccount: account,
         viewItems: items,
-        columnHeaders: cols.map((fieldId) => ({ fieldId, header: replica.readNodeHeader(fieldId) })),
+        columnHeaders: cols.map((fieldId) => ({
+          fieldId,
+          header: replica.readNodeHeader(fieldId),
+          canEditName: replica.canEditTableColumnName(node, fieldId, homepageSupertag),
+        })),
         queryTag: tag,
         queryTagName:
           tag === undefined ? undefined : plainText(replica.readNodeHeader(tag).name).trim() || t("nav.untitled"),
@@ -215,9 +219,10 @@ export function NodeTableView({
               sort={view.config.sort}
               tableNode={node}
             />
-            {columnHeaders.map(({ fieldId, header: fieldHeader }) => (
+            {columnHeaders.map(({ fieldId, header: fieldHeader, canEditName: canEditColumnName }) => (
               <TableFieldColumnHead
                 autoFocus={focusColumnId === fieldId}
+                canEditName={canEditColumnName}
                 closing={closing}
                 fieldHeader={fieldHeader}
                 fieldId={fieldId}

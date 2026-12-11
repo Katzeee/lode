@@ -118,6 +118,7 @@ type TableFieldColumnHeadProps = Readonly<{
   tableNode: NodeAddress;
   fieldId: NodeId;
   fieldHeader: NodeHeader;
+  canEditName: boolean;
   sort: readonly ViewSort[];
   autoFocus: boolean;
   closing: boolean;
@@ -131,6 +132,7 @@ export function TableFieldColumnHead({
   tableNode,
   fieldId,
   fieldHeader,
+  canEditName,
   sort,
   autoFocus,
   closing,
@@ -155,7 +157,7 @@ export function TableFieldColumnHead({
                 onAutoFocused={onAutoFocused}
                 replica={replica}
                 runs={fieldHeader.name}
-                writable={!closing && fieldHeader.canEditName}
+                writable={!closing && canEditName}
               />
             </Box>
             <ActiveSortButton
