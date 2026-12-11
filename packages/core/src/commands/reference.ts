@@ -82,7 +82,7 @@ function pasteOccurrence(
     sourceId === graph.system.root ||
     !isPresent(graph, sourceId) ||
     (isProjected(source) && (isRetiredProjection(graph, source) || !showsProjectedRow(graph, source))) ||
-    !writableParent(graph, parent, copyDefinition !== undefined) ||
+    !writableParent(graph, parent, copy) ||
     (copyDefinition === undefined &&
       (sameAddress(parent, source) || sameAddress(ownerAt(graph, source), parent) || shownUnder(graph, parent, source)))
   ) {
@@ -152,8 +152,9 @@ function pasteOccurrence(
   if (restore && setOwner(writer, pasted, storedParent)) {
     unlistFrom(writer, pasted, oldOwner);
   }
-  if (replaced !== undefined && copyDefinition !== undefined) {
-    // Concurrent copies have separate identities. Like other owner moves, Undo can restore their
+  const parentIsTuple = isTupleType(graph, storedParent);
+  if (replaced !== undefined && (copyDefinition !== undefined || (copy && parentIsTuple))) {
+    // Concurrent tuple copies have separate identities. Like other owner moves, Undo can restore their
     // shared placeholder while keeping another replica's copy.
     replaceValue(writer, storedParent, replaced, pasted);
   } else {
@@ -162,17 +163,17 @@ function pasteOccurrence(
       removeChild(writer, storedParent, replaced);
     }
   }
-  if (isTupleType(graph, pasted) || isTupleType(graph, storedParent)) {
+  if (isTupleType(graph, pasted) || parentIsTuple) {
     syncDoneState(writer, storedParent);
   }
   return { parent: storedParent, node: pasted };
 }
 
-function writableParent(graph: Graph, parent: NodeAddress, acceptsFieldCopy: boolean): boolean {
+function writableParent(graph: Graph, parent: NodeAddress, acceptsFieldValues: boolean): boolean {
   if (
     !canList(graph, endOf(parent)) ||
     parent === graph.system.trash ||
-    (!acceptsFieldCopy && kindAt(graph, parent) === "tuple")
+    (!acceptsFieldValues && kindAt(graph, parent) === "tuple")
   ) {
     return false;
   }
@@ -180,7 +181,7 @@ function writableParent(graph: Graph, parent: NodeAddress, acceptsFieldCopy: boo
     return isPresent(graph, parent) && !isInTrash(graph, parent);
   }
   const owner = ownerAt(graph, parent);
-  return owner !== undefined && writableParent(graph, owner, acceptsFieldCopy) && shownUnder(graph, owner, parent);
+  return owner !== undefined && writableParent(graph, owner, acceptsFieldValues) && shownUnder(graph, owner, parent);
 }
 
 function replaceable(graph: Graph, parent: NodeAddress, row: NodeReference["node"]): boolean {

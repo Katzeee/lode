@@ -121,6 +121,54 @@ test("a copied field may replace an empty field value with a new owned field", (
   }
 });
 
+for (const fieldFirst of [true, false]) {
+  const order = fieldFirst ? "field then plain node" : "plain node then field";
+  test(`pasting ${order} into an empty field value retains both rows and undoes as one command`, () => {
+    const workspace = Workspace.create(1n);
+    try {
+      const { home, trash } = workspace.system;
+      const field = (name: string) =>
+        workspace.execute(becomeTuple, { parent: home, node: workspace.execute(create, home)! }, { name })!;
+      const source = field("Field");
+      const plain = workspace.execute(create, home)!;
+      workspace.execute(editText, plain, [{ insert: "Plain" }]);
+      const parent = field("Slot");
+      const [blank] = workspace.readOutline(parent).rows;
+      ok(blank);
+      const destination = { kind: "atRow" as const, row: { parent, node: blank.node } };
+      equal(workspace.execute(insertReference, { workspace: workspace.id, node: plain }, destination), undefined);
+
+      const pasted = workspace.execute(
+        pasteOutlineRows,
+        { workspace: workspace.id, nodes: fieldFirst ? [source, plain] : [plain, source] },
+        destination,
+      );
+      equal(pasted.length, 2);
+      const copy = pasted[fieldFirst ? 0 : 1]!.node;
+      notEqual(copy, source);
+      equal(workspace.readNodeHeader(copy).definition, workspace.readNodeHeader(source).definition);
+      deepStrictEqual(
+        workspace.readOutline(parent).rows.map(({ node, link }) => [node, link]),
+        fieldFirst
+          ? [
+              [copy, "original"],
+              [plain, "reference"],
+            ]
+          : [
+              [plain, "reference"],
+              [copy, "original"],
+            ],
+      );
+      equal(workspace.readOutline(home).rows.find((row) => row.node === plain)?.link, "original");
+      equal(workspace.readOutline(trash).rows.find((row) => row.node === blank.node)?.link, "original");
+      ok(workspace.undo());
+      deepStrictEqual(workspace.readOutline(parent).rows, [blank]);
+    } finally {
+      workspace.close();
+    }
+  });
+}
+
 test("concurrent field copies keep both tuples, and Undo restores the placeholder and keeps the remote copy", () => {
   const a = Workspace.create(1n);
   const { home } = a.system;
