@@ -1,6 +1,6 @@
 // Purpose: Handles ProseMirror DOM events, IME composition flushing, clipboard reference copy/paste, and tag trigger emission.
 
-import { sameAddress, type OutlineNameRun } from "@lode/core";
+import { sameAddress, type OutlineNameRun, type PasteOutlineOptions } from "@lode/core";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -52,7 +52,7 @@ export type LineEditorProps = {
   onTagTrigger?: (trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
   onAnchorEdit?: (edit: AnchorEdit) => void;
   onCopyRows?: (event: ClipboardEvent) => boolean;
-  onPasteRow?: (item: OutlineClipboard) => void;
+  onPasteRow?: (item: OutlineClipboard, options?: PasteOutlineOptions) => void;
   onClickMention?: (offset: number) => void;
   onClickDate?: (offset: number) => void;
   edit?: (delta: LineDelta[], caret: number) => void;
@@ -249,7 +249,7 @@ export function handleLinePaste(active: EditorView, event: ClipboardEvent, props
   const html = event.clipboardData?.getData("text/html") ?? "";
   const item = html === "" ? undefined : parseClipboardRows(html);
   if (item !== undefined && props.onPasteRow !== undefined) {
-    props.onPasteRow(item);
+    props.onPasteRow(item, { atCaret: props.hasRowSelection !== true });
     return true;
   }
   const text = event.clipboardData?.getData("text/plain").replace(/[\r\n\t]+/g, " ");

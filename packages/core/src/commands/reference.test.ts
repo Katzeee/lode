@@ -169,12 +169,51 @@ for (const fieldFirst of [true, false]) {
   });
 }
 
-test("intentional difference: a copied plain node never adds a value to a nonempty field value", () => {
+test("pasting a single copied plain node into an empty field value replaces the slot and undoes once", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home, trash } = workspace.system;
+    const plain = workspace.execute(create, home)!;
+    workspace.execute(editText, plain, [{ insert: "Plain" }]);
+    const slot = workspace.execute(
+      becomeTuple,
+      { parent: home, node: workspace.execute(create, home)! },
+      { name: "Slot" },
+    )!;
+    const [blank] = workspace.readOutline(slot).rows;
+    ok(blank);
+    const destination = { kind: "atRow" as const, row: { parent: slot, node: blank.node } };
+    const version = workspace.version();
+    equal(workspace.execute(insertReference, { workspace: workspace.id, node: plain }, destination), undefined);
+    deepStrictEqual(workspace.version(), version);
+
+    const pasted = workspace.execute(pasteOutlineRows, { workspace: workspace.id, nodes: [plain] }, destination);
+    deepStrictEqual(pasted, [{ parent: slot, node: plain }]);
+    deepStrictEqual(
+      workspace.readOutline(slot).rows.map(({ node, link }) => [node, link]),
+      [[plain, "reference"]],
+    );
+    equal(workspace.readOutline(trash).rows.find((row) => row.node === blank.node)?.link, "original");
+    ok(workspace.undo());
+    deepStrictEqual(workspace.readOutline(slot).rows, [blank]);
+  } finally {
+    workspace.close();
+  }
+});
+
+test("intentional difference: pasting a single copied plain node at a caret into a nonempty field value is refused with zero writes, while mixed selections and row-mode paste insert all items", () => {
   const workspace = Workspace.create(1n);
   try {
     const { home } = workspace.system;
     const plain = workspace.execute(create, home)!;
     workspace.execute(editText, plain, [{ insert: "Plain" }]);
+    const field = workspace.execute(
+      becomeTuple,
+      { parent: home, node: workspace.execute(create, home)! },
+      { name: "Field" },
+      "Primary",
+    )!;
+    const primary = workspace.readOutline(field).rows[0]!.node;
     const slot = workspace.execute(
       becomeTuple,
       { parent: home, node: workspace.execute(create, home)! },
@@ -182,28 +221,65 @@ test("intentional difference: a copied plain node never adds a value to a nonemp
       "BeforeAfter",
     )!;
     const before = workspace.readOutline(slot).rows;
+    const destination = { kind: "atRow" as const, row: before[0]! };
     const version = workspace.version();
-    const copied = { workspace: workspace.id, nodes: [plain] };
-    deepStrictEqual(workspace.execute(pasteOutlineRows, copied, { kind: "atRow", row: before[0]! }), []);
+
+    // Explicit reference paste to a field value is refused.
+    equal(workspace.execute(insertReference, { workspace: workspace.id, node: plain }, destination), undefined);
+    deepStrictEqual(workspace.version(), version);
+
+    // Single copied plain node at a caret into nonempty text (inline reference in reference `vX`) is refused with zero writes.
+    deepStrictEqual(workspace.execute(pasteOutlineRows, { workspace: workspace.id, nodes: [plain] }, destination), []);
     deepStrictEqual(workspace.readOutline(slot).rows, before);
     deepStrictEqual(workspace.version(), version);
 
-    const field = workspace.execute(
-      becomeTuple,
-      { parent: home, node: workspace.execute(create, home)! },
-      { name: "Field" },
-    )!;
-    const inserted = workspace.execute(
-      pasteOutlineRows,
-      { workspace: workspace.id, nodes: [field, plain] },
-      { kind: "atRow", row: before[0]! },
-    );
-    equal(inserted.length, 1);
-    equal(workspace.readNodeHeader(inserted[0]!.node).definition, workspace.readNodeHeader(field).definition);
+    // Mixed selections in both orders insert both the field copy and plain reference in exact order and undo once.
+    for (const fieldFirst of [true, false]) {
+      const inserted = workspace.execute(
+        pasteOutlineRows,
+        { workspace: workspace.id, nodes: fieldFirst ? [field, plain] : [plain, field] },
+        destination,
+      );
+      equal(inserted.length, 2);
+      const copy = inserted[fieldFirst ? 0 : 1]!.node;
+      notEqual(copy, field);
+      equal(workspace.readNodeHeader(copy).definition, workspace.readNodeHeader(field).definition);
+      deepStrictEqual(
+        workspace.readOutline(copy).rows.map(({ node, link }) => [node, link]),
+        [[primary, "reference"]],
+      );
+      deepStrictEqual(
+        workspace.readOutline(slot).rows.map(({ node, link }) => [node, link]),
+        fieldFirst
+          ? [
+              [before[0]!.node, "original"],
+              [copy, "original"],
+              [plain, "reference"],
+            ]
+          : [
+              [before[0]!.node, "original"],
+              [plain, "reference"],
+              [copy, "original"],
+            ],
+      );
+      ok(workspace.undo());
+      deepStrictEqual(workspace.readOutline(slot).rows, before);
+    }
+
+    // Row-selection paste (`atCaret: false`) inserts a single plain node after the nonempty field value and undoes once.
+    const rowMode = workspace.execute(pasteOutlineRows, { workspace: workspace.id, nodes: [plain] }, destination, {
+      atCaret: false,
+    });
+    deepStrictEqual(rowMode, [{ parent: slot, node: plain }]);
     deepStrictEqual(
-      workspace.readOutline(slot).rows.map(({ node }) => node),
-      [before[0]!.node, inserted[0]!.node],
+      workspace.readOutline(slot).rows.map(({ node, link }) => [node, link]),
+      [
+        [before[0]!.node, "original"],
+        [plain, "reference"],
+      ],
     );
+    ok(workspace.undo());
+    deepStrictEqual(workspace.readOutline(slot).rows, before);
   } finally {
     workspace.close();
   }

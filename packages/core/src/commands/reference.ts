@@ -32,6 +32,11 @@ export type ReferenceDestination =
 
 export type OutlineCopySource = Readonly<{ workspace: DocId; nodes: readonly NodeAddress[] }>;
 
+export type PasteOutlineOptions = Readonly<{
+  /** True when pasting at a text caret rather than in row-selection mode (matches reference `vX`). */
+  atCaret?: boolean;
+}>;
+
 /** The returned occurrence is the focus destination, including the parent's stored address after materialization. */
 export function insertReference(
   writer: Writer,
@@ -43,24 +48,50 @@ export function insertReference(
     : undefined;
 }
 
-/** Pastes an ordered selection in one command, continuing after each successfully inserted row. */
+/** Pastes an ordered selection in one command after deciding the operation intent up front. */
 export function pasteOutlineRows(
   writer: Writer,
   source: OutlineCopySource,
   destination: ReferenceDestination,
+  options?: PasteOutlineOptions,
 ): OccurrenceAddress[] {
+  const { graph } = writer;
   // Intentional difference: a foreign clipboard address is refused without changing history.
   // The reference system can paste across workspaces. Each Lode document owns its graph.
-  if (source.workspace !== readDocId(writer.graph.store.doc)) {
+  if (source.workspace !== readDocId(graph.store.doc) || source.nodes.length === 0) {
     return [];
   }
-  // Intentional difference: a copied plain node never adds a value to a nonempty field value.
-  // The reference system inserts a single plain node as an inline reference at the caret.
-  // Until inline paste is supported, only an empty field slot admits plain rows as field values.
-  const emptyFieldSlot = destination.kind === "atRow" && replacesEmptyFieldValue(writer.graph, destination.row);
+  const parent = resolveAddress(graph, destination.kind === "insert" ? destination.parent : destination.row.parent);
+  if (!writableParent(graph, parent, true)) {
+    return [];
+  }
+  if (destination.kind === "atRow") {
+    const targetRow = resolveAddress(graph, destination.row.node);
+    if (lineIndex(graph, parent, targetRow) < 0) {
+      return [];
+    }
+    const singleSource = source.nodes.length === 1 ? resolveAddress(graph, source.nodes[0]!) : undefined;
+    // Intentional difference: a single copied plain node pasted at a text caret into non-empty text
+    // is an inline reference in the reference system (`vX`). Until inline-reference paste is supported,
+    // refuse the whole paste with zero writes rather than appending an extra row or field value.
+    if (
+      options?.atCaret !== false &&
+      singleSource !== undefined &&
+      kindAt(graph, singleSource) !== "tuple" &&
+      kindAt(graph, targetRow) !== "tuple" &&
+      isNonEmptyRowName(graph, targetRow)
+    ) {
+      return [];
+    }
+  } else if (
+    destination.position !== undefined &&
+    (!Number.isSafeInteger(destination.position) || destination.position < 0)
+  ) {
+    return [];
+  }
   const pasted: OccurrenceAddress[] = [];
   for (const node of source.nodes) {
-    const occurrence = pasteOccurrence(writer, node, destination, { emptyFieldSlot, previous: pasted.at(-1) });
+    const occurrence = pasteOccurrence(writer, node, destination, { previous: pasted.at(-1) });
     if (occurrence !== undefined) {
       pasted.push(occurrence);
     }
@@ -72,7 +103,7 @@ function pasteOccurrence(
   writer: Writer,
   target: NodeAddress,
   destination: ReferenceDestination,
-  copy?: Readonly<{ emptyFieldSlot: boolean; previous?: OccurrenceAddress }>,
+  copy?: Readonly<{ previous?: OccurrenceAddress }>,
 ): OccurrenceAddress | undefined {
   const { graph } = writer;
   const source = addressForWrite(writer, target);
@@ -82,7 +113,7 @@ function pasteOccurrence(
   const parent = addressForWrite(writer, candidate);
   const copyDefinition =
     copy !== undefined && kindAt(graph, source) === "tuple" ? definitionAt(graph, source) : undefined;
-  const acceptsFieldValues = copyDefinition !== undefined || copy?.emptyFieldSlot === true;
+  const acceptsFieldValues = copy !== undefined;
   if (
     sourceId === graph.system.root ||
     !isPresent(graph, sourceId) ||
@@ -174,10 +205,8 @@ function pasteOccurrence(
   return { parent: storedParent, node: pasted };
 }
 
-function replacesEmptyFieldValue(graph: Graph, occurrence: OccurrenceAddress): boolean {
-  const parent = resolveAddress(graph, occurrence.parent);
-  const value = resolveAddress(graph, occurrence.node);
-  return kindAt(graph, parent) === "tuple" && !isProjected(value) && replaceable(graph, parent, value);
+function isNonEmptyRowName(graph: Graph, row: NodeAddress): boolean {
+  return !(isProjected(row) && row.mode === "emptyField") && hasName(graph, storedNode(row));
 }
 
 function writableParent(graph: Graph, parent: NodeAddress, acceptsFieldValues: boolean): boolean {

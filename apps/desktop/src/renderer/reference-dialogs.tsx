@@ -8,6 +8,7 @@ import {
   setAlias,
   type NodeAddress,
   type OccurrenceAddress,
+  type PasteOutlineOptions,
   type ReferenceDestination,
   type Workspace,
 } from "@lode/core";
@@ -103,6 +104,7 @@ export function pasteClipboardRow(
   item: OutlineClipboard | undefined,
   destination: ReferenceDestination,
   t: Translator,
+  options?: PasteOutlineOptions,
 ): OccurrenceAddress | undefined {
   const clipboard = item ?? readOutlineClipboard();
   if (clipboard === undefined) {
@@ -122,7 +124,7 @@ export function pasteClipboardRow(
         : undefined;
   const inserted =
     item?.intent === "copy"
-      ? replica.execute(pasteOutlineRows, item.source, destination).at(-1)
+      ? replica.execute(pasteOutlineRows, item.source, destination, options).at(-1)
       : typeof referenceNode === "string"
         ? replica.execute(insertReference, { workspace: clipboard.source.workspace, node: referenceNode }, destination)
         : undefined;

@@ -1,7 +1,15 @@
 // Purpose: Renders an editable outline row using the pane's NodeTreeContext with horizontal/vertical field tuple layout, hidden-field disclosure, occurrence-path selection, unified Command Registry menu, inline view toolbar, and <NodeView> delegation.
 
 import { memo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
-import { addressKey, deleteText, editLineText, editText, toggleDone, type NodeAddress } from "@lode/core";
+import {
+  addressKey,
+  deleteText,
+  editLineText,
+  editText,
+  toggleDone,
+  type NodeAddress,
+  type PasteOutlineOptions,
+} from "@lode/core";
 import { Checkbox, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
@@ -30,7 +38,7 @@ export type RowInteractionHandlers = Readonly<{
   onKeyIntercept: (event: KeyboardEvent) => boolean;
   onTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
   onCopyRows: (event: ClipboardEvent, focused?: TreeRow) => boolean;
-  onPasteRow: (row: TreeRow, item: OutlineClipboard) => void;
+  onPasteRow: (row: TreeRow, item: OutlineClipboard, options?: PasteOutlineOptions) => void;
   onRowFocus: (row: TreeRow) => void;
   onRowMouseDown: (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onClearSelection: () => void;
@@ -182,7 +190,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
         interactions.onKeyIntercept(event) ||
         interceptRowShortcutKey(event, row, pane, { isHorizontalTuple, inTableCell })
       }
-      onPasteRow={closing || isTrashRoot ? undefined : (item) => interactions.onPasteRow(row, item)}
+      onPasteRow={closing || isTrashRoot ? undefined : (item, options) => interactions.onPasteRow(row, item, options)}
       onResetGoal={pane.resetGoal}
       onTagTrigger={canInlineTag ? (trigger, anchor) => interactions.onTagTrigger(row, trigger, anchor) : undefined}
       placeholder={tags === undefined ? placeholder : undefined}

@@ -11,7 +11,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isProjected, type NodeAddress, type Workspace } from "@lode/core";
+import { isProjected, type NodeAddress, type PasteOutlineOptions, type Workspace } from "@lode/core";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
@@ -51,7 +51,7 @@ export type NodeTreePane = PaneEphemeralState &
     activateDraft: (parentPathKey: string) => void;
     clearDraft: () => void;
     pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
-    pasteAtRow: (row: TreeRow, item?: OutlineClipboard) => void;
+    pasteAtRow: (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => void;
     handleTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
     onOpenNode: (node: NodeAddress) => void;
     onOpenConfigure: (node: NodeAddress) => void;
@@ -221,8 +221,8 @@ export function NodeTreeProvider({
     [clearDraft, directFocus, replica, t],
   );
   const pasteAtRow = useCallback(
-    (row: TreeRow, item?: OutlineClipboard) => {
-      const inserted = pasteClipboardRow(replica, item, { kind: "atRow", row: row.line }, t);
+    (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => {
+      const inserted = pasteClipboardRow(replica, item, { kind: "atRow", row: row.line }, t, options);
       if (inserted !== undefined) {
         const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, inserted.node)));
         directFocus(inserted.node, runsTextLength(replica.readNodeHeader(inserted.node).name), undefined, targetPath);
