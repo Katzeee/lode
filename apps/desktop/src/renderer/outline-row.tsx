@@ -1,19 +1,10 @@
 // Purpose: Renders an editable outline row using the pane's NodeTreeContext with horizontal/vertical field tuple layout, hidden-field disclosure, occurrence-path selection, unified Command Registry menu, inline view toolbar, and <NodeView> delegation.
 
 import { memo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
-import {
-  addressKey,
-  deleteText,
-  editLineText,
-  editText,
-  isProjected,
-  sameAddress,
-  toggleDone,
-  type NodeAddress,
-} from "@lode/core";
+import { addressKey, deleteText, editLineText, editText, toggleDone, type NodeAddress } from "@lode/core";
 import { Checkbox, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
-import type { ClipboardRow } from "./clipboard.ts";
+import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { OutlineRowsTarget } from "./commands/types.ts";
@@ -38,7 +29,8 @@ import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 export type RowInteractionHandlers = Readonly<{
   onKeyIntercept: (event: KeyboardEvent) => boolean;
   onTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
-  onPasteRow: (row: TreeRow, item: ClipboardRow) => void;
+  onCopyRows: (event: ClipboardEvent, focused?: TreeRow) => boolean;
+  onPasteRow: (row: TreeRow, item: OutlineClipboard) => void;
   onRowFocus: (row: TreeRow) => void;
   onRowMouseDown: (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onClearSelection: () => void;
@@ -159,10 +151,6 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const handleClickMention = (offset: number) => openInlineMention(rowRuns, offset, pane.onOpenNode);
   const handleClickDate = (offset: number) => openInlineDate(replica, rowRuns, offset, closing, pane.onOpenNode);
 
-  const copyRow =
-    isProjected(line.node) || sameAddress(line.node, replica.system.trash)
-      ? undefined
-      : { source: { workspace: replica.id, node: line.node }, label: rawName };
   const leadingCheckbox = doneState?.showCheckbox ? (
     <Checkbox
       aria-label={t("done.checkboxLabel", rawName.trim() || t("nav.untitled"))}
@@ -188,7 +176,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       onClearSelection={interactions.onClearSelection}
       onClickDate={line.hasAlias ? undefined : handleClickDate}
       onClickMention={line.hasAlias ? undefined : handleClickMention}
-      copyRow={copyRow}
+      onCopyRows={(event) => interactions.onCopyRows(event, row)}
       onFocus={() => interactions.onRowFocus(row)}
       onKeyIntercept={(event) =>
         interactions.onKeyIntercept(event) ||

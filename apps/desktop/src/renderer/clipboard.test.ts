@@ -2,23 +2,71 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import type { DocId, NodeId } from "@lode/core";
-import { parseClipboardRow, serializeClipboardRow } from "./clipboard.ts";
+import { Workspace, create, editText, type DocId, type NodeId } from "@lode/core";
+import { parseClipboardRows, serializeClipboardRows, writeCopiedRows, type OutlineClipboard } from "./clipboard.ts";
+import { resolveTopLevelRows, selectPathRange } from "./outline-selection.ts";
+import { buildOutlineTree } from "./workspace-helpers.ts";
 
-test("keeps a copied row distinguishable from an explicit reference to the same node", () => {
-  const source = { workspace: "doc-1" as DocId, node: "node-abc" as NodeId };
-  for (const intent of ["copy", "reference"] as const) {
-    const item = { intent, source };
-    const html = serializeClipboardRow(item, 'Project "Alpha" & <Beta>');
-    deepStrictEqual(parseClipboardRow(html), item);
+test("preserves an ordered copy including a projection and distinguishes explicit references", () => {
+  const workspace = "doc-1" as DocId;
+  const node = "node-abc" as NodeId;
+  const instance = "instance" as NodeId;
+  const copy: OutlineClipboard = {
+    intent: "copy",
+    source: { workspace, nodes: [{ instance, root: node, source: node, mode: "template" }, node] },
+  };
+  const reference: OutlineClipboard = { intent: "reference", source: { workspace, node } };
+  for (const item of [copy, reference]) {
+    deepStrictEqual(parseClipboardRows(serializeClipboardRows(item, 'Project "Alpha" & <Beta>')), item);
   }
 });
 
 test("returns undefined for unrelated or malformed clipboard HTML", () => {
-  strictEqual(parseClipboardRow("<p>Plain copied text</p>"), undefined);
-  strictEqual(parseClipboardRow('<span data-lode-row="not-json">x</span>'), undefined);
+  strictEqual(parseClipboardRows("<p>Plain copied text</p>"), undefined);
+  strictEqual(parseClipboardRows('<span data-lode-row="not-json">x</span>'), undefined);
   strictEqual(
-    parseClipboardRow('<span data-lode-row=\'{"intent":"other","workspace":"w","node":"n"}\'>x</span>'),
+    parseClipboardRows(
+      '<span data-lode-row=\'{"intent":"copy","source":{"workspace":"w","nodes":[{"mode":"template"}]}}\'>x</span>',
+    ),
     undefined,
   );
+});
+
+test("copy writes the top-level selection in visible order, excluding an already-selected row's child", () => {
+  const replica = Workspace.create(1n);
+  try {
+    const { home } = replica.system;
+    const named = (parent: NodeId, label: string) => {
+      const node = replica.execute(create, parent)!;
+      replica.execute(editText, node, [{ insert: label }]);
+      return node;
+    };
+    const a = named(home, "A");
+    named(a, "Nested");
+    const b = named(home, "B");
+    const { visible } = buildOutlineTree(replica, home, new Map([[`${home}/${a}`, true]]));
+    const selection = selectPathRange(visible, visible[2]!.pathKey, visible[0]!.pathKey);
+    const selected = resolveTopLevelRows(selection, visible);
+    const data = new Map<string, string>();
+    let prevented = false;
+    const handled = writeCopiedRows(
+      {
+        clipboardData: { setData: (kind, value) => void data.set(kind, value) },
+        preventDefault: () => {
+          prevented = true;
+        },
+      },
+      replica,
+      selected,
+      visible[2],
+    );
+    strictEqual(handled && prevented, true);
+    strictEqual(data.get("text/plain"), "A\nB");
+    deepStrictEqual(parseClipboardRows(data.get("text/html")!), {
+      intent: "copy",
+      source: { workspace: replica.id, nodes: [a, b] },
+    });
+  } finally {
+    replica.close();
+  }
 });

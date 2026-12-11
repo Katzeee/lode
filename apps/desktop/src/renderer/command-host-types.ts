@@ -22,6 +22,7 @@ export type ActiveCommandSurface = Readonly<{
   getTarget: () => CommandTarget | undefined;
   getView?: () => CommandViewContext | undefined;
   stepSelection?: (direction: "up" | "down") => boolean;
+  copySelectedRows?: (event: ClipboardEvent) => boolean;
   clearSelection?: () => void;
 }>;
 

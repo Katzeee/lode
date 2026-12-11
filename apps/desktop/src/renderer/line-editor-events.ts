@@ -1,10 +1,10 @@
 // Purpose: Handles ProseMirror DOM events, IME composition flushing, clipboard reference copy/paste, and tag trigger emission.
 
-import { sameAddress, type NodeReference, type OutlineNameRun } from "@lode/core";
+import { sameAddress, type OutlineNameRun } from "@lode/core";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import { parseClipboardRow, serializeClipboardRow, type ClipboardRow } from "./clipboard.ts";
+import { parseClipboardRows, type OutlineClipboard } from "./clipboard.ts";
 import type { FocusController } from "./focus-controller.ts";
 import { inlineAnchorEdit, lineDelta, type AnchorEdit, type LineDelta } from "./line-document.ts";
 import type { LineAction } from "./line-shortcuts.ts";
@@ -51,8 +51,8 @@ export type LineEditorProps = {
   onKeyIntercept?: (event: KeyboardEvent) => boolean;
   onTagTrigger?: (trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
   onAnchorEdit?: (edit: AnchorEdit) => void;
-  copyRow?: Readonly<{ source: NodeReference; label: string }>;
-  onPasteRow?: (item: ClipboardRow) => void;
+  onCopyRows?: (event: ClipboardEvent) => boolean;
+  onPasteRow?: (item: OutlineClipboard) => void;
   onClickMention?: (offset: number) => void;
   onClickDate?: (offset: number) => void;
   edit?: (delta: LineDelta[], caret: number) => void;
@@ -242,19 +242,12 @@ export function handleInlineAnchorClick(active: EditorView, event: MouseEvent, p
 }
 
 export function handleRowCopy(active: EditorView, event: ClipboardEvent, props: LineEditorProps): boolean {
-  if (!active.state.selection.empty || props.copyRow === undefined) {
-    return false;
-  }
-  event.preventDefault();
-  const { source, label } = props.copyRow;
-  event.clipboardData?.setData("text/html", serializeClipboardRow({ intent: "copy", source }, label));
-  event.clipboardData?.setData("text/plain", label);
-  return true;
+  return active.state.selection.empty || props.hasRowSelection === true ? (props.onCopyRows?.(event) ?? false) : false;
 }
 
 export function handleLinePaste(active: EditorView, event: ClipboardEvent, props: LineEditorProps): boolean {
   const html = event.clipboardData?.getData("text/html") ?? "";
-  const item = html === "" ? undefined : parseClipboardRow(html);
+  const item = html === "" ? undefined : parseClipboardRows(html);
   if (item !== undefined && props.onPasteRow !== undefined) {
     props.onPasteRow(item);
     return true;

@@ -13,7 +13,7 @@ import {
 } from "react";
 import { isProjected, type NodeAddress, type Workspace } from "@lode/core";
 import { useI18n } from "../i18n/react.tsx";
-import type { ClipboardRow } from "./clipboard.ts";
+import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
@@ -50,8 +50,8 @@ export type NodeTreePane = PaneEphemeralState &
     resetGoal: () => void;
     activateDraft: (parentPathKey: string) => void;
     clearDraft: () => void;
-    pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: ClipboardRow) => void;
-    pasteAtRow: (row: TreeRow, item?: ClipboardRow) => void;
+    pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
+    pasteAtRow: (row: TreeRow, item?: OutlineClipboard) => void;
     handleTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
     onOpenNode: (node: NodeAddress) => void;
     onOpenConfigure: (node: NodeAddress) => void;
@@ -210,7 +210,7 @@ export function NodeTreeProvider({
     [replica],
   );
   const pasteInParent = useCallback(
-    (parent: NodeAddress, parentPath: NodePath, item?: ClipboardRow) => {
+    (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => {
       const inserted = pasteClipboardRow(replica, item, { kind: "insert", parent }, t);
       if (inserted !== undefined) {
         clearDraft();
@@ -221,7 +221,7 @@ export function NodeTreeProvider({
     [clearDraft, directFocus, replica, t],
   );
   const pasteAtRow = useCallback(
-    (row: TreeRow, item?: ClipboardRow) => {
+    (row: TreeRow, item?: OutlineClipboard) => {
       const inserted = pasteClipboardRow(replica, item, { kind: "atRow", row: row.line }, t);
       if (inserted !== undefined) {
         const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, inserted.node)));

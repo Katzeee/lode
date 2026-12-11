@@ -4,12 +4,15 @@ import { deepStrictEqual, equal, notEqual, ok } from "node:assert/strict";
 import { test } from "node:test";
 import {
   Workspace,
+  addTag,
   becomeTuple,
   create,
   createAndApplyTag,
+  createSupertag,
   editText,
   insertReference,
-  pasteOutlineRow,
+  isProjected,
+  pasteOutlineRows,
   deleteOccurrence,
   promote,
   removeTag,
@@ -38,10 +41,12 @@ test("pasting a copied field allocates a tuple, shares its definition and nonemp
       const sibling = workspace.execute(create, parent)!;
       const target = { workspace: workspace.id, node: source };
 
-      const copy = workspace.execute(pasteOutlineRow, target, {
+      const clipboard = { workspace: workspace.id, nodes: [source] };
+      const [copy] = workspace.execute(pasteOutlineRows, clipboard, {
         kind: "atRow",
         row: { parent, node: placeholder },
-      })!;
+      });
+      ok(copy);
       notEqual(copy.node, source);
       equal(workspace.isTupleVertical(source), true);
       equal(workspace.isTupleVertical(copy.node), false);
@@ -78,7 +83,8 @@ test("pasting a copied field allocates a tuple, shares its definition and nonemp
       const reference = workspace.execute(insertReference, target, { kind: "insert", parent })!;
       deepStrictEqual(reference, { parent, node: source });
       equal(workspace.readOutline(parent).rows.at(-1)!.link, "reference");
-      const sameParentCopy = workspace.execute(pasteOutlineRow, target, { kind: "insert", parent: home })!;
+      const [sameParentCopy] = workspace.execute(pasteOutlineRows, clipboard, { kind: "insert", parent: home });
+      ok(sameParentCopy);
       notEqual(sameParentCopy.node, source);
     } finally {
       workspace.close();
@@ -98,7 +104,8 @@ test("a copied field may replace an empty field value with a new owned field", (
     const destination = { kind: "atRow" as const, row: { parent, node: blank } };
     const payload = { workspace: workspace.id, node: source };
     equal(workspace.execute(insertReference, payload, destination), undefined);
-    const copy = workspace.execute(pasteOutlineRow, payload, destination)!;
+    const [copy] = workspace.execute(pasteOutlineRows, { workspace: workspace.id, nodes: [source] }, destination);
+    ok(copy);
     notEqual(copy.node, source);
     deepStrictEqual(
       workspace.readOutline(parent).rows.map(({ node, link }) => [node, link]),
@@ -123,10 +130,10 @@ test("concurrent field copies keep both tuples, and Undo restores the placeholde
   const base = a.version();
   const b = Workspace.open(a.snapshot(), 2n);
   try {
-    const payload = { workspace: a.id, node: source };
+    const payload = { workspace: a.id, nodes: [source] };
     const destination = { kind: "atRow" as const, row: { parent, node: blank } };
-    const local = a.execute(pasteOutlineRow, payload, destination)!.node;
-    const remote = b.execute(pasteOutlineRow, payload, destination)!.node;
+    const local = a.execute(pasteOutlineRows, payload, destination)[0]!.node;
+    const remote = b.execute(pasteOutlineRows, payload, destination)[0]!.node;
     const localUpdates = a.exportUpdates(base);
     a.importUpdates(b.exportUpdates(base));
     b.importUpdates(localUpdates);
@@ -146,6 +153,94 @@ test("concurrent field copies keep both tuples, and Undo restores the placeholde
   } finally {
     b.close();
     a.close();
+  }
+});
+
+test("intentional difference: copying an empty projected field is read-only for the source", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home } = workspace.system;
+    const tag = workspace.execute(createSupertag, "Template");
+    const templateField = workspace.execute(
+      becomeTuple,
+      { parent: tag, node: workspace.execute(create, tag)! },
+      { name: "Shared field" },
+    )!;
+    const instance = workspace.execute(create, home)!;
+    const siblingInstance = workspace.execute(create, home)!;
+    ok(workspace.execute(addTag, [instance, siblingInstance], tag));
+    const [projected] = workspace.readOutline(instance).rows;
+    ok(projected && isProjected(projected.node));
+    const definition = workspace.readNodeHeader(templateField).definition;
+    const before = [tag, templateField, instance, siblingInstance].map((node) => workspace.readOutline(node));
+    const target = workspace.execute(create, home)!;
+
+    const [copied] = workspace.execute(
+      pasteOutlineRows,
+      { workspace: workspace.id, nodes: [projected.node] },
+      { kind: "insert", parent: target },
+    );
+    ok(copied);
+    notEqual(copied.node, templateField);
+    equal(workspace.readNodeHeader(copied.node).definition, definition);
+    const [empty] = workspace.readOutline(copied.node).rows;
+    ok(empty && !isProjected(empty.node));
+    equal(empty.link, "original");
+    deepStrictEqual(empty.name, []);
+    notEqual(empty.node, workspace.readOutline(templateField).rows[0]!.node);
+    deepStrictEqual(
+      [tag, templateField, instance, siblingInstance].map((node) => workspace.readOutline(node)),
+      before,
+    );
+    ok(workspace.undo());
+    deepStrictEqual(workspace.readOutline(target).rows, []);
+  } finally {
+    workspace.close();
+  }
+});
+
+test("pasting multiple copied fields replaces one placeholder, retains their order, and undoes the whole paste", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home } = workspace.system;
+    const field = (name: string) =>
+      workspace.execute(becomeTuple, { parent: home, node: workspace.execute(create, home)! }, { name })!;
+    const a = field("A");
+    const b = field("B");
+    const parent = workspace.execute(create, home)!;
+    const before = workspace.execute(create, parent)!;
+    const blank = workspace.execute(create, parent)!;
+    const after = workspace.execute(create, parent)!;
+    const pasted = workspace.execute(
+      pasteOutlineRows,
+      { workspace: workspace.id, nodes: [a, b] },
+      { kind: "atRow", row: { parent, node: blank } },
+    );
+    equal(pasted.length, 2);
+    const copies = pasted.map(({ node }) => node);
+    notEqual(copies[0], a);
+    notEqual(copies[1], b);
+    notEqual(copies[0], copies[1]);
+    deepStrictEqual(
+      copies.map((node) => workspace.readNodeHeader(node).definition),
+      [a, b].map((node) => workspace.readNodeHeader(node).definition),
+    );
+    deepStrictEqual(
+      workspace.readOutline(parent).rows.map(({ node }) => node),
+      [before, ...copies, after],
+    );
+    ok(workspace.undo());
+    deepStrictEqual(
+      workspace.readOutline(parent).rows.map(({ node }) => node),
+      [before, blank, after],
+    );
+    ok(workspace.redo());
+    deepStrictEqual(
+      workspace.readOutline(parent).rows.map(({ node }) => node),
+      [before, ...copies, after],
+    );
+  } finally {
+    workspace.close();
   }
 });
 

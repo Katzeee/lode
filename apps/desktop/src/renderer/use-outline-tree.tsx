@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef } from "react";
 import { addressKey, type NodeAddress, type NodeId, type NodeViewItems } from "@lode/core";
+import { writeCopiedRows } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { OutlineRowsTarget, RegistryCommandId } from "./commands/types.ts";
 import type { LineRange } from "./line-editor.tsx";
@@ -116,6 +117,7 @@ export function useOutlineTree({
   const liveRef = useRef<{
     buildRowsTarget: BuildRowsTarget;
     buildMenuTarget: (row: TreeRow) => OutlineRowsTarget;
+    copyRows: RowInteractionHandlers["onCopyRows"];
     stepSelection: typeof sel.stepSelectionFromActive;
     clearSelection: typeof sel.clearSelection;
   }>({
@@ -125,6 +127,7 @@ export function useOutlineTree({
     buildMenuTarget: () => {
       throw new Error("buildMenuTarget invoked before initialization");
     },
+    copyRows: () => false,
     stepSelection: sel.stepSelectionFromActive,
     clearSelection: sel.clearSelection,
   });
@@ -245,6 +248,7 @@ export function useOutlineTree({
         ? buildRowsTarget(row, sel.selectedRows, undefined, sel.selectedTopLevel)
         : buildRowsTarget(row, [], undefined, []);
     },
+    copyRows: (event, focused) => writeCopiedRows(event, replica, sel.selectedTopLevel, focused),
     stepSelection: sel.stepSelectionFromActive,
     clearSelection: sel.clearSelection,
   };
@@ -257,6 +261,7 @@ export function useOutlineTree({
         return target.focusedRow === undefined && target.selectedRows.length === 0 ? undefined : target;
       },
       stepSelection: (direction) => liveRef.current.stepSelection(direction),
+      copySelectedRows: (event) => liveRef.current.copyRows(event),
       clearSelection: () => liveRef.current.clearSelection(),
     });
   };
@@ -265,6 +270,7 @@ export function useOutlineTree({
     () => ({
       onKeyIntercept: (event) => host.tagKeyHandlerRef.current?.(event) ?? false,
       onTagTrigger: pane.handleTagTrigger,
+      onCopyRows: (event, focused) => liveRef.current.copyRows(event, focused),
       onPasteRow: pane.pasteAtRow,
       onRowFocus: sel.onRowFocus,
       onRowMouseDown: sel.onRowMouseDown,

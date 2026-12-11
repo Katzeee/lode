@@ -1,10 +1,9 @@
 // Purpose: Pastes copied rows and explicit references into the outline in one history step.
 
 import { syncDoneState } from "../done/sync.ts";
-import { descriptionRead, isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { descriptionRead, isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
 import type { Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
-import { isEmptyByValue } from "../graph/emptiness.ts";
 import { listedNodes, lists } from "../graph/occurrences.ts";
 import { liveAssocRecords } from "../graph/relations.ts";
 import { isTupleType } from "../graph/tuples.ts";
@@ -16,18 +15,22 @@ import { addChild, removeChild, unlistFrom } from "../operations/listing.ts";
 import { setOwner } from "../operations/owner.ts";
 import { replaceValue } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
-import { isProjected, type NodeAddress } from "../projection/address.ts";
-import { outlineLines } from "../projection/outline.ts";
-import { kindAt, ownerAt } from "../projection/readers.ts";
-import { resolveAddress } from "../projection/resolve.ts";
-import { readDocId } from "../store/doc-id.ts";
+import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
+import { isEmptyByValueAt } from "../projection/emptiness.ts";
+import { outlineLines, showsProjectedRow } from "../projection/outline.ts";
+import { childrenOf, definitionAt, kindAt, ownerAt } from "../projection/readers.ts";
+import { isRetiredProjection, resolveAddress } from "../projection/resolve.ts";
+import { readDocId, type DocId } from "../store/doc-id.ts";
+import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
-import { lineIndex, nodeForWrite, type OccurrenceAddress } from "./address.ts";
+import { addressForWrite, lineIndex, nodeForWrite, type OccurrenceAddress } from "./address.ts";
 import { visiblePositionAt } from "./outline.ts";
 
 export type ReferenceDestination =
   | { readonly kind: "insert"; readonly parent: NodeAddress; readonly position?: number }
   | { readonly kind: "atRow"; readonly row: OccurrenceAddress };
+
+export type OutlineCopySource = Readonly<{ workspace: DocId; nodes: readonly NodeAddress[] }>;
 
 /** The returned occurrence is the focus destination, including the parent's stored address after materialization. */
 export function insertReference(
@@ -35,51 +38,65 @@ export function insertReference(
   target: NodeReference,
   destination: ReferenceDestination,
 ): OccurrenceAddress | undefined {
-  return pasteOccurrence(writer, target, destination, undefined);
+  return target.workspace === readDocId(writer.graph.store.doc)
+    ? pasteOccurrence(writer, target.node, destination, false)
+    : undefined;
 }
 
-/** Ordinary paste creates an owned field with the same definition and references its nonempty primary value. */
-export function pasteOutlineRow(
+/** Pastes an ordered selection in one command, continuing after each successfully inserted row. */
+export function pasteOutlineRows(
   writer: Writer,
-  source: NodeReference,
+  source: OutlineCopySource,
   destination: ReferenceDestination,
-): OccurrenceAddress | undefined {
-  const { graph } = writer;
-  const definition = isTupleType(graph, source.node) ? tupleDefinitionRead(graph, source.node) : undefined;
-  return pasteOccurrence(writer, source, destination, definition);
+): OccurrenceAddress[] {
+  // Intentional difference: a foreign clipboard address is refused without changing history.
+  // The reference system can paste across workspaces. Each Lode document owns its graph.
+  if (source.workspace !== readDocId(writer.graph.store.doc)) {
+    return [];
+  }
+  const pasted: OccurrenceAddress[] = [];
+  for (const node of source.nodes) {
+    const previous = pasted.at(-1);
+    const occurrence = pasteOccurrence(writer, node, destination, true, previous);
+    if (occurrence !== undefined) {
+      pasted.push(occurrence);
+    }
+  }
+  return pasted;
 }
 
 function pasteOccurrence(
   writer: Writer,
-  target: NodeReference,
+  target: NodeAddress,
   destination: ReferenceDestination,
-  copyDefinition: NodeReference["node"] | undefined,
+  copy: boolean,
+  previous?: OccurrenceAddress,
 ): OccurrenceAddress | undefined {
   const { graph } = writer;
-  const { node } = target;
-  const candidate = destination.kind === "insert" ? destination.parent : destination.row.parent;
-  const parent = resolveAddress(graph, candidate);
-  // Intentional deviation: the reference system can paste across workspaces. Lode keeps each
-  // workspace graph self-contained, so a foreign clipboard id is refused.
+  const source = addressForWrite(writer, target);
+  const sourceId = storedNode(source);
+  const candidate = previous?.parent ?? (destination.kind === "insert" ? destination.parent : destination.row.parent);
+  const parent = addressForWrite(writer, candidate);
+  const copyDefinition = copy && kindAt(graph, source) === "tuple" ? definitionAt(graph, source) : undefined;
   if (
-    target.workspace !== readDocId(graph.store.doc) ||
-    node === graph.system.root ||
-    !isPresent(graph, node) ||
+    sourceId === graph.system.root ||
+    !isPresent(graph, sourceId) ||
+    (isProjected(source) && (isRetiredProjection(graph, source) || !showsProjectedRow(graph, source))) ||
     !writableParent(graph, parent, copyDefinition !== undefined) ||
     (copyDefinition === undefined &&
-      (parent === node || ownerOf(graph, node) === parent || shownUnder(graph, parent, node)))
+      (sameAddress(parent, source) || sameAddress(ownerAt(graph, source), parent) || shownUnder(graph, parent, source)))
   ) {
     return undefined;
   }
-  const oldOwner = ownerOf(graph, node);
-  const restore = copyDefinition === undefined && oldOwner !== undefined && isInTrash(graph, node);
-  if (restore && (!canOwn(graph, node, parent) || !canRemoveChild(graph, oldOwner, node))) {
+  const oldOwner = isProjected(source) ? undefined : ownerOf(graph, source);
+  const restore = copyDefinition === undefined && oldOwner !== undefined && isInTrash(graph, sourceId);
+  if (restore && (!canOwn(graph, sourceId, parent) || !canRemoveChild(graph, oldOwner, sourceId))) {
     return undefined;
   }
 
   let position: number | undefined;
-  let replaced: NodeReference["node"] | undefined;
-  if (destination.kind === "atRow") {
+  let replaced: NodeId | undefined;
+  if (previous === undefined && destination.kind === "atRow") {
     const row = resolveAddress(graph, destination.row.node);
     const index = lineIndex(graph, parent, row);
     if (index < 0) {
@@ -91,7 +108,7 @@ function pasteOccurrence(
     } else {
       position = index + 1;
     }
-  } else {
+  } else if (previous === undefined && destination.kind === "insert") {
     position = destination.position;
     if (position !== undefined && (!Number.isSafeInteger(position) || position < 0)) {
       return undefined;
@@ -102,17 +119,38 @@ function pasteOccurrence(
   if (storedParent === undefined) {
     return undefined;
   }
-  const index = visiblePositionAt(graph, storedParent, position);
-  let pasted = node;
+  // The inserted listing anchors the next row even if template merging reorders it in the outline.
+  const index =
+    previous === undefined
+      ? visiblePositionAt(graph, storedParent, position)
+      : listedNodes(graph, storedParent).indexOf(storedNode(previous.node)) + 1;
+  let pasted: NodeId | undefined;
   if (copyDefinition !== undefined) {
-    const primary = listedNodes(graph, node)[0];
-    pasted = createFieldTuple(writer, storedParent, copyDefinition, {
-      primary: primary !== undefined && !isEmptyByValue(graph, primary) ? primary : undefined,
-      description: descriptionRead(graph, node),
+    const primary = childrenOf(graph, source)[0]?.node;
+    const definition = nodeForWrite(writer, copyDefinition);
+    if (definition === undefined) {
+      return undefined;
+    }
+    // Intentional difference: copying an empty projected field is read-only for the source.
+    // The reference system materializes the focused ghost on copy. An empty primary needs no
+    // stored source identity, so only materialize a primary when the new field will reference it.
+    const nonempty = primary !== undefined && !isEmptyByValueAt(graph, primary) ? primary : undefined;
+    const value = nonempty === undefined ? undefined : nodeForWrite(writer, nonempty);
+    if (nonempty !== undefined && value === undefined) {
+      return undefined;
+    }
+    pasted = createFieldTuple(writer, storedParent, definition, {
+      primary: value,
+      description: descriptionRead(graph, sourceId),
     });
+  } else {
+    pasted = nodeForWrite(writer, source);
+    if (pasted === undefined) {
+      return undefined;
+    }
   }
-  if (restore && setOwner(writer, node, storedParent)) {
-    unlistFrom(writer, node, oldOwner);
+  if (restore && setOwner(writer, pasted, storedParent)) {
+    unlistFrom(writer, pasted, oldOwner);
   }
   if (replaced !== undefined && copyDefinition !== undefined) {
     // Concurrent copies have separate identities. Like other owner moves, Undo can restore their

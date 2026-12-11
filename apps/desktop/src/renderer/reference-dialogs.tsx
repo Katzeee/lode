@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   insertReference,
-  pasteOutlineRow,
+  pasteOutlineRows,
   removeAlias,
   setAlias,
   type NodeAddress,
@@ -14,7 +14,7 @@ import {
 import { Button, Dialog, TextField, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { Translator } from "../i18n/types.ts";
-import { readClipboardRow, type ClipboardRow } from "./clipboard.ts";
+import { readOutlineClipboard, type OutlineClipboard } from "./clipboard.ts";
 
 export type AliasEditTarget = Readonly<{
   parent: NodeAddress;
@@ -100,21 +100,32 @@ export function AliasDialog({ replica, target, onOpenChange }: AliasDialogProps)
 
 export function pasteClipboardRow(
   replica: Workspace,
-  item: ClipboardRow | undefined,
+  item: OutlineClipboard | undefined,
   destination: ReferenceDestination,
   t: Translator,
 ): OccurrenceAddress | undefined {
-  const source = item?.source ?? readClipboardRow()?.source;
-  if (source === undefined) {
+  const clipboard = item ?? readOutlineClipboard();
+  if (clipboard === undefined) {
     toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
     return undefined;
   }
-  if (source.workspace !== replica.id) {
+  if (clipboard.source.workspace !== replica.id) {
     toast({ title: t("reference.crossWorkspaceUnsupported"), tone: "warning" });
     return undefined;
   }
-  const command = item?.intent === "copy" ? pasteOutlineRow : insertReference;
-  const inserted = replica.execute(command, source, destination);
+  // The Paste reference command can use a single stored row from a regular copy as a reference.
+  const referenceNode =
+    clipboard.intent === "reference"
+      ? clipboard.source.node
+      : clipboard.source.nodes.length === 1
+        ? clipboard.source.nodes[0]
+        : undefined;
+  const inserted =
+    item?.intent === "copy"
+      ? replica.execute(pasteOutlineRows, item.source, destination).at(-1)
+      : typeof referenceNode === "string"
+        ? replica.execute(insertReference, { workspace: clipboard.source.workspace, node: referenceNode }, destination)
+        : undefined;
   if (inserted === undefined) {
     toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
   }

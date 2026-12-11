@@ -138,8 +138,23 @@ export function useGlobalShortcuts({
         }
       }
     };
+    const onCopy = (event: ClipboardEvent) => {
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (
+        !event.defaultPrevented &&
+        !isInteractiveControlTarget(target) &&
+        target?.closest('[role="dialog"], [role="menu"], [role="listbox"]') == null &&
+        window.getSelection()?.isCollapsed !== false
+      ) {
+        activeSurfaceRef.current?.copySelectedRows?.(event);
+      }
+    };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("copy", onCopy);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("copy", onCopy);
+    };
   }, [
     activeSurfaceRef,
     activeWorkspace,

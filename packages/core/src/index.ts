@@ -7,7 +7,7 @@ export type { CreatedOptionalField } from "./commands/optional-fields.ts";
 export type { IndentOptions, OutlineMoveResult } from "./commands/outline.ts";
 export type { IndentTarget, MovedOccurrence, OutdentTarget } from "./commands/outline-batch.ts";
 export type { MoveTarget } from "./commands/outline-batch-move.ts";
-export type { ReferenceDestination } from "./commands/reference.ts";
+export type { OutlineCopySource, ReferenceDestination } from "./commands/reference.ts";
 export type {
   DoneMappingConfig,
   DoneMappingRule,
