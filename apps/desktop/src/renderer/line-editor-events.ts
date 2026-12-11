@@ -57,6 +57,7 @@ export type LineEditorProps = {
   onResetGoal?: () => void;
   onClearSelection?: () => void;
   onKeyIntercept?: (event: KeyboardEvent) => boolean;
+  onTextIntercept?: (text: string) => boolean;
   onTagTrigger?: (
     editorId: symbol,
     trigger: TagTrigger | undefined,

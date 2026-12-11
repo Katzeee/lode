@@ -7,7 +7,7 @@ import { useI18n } from "../i18n/react.tsx";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type LineAction } from "./line-editor.tsx";
 import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
-import { interceptDraftShortcutKey } from "./outline-row-controls.tsx";
+import { interceptDraftTextInput } from "./outline-row-controls.tsx";
 import {
   extendPath,
   pathKeyOf,
@@ -121,15 +121,15 @@ export function useOutlineDraft({
     onActivateSurface();
   };
 
-  const interceptDraftKey = (event: KeyboardEvent, parent: NodeAddress, parentPath: NodePath): boolean =>
-    interceptDraftShortcutKey(event, parent, parentPath, pane, {
+  const interceptDraftText = (text: string, parent: NodeAddress, parentPath: NodePath): boolean =>
+    interceptDraftTextInput(text, parent, parentPath, pane, {
       inTable,
       inTableCell,
       hasCustomDraftFactory: hasCustomFactoryFor(parent),
     });
 
-  const handlersRef = useRef({ actDraft, materializeDraft, activateDraftSurface, interceptDraftKey });
-  handlersRef.current = { actDraft, materializeDraft, activateDraftSurface, interceptDraftKey };
+  const handlersRef = useRef({ actDraft, materializeDraft, activateDraftSurface, interceptDraftText });
+  handlersRef.current = { actDraft, materializeDraft, activateDraftSurface, interceptDraftText };
 
   const renderPlaceholder = useCallback(
     (parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode => {
@@ -149,9 +149,9 @@ export function useOutlineDraft({
                 focusPathKey={key}
                 onBlur={pane.clearDraft}
                 onFocus={() => handlersRef.current.activateDraftSurface()}
-                onKeyIntercept={(event) => handlersRef.current.interceptDraftKey(event, parent, parentPath)}
                 onPasteRow={closing ? undefined : (item) => pane.pasteInParent(parent, parentPath, item)}
                 onResetGoal={pane.resetGoal}
+                onTextIntercept={(text) => handlersRef.current.interceptDraftText(text, parent, parentPath)}
                 placeholder={t("outline.emptyHint")}
                 runs={[]}
                 writable={!closing}

@@ -1,5 +1,6 @@
-// Purpose: Resolves ProseMirror inline formatting shortcuts and caret-boundary-guarded outline command IDs.
+// Purpose: Resolves ProseMirror command shortcuts (`keydown`) and character-insertion intercepts (`beforeinput` / `handleTextInput`).
 
+import { TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { matchCommand, type CommandId } from "./keybindings.ts";
 import { toggleFormatTransaction, type FormatMark } from "./line-document.ts";
@@ -55,19 +56,9 @@ export function isNavigationAction(action: LineAction): boolean {
   );
 }
 
-export function formatShortcut(view: EditorView, event: KeyboardEvent): FormatMark | undefined {
+export function formatShortcut(event: KeyboardEvent): FormatMark | undefined {
   const command = matchCommand(event, "format");
-  if (command !== undefined) {
-    return FORMAT_COMMANDS[command];
-  }
-  const plainBacktick =
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
-    !event.shiftKey &&
-    event.key === "`" &&
-    !view.state.selection.empty;
-  return plainBacktick ? "code" : undefined;
+  return command === undefined ? undefined : FORMAT_COMMANDS[command];
 }
 
 export function lineAction(view: EditorView, event: KeyboardEvent, hasRowSelection = false): LineAction | undefined {
@@ -125,36 +116,10 @@ export function handleLineKeyDown(
     event.preventDefault();
     return true;
   }
-  // Matches reference `aX.onKeyDown` / `Aye`: `#` over non-whitespace text selection prevents
-  // overwriting the selected text. Whole-line selection opens query-input tagging for the host node.
-  // Intentional deviation until CELC-68 adds inline mention creation: partial selections preserve
-  // the text and do not silently write a tag to the whole host row (reference extracts an inline ref).
-  if (
-    props.writable &&
-    props.onSelectionTag !== undefined &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.altKey &&
-    event.key === "#" &&
-    !active.state.selection.empty
-  ) {
-    const selected = active.state.doc
-      .textBetween(active.state.selection.from, active.state.selection.to, "", "\uFFFC")
-      .trim();
-    if (selected.length > 0) {
-      event.preventDefault();
-      const full = active.state.doc.textBetween(1, active.state.doc.content.size - 1, "", "\uFFFC").trim();
-      if (selected === full) {
-        callbacks.dismissSelectionToolbar();
-        props.onSelectionTag();
-      }
-      return true;
-    }
-  }
   if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
     props.onResetGoal?.();
   }
-  const format = formatShortcut(active, event);
+  const format = formatShortcut(event);
   if (format !== undefined) {
     if (props.writable) {
       const tr = toggleFormatTransaction(active.state, format);
@@ -173,9 +138,6 @@ export function handleLineKeyDown(
     props.act === undefined ||
     (!props.writable && (action === "outline.undo" || action === "outline.redo"))
   ) {
-    if (props.hasRowSelection === true && !event.ctrlKey && !event.metaKey && !event.altKey && event.key.length === 1) {
-      props.onClearSelection?.();
-    }
     return false;
   }
   if (!props.writable && !isNavigationAction(action)) {
@@ -191,4 +153,85 @@ export function handleLineKeyDown(
     }
   }
   return props.act(action, { start: from - 1, end: to - 1, caretX }) || action === "outline.enter";
+}
+
+export function handleLineTextInput(
+  active: EditorView,
+  text: string,
+  props: LineEditorProps,
+  ime: CompositionState,
+  callbacks: Readonly<{ flushComposition: () => void; dismissSelectionToolbar: () => void }>,
+): boolean {
+  if (!props.writable || text.length === 0) {
+    return false;
+  }
+  if (ime.phase === "ending") {
+    callbacks.flushComposition();
+  }
+  if (props.onTextIntercept?.(text)) {
+    return true;
+  }
+  // Matches reference `aX.onKeyDown` / `Aye`: typing `#` (regardless of keyboard layout modifiers such
+  // as AltGr or Option) over non-whitespace text prevents overwriting the selected text. Whole-line
+  // selection opens query-input tagging for the host node.
+  // Intentional deviation until CELC-68 adds inline mention creation: partial selections preserve
+  // the text and do not silently write a tag to the whole host row (reference extracts an inline ref).
+  if (text === "#" && props.onSelectionTag !== undefined && !active.state.selection.empty) {
+    const selected = active.state.doc
+      .textBetween(active.state.selection.from, active.state.selection.to, "", "\uFFFC")
+      .trim();
+    if (selected.length > 0) {
+      const full = active.state.doc.textBetween(1, active.state.doc.content.size - 1, "", "\uFFFC").trim();
+      if (selected === full) {
+        callbacks.dismissSelectionToolbar();
+        props.onSelectionTag();
+      }
+      return true;
+    }
+  }
+  if (text === "`" && !active.state.selection.empty) {
+    const tr = toggleFormatTransaction(active.state, "code");
+    if (tr !== undefined) {
+      active.dispatch(tr);
+    }
+    return true;
+  }
+  if (props.hasRowSelection === true) {
+    props.onClearSelection?.();
+  }
+  return false;
+}
+
+export function handleLineBeforeInput(
+  active: EditorView,
+  event: InputEvent,
+  props: LineEditorProps,
+  ime: CompositionState,
+  callbacks: Readonly<{ flushComposition: () => void; dismissSelectionToolbar: () => void }>,
+): boolean {
+  if (!props.writable) {
+    event.preventDefault();
+    return true;
+  }
+  if (active.composing || event.isComposing || event.inputType !== "insertText" || typeof event.data !== "string") {
+    return false;
+  }
+  if (handleLineTextInput(active, event.data, props, ime, callbacks)) {
+    event.preventDefault();
+    return true;
+  }
+  return false;
+}
+
+/** Handles ProseMirror's `keypress -> handleTextInput` fallback exclusively when selection is non-TextSelection (e.g. NodeSelection on an inline anchor), avoiding overlap with `beforeinput`. */
+export function handleNonTextSelectionInput(
+  active: EditorView,
+  text: string,
+  props: LineEditorProps,
+  ime: CompositionState,
+  callbacks: Readonly<{ flushComposition: () => void; dismissSelectionToolbar: () => void }>,
+): boolean {
+  return active.composing || active.state.selection instanceof TextSelection
+    ? false
+    : handleLineTextInput(active, text, props, ime, callbacks);
 }

@@ -20,7 +20,7 @@ import {
   type CompositionState,
   type LineEditorProps,
 } from "./line-editor-events.ts";
-import { handleLineKeyDown } from "./line-shortcuts.ts";
+import { handleLineBeforeInput, handleLineKeyDown, handleNonTextSelectionInput } from "./line-shortcuts.ts";
 import { createPointerSelectionTracker, reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
 import { activeTagTrigger, closeTagSessionTransaction, TAG_SESSION_KEY, tagSessionPlugin } from "./tag-trigger.ts";
@@ -83,13 +83,11 @@ export function LineEditor(props: LineEditorProps) {
       attributes: initialAttributes,
       // Keep the browser's caret and selection on a locked name.
       handleDOMEvents: {
-        beforeinput: (_active, event) => {
-          if (current.current.props.writable) {
-            return false;
-          }
-          event.preventDefault();
-          return true;
-        },
+        beforeinput: (active, event) =>
+          handleLineBeforeInput(active, event, current.current.props, ime, {
+            flushComposition: () => flushLineComposition(active, editorId, ime, current.current.props),
+            dismissSelectionToolbar: () => toolbarRef.current?.dismiss(editorId),
+          }),
         focus: () => {
           current.current.props.onFocus?.();
           return false;
@@ -151,6 +149,11 @@ export function LineEditor(props: LineEditorProps) {
         },
       },
       handlePaste: (active, event) => handleLinePaste(active, event, current.current.props),
+      handleTextInput: (active, _from, _to, text) =>
+        handleNonTextSelectionInput(active, text, current.current.props, ime, {
+          flushComposition: () => flushLineComposition(active, editorId, ime, current.current.props),
+          dismissSelectionToolbar: () => toolbarRef.current?.dismiss(editorId),
+        }),
       handleKeyDown: (active, event) =>
         handleLineKeyDown(active, event, current.current.props, ime, {
           flushComposition: () => flushLineComposition(active, editorId, ime, current.current.props),

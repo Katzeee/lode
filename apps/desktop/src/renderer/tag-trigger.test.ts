@@ -6,7 +6,7 @@ import type { NodeId, OutlineNameRun, Workspace } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { lineDocument, lineSchema } from "./line-document.ts";
-import { handleLineKeyDown } from "./line-shortcuts.ts";
+import { handleLineBeforeInput, handleLineKeyDown } from "./line-shortcuts.ts";
 import {
   activeTagTrigger,
   closeTagSessionTransaction,
@@ -176,73 +176,198 @@ test("inline tag popup ownership is scoped by editorId so a sibling reference ro
 });
 
 test("intentional deviation: partial-selection # preserves text without tagging host row until inline mention creation lands", () => {
-  function pressHash(state: EditorState) {
-    let prevented = false;
+  function typeHashWithModifiers(
+    state: EditorState,
+    modifiers: Readonly<{ ctrlKey?: boolean; altKey?: boolean; shiftKey?: boolean }> = { shiftKey: true },
+    inputType = "insertText",
+  ) {
+    let keyPrevented = false;
+    let inputPrevented = false;
     let dismissedToolbar = 0;
     let openedSelectionTag = 0;
     const fakeView = { state, composing: false } as unknown as EditorView;
-    const fakeEvent = {
+    const props = {
+      runs: [],
+      writable: true,
+      onSelectionTag() {
+        openedSelectionTag += 1;
+      },
+    };
+    const ime = { phase: "idle" as const, baseline: null, timer: undefined };
+    const callbacks = {
+      flushComposition() {},
+      dismissSelectionToolbar() {
+        dismissedToolbar += 1;
+      },
+    };
+    const fakeKeyDown = {
       key: "#",
-      ctrlKey: false,
+      ctrlKey: modifiers.ctrlKey ?? false,
       metaKey: false,
-      altKey: false,
-      shiftKey: true,
+      altKey: modifiers.altKey ?? false,
+      shiftKey: modifiers.shiftKey ?? false,
       isComposing: false,
       keyCode: 51,
       preventDefault() {
-        prevented = true;
+        keyPrevented = true;
       },
     } as unknown as KeyboardEvent;
-    const handled = handleLineKeyDown(
-      fakeView,
-      fakeEvent,
+    const keyHandled = handleLineKeyDown(fakeView, fakeKeyDown, props, ime, callbacks);
+    const fakeBeforeInput = {
+      inputType,
+      data: "#",
+      isComposing: false,
+      preventDefault() {
+        inputPrevented = true;
+      },
+    } as unknown as InputEvent;
+    const inputHandled = handleLineBeforeInput(fakeView, fakeBeforeInput, props, ime, callbacks);
+    return { keyHandled, keyPrevented, inputHandled, inputPrevented, dismissedToolbar, openedSelectionTag };
+  }
+
+  for (const modifiers of [
+    { shiftKey: true },
+    // AltGr / Ctrl+Alt printable `#` (Windows/Linux European layouts) and Option+3 (macOS UK layout)
+    { ctrlKey: true, altKey: true },
+    { altKey: true },
+  ]) {
+    // Whole-line selection opens host-row tag dialog and dismisses the selection toolbar.
+    deepStrictEqual(typeHashWithModifiers(createEditor([{ text: "Review row 6" }], 0, 12), modifiers), {
+      keyHandled: false,
+      keyPrevented: false,
+      inputHandled: true,
+      inputPrevented: true,
+      dismissedToolbar: 1,
+      openedSelectionTag: 1,
+    });
+
+    // Whole-line selection ignoring leading/trailing spaces still counts as whole-line (matches trimmed comparison).
+    deepStrictEqual(typeHashWithModifiers(createEditor([{ text: "  Review row 6  " }], 2, 14), modifiers), {
+      keyHandled: false,
+      keyPrevented: false,
+      inputHandled: true,
+      inputPrevented: true,
+      dismissedToolbar: 1,
+      openedSelectionTag: 1,
+    });
+
+    // Partial selection preserves selected text (prevented & handled) without silently tagging the whole host row.
+    deepStrictEqual(typeHashWithModifiers(createEditor([{ text: "Review row 6" }], 0, 6), modifiers), {
+      keyHandled: false,
+      keyPrevented: false,
+      inputHandled: true,
+      inputPrevented: true,
+      dismissedToolbar: 0,
+      openedSelectionTag: 0,
+    });
+
+    // Whitespace-only selection falls through to normal typing.
+    deepStrictEqual(typeHashWithModifiers(createEditor([{ text: "Review row 6" }], 6, 7), modifiers), {
+      keyHandled: false,
+      keyPrevented: false,
+      inputHandled: false,
+      inputPrevented: false,
+      dismissedToolbar: 0,
+      openedSelectionTag: 0,
+    });
+  }
+
+  // Pasting `#` (`insertFromPaste`) is not hijacked as a `#` tag trigger.
+  deepStrictEqual(typeHashWithModifiers(createEditor([{ text: "Review row 6" }], 0, 12), {}, "insertFromPaste"), {
+    keyHandled: false,
+    keyPrevented: false,
+    inputHandled: false,
+    inputPrevented: false,
+    dismissedToolbar: 0,
+    openedSelectionTag: 0,
+  });
+});
+
+test("beforeinput unifies `>` text interception and backtick inline code toggle independent of keyboard modifiers", () => {
+  let intercepted: string | undefined;
+  let clearedSelection = 0;
+  let state = createEditor([{ text: "Review row 6" }], 0, 6);
+  const view = {
+    get state() {
+      return state;
+    },
+    composing: false,
+    dispatch(tr: Parameters<EditorState["apply"]>[0]) {
+      state = state.apply(tr);
+    },
+  } as unknown as EditorView;
+  const ime = { phase: "idle" as const, baseline: null, timer: undefined };
+  const callbacks = { flushComposition() {}, dismissSelectionToolbar() {} };
+
+  // `>` routes through `onTextIntercept` and prevents insertion.
+  let gtPrevented = false;
+  strictEqual(
+    handleLineBeforeInput(
+      view,
+      {
+        inputType: "insertText",
+        data: ">",
+        isComposing: false,
+        preventDefault() {
+          gtPrevented = true;
+        },
+      } as unknown as InputEvent,
       {
         runs: [],
         writable: true,
-        onSelectionTag() {
-          openedSelectionTag += 1;
+        onTextIntercept(text) {
+          intercepted = text;
+          return text === ">";
         },
       },
-      { phase: "idle", baseline: null, timer: undefined },
+      ime,
+      callbacks,
+    ),
+    true,
+  );
+  strictEqual(gtPrevented, true);
+  strictEqual(intercepted, ">");
+
+  // Backtick over non-empty selection toggles inline `code` mark and prevents replacing text.
+  let tickPrevented = false;
+  strictEqual(
+    handleLineBeforeInput(
+      view,
       {
-        flushComposition() {},
-        dismissSelectionToolbar() {
-          dismissedToolbar += 1;
+        inputType: "insertText",
+        data: "`",
+        isComposing: false,
+        preventDefault() {
+          tickPrevented = true;
+        },
+      } as unknown as InputEvent,
+      { runs: [], writable: true },
+      ime,
+      callbacks,
+    ),
+    true,
+  );
+  strictEqual(tickPrevented, true);
+  strictEqual(state.doc.textContent, "Review row 6");
+  strictEqual(state.doc.rangeHasMark(1, 7, lineSchema.marks.code), true);
+
+  // Ordinary printable input clears active row selection without preventing insertion.
+  strictEqual(
+    handleLineBeforeInput(
+      view,
+      { inputType: "insertText", data: "x", isComposing: false, preventDefault() {} } as unknown as InputEvent,
+      {
+        runs: [],
+        writable: true,
+        hasRowSelection: true,
+        onClearSelection() {
+          clearedSelection += 1;
         },
       },
-    );
-    return { handled, prevented, dismissedToolbar, openedSelectionTag };
-  }
-
-  // Whole-line selection opens host-row tag dialog and dismisses the selection toolbar.
-  deepStrictEqual(pressHash(createEditor([{ text: "Review row 6" }], 0, 12)), {
-    handled: true,
-    prevented: true,
-    dismissedToolbar: 1,
-    openedSelectionTag: 1,
-  });
-
-  // Whole-line selection ignoring leading/trailing spaces still counts as whole-line (matches trimmed comparison).
-  deepStrictEqual(pressHash(createEditor([{ text: "  Review row 6  " }], 2, 14)), {
-    handled: true,
-    prevented: true,
-    dismissedToolbar: 1,
-    openedSelectionTag: 1,
-  });
-
-  // Partial selection preserves selected text (prevented & handled) without silently tagging the whole host row.
-  deepStrictEqual(pressHash(createEditor([{ text: "Review row 6" }], 0, 6)), {
-    handled: true,
-    prevented: true,
-    dismissedToolbar: 0,
-    openedSelectionTag: 0,
-  });
-
-  // Whitespace-only selection falls through to normal typing.
-  deepStrictEqual(pressHash(createEditor([{ text: "Review row 6" }], 6, 7)), {
-    handled: false,
-    prevented: false,
-    dismissedToolbar: 0,
-    openedSelectionTag: 0,
-  });
+      ime,
+      callbacks,
+    ),
+    false,
+  );
+  strictEqual(clearedSelection, 1);
 });

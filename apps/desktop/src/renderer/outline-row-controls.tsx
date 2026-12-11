@@ -33,24 +33,11 @@ export function interceptRowShortcutKey(
   event: KeyboardEvent,
   row: TreeRow,
   pane: NodeTreePane,
-  options: Readonly<{ isHorizontalTuple: boolean; inTable: boolean; inTableCell: boolean }>,
+  options: Readonly<{ isHorizontalTuple: boolean }>,
 ): boolean {
-  const { replica, closing, isTrashRoot } = pane;
+  const { replica, closing } = pane;
   if (closing || event.ctrlKey || event.metaKey || event.altKey) {
     return false;
-  }
-  if (event.key === ">" && canTriggerBecomeTuple(row, options.inTable || options.inTableCell, isTrashRoot)) {
-    const converted = replica.execute(
-      becomeTuple,
-      { parent: row.line.parent, node: row.line.node },
-      { name: "" },
-      "",
-      todayIsoDate(),
-    );
-    if (converted !== undefined) {
-      pane.directFocus(converted, 0, undefined, row.pathKey);
-      return true;
-    }
   }
   if (options.isHorizontalTuple && !event.shiftKey && event.key === "Tab") {
     const firstValue = replica.readOutline(row.line.node).rows[0]?.node ?? replica.execute(create, row.line.node);
@@ -63,16 +50,41 @@ export function interceptRowShortcutKey(
   return false;
 }
 
+/** Handles first-key `>` field conversion on an empty ordinary row from text insertion (layout/modifier agnostic). */
+export function interceptRowTextInput(
+  text: string,
+  row: TreeRow,
+  pane: NodeTreePane,
+  options: Readonly<{ inTable: boolean; inTableCell: boolean }>,
+): boolean {
+  const { replica, closing, isTrashRoot } = pane;
+  if (closing || text !== ">" || !canTriggerBecomeTuple(row, options.inTable || options.inTableCell, isTrashRoot)) {
+    return false;
+  }
+  const converted = replica.execute(
+    becomeTuple,
+    { parent: row.line.parent, node: row.line.node },
+    { name: "" },
+    "",
+    todayIsoDate(),
+  );
+  if (converted !== undefined) {
+    pane.directFocus(converted, 0, undefined, row.pathKey);
+    return true;
+  }
+  return false;
+}
+
 /** Handles first-key `>` field creation on a draft placeholder row using the same guard and focus path as existing rows. */
-export function interceptDraftShortcutKey(
-  event: KeyboardEvent,
+export function interceptDraftTextInput(
+  text: string,
   parent: NodeAddress,
   parentPath: NodePath,
   pane: NodeTreePane,
   options: Readonly<{ inTable: boolean; inTableCell: boolean; hasCustomDraftFactory?: boolean }>,
 ): boolean {
   const { replica, closing, isTrashRoot } = pane;
-  if (closing || event.ctrlKey || event.metaKey || event.altKey || event.key !== ">") {
+  if (closing || text !== ">") {
     return false;
   }
   if (

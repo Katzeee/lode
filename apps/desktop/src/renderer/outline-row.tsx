@@ -25,7 +25,12 @@ import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
-import { interceptRowShortcutKey, OutlineRowChildren, SearchRowQueryButton } from "./outline-row-controls.tsx";
+import {
+  interceptRowShortcutKey,
+  interceptRowTextInput,
+  OutlineRowChildren,
+  SearchRowQueryButton,
+} from "./outline-row-controls.tsx";
 import { hasSelection, isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
@@ -193,9 +198,9 @@ export const OutlineRow = memo(function OutlineRowImpl({
       onCopyRows={(event) => interactions.onCopyRows(event, row)}
       onFocus={() => interactions.onRowFocus(row)}
       onKeyIntercept={(event) =>
-        interactions.onKeyIntercept(event) ||
-        interceptRowShortcutKey(event, row, pane, { isHorizontalTuple, inTable, inTableCell })
+        interactions.onKeyIntercept(event) || interceptRowShortcutKey(event, row, pane, { isHorizontalTuple })
       }
+      onTextIntercept={(text) => interceptRowTextInput(text, row, pane, { inTable, inTableCell })}
       onPasteRow={closing || isTrashRoot ? undefined : (item, options) => interactions.onPasteRow(row, item, options)}
       onResetGoal={pane.resetGoal}
       onSelectionTag={canInlineTag ? () => commandHost.ui.openAddTag([line.node]) : undefined}
