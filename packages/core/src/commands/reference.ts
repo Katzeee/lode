@@ -39,7 +39,7 @@ export function insertReference(
   destination: ReferenceDestination,
 ): OccurrenceAddress | undefined {
   return target.workspace === readDocId(writer.graph.store.doc)
-    ? pasteOccurrence(writer, target.node, destination, false)
+    ? pasteOccurrence(writer, target.node, destination)
     : undefined;
 }
 
@@ -54,10 +54,13 @@ export function pasteOutlineRows(
   if (source.workspace !== readDocId(writer.graph.store.doc)) {
     return [];
   }
+  // Intentional difference: a copied plain node never adds a value to a nonempty field value.
+  // The reference system inserts a single plain node as an inline reference at the caret.
+  // Until inline paste is supported, only an empty field slot admits plain rows as field values.
+  const emptyFieldSlot = destination.kind === "atRow" && replacesEmptyFieldValue(writer.graph, destination.row);
   const pasted: OccurrenceAddress[] = [];
   for (const node of source.nodes) {
-    const previous = pasted.at(-1);
-    const occurrence = pasteOccurrence(writer, node, destination, true, previous);
+    const occurrence = pasteOccurrence(writer, node, destination, { emptyFieldSlot, previous: pasted.at(-1) });
     if (occurrence !== undefined) {
       pasted.push(occurrence);
     }
@@ -69,20 +72,22 @@ function pasteOccurrence(
   writer: Writer,
   target: NodeAddress,
   destination: ReferenceDestination,
-  copy: boolean,
-  previous?: OccurrenceAddress,
+  copy?: Readonly<{ emptyFieldSlot: boolean; previous?: OccurrenceAddress }>,
 ): OccurrenceAddress | undefined {
   const { graph } = writer;
   const source = addressForWrite(writer, target);
   const sourceId = storedNode(source);
+  const previous = copy?.previous;
   const candidate = previous?.parent ?? (destination.kind === "insert" ? destination.parent : destination.row.parent);
   const parent = addressForWrite(writer, candidate);
-  const copyDefinition = copy && kindAt(graph, source) === "tuple" ? definitionAt(graph, source) : undefined;
+  const copyDefinition =
+    copy !== undefined && kindAt(graph, source) === "tuple" ? definitionAt(graph, source) : undefined;
+  const acceptsFieldValues = copyDefinition !== undefined || copy?.emptyFieldSlot === true;
   if (
     sourceId === graph.system.root ||
     !isPresent(graph, sourceId) ||
     (isProjected(source) && (isRetiredProjection(graph, source) || !showsProjectedRow(graph, source))) ||
-    !writableParent(graph, parent, copy) ||
+    !writableParent(graph, parent, acceptsFieldValues) ||
     (copyDefinition === undefined &&
       (sameAddress(parent, source) || sameAddress(ownerAt(graph, source), parent) || shownUnder(graph, parent, source)))
   ) {
@@ -153,7 +158,7 @@ function pasteOccurrence(
     unlistFrom(writer, pasted, oldOwner);
   }
   const parentIsTuple = isTupleType(graph, storedParent);
-  if (replaced !== undefined && (copyDefinition !== undefined || (copy && parentIsTuple))) {
+  if (replaced !== undefined && acceptsFieldValues) {
     // Concurrent tuple copies have separate identities. Like other owner moves, Undo can restore their
     // shared placeholder while keeping another replica's copy.
     replaceValue(writer, storedParent, replaced, pasted);
@@ -167,6 +172,12 @@ function pasteOccurrence(
     syncDoneState(writer, storedParent);
   }
   return { parent: storedParent, node: pasted };
+}
+
+function replacesEmptyFieldValue(graph: Graph, occurrence: OccurrenceAddress): boolean {
+  const parent = resolveAddress(graph, occurrence.parent);
+  const value = resolveAddress(graph, occurrence.node);
+  return kindAt(graph, parent) === "tuple" && !isProjected(value) && replaceable(graph, parent, value);
 }
 
 function writableParent(graph: Graph, parent: NodeAddress, acceptsFieldValues: boolean): boolean {

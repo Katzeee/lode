@@ -169,6 +169,46 @@ for (const fieldFirst of [true, false]) {
   });
 }
 
+test("intentional difference: a copied plain node never adds a value to a nonempty field value", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home } = workspace.system;
+    const plain = workspace.execute(create, home)!;
+    workspace.execute(editText, plain, [{ insert: "Plain" }]);
+    const slot = workspace.execute(
+      becomeTuple,
+      { parent: home, node: workspace.execute(create, home)! },
+      { name: "Slot" },
+      "BeforeAfter",
+    )!;
+    const before = workspace.readOutline(slot).rows;
+    const version = workspace.version();
+    const copied = { workspace: workspace.id, nodes: [plain] };
+    deepStrictEqual(workspace.execute(pasteOutlineRows, copied, { kind: "atRow", row: before[0]! }), []);
+    deepStrictEqual(workspace.readOutline(slot).rows, before);
+    deepStrictEqual(workspace.version(), version);
+
+    const field = workspace.execute(
+      becomeTuple,
+      { parent: home, node: workspace.execute(create, home)! },
+      { name: "Field" },
+    )!;
+    const inserted = workspace.execute(
+      pasteOutlineRows,
+      { workspace: workspace.id, nodes: [field, plain] },
+      { kind: "atRow", row: before[0]! },
+    );
+    equal(inserted.length, 1);
+    equal(workspace.readNodeHeader(inserted[0]!.node).definition, workspace.readNodeHeader(field).definition);
+    deepStrictEqual(
+      workspace.readOutline(slot).rows.map(({ node }) => node),
+      [before[0]!.node, inserted[0]!.node],
+    );
+  } finally {
+    workspace.close();
+  }
+});
+
 test("concurrent field copies keep both tuples, and Undo restores the placeholder and keeps the remote copy", () => {
   const a = Workspace.create(1n);
   const { home } = a.system;
