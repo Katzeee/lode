@@ -2,6 +2,8 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { EditorState, TextSelection } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import {
   Workspace,
   addFieldOption,
@@ -37,8 +39,14 @@ import {
   isCheckboxTupleChecked,
 } from "./field-helpers.ts";
 import { canHideFieldRow, HiddenFieldsController } from "./hidden-fields-state.ts";
-import { inlineDateDayIso, inlineDateItems } from "./line-document.ts";
-import { editorAttributes, handleLinePaste, type LineEditorProps } from "./line-editor-events.ts";
+import { inlineDateDayIso, inlineDateItems, lineDocument, lineSchema } from "./line-document.ts";
+import {
+  editorAttributes,
+  handleLinePaste,
+  type CompositionState,
+  type LineEditorProps,
+} from "./line-editor-events.ts";
+import { handleLineKeyDown, type LineAction } from "./line-shortcuts.ts";
 import { buildNodePickerItem, matchesNodePickerQuery } from "./node-picker-data.ts";
 import { collectDiscoverableFields, viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
@@ -871,4 +879,90 @@ test("inherited field rows expose read-only LineEditor attributes and block past
   } finally {
     replica.close();
   }
+});
+
+test("read-only field label routes row deletion and undo shortcuts while blocking caret-local text edits", () => {
+  const doc = lineDocument([{ text: "Stage" }]);
+  const makeView = (pos: number): EditorView =>
+    ({
+      composing: false,
+      state: EditorState.create({ schema: lineSchema, doc, selection: TextSelection.create(doc, pos) }),
+      endOfTextblock: () => true,
+    }) as unknown as EditorView;
+  const makeKey = (init: Partial<KeyboardEvent>): KeyboardEvent =>
+    ({
+      key: "",
+      code: "",
+      ctrlKey: false,
+      metaKey: false,
+      shiftKey: false,
+      altKey: false,
+      isComposing: false,
+      keyCode: 0,
+      preventDefault: () => {},
+      ...init,
+    }) as KeyboardEvent;
+  const ime: CompositionState = { phase: "idle", baseline: null, timer: undefined };
+  const callbacks = { flushComposition: () => {}, dismissSelectionToolbar: () => {} };
+
+  const dispatched: LineAction[] = [];
+  const baseProps: LineEditorProps = {
+    runs: [{ text: "Stage" }],
+    writable: false,
+    act: (action) => {
+      dispatched.push(action);
+      return true;
+    },
+  };
+
+  // Ctrl+Shift+Backspace (delete item) and Ctrl+Z (undo) still route on a read-only label.
+  const mod = process.platform === "darwin" ? { metaKey: true } : { ctrlKey: true };
+  strictEqual(
+    handleLineKeyDown(
+      makeView(3),
+      makeKey({ key: "Backspace", code: "Backspace", ...mod, shiftKey: true }),
+      baseProps,
+      ime,
+      callbacks,
+    ),
+    true,
+  );
+  strictEqual(
+    handleLineKeyDown(makeView(3), makeKey({ key: "z", code: "KeyZ", ...mod }), baseProps, ime, callbacks),
+    true,
+  );
+
+  // With row selection active, Backspace and Delete route to selection deletion.
+  const selectedProps: LineEditorProps = { ...baseProps, hasRowSelection: true };
+  strictEqual(
+    handleLineKeyDown(makeView(3), makeKey({ key: "Backspace", code: "Backspace" }), selectedProps, ime, callbacks),
+    true,
+  );
+  strictEqual(
+    handleLineKeyDown(makeView(3), makeKey({ key: "Delete", code: "Delete" }), selectedProps, ime, callbacks),
+    true,
+  );
+  deepStrictEqual(dispatched, ["outline.deleteNode", "outline.undo", "outline.backspaceStart", "outline.deleteEnd"]);
+
+  // Without row selection, caret-local Backspace at start, Delete at end, and Enter are blocked without dispatching.
+  dispatched.length = 0;
+  strictEqual(
+    handleLineKeyDown(makeView(1), makeKey({ key: "Backspace", code: "Backspace" }), baseProps, ime, callbacks),
+    true,
+  );
+  strictEqual(
+    handleLineKeyDown(
+      makeView(doc.content.size - 1),
+      makeKey({ key: "Delete", code: "Delete" }),
+      baseProps,
+      ime,
+      callbacks,
+    ),
+    true,
+  );
+  strictEqual(
+    handleLineKeyDown(makeView(3), makeKey({ key: "Enter", code: "Enter" }), baseProps, ime, callbacks),
+    true,
+  );
+  deepStrictEqual(dispatched, []);
 });

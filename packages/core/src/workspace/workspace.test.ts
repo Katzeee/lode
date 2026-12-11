@@ -850,7 +850,8 @@ test("Supertag instance field labels stay read-only before and after filling val
   strictEqual(a.execute(editLineText, schemaFieldRow, [{ retain: 6 }, { insert: "!" }]), fieldDef);
   deepStrictEqual(names(a.readOutline(nodeB)), ["Status!"]);
 
-  // 9. A template-referenced tuple that owns its definition is still read-only when shown from a template on an instance.
+  // 9. A template-referenced tuple that owns its definition is read-only both while shown on an instance
+  // and after the Supertag is removed (disappeared row must not fall through to rename the donor field).
   const donor = namedChild(a, home, "Donor");
   const ownedTuple = a.execute(createTuple, donor, { name: "DonorField" });
   ok(ownedTuple);
@@ -862,6 +863,13 @@ test("Supertag instance field labels stay read-only before and after filling val
   ok(refTemplateRow);
   strictEqual(refTemplateRow.canEditName, false);
   strictEqual(a.execute(editLineText, refTemplateRow, [{ insert: "Bad" }]), undefined);
+  deepStrictEqual(names(a.readOutline(donor)), ["DonorField"]);
+
+  ok(a.execute(removeTag, [refInstance], refTag));
+  deepStrictEqual(a.readOutline(refInstance).rows, []);
+  const versionAfterUntag = a.version();
+  strictEqual(a.execute(editLineText, refTemplateRow, [{ insert: "X" }]), undefined);
+  deepStrictEqual(a.version(), versionAfterUntag);
   deepStrictEqual(names(a.readOutline(donor)), ["DonorField"]);
 });
 

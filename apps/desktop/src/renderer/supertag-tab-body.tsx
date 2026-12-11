@@ -176,11 +176,11 @@ export function SupertagTabBody({
         content={
           <LineEditor
             act={(action) => {
-              if (action === "outline.undo") {
+              if (!closing && action === "outline.undo") {
                 replica.undo();
                 return true;
               }
-              if (action === "outline.redo") {
+              if (!closing && action === "outline.redo") {
                 replica.redo();
                 return true;
               }

@@ -155,6 +155,29 @@ export function canDeleteOccurrence(graph: Graph, node: NodeAddress, parent: Nod
 export function canEditOutlineLineText(graph: Graph, line: OutlineLine): boolean {
   const parent = resolveAddress(graph, line.parent);
   const node = resolveAddress(graph, line.node);
+  return checkLineTextEdit(graph, parent, node, () => line.template === undefined);
+}
+
+/**
+ * Occurrence-level guard for `editLineText`. Resolves the display target first so ordinary text
+ * edits stay O(1) without rebuilding `parent`'s outline; only a field tuple that owns its definition
+ * checks `lineAt` to confirm the row is still shown under `parent` and does not come from a template.
+ */
+export function canEditLineText(graph: Graph, parent: NodeAddress, node: NodeAddress): boolean {
+  const resolvedParent = resolveAddress(graph, parent);
+  const resolvedNode = resolveAddress(graph, node);
+  return checkLineTextEdit(graph, resolvedParent, resolvedNode, () => {
+    const shown = lineAt(graph, resolvedParent, resolvedNode);
+    return shown !== undefined && shown.template === undefined;
+  });
+}
+
+function checkLineTextEdit(
+  graph: Graph,
+  parent: NodeAddress,
+  node: NodeAddress,
+  isDirectNonTemplateLine: () => boolean,
+): boolean {
   const target = lineTextTarget(graph, parent, node);
   const resolvedTarget = resolveAddress(graph, target.address);
   if (!canEditName(graph, endOf(resolvedTarget))) {
@@ -164,29 +187,10 @@ export function canEditOutlineLineText(graph: Graph, line: OutlineLine): boolean
     case "alias":
       return true;
     case "field":
-      return line.template === undefined && sameAddress(ownerAt(graph, resolvedTarget), node);
+      return sameAddress(ownerAt(graph, resolvedTarget), node) && isDirectNonTemplateLine();
     case "name":
       return !isFieldDefinitionAt(graph, node) || sameAddress(ownerAt(graph, node), parent);
   }
-}
-
-/**
- * Occurrence-level guard for `editLineText`. Looks up the shown outline line under `parent` so
- * template origin is preserved even after an inherited field tuple materializes; falls back to the
- * resolved pair for non-outline occurrences such as live search hits.
- */
-export function canEditLineText(graph: Graph, parent: NodeAddress, node: NodeAddress): boolean {
-  const resolvedParent = resolveAddress(graph, parent);
-  const resolvedNode = resolveAddress(graph, node);
-  const shown = lineAt(graph, resolvedParent, resolvedNode);
-  return canEditOutlineLineText(
-    graph,
-    shown ?? {
-      parent: resolvedParent,
-      node: resolvedNode,
-      link: sameAddress(ownerAt(graph, resolvedNode), resolvedParent) ? "original" : "reference",
-    },
-  );
 }
 
 /**

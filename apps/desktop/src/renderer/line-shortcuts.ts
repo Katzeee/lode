@@ -41,18 +41,11 @@ const FORMAT_COMMANDS: Readonly<Partial<Record<CommandId, FormatMark>>> = {
   "format.highlight": "highlight",
 };
 
-export function isNavigationAction(action: LineAction): boolean {
+/** Caret-local text-editing actions that require this textbox's own text to be writable. */
+function isTextEditAction(action: LineAction, hasRowSelection: boolean): boolean {
   return (
-    action === "outline.moveUp" ||
-    action === "outline.moveDown" ||
-    action === "outline.selectUp" ||
-    action === "outline.selectDown" ||
-    action === "outline.selectAll" ||
-    action === "outline.escape" ||
-    action === "outline.expand" ||
-    action === "outline.collapse" ||
-    action === "nav.zoomIn" ||
-    action === "nav.zoomOut"
+    action === "outline.enter" ||
+    (!hasRowSelection && (action === "outline.backspaceStart" || action === "outline.deleteEnd"))
   );
 }
 
@@ -129,19 +122,18 @@ export function handleLineKeyDown(
     }
     return true;
   }
-  const action = lineAction(active, event, props.hasRowSelection === true);
+  const hasRowSelection = props.hasRowSelection === true;
+  const action = lineAction(active, event, hasRowSelection);
   if (action === "outline.enter" && props.act === undefined) {
     return true;
   }
-  if (
-    action === undefined ||
-    props.act === undefined ||
-    (!props.writable && (action === "outline.undo" || action === "outline.redo"))
-  ) {
+  if (action === undefined || props.act === undefined) {
     return false;
   }
-  if (!props.writable && !isNavigationAction(action)) {
-    return action === "outline.enter";
+  // `writable` governs only this textbox's own text; structural/selection/history commands still
+  // route to `props.act` so each command enforces its own row and closing guards.
+  if (!props.writable && isTextEditAction(action, hasRowSelection)) {
+    return true;
   }
   const { from, to, head } = active.state.selection;
   let caretX: number | undefined;
