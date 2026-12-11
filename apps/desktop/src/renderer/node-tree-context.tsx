@@ -11,14 +11,13 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { isProjected, type NodeAddress, type NodeReference, type Workspace } from "@lode/core";
-import { toast } from "@cairn/ui";
+import { isProjected, type NodeAddress, type Workspace } from "@lode/core";
 import { useI18n } from "../i18n/react.tsx";
-import { readReferenceClipboard } from "./clipboard.ts";
+import type { ClipboardRow } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
-import type { CopyReferencePayload, FocusFallback, LineRange } from "./line-editor.tsx";
-import { pasteReference } from "./reference-dialogs.tsx";
+import type { FocusFallback, LineRange } from "./line-editor.tsx";
+import { pasteClipboardRow } from "./reference-dialogs.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
 import { usePaneEphemeralState, type PaneEphemeralState } from "./use-pane-ephemeral-state.ts";
@@ -51,9 +50,8 @@ export type NodeTreePane = PaneEphemeralState &
     resetGoal: () => void;
     activateDraft: (parentPathKey: string) => void;
     clearDraft: () => void;
-    copyReference: (node: NodeAddress, label: string, writeOs: boolean) => CopyReferencePayload | undefined;
-    pasteInParent: (parent: NodeAddress, parentPath: NodePath, explicit?: NodeReference) => void;
-    pasteAtRow: (row: TreeRow, explicit?: NodeReference) => void;
+    pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: ClipboardRow) => void;
+    pasteAtRow: (row: TreeRow, item?: ClipboardRow) => void;
     handleTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
     onOpenNode: (node: NodeAddress) => void;
     onOpenConfigure: (node: NodeAddress) => void;
@@ -211,19 +209,9 @@ export function NodeTreeProvider({
     (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo()),
     [replica],
   );
-  const copyReference = useCallback(
-    (node: NodeAddress, label: string, writeOs: boolean): CopyReferencePayload | undefined =>
-      host.copyReference(replica, node, label, writeOs),
-    [host, replica],
-  );
   const pasteInParent = useCallback(
-    (parent: NodeAddress, parentPath: NodePath, explicit?: NodeReference) => {
-      const reference = explicit ?? readReferenceClipboard();
-      if (reference === undefined) {
-        toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
-        return;
-      }
-      const inserted = pasteReference(replica, reference, { kind: "insert", parent }, t);
+    (parent: NodeAddress, parentPath: NodePath, item?: ClipboardRow) => {
+      const inserted = pasteClipboardRow(replica, item, { kind: "insert", parent }, t);
       if (inserted !== undefined) {
         clearDraft();
         const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, inserted.node)));
@@ -233,13 +221,8 @@ export function NodeTreeProvider({
     [clearDraft, directFocus, replica, t],
   );
   const pasteAtRow = useCallback(
-    (row: TreeRow, explicit?: NodeReference) => {
-      const reference = explicit ?? readReferenceClipboard();
-      if (reference === undefined) {
-        toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
-        return;
-      }
-      const inserted = pasteReference(replica, reference, { kind: "atRow", row: row.line }, t);
+    (row: TreeRow, item?: ClipboardRow) => {
+      const inserted = pasteClipboardRow(replica, item, { kind: "atRow", row: row.line }, t);
       if (inserted !== undefined) {
         const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, inserted.node)));
         directFocus(inserted.node, runsTextLength(replica.readNodeHeader(inserted.node).name), undefined, targetPath);
@@ -280,7 +263,6 @@ export function NodeTreeProvider({
       resetGoal,
       activateDraft,
       clearDraft,
-      copyReference,
       pasteInParent,
       pasteAtRow,
       handleTagTrigger,
@@ -291,7 +273,7 @@ export function NodeTreeProvider({
       history,
     }),
     // prettier-ignore
-    [activateDraft, clearDraft, closing, copyReference, directFocus, draftPathKey, ephemeral, focusController, focusPath, handleTagTrigger, history, isSchemaRoot, isTrashRoot, moveFocusVertical, moveFocusVerticalPath, needsCaretX, paneRoot, pasteAtRow, pasteInParent, replica, resetGoal, resolveVerticalTarget, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
+    [activateDraft, clearDraft, closing, directFocus, draftPathKey, ephemeral, focusController, focusPath, handleTagTrigger, history, isSchemaRoot, isTrashRoot, moveFocusVertical, moveFocusVerticalPath, needsCaretX, paneRoot, pasteAtRow, pasteInParent, replica, resetGoal, resolveVerticalTarget, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
   );
 
   return (

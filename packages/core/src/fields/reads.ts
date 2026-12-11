@@ -133,7 +133,8 @@ export function readFieldOptions(
     ) {
       return;
     }
-    if (!hasName(graph, candidate) && (templates(graph, candidate)?.length ?? 0) === 0) {
+    const isField = isTupleType(graph, candidate) && tupleDefinitionRead(graph, candidate) !== undefined;
+    if (!isField && !hasName(graph, candidate) && (templates(graph, candidate)?.length ?? 0) === 0) {
       return;
     }
     seen.add(candidate);

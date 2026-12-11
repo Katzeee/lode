@@ -4,7 +4,7 @@ import { sameAddress, type NodeReference, type OutlineNameRun } from "@lode/core
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import { parseReferenceHtml, serializeReferenceHtml } from "./clipboard.ts";
+import { parseClipboardRow, serializeClipboardRow, type ClipboardRow } from "./clipboard.ts";
 import type { FocusController } from "./focus-controller.ts";
 import { inlineAnchorEdit, lineDelta, type AnchorEdit, type LineDelta } from "./line-document.ts";
 import type { LineAction } from "./line-shortcuts.ts";
@@ -12,7 +12,6 @@ import type { TagAnchorRect } from "./tag-picker.tsx";
 import { detectTagTriggerText, type TagTrigger } from "./tag-trigger.ts";
 
 export type LineRange = { start: number; end: number; caretX?: number };
-export type CopyReferencePayload = Readonly<{ reference: NodeReference; label: string }>;
 export type FocusFallback = Readonly<{
   key: string;
   pathKey?: string;
@@ -52,8 +51,8 @@ export type LineEditorProps = {
   onKeyIntercept?: (event: KeyboardEvent) => boolean;
   onTagTrigger?: (trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
   onAnchorEdit?: (edit: AnchorEdit) => void;
-  onCopyReference?: () => CopyReferencePayload | undefined;
-  onPasteReference?: (reference: NodeReference) => void;
+  copyRow?: Readonly<{ source: NodeReference; label: string }>;
+  onPasteRow?: (item: ClipboardRow) => void;
   onClickMention?: (offset: number) => void;
   onClickDate?: (offset: number) => void;
   edit?: (delta: LineDelta[], caret: number) => void;
@@ -242,25 +241,22 @@ export function handleInlineAnchorClick(active: EditorView, event: MouseEvent, p
   return false;
 }
 
-export function handleReferenceCopy(active: EditorView, event: ClipboardEvent, props: LineEditorProps): boolean {
-  if (!active.state.selection.empty || props.onCopyReference === undefined) {
-    return false;
-  }
-  const payload = props.onCopyReference();
-  if (payload === undefined) {
+export function handleRowCopy(active: EditorView, event: ClipboardEvent, props: LineEditorProps): boolean {
+  if (!active.state.selection.empty || props.copyRow === undefined) {
     return false;
   }
   event.preventDefault();
-  event.clipboardData?.setData("text/html", serializeReferenceHtml(payload.reference, payload.label));
-  event.clipboardData?.setData("text/plain", payload.label);
+  const { source, label } = props.copyRow;
+  event.clipboardData?.setData("text/html", serializeClipboardRow({ intent: "copy", source }, label));
+  event.clipboardData?.setData("text/plain", label);
   return true;
 }
 
 export function handleLinePaste(active: EditorView, event: ClipboardEvent, props: LineEditorProps): boolean {
   const html = event.clipboardData?.getData("text/html") ?? "";
-  const reference = html === "" ? undefined : parseReferenceHtml(html);
-  if (reference !== undefined && props.onPasteReference !== undefined) {
-    props.onPasteReference(reference);
+  const item = html === "" ? undefined : parseClipboardRow(html);
+  if (item !== undefined && props.onPasteRow !== undefined) {
+    props.onPasteRow(item);
     return true;
   }
   const text = event.clipboardData?.getData("text/plain").replace(/[\r\n\t]+/g, " ");

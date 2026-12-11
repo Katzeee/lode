@@ -14,7 +14,7 @@ import {
   flushLineComposition,
   handleInlineAnchorClick,
   handleLinePaste,
-  handleReferenceCopy,
+  handleRowCopy,
   sameAttributes,
   sameRuns,
   type CompositionState,
@@ -23,7 +23,7 @@ import {
 import { formatShortcut, isNavigationAction, lineAction } from "./line-shortcuts.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
-export type { CopyReferencePayload, Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
+export type { Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
 
 export function LineEditor(props: LineEditorProps) {
   const { t } = useI18n();
@@ -93,7 +93,7 @@ export function LineEditor(props: LineEditorProps) {
           return false;
         },
         click: (active, event) => handleInlineAnchorClick(active, event, current.current.props),
-        copy: (active, event) => handleReferenceCopy(active, event, current.current.props),
+        copy: (active, event) => handleRowCopy(active, event, current.current.props),
         blur: (active) => {
           if (ime.phase !== "idle") {
             flushLineComposition(active, ime, current.current.props);

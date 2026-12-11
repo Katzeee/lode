@@ -12,7 +12,6 @@ import type {
   PageHeaderTarget,
   RegistryCommandId,
 } from "./commands/types.ts";
-import type { CopyReferencePayload } from "./line-editor.tsx";
 import type { SuggestionKeyEvent, TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
@@ -49,12 +48,6 @@ export type CommandHostApi = Readonly<{
   clearPageContext: (token: symbol) => void;
   setActiveSurface: (surface: ActiveCommandSurface) => void;
   clearActiveSurface: (id: string) => void;
-  copyReference: (
-    replica: Workspace,
-    node: NodeAddress,
-    label: string,
-    writeOs: boolean,
-  ) => CopyReferencePayload | undefined;
   handleTagTrigger: (
     replica: Workspace,
     host: NodeAddress,

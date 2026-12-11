@@ -1,10 +1,10 @@
-// Purpose: Enters or replaces field value references as single atomic commands with ownership, Trash, and done-state sync rules.
+// Purpose: Writes field values and selected options with atomic ownership, Trash, and done-state updates.
 
 import { ownDoneRecord, ownShowCheckbox } from "../done/reads.ts";
 import { syncDoneState } from "../done/sync.ts";
 import { hasName } from "../graph/content.ts";
 import { lists, listedNodes } from "../graph/occurrences.ts";
-import { descriptionRead, isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
+import { descriptionRead, isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { liveAssocRecords } from "../graph/relations.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import { isSearchValueSentinel, isSelectableSystemValue, isSystemNode } from "../graph/system-nodes.ts";
@@ -14,6 +14,7 @@ import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { activeTags } from "../tags/templates.ts";
 import { endOf } from "../operations/command-guards.ts";
+import { createFieldTuple } from "../operations/fields.ts";
 import { canChangeOwner, canList } from "../operations/guards.ts";
 import { addChild, removeChild, unlistFrom } from "../operations/listing.ts";
 import { moveChildTo, moveToTrash, setOwner } from "../operations/owner.ts";
@@ -34,10 +35,16 @@ import { nodeForWrite, occurrenceForWrite, type OccurrenceAddress } from "./addr
  *   position and the empty value is removed as removing a child does, so an owned one is left ownerless
  *   rather than trashed.
  *
- * Returns whether the field now lists the target in the empty value's place.
+ * Picking a field as an option inserts a blank copy with its definition. Returns whether the
+ * empty value was replaced.
  */
 export function enterReference(writer: Writer, at: OccurrenceAddress, target: NodeId, entry: ReferenceEntry): boolean {
   const { graph } = writer;
+  const copiesField = entry === "pick" && kindAt(graph, target) === "tuple";
+  const definition = copiesField ? tupleDefinitionRead(graph, target) : undefined;
+  if (copiesField && definition === undefined) {
+    return false;
+  }
   if (!canEnterReference(graph, at.parent, at.node, target, entry)) {
     return false;
   }
@@ -46,19 +53,25 @@ export function enterReference(writer: Writer, at: OccurrenceAddress, target: No
     return false;
   }
   const { parent: tuple, node: value } = occurrence;
-  if (lists(graph, tuple, target)) {
+  const inserted = definition === undefined ? target : createFieldTuple(writer, tuple, definition);
+  if (lists(graph, tuple, inserted)) {
     const visiblePosition = listedNodes(graph, tuple).indexOf(value);
-    moveChildTo(writer, target, tuple, tuple, visiblePosition);
+    moveChildTo(writer, inserted, tuple, tuple, visiblePosition);
     removeChild(writer, tuple, value);
   } else {
-    replaceValue(writer, tuple, value, target);
-    restoreFromTrash(writer, target, tuple);
+    replaceValue(writer, tuple, value, inserted);
+    restoreFromTrash(writer, inserted, tuple);
   }
   syncDoneState(writer, tuple);
-  return lists(graph, tuple, target) && !lists(graph, tuple, value);
+  return lists(graph, tuple, inserted) && !lists(graph, tuple, value);
 }
 
-function canWriteFieldTarget(graph: Writer["graph"], field: NodeAddress, target: NodeId): boolean {
+function canWriteFieldTarget(
+  graph: Writer["graph"],
+  field: NodeAddress,
+  target: NodeId,
+  copiesField: boolean,
+): boolean {
   const targetAllowed =
     !isSystemNode(graph.system, target) ||
     isSelectableSystemValue(graph.system, target) ||
@@ -69,7 +82,7 @@ function canWriteFieldTarget(graph: Writer["graph"], field: NodeAddress, target:
     graph.store.has(target) &&
     isPresent(graph, target) &&
     targetAllowed &&
-    !sameAddress(target, field)
+    (copiesField || !sameAddress(target, field))
   );
 }
 
@@ -80,19 +93,59 @@ function canWriteFieldTarget(graph: Writer["graph"], field: NodeAddress, target:
  * a single Undo restores the exact prior field values and completion state.
  */
 export function replaceFieldValue(writer: Writer, tupleAddress: NodeAddress, target: NodeId): boolean {
+  return writeFieldValue(writer, tupleAddress, target, "replace");
+}
+
+/** Appends a reference to a list field, filling its lone empty slot when there is one. */
+export function addFieldValue(writer: Writer, tupleAddress: NodeAddress, target: NodeId): boolean {
+  return writeFieldValue(writer, tupleAddress, target, "append");
+}
+
+/** Selecting a field as an option inserts a new field with a blank primary value and the same definition. */
+export function pickFieldOption(
+  writer: Writer,
+  tupleAddress: NodeAddress,
+  option: NodeId,
+  mode: "replace" | "append",
+): boolean {
+  const { graph } = writer;
+  const copiesField = kindAt(graph, option) === "tuple";
+  const definition = copiesField ? tupleDefinitionRead(graph, option) : undefined;
+  return (!copiesField || definition !== undefined) && writeFieldValue(writer, tupleAddress, option, mode, definition);
+}
+
+function writeFieldValue(
+  writer: Writer,
+  tupleAddress: NodeAddress,
+  target: NodeId,
+  mode: "replace" | "append",
+  copyDefinition?: NodeId,
+): boolean {
   const { graph } = writer;
   const field = resolveAddress(graph, tupleAddress);
-  if (!canWriteFieldTarget(graph, field, target)) {
+  if (!canWriteFieldTarget(graph, field, target, copyDefinition !== undefined)) {
     return false;
   }
-  const currentPrimary = childrenOf(graph, field)[0];
-  if (currentPrimary !== undefined && sameAddress(currentPrimary.node, target)) {
-    return false;
+  if (copyDefinition === undefined) {
+    const current = childrenOf(graph, field);
+    if (
+      mode === "append"
+        ? current.some((child) => sameAddress(child.node, target))
+        : current[0] !== undefined && sameAddress(current[0].node, target)
+    ) {
+      return false;
+    }
   }
   const tuple = nodeForWrite(writer, field);
   if (tuple === undefined) {
     return false;
   }
+  const inserted = copyDefinition === undefined ? target : createFieldTuple(writer, tuple, copyDefinition);
+  return mode === "replace" ? replacePrimary(writer, tuple, inserted) : appendValue(writer, tuple, inserted);
+}
+
+function replacePrimary(writer: Writer, tuple: NodeId, target: NodeId): boolean {
+  const { graph } = writer;
   const listed = listedNodes(graph, tuple);
   const first = listed[0];
   if (first === target) {
@@ -117,24 +170,8 @@ export function replaceFieldValue(writer: Writer, tupleAddress: NodeAddress, tar
   return listedNodes(graph, tuple)[0] === target;
 }
 
-/**
- * Adds a reference to `target` onto a multi-value (`list`) field tuple in one atomic command:
- * materializes a projected tuple first, replaces a lone empty placeholder slot on the first pick,
- * or appends `target` after existing values without duplicates, syncing done state atomically.
- */
-export function addFieldValue(writer: Writer, tupleAddress: NodeAddress, target: NodeId): boolean {
+function appendValue(writer: Writer, tuple: NodeId, target: NodeId): boolean {
   const { graph } = writer;
-  const field = resolveAddress(graph, tupleAddress);
-  if (!canWriteFieldTarget(graph, field, target)) {
-    return false;
-  }
-  if (childrenOf(graph, field).some((child) => sameAddress(child.node, target))) {
-    return false;
-  }
-  const tuple = nodeForWrite(writer, field);
-  if (tuple === undefined) {
-    return false;
-  }
   const listed = listedNodes(graph, tuple);
   if (listed.includes(target)) {
     return false;

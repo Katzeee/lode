@@ -175,9 +175,8 @@ export type ReferenceEntry = "paste" | "pick";
 /**
  * Whether a reference to `target` can be entered into `value`, an empty value the field `tuple` shows:
  * the tuple's listing may change, the value is not a tuple and is empty as a node (by-value emptiness
- * of a non-tuple is node emptiness), and the target is not
- * the tuple or the value. A target the tuple already lists is refused when pasted; picked, it swaps
- * places with the value instead.
+ * of a non-tuple is node emptiness). A paste cannot reference the tuple, the value or an already
+ * listed target. A pick can move an existing reference or create an independent field from a tuple.
  */
 export function canEnterReference(
   graph: Graph,
@@ -194,7 +193,7 @@ export function canEnterReference(
     childrenOf(graph, field).some((line) => sameAddress(line.node, slot)) &&
     !isTupleAt(graph, slot) &&
     isEmptyByValueAt(graph, slot) &&
-    !sameAddress(target, field) &&
+    (!sameAddress(target, field) || (entry === "pick" && kindAt(graph, target) === "tuple")) &&
     !sameAddress(target, slot) &&
     graph.store.has(target) &&
     (entry === "pick" || !listingHolds(graph, field, target))

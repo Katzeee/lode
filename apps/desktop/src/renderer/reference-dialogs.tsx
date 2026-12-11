@@ -3,10 +3,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
   insertReference,
+  pasteOutlineRow,
   removeAlias,
   setAlias,
   type NodeAddress,
-  type NodeReference,
   type OccurrenceAddress,
   type ReferenceDestination,
   type Workspace,
@@ -14,6 +14,7 @@ import {
 import { Button, Dialog, TextField, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { Translator } from "../i18n/types.ts";
+import { readClipboardRow, type ClipboardRow } from "./clipboard.ts";
 
 export type AliasEditTarget = Readonly<{
   parent: NodeAddress;
@@ -97,17 +98,23 @@ export function AliasDialog({ replica, target, onOpenChange }: AliasDialogProps)
   );
 }
 
-export function pasteReference(
+export function pasteClipboardRow(
   replica: Workspace,
-  reference: NodeReference,
+  item: ClipboardRow | undefined,
   destination: ReferenceDestination,
   t: Translator,
 ): OccurrenceAddress | undefined {
-  if (reference.workspace !== replica.id) {
+  const source = item?.source ?? readClipboardRow()?.source;
+  if (source === undefined) {
+    toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
+    return undefined;
+  }
+  if (source.workspace !== replica.id) {
     toast({ title: t("reference.crossWorkspaceUnsupported"), tone: "warning" });
     return undefined;
   }
-  const inserted = replica.execute(insertReference, reference, destination);
+  const command = item?.intent === "copy" ? pasteOutlineRow : insertReference;
+  const inserted = replica.execute(command, source, destination);
   if (inserted === undefined) {
     toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
   }

@@ -1,4 +1,4 @@
-// Purpose: Creates and maintains derived field option containers and executes field auto-initialization rules.
+// Purpose: Allocates field occurrences, maintains their option containers, and applies field auto-initialization.
 
 import { writableName } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
@@ -9,8 +9,34 @@ import { fieldOptionsId, fieldOptionSourcesId } from "../store/derived-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { dateInsert } from "../store/text.ts";
 import { ensureDerivedContainer } from "./derived.ts";
+import { addChild } from "./listing.ts";
 import { addTemplate } from "./tags.ts";
 import type { Writer } from "./writer.ts";
+
+/** Creates an unlisted field owned by `parent` so the calling command can insert it at the destination. */
+export function createFieldTuple(
+  writer: Writer,
+  parent: NodeId,
+  definition: NodeId,
+  { primary, description }: { primary?: NodeId; description?: string } = {},
+): NodeId {
+  const tuple = newNodeId();
+  const field = {
+    id: tuple,
+    parent,
+    listed: false,
+    kind: "tuple" as const,
+    tupleDefinitionId: definition,
+    description,
+  };
+  if (primary === undefined) {
+    writer.create([field, { id: newNodeId(), parent: tuple, listed: true }]);
+  } else {
+    writer.create([field]);
+    addChild(writer, tuple, primary);
+  }
+  return tuple;
+}
 
 /** Allocates one blank editable field definition owned unlisted by `host` for a new Table column. */
 export function createBlankTableColumn(writer: Writer, host: NodeId): NodeId {

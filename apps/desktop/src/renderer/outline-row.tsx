@@ -10,10 +10,10 @@ import {
   sameAddress,
   toggleDone,
   type NodeAddress,
-  type NodeReference,
 } from "@lode/core";
 import { Checkbox, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import type { ClipboardRow } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { OutlineRowsTarget } from "./commands/types.ts";
@@ -21,7 +21,7 @@ import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
-import { LineEditor, type CopyReferencePayload } from "./line-editor.tsx";
+import { LineEditor } from "./line-editor.tsx";
 import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { viewAccountFor } from "./node-view-helpers.ts";
@@ -38,8 +38,7 @@ import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 export type RowInteractionHandlers = Readonly<{
   onKeyIntercept: (event: KeyboardEvent) => boolean;
   onTagTrigger: (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect) => void;
-  onCopyReference: (node: NodeAddress, label: string, writeOs: boolean) => CopyReferencePayload | undefined;
-  onPasteReferenceAtRow: (row: TreeRow, reference?: NodeReference) => void;
+  onPasteRow: (row: TreeRow, item: ClipboardRow) => void;
   onRowFocus: (row: TreeRow) => void;
   onRowMouseDown: (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onClearSelection: () => void;
@@ -160,7 +159,10 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const handleClickMention = (offset: number) => openInlineMention(rowRuns, offset, pane.onOpenNode);
   const handleClickDate = (offset: number) => openInlineDate(replica, rowRuns, offset, closing, pane.onOpenNode);
 
-  const canCopy = !isProjected(line.node) && !sameAddress(line.node, replica.system.trash);
+  const copyRow =
+    isProjected(line.node) || sameAddress(line.node, replica.system.trash)
+      ? undefined
+      : { source: { workspace: replica.id, node: line.node }, label: rawName };
   const leadingCheckbox = doneState?.showCheckbox ? (
     <Checkbox
       aria-label={t("done.checkboxLabel", rawName.trim() || t("nav.untitled"))}
@@ -186,15 +188,13 @@ export const OutlineRow = memo(function OutlineRowImpl({
       onClearSelection={interactions.onClearSelection}
       onClickDate={line.hasAlias ? undefined : handleClickDate}
       onClickMention={line.hasAlias ? undefined : handleClickMention}
-      onCopyReference={canCopy ? () => interactions.onCopyReference(line.node, rawName, false) : undefined}
+      copyRow={copyRow}
       onFocus={() => interactions.onRowFocus(row)}
       onKeyIntercept={(event) =>
         interactions.onKeyIntercept(event) ||
         interceptRowShortcutKey(event, row, pane, { isHorizontalTuple, inTableCell })
       }
-      onPasteReference={
-        closing || isTrashRoot ? undefined : (reference) => interactions.onPasteReferenceAtRow(row, reference)
-      }
+      onPasteRow={closing || isTrashRoot ? undefined : (item) => interactions.onPasteRow(row, item)}
       onResetGoal={pane.resetGoal}
       onTagTrigger={canInlineTag ? (trigger, anchor) => interactions.onTagTrigger(row, trigger, anchor) : undefined}
       placeholder={tags === undefined ? placeholder : undefined}

@@ -16,7 +16,6 @@ import type {
   PageHeaderTarget,
   RegistryCommandId,
 } from "./commands/types.ts";
-import type { CopyReferencePayload } from "./line-editor.tsx";
 import { OutlineOverlays } from "./outline-overlays.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
 import { useGlobalShortcuts } from "./use-global-shortcuts.ts";
@@ -49,20 +48,13 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const envRef = useRef<HostEnv>({ ...shell, toolbar, t });
   envRef.current = { ...shell, toolbar, t };
 
-  const copyReference = useCallback(
-    (replica: Workspace, node: NodeAddress, label: string, writeOs: boolean): CopyReferencePayload | undefined => {
-      if (isProjected(node)) {
-        return undefined;
-      }
-      const payload: CopyReferencePayload = { reference: { workspace: replica.id, node }, label };
-      if (writeOs) {
-        writeReferenceClipboard(payload.reference, payload.label);
-      }
-      toast({ title: envRef.current.t("reference.copiedToast") });
-      return payload;
-    },
-    [],
-  );
+  const copyReference = useCallback((replica: Workspace, node: NodeAddress, label: string) => {
+    if (isProjected(node)) {
+      return;
+    }
+    writeReferenceClipboard({ workspace: replica.id, node }, label);
+    toast({ title: envRef.current.t("reference.copiedToast") });
+  }, []);
 
   const ui: CommandUiActions = useMemo(
     () => ({
@@ -95,7 +87,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       copyReference: (node, label) => {
         const replica = envRef.current.activeWorkspace;
         if (replica !== undefined) {
-          void copyReference(replica, node, label, true);
+          copyReference(replica, node, label);
         }
       },
       history: (action) => {
@@ -125,7 +117,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
           ? ui
           : {
               ...ui,
-              copyReference: (node, label) => void copyReference(replicaOverride, node, label, true),
+              copyReference: (node, label) => copyReference(replicaOverride, node, label),
               history: (action) => (action === "undo" ? replicaOverride.undo() : replicaOverride.redo()),
             };
       return {
@@ -249,7 +241,6 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       clearPageContext,
       setActiveSurface,
       clearActiveSurface,
-      copyReference,
       handleTagTrigger: inlineTagHost.handleTagTrigger,
       clearInlineTag: inlineTagHost.clearInlineTag,
     }),
@@ -257,7 +248,6 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       buildContext,
       clearActiveSurface,
       clearPageContext,
-      copyReference,
       executeCommand,
       inlineTagHost.clearInlineTag,
       inlineTagHost.handleTagTrigger,

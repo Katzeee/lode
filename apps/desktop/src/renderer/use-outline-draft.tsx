@@ -120,9 +120,7 @@ export function useOutlineDraft({
                 focusPathKey={key}
                 onBlur={pane.clearDraft}
                 onFocus={() => handlersRef.current.activateDraftSurface()}
-                onPasteReference={
-                  closing ? undefined : (reference) => pane.pasteInParent(parent, parentPath, reference)
-                }
+                onPasteRow={closing ? undefined : (item) => pane.pasteInParent(parent, parentPath, item)}
                 onResetGoal={pane.resetGoal}
                 placeholder={t("outline.emptyHint")}
                 runs={[]}

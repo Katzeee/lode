@@ -1,12 +1,21 @@
-// Purpose: Guards field values: entering a reference into an empty value at its place with every ownership rule, and deleting a last owned or referenced value with Undo and Redo.
+// Purpose: Guards entry, option selection, ownership and Undo for field values.
 
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, notStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import { child, command, id, type Replica } from "../graph/graph.test-support.ts";
 import { listedNodes, lists } from "../graph/occurrences.ts";
 import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
 import { tupleValues } from "../graph/tuples.ts";
 import { history } from "../history/history.test-support.ts";
+import {
+  Workspace,
+  addFieldOptionSource,
+  becomeTuple,
+  configureField,
+  create,
+  enterReference as enterReferenceCommand,
+  pickFieldOption,
+} from "../index.ts";
 import { insertListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { support } from "../store/facts.ts";
@@ -29,6 +38,52 @@ const FT = id("FT");
 const Z = id("Z");
 
 const values = (r: Replica, tuple: NodeId) => tupleValues(r, tuple).map((value) => value.node);
+
+test("picking a field option inserts a fresh field with a blank value and the same definition, undoable in one step", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home } = workspace.system;
+    const field = (parent: NodeId, name: string, value: string) =>
+      workspace.execute(becomeTuple, { parent, node: workspace.execute(create, parent)! }, { name }, value)!;
+    const sourceGroup = workspace.execute(create, home)!;
+    const option = field(sourceGroup, "Field option", "Source value");
+    const definition = workspace.readNodeHeader(option).definition;
+    const sourceValues = workspace.readOutline(option).rows;
+
+    for (const mode of ["replace", "append", "empty slot"] as const) {
+      const destination = field(home, "Choose a field", mode === "empty slot" ? "" : "Current value");
+      const destinationDefinition = workspace.readNodeHeader(destination).definition!;
+      ok(workspace.execute(configureField, destinationDefinition, { dataType: "options", autocollect: false }));
+      ok(workspace.execute(addFieldOptionSource, destinationDefinition, sourceGroup));
+      deepStrictEqual(workspace.readFieldOptions(destinationDefinition), [option]);
+      const before = workspace.readOutline(destination).rows;
+      const picked =
+        mode === "empty slot"
+          ? workspace.execute(enterReferenceCommand, { parent: destination, node: before[0]!.node }, option, "pick")
+          : workspace.execute(pickFieldOption, destination, option, mode);
+      ok(picked);
+      const after = workspace.readOutline(destination).rows;
+      strictEqual(after.length, mode === "append" ? 2 : 1);
+      if (mode === "append") {
+        strictEqual(after[0]!.node, before[0]!.node);
+      }
+      const nested = after.at(-1)!;
+      notStrictEqual(nested.node, option);
+      strictEqual(nested.link, "original");
+      strictEqual(nested.definition, definition);
+      const nestedValues = workspace.readOutline(nested.node).rows;
+      strictEqual(nestedValues.length, 1);
+      notStrictEqual(nestedValues[0]!.node, sourceValues[0]!.node);
+      strictEqual(nestedValues[0]!.link, "original");
+      deepStrictEqual(nestedValues[0]!.name, []);
+      deepStrictEqual(workspace.readOutline(option).rows, sourceValues);
+      ok(workspace.undo());
+      deepStrictEqual(workspace.readOutline(destination).rows, before);
+    }
+  } finally {
+    workspace.close();
+  }
+});
 
 /** X in Home with field FT of F listing a, the empty E and b, all owned by FT; Z in Home; S holds F. */
 function fieldWithEmpty(): Replica {

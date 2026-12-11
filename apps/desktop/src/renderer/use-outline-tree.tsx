@@ -265,8 +265,7 @@ export function useOutlineTree({
     () => ({
       onKeyIntercept: (event) => host.tagKeyHandlerRef.current?.(event) ?? false,
       onTagTrigger: pane.handleTagTrigger,
-      onCopyReference: pane.copyReference,
-      onPasteReferenceAtRow: pane.pasteAtRow,
+      onPasteRow: pane.pasteAtRow,
       onRowFocus: sel.onRowFocus,
       onRowMouseDown: sel.onRowMouseDown,
       onClearSelection: sel.clearSelection,
@@ -274,7 +273,6 @@ export function useOutlineTree({
     }),
     [
       host.tagKeyHandlerRef,
-      pane.copyReference,
       pane.handleTagTrigger,
       pane.pasteAtRow,
       sel.clearSelection,

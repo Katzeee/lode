@@ -3,9 +3,8 @@
 import { useState, type ReactElement } from "react";
 import {
   addFieldOption,
-  addFieldValue,
   addressKey,
-  replaceFieldValue,
+  pickFieldOption,
   storedNode,
   type FieldConfig,
   type NodeAddress,
@@ -68,11 +67,8 @@ export function FieldOptionPicker({
   );
 
   const applyPickedOption = (optionId: NodeId) => {
-    if (config.cardinality === "list" && context !== "search") {
-      replica.execute(addFieldValue, tupleAddress, optionId);
-      return;
-    }
-    replica.execute(replaceFieldValue, tupleAddress, optionId);
+    const mode = config.cardinality === "list" && context !== "search" ? "append" : "replace";
+    replica.execute(pickFieldOption, tupleAddress, optionId, mode);
   };
 
   const selectedIds = new Set(valueNodes.map((node) => storedNode(node)));
