@@ -60,7 +60,7 @@ export function useOutlineTree({
   const rootAddrKey = addressKey(root);
   const rootPathKey = pathKeyOf(rootPath);
   const stableRootPath = useMemo(() => rootPath, [rootPathKey]);
-  const { roots, hiddenRoots, visible, offersChildInput } = useWorkspaceRead(replica, () => {
+  const { roots, hiddenRoots, visible, showsChildInput } = useWorkspaceRead(replica, () => {
     const built = buildOutlineTree(replica, root, expandedByPath, {
       rootPath: stableRootPath,
       viewItems,
@@ -302,7 +302,7 @@ export function useOutlineTree({
     selection: sel.selection,
     selectedRows: sel.selectedRows,
     selectedTopLevel: sel.selectedTopLevel,
-    offersChildInput,
+    showsChildInput,
     actionContext,
     actionContextRef,
     rowInteractions,

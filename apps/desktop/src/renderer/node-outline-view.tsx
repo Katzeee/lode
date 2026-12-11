@@ -73,7 +73,7 @@ export function NodeOutlineView({
           selection={tree.selection}
         />
       ))}
-      {showPlaceholder && tree.offersChildInput && tree.renderPlaceholder(node, nodePath)}
+      {showPlaceholder && tree.showsChildInput && tree.renderPlaceholder(node, nodePath)}
     </Outline.Root>
   );
 }

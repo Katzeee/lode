@@ -6,6 +6,7 @@ import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import {
   addTag,
+  becomeTuple,
   convertToSearch,
   create,
   createOptionalField,
@@ -28,7 +29,13 @@ import type { CompositionState, LineEditorProps } from "./line-editor-events.ts"
 import { handleLineKeyDown } from "./line-shortcuts.ts";
 import { runDraftAction, runOutlineAction, runWorkspaceHistory, type ActionContext } from "./outline-actions.ts";
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
-import { buildOutlineTree, plainText, type BuildOutlineOptions, type TreeRow } from "./workspace-helpers.ts";
+import {
+  buildOutlineTree,
+  plainText,
+  stableAddressKey,
+  type BuildOutlineOptions,
+  type TreeRow,
+} from "./workspace-helpers.ts";
 
 function createContext(
   workspace: Workspace,
@@ -474,6 +481,97 @@ test("focused draft blocks undo/redo once window enters closing, while an open r
       workspace.readOutline(home).rows.map((row) => plainText(row.name)),
       ["Created"],
     );
+  } finally {
+    workspace.close();
+  }
+});
+
+test("Enter on expanded tagged node follows stored-child rule and nested draft navigates past fields to neighbors", () => {
+  const workspace = Workspace.create(1n, { name: "TaggedEnterAndDraftNav" });
+  try {
+    const { home } = workspace.system;
+
+    const emptyTag = workspace.execute(createSupertag, "EmptyFieldTag");
+    const emptyField = workspace.execute(create, emptyTag)!;
+    workspace.execute(becomeTuple, { parent: emptyTag, node: emptyField }, { name: "Status" }, "");
+
+    const defaultTag = workspace.execute(createSupertag, "DefaultFieldTag");
+    const defaultField = workspace.execute(create, defaultTag)!;
+    workspace.execute(becomeTuple, { parent: defaultTag, node: defaultField }, { name: "Stage" }, "Todo");
+
+    const projectedHost = workspace.execute(create, home)!;
+    workspace.execute(editText, projectedHost, [{ insert: "Alpha" }]);
+    workspace.execute(addTag, [projectedHost], emptyTag);
+
+    const materializedHost = workspace.execute(create, home)!;
+    workspace.execute(editText, materializedHost, [{ insert: "Beta" }]);
+    workspace.execute(addTag, [materializedHost], defaultTag);
+
+    const trailingSibling = workspace.execute(create, home)!;
+    workspace.execute(editText, trailingSibling, [{ insert: "Gamma" }]);
+
+    const expanded = new Map([
+      [`${home}/${projectedHost}`, true],
+      [`${home}/${materializedHost}`, true],
+    ]);
+
+    // 1. Nested draft under projectedHost sits below Status: Up/Backspace focuses Status, Down focuses Beta.
+    const beforeEnter = createContext(workspace, home, [], expanded);
+    const draftFocused: { node: NodeAddress; offset: number; pathKey?: string }[] = [];
+    let draftCleared = 0;
+    const draftCtx = {
+      replica: workspace,
+      root: home,
+      visible: beforeEnter.visible,
+      closing: false,
+      spawnDraft: (parent: NodeAddress) => workspace.execute(create, parent),
+      history: () => {},
+      clearDraft: () => {
+        draftCleared += 1;
+      },
+      directFocus: (node: NodeAddress, offset: number, _end?: number, pathKey?: string) =>
+        draftFocused.push({ node, offset, pathKey }),
+      onZoomOut: () => {},
+    };
+    const projectedPath = [home, projectedHost];
+    const statusRow = beforeEnter.visible.find((row) => plainText(row.line.name) === "Status")!;
+    const betaRow = beforeEnter.visible.find((row) => row.line.node === materializedHost)!;
+
+    runDraftAction(projectedHost, projectedPath, "outline.moveUp", draftCtx);
+    deepStrictEqual(draftFocused.at(-1), { node: statusRow.line.node, offset: 6, pathKey: statusRow.pathKey });
+
+    runDraftAction(projectedHost, projectedPath, "outline.backspaceStart", draftCtx);
+    deepStrictEqual(draftFocused.at(-1), { node: statusRow.line.node, offset: 6, pathKey: statusRow.pathKey });
+
+    runDraftAction(projectedHost, projectedPath, "outline.moveDown", draftCtx);
+    deepStrictEqual(draftFocused.at(-1), { node: betaRow.line.node, offset: 0, pathKey: betaRow.pathKey });
+    strictEqual(draftCleared, 3);
+
+    // 2. Enter at the end of materializedHost (whose default field materialized) creates a direct child under Beta.
+    const homeCountBefore = workspace.readOutline(home).rows.length;
+    runOutlineAction("outline.enter", betaRow, { start: 4, end: 4 }, beforeEnter.context);
+    strictEqual(workspace.readOutline(home).rows.length, homeCountBefore);
+    const betaChildren = workspace.readOutline(materializedHost).rows;
+    strictEqual(betaChildren.length, 2);
+    strictEqual(plainText(betaChildren[0]!.name), "Stage");
+    const createdChild = betaChildren[1]!.node;
+    deepStrictEqual(beforeEnter.focused.at(-1), {
+      node: createdChild,
+      offset: 0,
+      pathKey: `${home}/${materializedHost}/${stableAddressKey(workspace, createdChild)}`,
+    });
+
+    // 3. Enter at the end of projectedHost (only a projected empty field, no stored children) creates a sibling in Home.
+    const ctxAfterBeta = createContext(workspace, home, [], expanded);
+    const alphaRow = ctxAfterBeta.visible.find((row) => row.line.node === projectedHost)!;
+    runOutlineAction("outline.enter", alphaRow, { start: 5, end: 5 }, ctxAfterBeta.context);
+    strictEqual(workspace.readOutline(home).rows.length, homeCountBefore + 1);
+    const createdSibling = workspace.readOutline(home).rows[1]!.node;
+    deepStrictEqual(ctxAfterBeta.focused.at(-1), {
+      node: createdSibling,
+      offset: 0,
+      pathKey: `${home}/${stableAddressKey(workspace, createdSibling)}`,
+    });
   } finally {
     workspace.close();
   }

@@ -85,46 +85,39 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const { replica, closing, isTrashRoot, focusController, needsCaretX } = pane;
   const { line, path, key, pathKey, depth, canExpand, expanded } = row;
   const isTuple = line.kind === "tuple";
+  const isHorizontalTuple = row.isHorizontalTuple;
+  const isVerticalTuple = isTuple && !isHorizontalTuple;
   const fieldDefForIcon = isTuple ? line.definition : line.isFieldDefinition ? line.node : undefined;
   const lineNodeKey = addressKey(line.node);
   const fieldDefKey = fieldDefForIcon === undefined ? "" : addressKey(fieldDefForIcon);
-  const {
-    isVerticalTuple,
-    fieldDataType,
-    journalDate,
-    canInlineTag,
-    doneState,
-    availableOptional,
-    hasCustomChildView,
-  } = useWorkspaceRead(
-    replica,
-    () => ({
-      isVerticalTuple: isTuple && replica.isTupleVertical(line.node),
-      fieldDataType: fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType,
-      journalDate: line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined,
-      canInlineTag: !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node),
-      doneState: !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined,
-      availableOptional: expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [],
-      hasCustomChildView:
-        !isTrashRoot &&
-        !isTuple &&
-        (row.nodeView !== undefined
-          ? row.nodeView.config.viewType !== "outline"
-          : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline"),
-    }),
-    [
-      lineNodeKey,
-      isTuple,
-      line.kind,
-      line.hasAlias,
-      fieldDefKey,
-      closing,
-      isTrashRoot,
-      expanded,
-      row.nodeView?.config.viewType,
-    ],
-  );
-  const isHorizontalTuple = isTuple && !isVerticalTuple;
+  const { fieldDataType, journalDate, canInlineTag, doneState, availableOptional, hasCustomChildView } =
+    useWorkspaceRead(
+      replica,
+      () => ({
+        fieldDataType: fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType,
+        journalDate: line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined,
+        canInlineTag: !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node),
+        doneState: !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined,
+        availableOptional: expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [],
+        hasCustomChildView:
+          !isTrashRoot &&
+          !isTuple &&
+          (row.nodeView !== undefined
+            ? row.nodeView.config.viewType !== "outline"
+            : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline"),
+      }),
+      [
+        lineNodeKey,
+        isTuple,
+        line.kind,
+        line.hasAlias,
+        fieldDefKey,
+        closing,
+        isTrashRoot,
+        expanded,
+        row.nodeView?.config.viewType,
+      ],
+    );
   const insideSearch = inSearchExpression;
   const rawName = plainText(line.name);
   const isUnnamed = journalDate === undefined && rawName.trim() === "";

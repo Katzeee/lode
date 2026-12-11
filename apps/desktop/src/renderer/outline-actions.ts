@@ -42,6 +42,28 @@ export type DraftActionContext = Readonly<{
   onZoomOut: () => void;
 }>;
 
+function lastVisibleIndexUnder(
+  visible: readonly TreeRow[],
+  parent: NodeAddress,
+  root: NodeAddress,
+  parentPathKey: string,
+): number {
+  if (sameAddress(parent, root)) {
+    return visible.length - 1;
+  }
+  const prefix = `${parentPathKey}/`;
+  let lastIndex = -1;
+  for (let i = 0; i < visible.length; i++) {
+    const key = visible[i]!.pathKey;
+    if (key === parentPathKey || key.startsWith(prefix)) {
+      lastIndex = i;
+    } else if (lastIndex >= 0) {
+      break;
+    }
+  }
+  return lastIndex;
+}
+
 /** Handles keyboard actions on an active draft placeholder without bypassing pane closing/history guards. */
 export function runDraftAction(
   parent: NodeAddress,
@@ -76,11 +98,22 @@ export function runDraftAction(
   if (action === "outline.backspaceStart" || action === "outline.moveUp") {
     clearDraft();
     const parentPathKey = pathKeyOf(parentPath);
-    const target = sameAddress(parent, root) ? visible.at(-1) : visible.find((row) => row.pathKey === parentPathKey);
+    const lastIndex = lastVisibleIndexUnder(visible, parent, root, parentPathKey);
+    const target = lastIndex >= 0 ? visible[lastIndex] : undefined;
     if (target !== undefined) {
       directFocus(target.line.node, runsTextLength(target.line.name), undefined, target.pathKey);
     } else if (!sameAddress(parent, root)) {
       directFocus(parent, 0, undefined, parentPathKey);
+    }
+    return true;
+  }
+  if (action === "outline.moveDown") {
+    const parentPathKey = pathKeyOf(parentPath);
+    const lastIndex = lastVisibleIndexUnder(visible, parent, root, parentPathKey);
+    const next = lastIndex >= 0 ? visible[lastIndex + 1] : undefined;
+    if (next !== undefined) {
+      clearDraft();
+      directFocus(next.line.node, 0, undefined, next.pathKey);
     }
     return true;
   }

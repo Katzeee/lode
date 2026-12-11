@@ -49,6 +49,8 @@ export type TreeRow = {
   previousSiblingExpanded: boolean | undefined;
   nextSibling: OutlineRow | undefined;
   hasVisibleChildren: boolean;
+  isHorizontalTuple: boolean;
+  showsChildInput: boolean;
   canExpand: boolean;
   expanded: boolean;
   nodeView?: EffectiveNodeView;
@@ -129,12 +131,32 @@ function filterDisplayedColumnTuples(
       );
 }
 
+// Matches the reference system (`Mv`): offer a trailing input on the root, when empty, when every
+// displayed child comes from a template (`hasTemplate && ownChildren.length === 0`), or when the
+// last child is a horizontal field tuple (`isLastChildTuple`).
+function showsTrailingChildInput(
+  offersChildInput: boolean,
+  isSearch: boolean,
+  isRoot: boolean,
+  isVerticalTuple: boolean,
+  rows: readonly TreeRow[],
+): boolean {
+  return (
+    offersChildInput &&
+    !isSearch &&
+    (isRoot ||
+      rows.length === 0 ||
+      (!isVerticalTuple &&
+        (!rows.some((child) => child.line.template === undefined) || rows.at(-1)!.isHorizontalTuple)))
+  );
+}
+
 export function buildOutlineTree(
   replica: Workspace,
   root: NodeAddress,
   expandedOverrides: ReadonlyMap<string, boolean>,
   options: BuildOutlineOptions = {},
-): { roots: TreeRow[]; hiddenRoots: readonly HiddenFieldItem[]; visible: TreeRow[]; offersChildInput: boolean } {
+): { roots: TreeRow[]; hiddenRoots: readonly HiddenFieldItem[]; visible: TreeRow[]; showsChildInput: boolean } {
   const {
     rootPath = [stableAddressKey(replica, root)],
     viewItems,
@@ -175,7 +197,9 @@ export function buildOutlineTree(
       const nodeKey = stableAddressKey(replica, line.node);
       const rowPath = extendPath(parentPath, nodeKey);
       const pathKey = pathKeyOf(rowPath);
-      const isHorizontalTuple = line.kind === "tuple" && !replica.isTupleVertical(line.node);
+      const isTuple = line.kind === "tuple";
+      const isVerticalTuple = isTuple && replica.isTupleVertical(line.node);
+      const isHorizontalTuple = isTuple && !isVerticalTuple;
       const viewEligible = isViewEligibleNode(replica, line, isTrashRoot);
       const isSearchLine = viewEligible && line.kind === "search";
       const nodeView = viewEligible ? replica.readNodeView(line.node, accountId) : undefined;
@@ -227,6 +251,8 @@ export function buildOutlineTree(
         previousSiblingExpanded: previousRow?.expanded,
         nextSibling: index + 1 < lines.length ? lines[index + 1] : undefined,
         hasVisibleChildren,
+        isHorizontalTuple,
+        showsChildInput: false,
         canExpand,
         expanded,
         nodeView,
@@ -250,9 +276,7 @@ export function buildOutlineTree(
           const childResult = visit(line.node, rowPath, filteredViewRows, depth + 1, parent);
           row.children = childResult.rows;
           row.hiddenFields = childResult.hiddenItems;
-          continue;
-        }
-        if (filtersColumns) {
+        } else if (filtersColumns) {
           const childResult = visit(
             line.node,
             rowPath,
@@ -267,6 +291,13 @@ export function buildOutlineTree(
           row.children = childResult.rows;
           row.hiddenFields = childResult.hiddenItems;
         }
+        row.showsChildInput = showsTrailingChildInput(
+          line.offersChildInput,
+          line.kind === "search",
+          false,
+          isVerticalTuple,
+          row.children,
+        );
       }
     }
     return { rows, hiddenItems: partitioned.hiddenItems };
@@ -277,17 +308,12 @@ export function buildOutlineTree(
   const useViewItems =
     viewItems !== undefined &&
     (isSearch || viewItems.view.config.filters.length > 0 || viewItems.view.config.sort.length > 0);
-  if (!useViewItems) {
-    const top = visit(root, rootPath, outline.rows, 0);
-    return { roots: top.rows, hiddenRoots: top.hiddenItems, visible, offersChildInput: outline.offersChildInput };
-  }
-
-  const top = visit(root, rootPath, viewItemRows(replica, root, viewItems), 0);
+  const top = visit(root, rootPath, useViewItems ? viewItemRows(replica, root, viewItems) : outline.rows, 0);
   return {
     roots: top.rows,
     hiddenRoots: top.hiddenItems,
     visible,
-    offersChildInput: !isSearch && outline.offersChildInput,
+    showsChildInput: showsTrailingChildInput(outline.offersChildInput, isSearch, true, false, top.rows),
   };
 }
 

@@ -255,33 +255,25 @@ export function OutlineRowChildren({
       </Box>
     );
   }
-  if (children.length > 0 || row.hiddenFields.length > 0) {
-    return (
-      <>
-        {inlineQueryEditor}
-        {inlineToolbar}
-        <HiddenFieldsSection closing={closing} hiddenItems={row.hiddenFields} parentPathKey={pathKey} />
-        {children.map(renderChildRow)}
-        {children.length === 0 && line.offersChildInput && renderPlaceholder(line.node, path)}
-        {optionalInsertRow}
-      </>
-    );
-  }
   if (
-    expanded &&
-    (inlineQueryEditor !== undefined ||
-      inlineToolbar !== undefined ||
-      line.offersChildInput ||
-      optionalInsertRow !== undefined)
+    !expanded ||
+    (children.length === 0 &&
+      row.hiddenFields.length === 0 &&
+      inlineQueryEditor === undefined &&
+      inlineToolbar === undefined &&
+      !row.showsChildInput &&
+      optionalInsertRow === undefined)
   ) {
-    return (
-      <>
-        {inlineQueryEditor}
-        {inlineToolbar}
-        {line.offersChildInput && renderPlaceholder(line.node, path)}
-        {optionalInsertRow}
-      </>
-    );
+    return undefined;
   }
-  return undefined;
+  return (
+    <>
+      {inlineQueryEditor}
+      {inlineToolbar}
+      <HiddenFieldsSection closing={closing} hiddenItems={row.hiddenFields} parentPathKey={pathKey} />
+      {children.map(renderChildRow)}
+      {row.showsChildInput && renderPlaceholder(line.node, path)}
+      {optionalInsertRow}
+    </>
+  );
 }

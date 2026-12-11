@@ -46,8 +46,8 @@ function sameLinePresentation(a: OutlineRow, b: OutlineRow): boolean {
     a.canSetAlias === b.canSetAlias &&
     a.hasAlias === b.hasAlias &&
     a.canRemoveTags === b.canRemoveTags &&
-    (a.definition === undefined) === (b.definition === undefined) &&
-    (a.definition === undefined || b.definition === undefined || sameAddress(a.definition, b.definition)) &&
+    sameOptionalAddress(a.definition, b.definition) &&
+    sameOptionalAddress(a.template, b.template) &&
     sameRuns(a.name, b.name) &&
     sameTags(a.tags, b.tags)
   );
@@ -175,6 +175,8 @@ export function reconcileTreeRows(
         prev.previousSiblingExpanded === candidate.previousSiblingExpanded &&
         sameOptionalAddress(prev.nextSibling?.node, candidate.nextSibling?.node) &&
         prev.hasVisibleChildren === candidate.hasVisibleChildren &&
+        prev.isHorizontalTuple === candidate.isHorizontalTuple &&
+        prev.showsChildInput === candidate.showsChildInput &&
         prev.canExpand === candidate.canExpand &&
         prev.expanded === candidate.expanded &&
         sameEffectiveNodeView(prev.nodeView, candidate.nodeView) &&
@@ -213,13 +215,13 @@ export function applyTreeReconcile(
     roots: TreeRow[];
     hiddenRoots: readonly HiddenFieldItem[];
     visible: TreeRow[];
-    offersChildInput: boolean;
+    showsChildInput: boolean;
   },
 ): {
   roots: TreeRow[];
   hiddenRoots: readonly HiddenFieldItem[];
   visible: TreeRow[];
-  offersChildInput: boolean;
+  showsChildInput: boolean;
 } {
   const prev = cacheRef.current;
   if (prev !== undefined && prev.replica === replica) {
@@ -229,7 +231,7 @@ export function applyTreeReconcile(
       roots: reconciled.roots,
       hiddenRoots: built.hiddenRoots,
       visible: reconciled.visible,
-      offersChildInput: built.offersChildInput,
+      showsChildInput: built.showsChildInput,
     };
   }
   cacheRef.current = {
