@@ -5,6 +5,7 @@ import { test } from "node:test";
 import {
   addTag,
   becomeTuple,
+  configureField,
   convertToSearch,
   create,
   createSupertag,
@@ -13,6 +14,7 @@ import {
   Workspace,
   type NodeAddress,
 } from "@lode/core";
+import { HiddenFieldsController } from "./hidden-fields-state.ts";
 import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import { buildOutlineTree, plainText } from "./workspace-helpers.ts";
 
@@ -233,6 +235,98 @@ test("shows trailing child input for expanded tagged nodes, trailing horizontal 
     strictEqual(buildOutlineTree(workspace, search, new Map()).showsChildInput, false);
     const nestedSearchTree = buildOutlineTree(workspace, home, new Map([[`${home}/${search}`, true]]));
     strictEqual(nestedSearchTree.roots.find((row) => row.line.node === search)!.showsChildInput, false);
+  } finally {
+    workspace.close();
+  }
+});
+
+test("hidden-field visibility toggles never change trailing child input on expanded rows", () => {
+  const workspace = Workspace.create(1n, { name: "HiddenFieldTrailingInput" });
+  try {
+    const { home } = workspace.system;
+    const hiddenFields = new HiddenFieldsController();
+
+    // Case 1: [horizontal field, hidden vertical field] -> stays false whether hidden or revealed.
+    const hostHorizThenHiddenVert = workspace.execute(create, home)!;
+    workspace.execute(editText, hostHorizThenHiddenVert, [{ insert: "HorizThenHiddenVert" }]);
+    const f1Seed = workspace.execute(create, hostHorizThenHiddenVert)!;
+    workspace.execute(becomeTuple, { parent: hostHorizThenHiddenVert, node: f1Seed }, { name: "First" }, "A");
+    const f2Seed = workspace.execute(create, hostHorizThenHiddenVert)!;
+    const f2Tuple = workspace.execute(
+      becomeTuple,
+      { parent: hostHorizThenHiddenVert, node: f2Seed },
+      { name: "Second" },
+      "B",
+    )!;
+    workspace.execute(setTupleVertical, f2Tuple, true);
+    workspace.execute(configureField, workspace.readNodeHeader(f2Tuple).definition!, { hideField: "always" });
+
+    // Case 2: [ordinary node, hidden horizontal field] -> stays true whether hidden or revealed.
+    const hostNoteThenHiddenHoriz = workspace.execute(create, home)!;
+    workspace.execute(editText, hostNoteThenHiddenHoriz, [{ insert: "NoteThenHiddenHoriz" }]);
+    const note = workspace.execute(create, hostNoteThenHiddenHoriz)!;
+    workspace.execute(editText, note, [{ insert: "Note" }]);
+    const f3Seed = workspace.execute(create, hostNoteThenHiddenHoriz)!;
+    const f3Tuple = workspace.execute(
+      becomeTuple,
+      { parent: hostNoteThenHiddenHoriz, node: f3Seed },
+      { name: "HiddenHoriz" },
+      "C",
+    )!;
+    workspace.execute(configureField, workspace.readNodeHeader(f3Tuple).definition!, { hideField: "always" });
+
+    // Case 3: [sole hidden vertical field] -> stays false whether hidden or revealed.
+    const hostSoleHiddenVert = workspace.execute(create, home)!;
+    workspace.execute(editText, hostSoleHiddenVert, [{ insert: "SoleHiddenVert" }]);
+    const f4Seed = workspace.execute(create, hostSoleHiddenVert)!;
+    const f4Tuple = workspace.execute(
+      becomeTuple,
+      { parent: hostSoleHiddenVert, node: f4Seed },
+      { name: "OnlyVert" },
+      "D",
+    )!;
+    workspace.execute(setTupleVertical, f4Tuple, true);
+    workspace.execute(configureField, workspace.readNodeHeader(f4Tuple).definition!, { hideField: "always" });
+
+    const expanded = new Map([
+      [`${home}/${hostHorizThenHiddenVert}`, true],
+      [`${home}/${hostNoteThenHiddenHoriz}`, true],
+      [`${home}/${hostSoleHiddenVert}`, true],
+    ]);
+
+    const whileHidden = buildOutlineTree(workspace, home, expanded, { hiddenFields });
+    const row1Hidden = whileHidden.roots.find((row) => row.line.node === hostHorizThenHiddenVert)!;
+    const row2Hidden = whileHidden.roots.find((row) => row.line.node === hostNoteThenHiddenHoriz)!;
+    const row3Hidden = whileHidden.roots.find((row) => row.line.node === hostSoleHiddenVert)!;
+
+    strictEqual(row1Hidden.children.length, 1);
+    strictEqual(row1Hidden.hiddenFields.length, 1);
+    strictEqual(row1Hidden.showsChildInput, false);
+
+    strictEqual(row2Hidden.children.length, 1);
+    strictEqual(row2Hidden.hiddenFields.length, 1);
+    strictEqual(row2Hidden.showsChildInput, true);
+
+    strictEqual(row3Hidden.children.length, 0);
+    strictEqual(row3Hidden.hiddenFields.length, 1);
+    strictEqual(row3Hidden.showsChildInput, false);
+
+    // Revealing every hidden field leaves showsChildInput identical for all three hosts.
+    hiddenFields.showField(row1Hidden.pathKey, row1Hidden.hiddenFields[0]!.fieldKey);
+    hiddenFields.showField(row2Hidden.pathKey, row2Hidden.hiddenFields[0]!.fieldKey);
+    hiddenFields.showField(row3Hidden.pathKey, row3Hidden.hiddenFields[0]!.fieldKey);
+
+    const afterReveal = buildOutlineTree(workspace, home, expanded, { hiddenFields });
+    const row1Shown = afterReveal.roots.find((row) => row.line.node === hostHorizThenHiddenVert)!;
+    const row2Shown = afterReveal.roots.find((row) => row.line.node === hostNoteThenHiddenHoriz)!;
+    const row3Shown = afterReveal.roots.find((row) => row.line.node === hostSoleHiddenVert)!;
+
+    strictEqual(row1Shown.hiddenFields.length, 0);
+    strictEqual(row1Shown.showsChildInput, false);
+    strictEqual(row2Shown.hiddenFields.length, 0);
+    strictEqual(row2Shown.showsChildInput, true);
+    strictEqual(row3Shown.hiddenFields.length, 0);
+    strictEqual(row3Shown.showsChildInput, false);
   } finally {
     workspace.close();
   }

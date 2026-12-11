@@ -131,23 +131,30 @@ function filterDisplayedColumnTuples(
       );
 }
 
-// Matches the reference system (`Mv`): offer a trailing input on the root, when empty, when every
-// displayed child comes from a template (`hasTemplate && ownChildren.length === 0`), or when the
-// last child is a horizontal field tuple (`isLastChildTuple`).
+type LevelInputPolicy = Readonly<{
+  offersChildInput: boolean;
+  isSearch: boolean;
+  isVerticalTuple: boolean;
+}>;
+
+// Matches the reference system (`Tv` -> `Mv` before `hO`): decide trailing child input on the
+// view/column-filtered list before hidden-field partitioning, so toggling field visibility never
+// adds or removes the input row.
 function showsTrailingChildInput(
-  offersChildInput: boolean,
-  isSearch: boolean,
+  replica: Workspace,
+  level: LevelInputPolicy,
   isRoot: boolean,
-  isVerticalTuple: boolean,
-  rows: readonly TreeRow[],
+  lines: readonly OutlineRow[],
 ): boolean {
+  const last = lines.at(-1);
   return (
-    offersChildInput &&
-    !isSearch &&
+    level.offersChildInput &&
+    !level.isSearch &&
     (isRoot ||
-      rows.length === 0 ||
-      (!isVerticalTuple &&
-        (!rows.some((child) => child.line.template === undefined) || rows.at(-1)!.isHorizontalTuple)))
+      last === undefined ||
+      (!level.isVerticalTuple &&
+        (!lines.some((line) => line.template === undefined) ||
+          (last.kind === "tuple" && !replica.isTupleVertical(last.node)))))
   );
 }
 
@@ -175,14 +182,16 @@ export function buildOutlineTree(
     parentPath: NodePath,
     rawLines: readonly OutlineRow[],
     depth: number,
+    level: LevelInputPolicy,
     grandparent?: NodeAddress,
-  ): { rows: TreeRow[]; hiddenItems: readonly HiddenFieldItem[] } {
+  ): { rows: TreeRow[]; hiddenItems: readonly HiddenFieldItem[]; showsChildInput: boolean } {
     const scopedLines =
       depth !== 0 || rootTupleMode === "all"
         ? rawLines
         : rootTupleMode === "only"
           ? rawLines.filter((line) => line.kind === "tuple" && line.definition !== undefined)
           : rawLines.filter((line) => !(line.kind === "tuple" && line.definition !== undefined));
+    const showsChildInput = showsTrailingChildInput(replica, level, depth === 0, scopedLines);
     const skipHiddenPartition = depth === 0 && rootTupleMode === "exclude";
     const partitioned =
       hiddenFields === undefined || skipHiddenPartition
@@ -262,6 +271,7 @@ export function buildOutlineTree(
       rows.push(row);
       visible.push(row);
       if (expanded) {
+        let childLines: readonly OutlineRow[];
         if (viewEligible && hasInlineView) {
           const childViewItems = replica.readViewItems(line.node, accountId);
           row.viewItems = childViewItems;
@@ -269,38 +279,29 @@ export function buildOutlineTree(
             continue;
           }
           const viewRows = viewItemRows(replica, line.node, childViewItems);
-          const filteredViewRows =
+          childLines =
             !isSearchLine && excludeAtDepth !== undefined && excludeAtDepth.size > 0
               ? filterDisplayedColumnTuples(viewRows, excludeAtDepth)
               : viewRows;
-          const childResult = visit(line.node, rowPath, filteredViewRows, depth + 1, parent);
-          row.children = childResult.rows;
-          row.hiddenFields = childResult.hiddenItems;
         } else if (filtersColumns) {
-          const childResult = visit(
-            line.node,
-            rowPath,
-            filterDisplayedColumnTuples(replica.readOutline(line.node).rows, excludeAtDepth),
-            depth + 1,
-            parent,
-          );
-          row.children = childResult.rows;
-          row.hiddenFields = childResult.hiddenItems;
-        } else if (line.hasChildren) {
-          const childResult = visit(line.node, rowPath, replica.readOutline(line.node).rows, depth + 1, parent);
-          row.children = childResult.rows;
-          row.hiddenFields = childResult.hiddenItems;
+          childLines = filterDisplayedColumnTuples(replica.readOutline(line.node).rows, excludeAtDepth);
+        } else {
+          childLines = line.hasChildren ? replica.readOutline(line.node).rows : [];
         }
-        row.showsChildInput = showsTrailingChildInput(
-          line.offersChildInput,
-          line.kind === "search",
-          false,
-          isVerticalTuple,
-          row.children,
+        const childResult = visit(
+          line.node,
+          rowPath,
+          childLines,
+          depth + 1,
+          { offersChildInput: line.offersChildInput, isSearch: line.kind === "search", isVerticalTuple },
+          parent,
         );
+        row.children = childResult.rows;
+        row.hiddenFields = childResult.hiddenItems;
+        row.showsChildInput = childResult.showsChildInput;
       }
     }
-    return { rows, hiddenItems: partitioned.hiddenItems };
+    return { rows, hiddenItems: partitioned.hiddenItems, showsChildInput };
   }
 
   const outline = replica.readOutline(root);
@@ -308,12 +309,16 @@ export function buildOutlineTree(
   const useViewItems =
     viewItems !== undefined &&
     (isSearch || viewItems.view.config.filters.length > 0 || viewItems.view.config.sort.length > 0);
-  const top = visit(root, rootPath, useViewItems ? viewItemRows(replica, root, viewItems) : outline.rows, 0);
+  const top = visit(root, rootPath, useViewItems ? viewItemRows(replica, root, viewItems) : outline.rows, 0, {
+    offersChildInput: outline.offersChildInput,
+    isSearch,
+    isVerticalTuple: false,
+  });
   return {
     roots: top.rows,
     hiddenRoots: top.hiddenItems,
     visible,
-    showsChildInput: showsTrailingChildInput(outline.offersChildInput, isSearch, true, false, top.rows),
+    showsChildInput: top.showsChildInput,
   };
 }
 
