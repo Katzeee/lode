@@ -67,11 +67,15 @@ Tests guard behavior that reading the code cannot confirm—concurrent convergen
 invariants, or dependency-sensitive logic—and live beside their module as `<module>.test.ts`
 under `pnpm test`.
 
-- Put renderer state, command routing, and keybinding logic into DOM-free unit tests; verify
-  visual layout and UI interactions with `pnpm verify` and manual inspection in Electron.
+- Iterate with `node --test <file>`, and run `pnpm verify` once as the final gate before handing
+  off. When `deps/cairn` is unchanged, build desktop directly with `pnpm --filter @lode/desktop build`.
+- Put renderer state, command routing, and keybinding logic into DOM-free unit tests; run Electron
+  verification only when visual layout, CSS, or native browser/IME behavior changed.
 - Scope `apps/desktop/src/main/desktop.test.ts` (`pnpm test:desktop`) strictly to Electron
   main/IPC, daemon persistence, and crash recovery that Node unit tests cannot cover; run it
   only when those boundaries change.
+- In review, send work back only for acceptance gaps, correctness/data bugs, architecture
+  mismatches, or regressions; record narrow or pre-existing edge cases as non-blocking follow-ups.
 
 ## Commits
 
