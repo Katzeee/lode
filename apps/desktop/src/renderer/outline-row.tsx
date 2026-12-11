@@ -197,6 +197,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       }
       onPasteRow={closing || isTrashRoot ? undefined : (item, options) => interactions.onPasteRow(row, item, options)}
       onResetGoal={pane.resetGoal}
+      onSelectionTag={canInlineTag ? () => commandHost.ui.openAddTag([line.node]) : undefined}
       onTagTrigger={
         canInlineTag
           ? (trigger, anchor, dismiss) => interactions.onTagTrigger(row, trigger, anchor, dismiss)

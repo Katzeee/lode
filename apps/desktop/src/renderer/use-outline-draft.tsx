@@ -48,7 +48,13 @@ export function useOutlineDraft({
   const spawnDraft = (parent: NodeAddress): NodeAddress | undefined =>
     hasCustomFactoryFor(parent) ? createDraftNode!(parent) : replica.execute(create, parent);
 
-  const materializeDraft = (parent: NodeAddress, parentPath: NodePath, delta: LineDelta[], caret: number) => {
+  const materializeDraft = (
+    parent: NodeAddress,
+    parentPath: NodePath,
+    delta: LineDelta[],
+    caret: number,
+    openTagAnchor?: number,
+  ) => {
     if (!delta.some((op) => "insert" in op && op.insert.length > 0)) {
       return;
     }
@@ -62,13 +68,10 @@ export function useOutlineDraft({
       node = replica.execute(createWithText, parent, delta);
     }
     if (node !== undefined) {
-      const insertedText = delta.map((op) => ("insert" in op ? op.insert : "")).join("");
-      const hashIndex = insertedText.lastIndexOf("#");
-      const openTagAnchor =
-        hashIndex >= 0 && caret >= hashIndex + 1 && replica.canTagFromText(node) ? hashIndex : undefined;
+      const tagAnchor = openTagAnchor !== undefined && replica.canTagFromText(node) ? openTagAnchor : undefined;
       pane.clearDraft();
       const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, node)));
-      pane.directFocus(node, caret, undefined, targetPath, undefined, openTagAnchor);
+      pane.directFocus(node, caret, undefined, targetPath, undefined, tagAnchor);
     }
   };
 
@@ -138,7 +141,9 @@ export function useOutlineDraft({
             content={
               <LineEditor
                 act={(action) => handlersRef.current.actDraft(parent, parentPath, action)}
-                edit={(delta, caret) => handlersRef.current.materializeDraft(parent, parentPath, delta, caret)}
+                edit={(delta, caret, openTagAnchor) =>
+                  handlersRef.current.materializeDraft(parent, parentPath, delta, caret, openTagAnchor)
+                }
                 focusController={pane.focusController}
                 focusNodeKey={key}
                 focusPathKey={key}

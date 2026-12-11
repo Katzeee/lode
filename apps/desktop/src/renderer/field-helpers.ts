@@ -155,21 +155,9 @@ export function extractTupleHttpUrl(replica: Workspace, tupleAddress: NodeAddres
   }
 }
 
-/** Matches the reference `FW` (`create attribute`) guard for `>` on an empty ordinary leaf node. */
+/** Matches the reference `FW` (`create attribute`) guard, delegating domain checks to Core `canBecomeTuple`. */
 export function canTriggerBecomeTuple(row: TreeRow, inTable: boolean, isTrashRoot: boolean): boolean {
-  const { line } = row;
-  return (
-    !inTable &&
-    !isTrashRoot &&
-    line.kind === undefined &&
-    !line.isSupertag &&
-    !line.isFieldDefinition &&
-    line.link !== "reference" &&
-    line.canEditName &&
-    plainText(line.name) === "" &&
-    !line.hasChildren &&
-    !row.expanded
-  );
+  return !inTable && !isTrashRoot && !row.expanded && row.line.canBecomeTuple;
 }
 
 /** Matches the reference `FW` (`ALLOW_IF_GHOST_NODE`) guard for `>` on an empty draft placeholder row. */

@@ -1227,7 +1227,43 @@ test("createTuple, createWithText, and projected template rows execute atomicall
   ok(w.undo());
   equal(w.readOutline(inst).rows.length, 1);
 
-  // 4. createTuple refuses trash and live search containers without writing.
+  // 4. Collapsed empty row with empty plain child(ren) prunes them during becomeTuple and restores them on single Undo;
+  //    non-empty child, tuple child, or nested empty child still refuses becomeTuple (matching reference `FW`).
+  const parentWithEmpty = w.execute(create, w.system.home)!;
+  const emptyChildA = w.execute(create, parentWithEmpty)!;
+  const emptyChildB = w.execute(create, parentWithEmpty)!;
+  equal(w.readOutline(w.system.home).rows.find((r) => r.node === parentWithEmpty)?.canBecomeTuple, true);
+  const convertedWithEmpty = w.execute(
+    becomeTuple,
+    { parent: w.system.home, node: parentWithEmpty },
+    { name: "Pruned" },
+    "",
+    "2026-12-11",
+  )!;
+  ok(convertedWithEmpty);
+  equal(w.readOutline(w.system.home).rows.find((r) => r.node === parentWithEmpty)?.kind, "tuple");
+  equal(w.readOutline(parentWithEmpty).rows.length, 1); // only the new tuple value node
+  ok(w.undo());
+  equal(w.readOutline(w.system.home).rows.find((r) => r.node === parentWithEmpty)?.kind, undefined);
+  deepStrictEqual(
+    w.readOutline(parentWithEmpty).rows.map((r) => r.node),
+    [emptyChildA, emptyChildB],
+  );
+
+  // Non-empty child refuses becomeTuple.
+  const parentWithNamed = w.execute(create, w.system.home)!;
+  named(w, "Keep", parentWithNamed);
+  equal(w.readOutline(w.system.home).rows.find((r) => r.node === parentWithNamed)?.canBecomeTuple, false);
+  equal(w.execute(becomeTuple, { parent: w.system.home, node: parentWithNamed }, { name: "No" }), undefined);
+
+  // Nested empty child (`parent -> empty -> empty`) refuses becomeTuple (child has non-tuple child, so not nr_isEmpty).
+  const parentWithNested = w.execute(create, w.system.home)!;
+  const nestedMid = w.execute(create, parentWithNested)!;
+  w.execute(create, nestedMid);
+  equal(w.readOutline(w.system.home).rows.find((r) => r.node === parentWithNested)?.canBecomeTuple, false);
+  equal(w.execute(becomeTuple, { parent: w.system.home, node: parentWithNested }, { name: "No" }), undefined);
+
+  // 5. createTuple refuses trash and live search containers without writing.
   const searchNode = w.execute(create, w.system.home)!;
   ok(w.execute(convertToSearch, { parent: w.system.home, node: searchNode }, [], "Search"));
   const verBefore = w.version();

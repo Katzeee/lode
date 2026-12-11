@@ -9,9 +9,35 @@ import {
 } from "./line-document.ts";
 import type { CompositionState, LineEditorProps } from "./line-editor-events.ts";
 import type { SelectionToolbarController } from "./selection-toolbar-context.tsx";
-import type { SelectionAnchorRect, SelectionToolbarModality } from "./selection-toolbar-state.ts";
+import {
+  isAnchorRectVisible,
+  type SelectionAnchorRect,
+  type SelectionToolbarModality,
+} from "./selection-toolbar-state.ts";
 
-function readSelectionAnchorRect(view: EditorView): SelectionAnchorRect | undefined {
+const CLIPPING_OVERFLOW = new Set(["auto", "scroll", "hidden", "clip"]);
+
+function visibleClipRect(element: HTMLElement): SelectionAnchorRect {
+  let left = 0;
+  let top = 0;
+  let right = window.innerWidth;
+  let bottom = window.innerHeight;
+  let ancestor = element.parentElement;
+  while (ancestor !== null && ancestor !== document.documentElement) {
+    const style = window.getComputedStyle(ancestor);
+    if (CLIPPING_OVERFLOW.has(style.overflowY) || CLIPPING_OVERFLOW.has(style.overflowX)) {
+      const bounds = ancestor.getBoundingClientRect();
+      left = Math.max(left, bounds.left);
+      top = Math.max(top, bounds.top);
+      right = Math.min(right, bounds.right);
+      bottom = Math.min(bottom, bounds.bottom);
+    }
+    ancestor = ancestor.parentElement;
+  }
+  return { left, top, right, bottom };
+}
+
+function readRawSelectionRect(view: EditorView): SelectionAnchorRect | undefined {
   const domSelection = window.getSelection();
   if (domSelection !== null && domSelection.rangeCount > 0 && !domSelection.isCollapsed) {
     const range = domSelection.getRangeAt(0);
@@ -35,6 +61,14 @@ function readSelectionAnchorRect(view: EditorView): SelectionAnchorRect | undefi
   } catch {
     return undefined;
   }
+}
+
+function readSelectionAnchorRect(view: EditorView): SelectionAnchorRect | undefined {
+  if (view.isDestroyed || !view.dom.isConnected || view.state.selection.empty) {
+    return undefined;
+  }
+  const rect = readRawSelectionRect(view);
+  return rect !== undefined && isAnchorRectVisible(rect, visibleClipRect(view.dom)) ? rect : undefined;
 }
 
 export type PointerSelectionTracker = Readonly<{
@@ -92,8 +126,8 @@ export function reportLineSelectionToolbar(
     toolbar.dismiss(editorId);
     return;
   }
-  const anchor = readSelectionAnchorRect(view);
-  if (anchor === undefined) {
+  const readAnchor = () => readSelectionAnchorRect(view);
+  if (readAnchor() === undefined) {
     toolbar.dismiss(editorId);
     return;
   }
@@ -109,5 +143,5 @@ export function reportLineSelectionToolbar(
       view.dispatch(tr);
     }
   };
-  toolbar.report({ editorId, anchor, formats, onToggleFormat, onClearFormatting }, modality);
+  toolbar.report({ editorId, readAnchor, formats, onToggleFormat, onClearFormatting }, modality);
 }

@@ -23,7 +23,7 @@ import {
 import { handleLineKeyDown } from "./line-shortcuts.ts";
 import { createPointerSelectionTracker, reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
-import { closeTagSessionTransaction, TAG_SESSION_KEY, tagSessionPlugin } from "./tag-trigger.ts";
+import { activeTagTrigger, closeTagSessionTransaction, TAG_SESSION_KEY, tagSessionPlugin } from "./tag-trigger.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
 export type { Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
@@ -180,7 +180,13 @@ export function LineEditor(props: LineEditorProps) {
             return;
           }
           try {
-            commitLineChange(before.doc, after.doc, Math.max(0, after.selection.head - 1), current.current.props);
+            commitLineChange(
+              before.doc,
+              after.doc,
+              Math.max(0, after.selection.head - 1),
+              current.current.props,
+              activeTagTrigger(after)?.start,
+            );
           } catch {
             view.updateState(before);
           }
@@ -243,7 +249,11 @@ export function LineEditor(props: LineEditorProps) {
     }
     if (!props.writable || props.hasRowSelection === true) {
       toolbarRef.current?.dismiss(editorIdRef.current);
+      if (docUpdated) {
+        emitTagTrigger(view, props, composition.current);
+      }
     } else if (docUpdated) {
+      emitTagTrigger(view, props, composition.current);
       reportLineSelectionToolbar(view, editorIdRef.current, props, composition.current, toolbarRef.current, "sync");
     }
   }, [

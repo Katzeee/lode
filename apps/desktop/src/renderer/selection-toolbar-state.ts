@@ -11,7 +11,7 @@ export type SelectionAnchorRect = Readonly<{
 
 export type SelectionToolbarSession = Readonly<{
   editorId: symbol;
-  anchor: SelectionAnchorRect;
+  readAnchor: () => SelectionAnchorRect | undefined;
   formats: SelectionFormatState;
   onToggleFormat: (format: FormatMark) => void;
   onClearFormatting: () => void;
@@ -68,6 +68,11 @@ export function dismissSelectionToolbarModel(model: SelectionToolbarModel, edito
   const visible = model.visible?.editorId === editorId ? undefined : model.visible;
   const pending = model.pending?.editorId === editorId ? undefined : model.pending;
   return visible === model.visible && pending === model.pending ? model : { visible, pending };
+}
+
+/** True when any part of `anchor` intersects the visible clipping container `clip`. */
+export function isAnchorRectVisible(anchor: SelectionAnchorRect, clip: SelectionAnchorRect): boolean {
+  return anchor.bottom > clip.top && anchor.top < clip.bottom && anchor.right > clip.left && anchor.left < clip.right;
 }
 
 export function computeSelectionToolbarPosition(

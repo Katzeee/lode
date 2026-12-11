@@ -62,7 +62,7 @@ export function SelectionToolbarProvider({ activeWorkspace, closing, children }:
   return (
     <SelectionToolbarContext.Provider value={controller}>
       {children}
-      <SelectionToolbar session={model.visible} />
+      <SelectionToolbar onDismiss={dismiss} session={model.visible} />
     </SelectionToolbarContext.Provider>
   );
 }

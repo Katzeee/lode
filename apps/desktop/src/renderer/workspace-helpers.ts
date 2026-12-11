@@ -103,6 +103,7 @@ function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeVi
       kind: isSearch ? "search" : undefined,
       definition: undefined,
       hasChildren: sub.rows.length > 0 || sub.input !== undefined || isSearch,
+      canBecomeTuple: false,
       offersChildInput: !isSearch && sub.offersChildInput,
       canDelete: false,
       canPromote: false,

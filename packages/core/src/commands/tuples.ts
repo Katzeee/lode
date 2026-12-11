@@ -1,22 +1,24 @@
-// Purpose: Converts empty leaf nodes into field tuples in place, toggles horizontal/vertical layout, and toggles checkbox fields.
+// Purpose: Converts empty plain nodes into field tuples in place (pruning empty children), toggles horizontal/vertical layout, and toggles checkbox fields.
 
 import { syncDoneState } from "../done/sync.ts";
 import { isTupleVertical, readFieldConfig } from "../fields/reads.ts";
-import { writableName } from "../graph/content.ts";
+import { nameOf, writableName } from "../graph/content.ts";
+import { isEmptyByValue } from "../graph/emptiness.ts";
 import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { isOptionalFieldsContainer, ownOptionalFieldEntries } from "../graph/optional-fields.ts";
-import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { descriptionRead, isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { isSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { endOf } from "../operations/command-guards.ts";
+import { deleteMe } from "../operations/delete.ts";
 import { applyFieldAutoInit } from "../operations/fields.ts";
 import { canEditName, canList } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
-import { isEmptyByValueAt } from "../projection/emptiness.ts";
+import { hasNonEmptyChildrenAt } from "../projection/emptiness.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -24,6 +26,7 @@ import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
 import { isSearchAt } from "../search/reads.ts";
 import { fieldNursery, kindEdits, tagEntries, tupleDefinitionEdits, tupleVertical } from "../store/facts.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
+import { nameLength } from "../store/text.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
@@ -109,9 +112,43 @@ export function createTuple(
 }
 
 /**
- * Converts an empty leaf plain node in-place into a field tuple (`>` shortcut), binding either an
- * existing live field definition or creating a new local field definition owned by the tuple, and
- * attaching an initial value node (applying `autoInit` if configured). Reverts cleanly in one Undo step.
+ * Authoritative Core eligibility check for converting `nodeAddress` under `parentAddress` into a
+ * field tuple (`>` shortcut), matching the reference `FW` command (`!nr_hasNonEmptyChildren()`).
+ */
+export function canBecomeTupleAt(
+  graph: Writer["graph"],
+  parentAddress: NodeAddress,
+  nodeAddress: NodeAddress,
+): boolean {
+  const address = resolveAddress(graph, nodeAddress);
+  const parent = resolveAddress(graph, parentAddress);
+  const stored = storedNode(address);
+  return (
+    canEditName(graph, endOf(address)) &&
+    canList(graph, endOf(address)) &&
+    !isSystemNode(graph.system, stored) &&
+    !isNavigationContainer(graph.system, stored) &&
+    !isHomepageContainer(graph, stored) &&
+    !isOptionalFieldsContainer(graph, stored) &&
+    !isFieldConfigContainer(graph, stored) &&
+    !isSearchExpressionContainer(graph, stored) &&
+    !isInTrash(graph, stored) &&
+    kindAt(graph, address) === undefined &&
+    !isSupertagAt(graph, address) &&
+    !isFieldDefinitionAt(graph, address) &&
+    sameAddress(ownerAt(graph, address), parent) &&
+    outlineLines(graph, parent).some((line) => sameAddress(line.node, address)) &&
+    nameLength(nameOf(graph, stored)) === 0 &&
+    (descriptionRead(graph, stored)?.trim() ?? "") === "" &&
+    !hasNonEmptyChildrenAt(graph, address)
+  );
+}
+
+/**
+ * Converts an empty plain node in-place into a field tuple (`>` shortcut), pruning any empty
+ * non-tuple children first (matching the reference `FW` command), binding either an existing live
+ * field definition or creating a new local field definition owned by the tuple, and attaching an
+ * initial value node (applying `autoInit` if configured). Reverts cleanly in one Undo step.
  */
 export function becomeTuple(
   writer: Writer,
@@ -122,42 +159,20 @@ export function becomeTuple(
 ): NodeId | undefined {
   const { graph } = writer;
   const address = resolveAddress(graph, occurrence.node);
-  const parent = resolveAddress(graph, occurrence.parent);
-  const stored = storedNode(address);
-  const kind = kindAt(graph, address);
-
-  if (
-    !canEditName(graph, endOf(address)) ||
-    !canList(graph, endOf(address)) ||
-    isSystemNode(graph.system, stored) ||
-    isNavigationContainer(graph.system, stored) ||
-    isHomepageContainer(graph, stored) ||
-    isOptionalFieldsContainer(graph, stored) ||
-    isFieldConfigContainer(graph, stored) ||
-    isSearchExpressionContainer(graph, stored) ||
-    isInTrash(graph, stored) ||
-    kind === "tuple" ||
-    kind === "search" ||
-    kind === "chat" ||
-    kind === "home" ||
-    kind === "journal" ||
-    kind === "journalPart" ||
-    isSupertagAt(graph, address) ||
-    isFieldDefinitionAt(graph, address) ||
-    !sameAddress(ownerAt(graph, address), parent) ||
-    !outlineLines(graph, parent).some((line) => sameAddress(line.node, address)) ||
-    childrenOf(graph, address).length > 0 ||
-    !isEmptyByValueAt(graph, address)
-  ) {
-    return undefined;
-  }
-
-  if (!isValidBecomeTupleField(graph, field, address)) {
+  if (!canBecomeTupleAt(graph, occurrence.parent, address) || !isValidBecomeTupleField(graph, field, address)) {
     return undefined;
   }
 
   const tuple = nodeForWrite(writer, address);
-  return tuple === undefined ? undefined : populateTuple(writer, tuple, field, initialValue, todayIso);
+  if (tuple === undefined) {
+    return undefined;
+  }
+  for (const child of [...listedNodes(graph, tuple)]) {
+    if (!isTupleType(graph, child) && isEmptyByValue(graph, child)) {
+      deleteMe(writer, child, tuple);
+    }
+  }
+  return populateTuple(writer, tuple, field, initialValue, todayIso);
 }
 
 function isValidBecomeTupleField(graph: Writer["graph"], field: BecomeTupleField, address?: NodeAddress): boolean {

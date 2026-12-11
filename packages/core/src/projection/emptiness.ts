@@ -8,6 +8,7 @@ import { descriptionRead } from "../graph/presence.ts";
 import { addressKey, isProjected, storedNode, type NodeAddress } from "./address.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, type Line } from "./readers.ts";
 import { resolveAddress } from "./resolve.ts";
+import { hasValidTemplateAt, isFieldDefinitionAt, isSupertagAt, templateSourcesAt } from "./tag-reads.ts";
 
 /**
  * Emptiness by value, as tag removal and initialization judge it, at an address. A stored node reads
@@ -37,6 +38,23 @@ export function isEmptyByValueAt(graph: Graph, address: NodeAddress): boolean {
     !hasVisiblePropsAt(graph, address) &&
     children.every((line) => kindAt(graph, line.node) === "tuple") &&
     !hasNamedTupleValue(graph, children)
+  );
+}
+
+/** Matches the reference system's `nr_hasNonEmptyChildren()` predicate for field conversion and pruning. */
+export function hasNonEmptyChildrenAt(graph: Graph, address: NodeAddress): boolean {
+  address = resolveAddress(graph, address);
+  return (
+    (hasValidTemplateAt(graph, address) &&
+      templateSourcesAt(graph, address, "outline").some((source) => childrenOf(graph, source).length > 0)) ||
+    childrenOf(graph, address).some(
+      ({ node }) =>
+        isTupleAt(graph, node) ||
+        kindAt(graph, node) !== undefined ||
+        isSupertagAt(graph, node) ||
+        isFieldDefinitionAt(graph, node) ||
+        !isEmptyByValueAt(graph, node),
+    )
   );
 }
 

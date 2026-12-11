@@ -76,20 +76,19 @@ function mapAndValidateSession(tr: Transaction, prev: TagSession, newState: Edit
  * `#` (`r === "#"`). Pure cursor placement, mouse clicks, and selection changes never open a session.
  */
 function detectOpenedSession(oldState: EditorState, newState: EditorState): TagSession | null {
-  if (!newState.selection.empty) {
+  if (!oldState.selection.empty || !newState.selection.empty) {
     return null;
   }
   const beforeText = paragraphText(oldState.doc);
   const afterText = paragraphText(newState.doc);
   const beforeStart = oldState.selection.from - 1;
-  const beforeEnd = oldState.selection.to - 1;
   const afterCaret = newState.selection.head - 1;
   if (afterCaret <= beforeStart) {
     return null;
   }
   if (
     beforeText.slice(0, beforeStart) !== afterText.slice(0, beforeStart) ||
-    beforeText.slice(beforeEnd) !== afterText.slice(afterCaret)
+    beforeText.slice(beforeStart) !== afterText.slice(afterCaret)
   ) {
     return null;
   }
@@ -98,7 +97,7 @@ function detectOpenedSession(oldState: EditorState, newState: EditorState): TagS
   if (hashOffset >= 0) {
     return validateAnchor(newState, beforeStart + hashOffset);
   }
-  if (oldState.selection.empty && beforeStart >= 1 && beforeText[beforeStart - 1] === "#") {
+  if (beforeStart >= 1 && beforeText[beforeStart - 1] === "#") {
     return inserted.length > 0 && isValidTagQuery(inserted) ? validateAnchor(newState, beforeStart - 1) : null;
   }
   return null;
@@ -177,4 +176,15 @@ export function setTagSessionMeta(tr: Transaction, meta: TagSessionMeta): Transa
 
 export function closeTagSessionTransaction(state: EditorState): Transaction | undefined {
   return TAG_SESSION_KEY.getState(state) == null ? undefined : setTagSessionMeta(state.tr, { type: "close" });
+}
+
+/** Confirms that the host's live runs still contain the exact `#query` slice before consuming it. */
+export function matchesLiveTagTrigger(runs: readonly OutlineNameRun[], trigger: TagTrigger): boolean {
+  const text = runsAsUtf16(runs);
+  return (
+    trigger.start >= 0 &&
+    trigger.end <= text.length &&
+    trigger.end >= trigger.start + 1 &&
+    text.slice(trigger.start, trigger.end) === `#${trigger.query}`
+  );
 }

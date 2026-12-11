@@ -39,6 +39,7 @@ function sameLinePresentation(a: OutlineRow, b: OutlineRow): boolean {
     a.isSupertag === b.isSupertag &&
     a.isFieldDefinition === b.isFieldDefinition &&
     a.hasChildren === b.hasChildren &&
+    a.canBecomeTuple === b.canBecomeTuple &&
     a.offersChildInput === b.offersChildInput &&
     a.canDelete === b.canDelete &&
     a.canPromote === b.canPromote &&

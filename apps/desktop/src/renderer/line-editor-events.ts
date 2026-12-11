@@ -58,12 +58,13 @@ export type LineEditorProps = {
   onClearSelection?: () => void;
   onKeyIntercept?: (event: KeyboardEvent) => boolean;
   onTagTrigger?: (trigger: TagTrigger | undefined, anchor?: TagAnchorRect, dismiss?: () => void) => void;
+  onSelectionTag?: () => void;
   onAnchorEdit?: (edit: AnchorEdit) => void;
   onCopyRows?: (event: ClipboardEvent) => boolean;
   onPasteRow?: (item: OutlineClipboard, options?: PasteOutlineOptions) => void;
   onClickMention?: (offset: number) => void;
   onClickDate?: (offset: number) => void;
-  edit?: (delta: LineDelta[], caret: number) => void;
+  edit?: (delta: LineDelta[], caret: number, openTagAnchor?: number) => void;
   /** Returns true when the host handled the action; false lets ProseMirror/browser handle the key natively. */
   act?: (action: LineAction, range: LineRange) => boolean;
 };
@@ -202,7 +203,13 @@ export function emitTagTrigger(active: EditorView, props: LineEditorProps, ime: 
   }
 }
 
-export function commitLineChange(before: PMNode, after: PMNode, caret: number, props: LineEditorProps): void {
+export function commitLineChange(
+  before: PMNode,
+  after: PMNode,
+  caret: number,
+  props: LineEditorProps,
+  openTagAnchor?: number,
+): void {
   props.onResetGoal?.();
   const anchor = inlineAnchorEdit(before, after);
   if (anchor !== undefined && props.onAnchorEdit !== undefined) {
@@ -211,7 +218,7 @@ export function commitLineChange(before: PMNode, after: PMNode, caret: number, p
   }
   const delta = lineDelta(before, after);
   if (delta.length > 0) {
-    props.edit?.(delta, caret);
+    props.edit?.(delta, caret, openTagAnchor);
   }
 }
 
@@ -226,8 +233,16 @@ export function flushLineComposition(active: EditorView, ime: CompositionState, 
   if (baseline === null) {
     return;
   }
+  const activeAnchor = activeTagTrigger(active.state)?.start;
+  const openedAnchor = activeAnchor === undefined ? detectOpenedAnchorFromDocs(baseline, active.state) : undefined;
   try {
-    commitLineChange(baseline, active.state.doc, Math.max(0, active.state.selection.head - 1), props);
+    commitLineChange(
+      baseline,
+      active.state.doc,
+      Math.max(0, active.state.selection.head - 1),
+      props,
+      activeAnchor ?? openedAnchor,
+    );
   } catch {
     const end = baseline.content.size - 1;
     const head = Math.min(active.state.selection.head, end);
@@ -239,12 +254,9 @@ export function flushLineComposition(active: EditorView, ime: CompositionState, 
       }),
     );
   }
-  if (activeTagTrigger(active.state) === undefined) {
-    const opened = detectOpenedAnchorFromDocs(baseline, active.state);
-    if (opened !== undefined) {
-      active.dispatch(setTagSessionMeta(active.state.tr, { type: "open", anchor: opened }));
-      return;
-    }
+  if (openedAnchor !== undefined) {
+    active.dispatch(setTagSessionMeta(active.state.tr, { type: "open", anchor: openedAnchor }));
+    return;
   }
   emitTagTrigger(active, props, ime);
 }

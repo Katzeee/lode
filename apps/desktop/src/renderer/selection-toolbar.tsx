@@ -28,25 +28,43 @@ const FORMAT_BUTTONS: readonly FormatButtonSpec[] = [
 
 type SelectionToolbarProps = Readonly<{
   session: SelectionToolbarSession | undefined;
+  onDismiss: (editorId: symbol) => void;
 }>;
 
-export function SelectionToolbar({ session }: SelectionToolbarProps) {
+export function SelectionToolbar({ session, onDismiss }: SelectionToolbarProps) {
   const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
 
   useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (session === undefined || panel === null) {
+    if (session === undefined) {
       return;
     }
-    const { left, top } = computeSelectionToolbarPosition(
-      session.anchor,
-      { width: panel.offsetWidth || 260, height: panel.offsetHeight || 36 },
-      { width: window.innerWidth, height: window.innerHeight },
-    );
-    panel.style.left = `${String(left)}px`;
-    panel.style.top = `${String(top)}px`;
-  }, [session]);
+    const reposition = () => {
+      const panel = panelRef.current;
+      if (panel === null) {
+        return;
+      }
+      const rect = session.readAnchor();
+      if (rect === undefined) {
+        onDismiss(session.editorId);
+        return;
+      }
+      const { left, top } = computeSelectionToolbarPosition(
+        rect,
+        { width: panel.offsetWidth || 260, height: panel.offsetHeight || 36 },
+        { width: window.innerWidth, height: window.innerHeight },
+      );
+      panel.style.left = `${String(left)}px`;
+      panel.style.top = `${String(top)}px`;
+    };
+    reposition();
+    window.addEventListener("scroll", reposition, { capture: true, passive: true });
+    window.addEventListener("resize", reposition, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", reposition, { capture: true });
+      window.removeEventListener("resize", reposition);
+    };
+  }, [session, onDismiss]);
 
   if (session === undefined) {
     return null;

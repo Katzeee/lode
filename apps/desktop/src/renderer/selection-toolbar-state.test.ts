@@ -7,6 +7,7 @@ import {
   computeSelectionToolbarPosition,
   dismissSelectionToolbarModel,
   EMPTY_SELECTION_TOOLBAR,
+  isAnchorRectVisible,
   revealPendingSelectionToolbar,
   updateSelectionToolbarModel,
   type SelectionToolbarSession,
@@ -27,7 +28,7 @@ const BOLD_FORMATS: SelectionFormatState = {
 function makeSession(editorId: symbol, formats: SelectionFormatState = PLAIN_FORMATS): SelectionToolbarSession {
   return {
     editorId,
-    anchor: { left: 100, right: 200, top: 120, bottom: 140 },
+    readAnchor: () => ({ left: 100, right: 200, top: 120, bottom: 140 }),
     formats,
     onToggleFormat: () => undefined,
     onClearFormatting: () => undefined,
@@ -100,4 +101,10 @@ test("computeSelectionToolbarPosition places above selection by default and flip
     ),
     { left: 8, top: 40 },
   );
+
+  // Clipping visibility check hides anchors scrolled completely above or below the scroll viewport.
+  const clip = { left: 200, right: 1000, top: 60, bottom: 600 };
+  strictEqual(isAnchorRectVisible({ left: 260, right: 340, top: 100, bottom: 120 }, clip), true);
+  strictEqual(isAnchorRectVisible({ left: 260, right: 340, top: 20, bottom: 60 }, clip), false);
+  strictEqual(isAnchorRectVisible({ left: 260, right: 340, top: 600, bottom: 620 }, clip), false);
 });

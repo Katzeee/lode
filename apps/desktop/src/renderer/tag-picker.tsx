@@ -7,7 +7,7 @@ import { Icon, SuggestionList, useSuggestionList, type SuggestionItem, type Sugg
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { renderNodePickerItem, supertagPickerVisual, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
-import type { TagTrigger } from "./tag-trigger.ts";
+import { matchesLiveTagTrigger, type TagTrigger } from "./tag-trigger.ts";
 import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -137,6 +137,10 @@ export function InlineTagPopup({
     sessionKey: session === undefined ? null : `${addressKey(session.host)}:${String(session.trigger.start)}`,
     onAccept: (item) => {
       if (session === undefined) {
+        return;
+      }
+      if (!matchesLiveTagTrigger(replica.readNodeHeader(session.host).name, session.trigger)) {
+        onDismiss();
         return;
       }
       const choice = item.kind === "existing" ? item.node : { create: item.name };

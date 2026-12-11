@@ -125,6 +125,29 @@ export function handleLineKeyDown(
     event.preventDefault();
     return true;
   }
+  // Matches reference `aX.onKeyDown`: `#` over non-whitespace text selection prevents overwriting the
+  // selected text and opens query-input tag selection instead. Intentional deviation until CELC-68
+  // adds inline mention creation: partial selections tag the host node rather than extracting a new
+  // inline-referenced node, while whole-line selection matches the reference (`Aye`) identically.
+  if (
+    props.writable &&
+    props.onSelectionTag !== undefined &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.altKey &&
+    event.key === "#" &&
+    !active.state.selection.empty
+  ) {
+    const selected = active.state.doc
+      .textBetween(active.state.selection.from, active.state.selection.to, "", "\uFFFC")
+      .trim();
+    if (selected.length > 0) {
+      event.preventDefault();
+      callbacks.dismissSelectionToolbar();
+      props.onSelectionTag();
+      return true;
+    }
+  }
   if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
     props.onResetGoal?.();
   }

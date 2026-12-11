@@ -9,6 +9,7 @@ import {
   activeTagTrigger,
   closeTagSessionTransaction,
   detectOpenedAnchorFromDocs,
+  matchesLiveTagTrigger,
   runsAsUtf16,
   setTagSessionMeta,
   tagSessionPlugin,
@@ -128,6 +129,16 @@ test("leading space, deleting `#`, moving before `#`, non-empty selection, and p
   const plain = createEditor([], 0);
   const pasted = plain.apply(setTagSessionMeta(plain.tr.insertText("#Existing"), { type: "ignore" }));
   strictEqual(activeTagTrigger(pasted), undefined);
+});
+
+test("replacing a non-empty selection never opens an inline `#` session, and matchesLiveTagTrigger rejects stale Undo ranges", () => {
+  const selected = createEditor([{ text: "KEEP" }], 0, 4);
+  const replaced = selected.apply(selected.tr.insertText("#"));
+  strictEqual(activeTagTrigger(replaced), undefined);
+
+  strictEqual(matchesLiveTagTrigger([{ text: "#AKEEP" }], { start: 0, end: 2, query: "A" }), true);
+  // After Undo reverts `#AKEEP` to `#KEEP`, confirming stale `[0, 2)` is refused instead of deleting `K`.
+  strictEqual(matchesLiveTagTrigger([{ text: "#KEEP" }], { start: 0, end: 2, query: "A" }), false);
 });
 
 test("IME composition flush detects newly inserted `#tag` and text inserted right after `#`", () => {

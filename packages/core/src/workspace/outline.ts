@@ -1,5 +1,6 @@
 // Purpose: Reads the rows and field input an outline shows at one address.
 
+import { canBecomeTupleAt } from "../commands/tuples.ts";
 import { isFieldOptionsContainer, isFieldOptionSourcesContainer } from "../graph/field-containers.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
@@ -49,6 +50,7 @@ export type OutlineChildSummary = Readonly<{
 export type OutlineRow = OutlineLine &
   NodeHeader & {
     hasChildren: boolean;
+    canBecomeTuple: boolean;
     offersChildInput: boolean;
     canDelete: boolean;
     canPromote: boolean;
@@ -135,6 +137,7 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
       ...line,
       ...readHeader(graph, target, label, definition),
       hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
+      canBecomeTuple: canBecomeTupleAt(graph, node, target),
       offersChildInput: offersChildInput(graph, target),
       canDelete: canDeleteOutlineLine(graph, target, node),
       canPromote:

@@ -1,25 +1,16 @@
 // Purpose: Provides pane-scoped node UI state (materialization-invariant path-keyed expansion, imperative FocusController, drafts, reference paste, and vertical navigation).
 
-import {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
 import { isProjected, type NodeAddress, type PasteOutlineOptions, type Workspace } from "@lode/core";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
-import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
+import type { FocusController } from "./focus-controller.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
 import { pasteClipboardRow } from "./reference-dialogs.tsx";
 import type { TagAnchorRect } from "./tag-picker.tsx";
 import type { TagTrigger } from "./tag-trigger.ts";
+import { useNodeTreeFocus } from "./use-node-tree-focus.ts";
 import { usePaneEphemeralState, type PaneEphemeralState } from "./use-pane-ephemeral-state.ts";
 import {
   extendPath,
@@ -111,127 +102,25 @@ export function NodeTreeProvider({
 }: NodeTreeProviderProps) {
   const { t } = useI18n();
   const host = useCommandHost();
-  const [draftPathKey, setDraftPathKey] = useState<string>();
-  const [focusFlushTick, setFocusFlushTick] = useState(0);
-  const pendingCommitRef = useRef(false);
-  const ephemeral = usePaneEphemeralState(replica, paneRoot, initialExpanded, () => {
-    pendingCommitRef.current = true;
-  });
-  const focusController = useMemo(() => new FocusController(), [replica, paneRoot]);
   const paneRef = useRef<HTMLDivElement>(null);
-  const focusSequence = useRef(0);
-  const draftPathKeyRef = useRef<string | undefined>(undefined);
-  draftPathKeyRef.current = draftPathKey;
+  const markPendingRef = useRef<() => void>(() => undefined);
+  const ephemeral = usePaneEphemeralState(replica, paneRoot, initialExpanded, () => markPendingRef.current());
+  const focus = useNodeTreeFocus({
+    replica,
+    paneRoot,
+    paneRef,
+    expandedByPath: ephemeral.expandedByPath,
+    hiddenFieldsVersion: ephemeral.hiddenFieldsVersion,
+    clearInlineTag: host.clearInlineTag,
+  });
+  markPendingRef.current = focus.markPendingCommit;
   const callbacksRef = useRef({ onOpenNode, onOpenConfigure, onZoomOut, onRestoreFromTrash });
   callbacksRef.current = { onOpenNode, onOpenConfigure, onZoomOut, onRestoreFromTrash };
-  const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
-  const { clearInlineTag } = host;
 
   const stableOpenNode = useCallback((node: NodeAddress) => callbacksRef.current.onOpenNode(node), []);
   const stableOpenConfigure = useCallback((node: NodeAddress) => callbacksRef.current.onOpenConfigure(node), []);
   const stableZoomOut = useCallback(() => callbacksRef.current.onZoomOut(), []);
   const stableRestoreFromTrash = useCallback((node: NodeAddress) => callbacksRef.current.onRestoreFromTrash(node), []);
-
-  useEffect(() => {
-    setDraftPathKey(undefined);
-    goalColumn.current = undefined;
-    clearInlineTag();
-  }, [clearInlineTag, replica, paneRoot]);
-
-  useEffect(() => replica.subscribeChanges(() => void (pendingCommitRef.current = true)), [replica]);
-
-  useLayoutEffect(() => {
-    pendingCommitRef.current = false;
-    focusController.flushPending();
-  }, [focusFlushTick, draftPathKey, ephemeral.expandedByPath, ephemeral.hiddenFieldsVersion, focusController]);
-
-  const needsCaretX = useCallback(() => goalColumn.current === undefined, []);
-  const resetGoal = useCallback(() => void (goalColumn.current = undefined), []);
-
-  const directFocus = useCallback(
-    (
-      node: NodeAddress,
-      offset: number,
-      end?: number,
-      pathKey?: string,
-      fallback?: FocusFallback,
-      openTagAnchor?: number,
-    ) => {
-      goalColumn.current = undefined;
-      const wait = pendingCommitRef.current;
-      focusController.focusAfterCommit(
-        {
-          key: stableAddressKey(replica, node),
-          pathKey,
-          offset,
-          end,
-          fallback,
-          openTagAnchor,
-          sequence: ++focusSequence.current,
-        },
-        wait,
-      );
-      if (wait) {
-        setFocusFlushTick((tick) => tick + 1);
-      }
-    },
-    [focusController, replica],
-  );
-  const focusPath = useCallback(
-    (pathKey: string, offset: number, end?: number) => {
-      goalColumn.current = undefined;
-      focusController.focusNow({ key: leafKeyOf(pathKey), pathKey, offset, end, sequence: ++focusSequence.current });
-    },
-    [focusController],
-  );
-  const moveFocusVertical = useCallback(
-    (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => {
-      const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
-      focusController.focusNow({
-        key: stableAddressKey(replica, node),
-        pathKey,
-        offset: goal.column,
-        targetX: goal.x,
-        fromDirection: direction,
-        sequence: ++focusSequence.current,
-      });
-    },
-    [focusController, replica],
-  );
-  const moveFocusVerticalPath = useCallback(
-    (pathKey: string, direction: "up" | "down", range: LineRange) => {
-      const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
-      focusController.focusNow({
-        key: leafKeyOf(pathKey),
-        pathKey,
-        offset: goal.column,
-        targetX: goal.x,
-        fromDirection: direction,
-        sequence: ++focusSequence.current,
-      });
-    },
-    [focusController],
-  );
-  const resolveVerticalTarget = useCallback(
-    (pathKey: string, direction: "up" | "down") => resolveVerticalNavTarget(paneRef.current, pathKey, direction),
-    [],
-  );
-  const activateDraft = useCallback(
-    (parentPathKey: string) => {
-      goalColumn.current = undefined;
-      const key = draftFocusKey(parentPathKey);
-      pendingCommitRef.current = true;
-      setDraftPathKey(parentPathKey);
-      focusController.focusAfterCommit({ key, pathKey: key, offset: 0, sequence: ++focusSequence.current }, true);
-    },
-    [focusController],
-  );
-  const clearDraft = useCallback(() => {
-    if (draftPathKeyRef.current !== undefined) {
-      pendingCommitRef.current = true;
-    }
-    setDraftPathKey(undefined);
-  }, []);
   const history = useCallback(
     (action: "undo" | "redo") => (action === "undo" ? replica.undo() : replica.redo()),
     [replica],
@@ -240,22 +129,32 @@ export function NodeTreeProvider({
     (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => {
       const inserted = pasteClipboardRow(replica, item, { kind: "insert", parent }, t);
       if (inserted !== undefined) {
-        clearDraft();
+        focus.clearDraft();
         const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, inserted.node)));
-        directFocus(inserted.node, runsTextLength(replica.readNodeHeader(inserted.node).name), undefined, targetPath);
+        focus.directFocus(
+          inserted.node,
+          runsTextLength(replica.readNodeHeader(inserted.node).name),
+          undefined,
+          targetPath,
+        );
       }
     },
-    [clearDraft, directFocus, replica, t],
+    [focus, replica, t],
   );
   const pasteAtRow = useCallback(
     (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => {
       const inserted = pasteClipboardRow(replica, item, { kind: "atRow", row: row.line }, t, options);
       if (inserted !== undefined) {
         const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, inserted.node)));
-        directFocus(inserted.node, runsTextLength(replica.readNodeHeader(inserted.node).name), undefined, targetPath);
+        focus.directFocus(
+          inserted.node,
+          runsTextLength(replica.readNodeHeader(inserted.node).name),
+          undefined,
+          targetPath,
+        );
       }
     },
-    [directFocus, replica, t],
+    [focus, replica, t],
   );
   const handleTagTrigger = useCallback(
     (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect, onDismissEditor?: () => void) => {
@@ -270,12 +169,12 @@ export function NodeTreeProvider({
                 .readOutline(row.line.parent)
                 .rows.find((candidate) => stableAddressKey(replica, candidate.node) === row.key)
             : undefined;
-          directFocus(updated?.node ?? acceptedHost, caret, undefined, row.pathKey);
+          focus.directFocus(updated?.node ?? acceptedHost, caret, undefined, row.pathKey);
         },
         onDismissEditor,
       );
     },
-    [directFocus, host, replica],
+    [focus, host, replica],
   );
 
   const value: NodeTreePane = useMemo(
@@ -286,17 +185,17 @@ export function NodeTreeProvider({
       isTrashRoot,
       isSchemaRoot,
       ...ephemeral,
-      focusController,
-      draftPathKey,
-      directFocus,
-      focusPath,
-      moveFocusVertical,
-      moveFocusVerticalPath,
-      resolveVerticalTarget,
-      needsCaretX,
-      resetGoal,
-      activateDraft,
-      clearDraft,
+      focusController: focus.focusController,
+      draftPathKey: focus.draftPathKey,
+      directFocus: focus.directFocus,
+      focusPath: focus.focusPath,
+      moveFocusVertical: focus.moveFocusVertical,
+      moveFocusVerticalPath: focus.moveFocusVerticalPath,
+      resolveVerticalTarget: focus.resolveVerticalTarget,
+      needsCaretX: focus.needsCaretX,
+      resetGoal: focus.resetGoal,
+      activateDraft: focus.activateDraft,
+      clearDraft: focus.clearDraft,
       pasteInParent,
       pasteAtRow,
       handleTagTrigger,
@@ -307,7 +206,7 @@ export function NodeTreeProvider({
       history,
     }),
     // prettier-ignore
-    [activateDraft, clearDraft, closing, directFocus, draftPathKey, ephemeral, focusController, focusPath, handleTagTrigger, history, isSchemaRoot, isTrashRoot, moveFocusVertical, moveFocusVerticalPath, needsCaretX, paneRoot, pasteAtRow, pasteInParent, replica, resetGoal, resolveVerticalTarget, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
+    [closing, ephemeral, focus, handleTagTrigger, history, isSchemaRoot, isTrashRoot, paneRoot, pasteAtRow, pasteInParent, replica, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
   );
 
   return (

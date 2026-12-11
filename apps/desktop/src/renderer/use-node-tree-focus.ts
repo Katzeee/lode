@@ -1,0 +1,160 @@
+// Purpose: Manages pane-scoped imperative focus scheduling, goal-column vertical navigation, and inline draft activation.
+
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import type { NodeAddress, Workspace } from "@lode/core";
+import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
+import type { FocusFallback, LineRange } from "./line-editor.tsx";
+import { stableAddressKey } from "./workspace-helpers.ts";
+
+type Options = Readonly<{
+  replica: Workspace;
+  paneRoot: NodeAddress;
+  paneRef: RefObject<HTMLDivElement | null>;
+  expandedByPath: ReadonlyMap<string, boolean>;
+  hiddenFieldsVersion: number;
+  clearInlineTag: () => void;
+}>;
+
+export function useNodeTreeFocus({
+  replica,
+  paneRoot,
+  paneRef,
+  expandedByPath,
+  hiddenFieldsVersion,
+  clearInlineTag,
+}: Options) {
+  const [draftPathKey, setDraftPathKey] = useState<string>();
+  const [focusFlushTick, setFocusFlushTick] = useState(0);
+  const pendingCommitRef = useRef(false);
+  const focusController = useMemo(() => new FocusController(), [replica, paneRoot]);
+  const focusSequence = useRef(0);
+  const draftPathKeyRef = useRef<string | undefined>(undefined);
+  draftPathKeyRef.current = draftPathKey;
+  const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
+
+  const markPendingCommit = useCallback(() => {
+    pendingCommitRef.current = true;
+  }, []);
+
+  useEffect(() => {
+    setDraftPathKey(undefined);
+    goalColumn.current = undefined;
+    clearInlineTag();
+  }, [clearInlineTag, replica, paneRoot]);
+
+  useEffect(() => replica.subscribeChanges(() => void (pendingCommitRef.current = true)), [replica]);
+
+  useLayoutEffect(() => {
+    pendingCommitRef.current = false;
+    focusController.flushPending();
+  }, [focusFlushTick, draftPathKey, expandedByPath, hiddenFieldsVersion, focusController]);
+
+  const needsCaretX = useCallback(() => goalColumn.current === undefined, []);
+  const resetGoal = useCallback(() => void (goalColumn.current = undefined), []);
+
+  const directFocus = useCallback(
+    (
+      node: NodeAddress,
+      offset: number,
+      end?: number,
+      pathKey?: string,
+      fallback?: FocusFallback,
+      openTagAnchor?: number,
+    ) => {
+      goalColumn.current = undefined;
+      const wait = pendingCommitRef.current;
+      focusController.focusAfterCommit(
+        {
+          key: stableAddressKey(replica, node),
+          pathKey,
+          offset,
+          end,
+          fallback,
+          openTagAnchor,
+          sequence: ++focusSequence.current,
+        },
+        wait,
+      );
+      if (wait) {
+        setFocusFlushTick((tick) => tick + 1);
+      }
+    },
+    [focusController, replica],
+  );
+
+  const focusPath = useCallback(
+    (pathKey: string, offset: number, end?: number) => {
+      goalColumn.current = undefined;
+      focusController.focusNow({ key: leafKeyOf(pathKey), pathKey, offset, end, sequence: ++focusSequence.current });
+    },
+    [focusController],
+  );
+
+  const moveFocusVertical = useCallback(
+    (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => {
+      const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
+      focusController.focusNow({
+        key: stableAddressKey(replica, node),
+        pathKey,
+        offset: goal.column,
+        targetX: goal.x,
+        fromDirection: direction,
+        sequence: ++focusSequence.current,
+      });
+    },
+    [focusController, replica],
+  );
+
+  const moveFocusVerticalPath = useCallback(
+    (pathKey: string, direction: "up" | "down", range: LineRange) => {
+      const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
+      focusController.focusNow({
+        key: leafKeyOf(pathKey),
+        pathKey,
+        offset: goal.column,
+        targetX: goal.x,
+        fromDirection: direction,
+        sequence: ++focusSequence.current,
+      });
+    },
+    [focusController],
+  );
+
+  const resolveVerticalTarget = useCallback(
+    (pathKey: string, direction: "up" | "down") => resolveVerticalNavTarget(paneRef.current, pathKey, direction),
+    [paneRef],
+  );
+
+  const activateDraft = useCallback(
+    (parentPathKey: string) => {
+      goalColumn.current = undefined;
+      const key = draftFocusKey(parentPathKey);
+      pendingCommitRef.current = true;
+      setDraftPathKey(parentPathKey);
+      focusController.focusAfterCommit({ key, pathKey: key, offset: 0, sequence: ++focusSequence.current }, true);
+    },
+    [focusController],
+  );
+
+  const clearDraft = useCallback(() => {
+    if (draftPathKeyRef.current !== undefined) {
+      pendingCommitRef.current = true;
+    }
+    setDraftPathKey(undefined);
+  }, []);
+
+  return {
+    focusController,
+    draftPathKey,
+    markPendingCommit,
+    directFocus,
+    focusPath,
+    moveFocusVertical,
+    moveFocusVerticalPath,
+    resolveVerticalTarget,
+    needsCaretX,
+    resetGoal,
+    activateDraft,
+    clearDraft,
+  };
+}

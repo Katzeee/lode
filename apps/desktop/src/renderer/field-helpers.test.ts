@@ -500,6 +500,20 @@ test("canTriggerBecomeTuple allows empty ordinary leaves and blocks non-empty, t
     strictEqual(canTriggerBecomeTuple(tupleRow, false, false), false);
     strictEqual(emptyRow.line.node, emptyLeaf);
 
+    // Collapsed empty row with an empty child allows `>`; expanding it or naming its child blocks `>`.
+    const parentWithEmpty = replica.execute(create, replica.system.home)!;
+    const emptyChild = replica.execute(create, parentWithEmpty)!;
+    const collapsedTree = buildOutlineTree(replica, replica.system.home, new Map());
+    const collapsedRow = collapsedTree.roots.find((row) => row.line.node === parentWithEmpty)!;
+    strictEqual(canTriggerBecomeTuple(collapsedRow, false, false), true);
+    const expandedTree = buildOutlineTree(replica, replica.system.home, new Map([[collapsedRow.pathKey, true]]));
+    const expandedRow = expandedTree.roots.find((row) => row.line.node === parentWithEmpty)!;
+    strictEqual(canTriggerBecomeTuple(expandedRow, false, false), false);
+    replica.execute(editText, emptyChild, [{ insert: "NonEmpty" }]);
+    const namedChildTree = buildOutlineTree(replica, replica.system.home, new Map());
+    const namedChildRow = namedChildTree.roots.find((row) => row.line.node === parentWithEmpty)!;
+    strictEqual(canTriggerBecomeTuple(namedChildRow, false, false), false);
+
     // Template-projected empty child inside a projected section also satisfies `>` field creation guard.
     const tag = replica.execute(createSupertag, "Tpl");
     const tplSection = replica.execute(create, tag)!;
