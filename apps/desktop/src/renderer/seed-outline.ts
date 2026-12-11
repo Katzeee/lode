@@ -6,7 +6,7 @@ export function seedExpandedOverrides(workspace: DocId): ReadonlyMap<string, boo
   if (import.meta.env.DEV) {
     const params = new URLSearchParams(window.location.search);
     if (params.get("seed-workspace") === workspace) {
-      return new Map(params.getAll("seed-collapse").map((key) => [key, false]));
+      return new Map(params.getAll("seed-expand").map((key) => [key, true]));
     }
   }
   return new Map();

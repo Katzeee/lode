@@ -45,16 +45,16 @@ const journalTemplates = [
 export function populateM2Seed(
   workspace: Workspace,
   options?: Readonly<{ extraWorkspaceIds?: readonly DocId[] }>,
-): readonly NodeId[] {
-  const collapsed = populateOutline(workspace);
+): readonly (readonly NodeId[])[] {
+  const expandedPaths = populateOutline(workspace);
   populateCalendar(workspace);
   for (const extraId of options?.extraWorkspaceIds ?? []) {
     workspace.execute(addWorkspaceArea, extraId);
   }
-  return collapsed;
+  return expandedPaths;
 }
 
-function populateOutline(workspace: Workspace): readonly NodeId[] {
+function populateOutline(workspace: Workspace): readonly (readonly NodeId[])[] {
   const { home } = workspace.system;
   const task = workspace.execute(createSupertag, "任务");
   const checklist = createNamedNode(workspace, task, "清单");
@@ -141,7 +141,7 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
   createNamedNode(workspace, obsolete, "附注");
   assert(workspace.execute(deleteOccurrence, { parent: draft, node: obsolete }), "Could not seed Trash");
 
-  populateShowcase(workspace, {
+  const showcasePaths = populateShowcase(workspace, {
     task,
     interfaceTag,
     ownerField: ownerField.field,
@@ -149,7 +149,7 @@ function populateOutline(workspace: Workspace): readonly NodeId[] {
     statusField: statusField.field,
   });
 
-  return [draft, edited, draftNotes, interfaceTag];
+  return [[home, live], ...showcasePaths];
 }
 
 function populateShowcase(
@@ -161,7 +161,7 @@ function populateShowcase(
     dueField: NodeId;
     statusField: NodeId;
   }>,
-): void {
+): readonly (readonly NodeId[])[] {
   const { home } = workspace.system;
 
   // 1. #人物 supertag: mirrors multi-column table + expandable non-column fields + nested inline table inside a row.
@@ -271,6 +271,10 @@ function populateShowcase(
     ) !== undefined,
     "Could not convert showcase node to inline search",
   );
+  return [
+    [home, showcase],
+    [home, showcase, taskBoard],
+  ];
 }
 
 function populateCalendar(workspace: Workspace): void {

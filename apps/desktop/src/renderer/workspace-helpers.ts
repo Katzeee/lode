@@ -209,9 +209,7 @@ export function buildOutlineTree(
         !isHorizontalTuple &&
         (hasVisibleChildren || line.offersChildInput || hasInlineView) &&
         !parentPath.includes(nodeKey);
-      // Path key takes precedence; single-segment nodeKey fallback preserves seed-collapse presets.
-      const expanded =
-        canExpand && (expandedOverrides.get(pathKey) ?? expandedOverrides.get(nodeKey) ?? defaultExpanded);
+      const expanded = canExpand && (expandedOverrides.get(pathKey) ?? defaultExpanded);
       const previousRow = index > 0 ? rows[index - 1] : undefined;
       const row: TreeRow = {
         line,

@@ -3,7 +3,7 @@
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { Workspace, addressKey, coversVersion, type DocId } from "@lode/core";
+import { Workspace, coversVersion, type DocId, type NodeId } from "@lode/core";
 import { latestSnapshot } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
 import { populateM2Seed } from "./dev-seed-m2.ts";
@@ -16,7 +16,7 @@ const outlinePresetFile = "seed-outline.json";
 
 type SeedOutlinePreset = Readonly<{
   workspace: string;
-  collapsedKeys: readonly string[];
+  expandedPaths?: readonly (readonly NodeId[])[];
   extraWorkspaces?: readonly string[];
 }>;
 
@@ -147,7 +147,7 @@ async function persistSeeds(profile: string, directory: string, sharedDirectory:
   );
   return {
     workspace: primary.id,
-    collapsedKeys: primary.result.map(addressKey),
+    expandedPaths: primary.result,
     extraWorkspaces: [sharedDirectory],
   };
 }

@@ -23,8 +23,8 @@ try {
     const outlinePreset = await readSeedOutlinePreset(workspace);
     if (outlinePreset !== undefined) {
       rendererUrl.searchParams.set("seed-workspace", outlinePreset.workspace);
-      for (const key of outlinePreset.collapsedKeys) {
-        rendererUrl.searchParams.append("seed-collapse", key);
+      for (const path of outlinePreset.expandedPaths ?? []) {
+        rendererUrl.searchParams.append("seed-expand", path.join("/"));
       }
     }
     const profile = join(developmentSeedRoot, "electron", basename(workspace));

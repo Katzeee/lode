@@ -5,7 +5,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { addressKey, editText, isProjected, Workspace, type NodeAddress, type OutlineNameRun } from "@lode/core";
+import { editText, isProjected, Workspace, type NodeAddress, type OutlineNameRun } from "@lode/core";
 import { latestSnapshot } from "@lode/store/snapshot";
 import { readSeedOutlinePreset, seedWorkspace } from "./dev-seed.ts";
 import { SearchIndex } from "./search-index.ts";
@@ -19,18 +19,18 @@ test("the development seed reopens the current copy and starts a distinct worksp
     const workspace = Workspace.open(initial.snapshot, 2n);
     try {
       const { home } = workspace.system;
-      const draft = child(workspace, home, "草稿");
       const live = child(workspace, home, "发布说明");
+      const showcase = child(workspace, home, "阶段三状态演示");
+      const taskBoard = child(workspace, showcase.node, "任务样例");
       const preset = await readSeedOutlinePreset(original);
       ok(preset !== undefined);
       deepStrictEqual(preset, {
         workspace: workspace.id,
-        collapsedKeys: [
-          draft.node,
-          reviewRow(workspace).node,
-          child(workspace, live.node, "发布说明").node,
-          child(workspace, home, "界面").node,
-        ].map(addressKey),
+        expandedPaths: [
+          [home, live.node],
+          [home, showcase.node],
+          [home, showcase.node, taskBoard.node],
+        ],
         extraWorkspaces: [`${original}-shared`],
       });
       strictEqual(workspace.usesPersonalViews(), false);
