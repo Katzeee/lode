@@ -2,9 +2,11 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import type { NodeId, OutlineNameRun } from "@lode/core";
+import type { NodeId, OutlineNameRun, Workspace } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
+import type { EditorView } from "prosemirror-view";
 import { lineDocument, lineSchema } from "./line-document.ts";
+import { handleLineKeyDown } from "./line-shortcuts.ts";
 import {
   activeTagTrigger,
   closeTagSessionTransaction,
@@ -14,6 +16,7 @@ import {
   setTagSessionMeta,
   tagSessionPlugin,
 } from "./tag-trigger.ts";
+import { nextInlineTagHostState } from "./use-inline-tag-host.ts";
 
 function createEditor(runs: readonly OutlineNameRun[], offset = 0, end = offset): EditorState {
   const doc = lineDocument(runs);
@@ -149,4 +152,97 @@ test("IME composition flush detects newly inserted `#tag` and text inserted righ
   const baselineWithHash = lineDocument([{ text: "笔记 #" }]);
   const afterExistingHash = createEditor([{ text: "笔记 #任务" }], 6);
   strictEqual(detectOpenedAnchorFromDocs(baselineWithHash, afterExistingHash), 3);
+});
+
+test("inline tag popup ownership is scoped by editorId so a sibling reference row syncing cannot close the active popup", () => {
+  const replica = {} as Workspace;
+  const host = "node-1" as NodeId;
+  const primaryEditor = Symbol("primary");
+  const referenceEditor = Symbol("reference");
+  const trigger = { start: 0, end: 2, query: "A" };
+  const anchor = { left: 10, top: 20, bottom: 36 };
+
+  const opened = nextInlineTagHostState(undefined, primaryEditor, replica, host, trigger, anchor);
+  deepStrictEqual(opened?.session, { host, trigger, anchor });
+  strictEqual(opened?.editorId, primaryEditor);
+
+  // Sibling reference row sharing the same host node syncs and reports no active trigger -> must not close primary popup.
+  const afterSiblingSync = nextInlineTagHostState(opened, referenceEditor, replica, host, undefined, undefined);
+  strictEqual(afterSiblingSync, opened);
+
+  // Owning editor reports no active trigger (e.g. Escape, Undo, blur) -> closes popup.
+  const afterOwnerClear = nextInlineTagHostState(opened, primaryEditor, replica, host, undefined, undefined);
+  strictEqual(afterOwnerClear, undefined);
+});
+
+test("intentional deviation: partial-selection # preserves text without tagging host row until inline mention creation lands", () => {
+  function pressHash(state: EditorState) {
+    let prevented = false;
+    let dismissedToolbar = 0;
+    let openedSelectionTag = 0;
+    const fakeView = { state, composing: false } as unknown as EditorView;
+    const fakeEvent = {
+      key: "#",
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: true,
+      isComposing: false,
+      keyCode: 51,
+      preventDefault() {
+        prevented = true;
+      },
+    } as unknown as KeyboardEvent;
+    const handled = handleLineKeyDown(
+      fakeView,
+      fakeEvent,
+      {
+        runs: [],
+        writable: true,
+        onSelectionTag() {
+          openedSelectionTag += 1;
+        },
+      },
+      { phase: "idle", baseline: null, timer: undefined },
+      {
+        flushComposition() {},
+        dismissSelectionToolbar() {
+          dismissedToolbar += 1;
+        },
+      },
+    );
+    return { handled, prevented, dismissedToolbar, openedSelectionTag };
+  }
+
+  // Whole-line selection opens host-row tag dialog and dismisses the selection toolbar.
+  deepStrictEqual(pressHash(createEditor([{ text: "Review row 6" }], 0, 12)), {
+    handled: true,
+    prevented: true,
+    dismissedToolbar: 1,
+    openedSelectionTag: 1,
+  });
+
+  // Whole-line selection ignoring leading/trailing spaces still counts as whole-line (matches trimmed comparison).
+  deepStrictEqual(pressHash(createEditor([{ text: "  Review row 6  " }], 2, 14)), {
+    handled: true,
+    prevented: true,
+    dismissedToolbar: 1,
+    openedSelectionTag: 1,
+  });
+
+  // Partial selection preserves selected text (prevented & handled) without silently tagging the whole host row.
+  deepStrictEqual(pressHash(createEditor([{ text: "Review row 6" }], 0, 6)), {
+    handled: true,
+    prevented: true,
+    dismissedToolbar: 0,
+    openedSelectionTag: 0,
+  });
+
+  // Whitespace-only selection falls through to normal typing.
+  deepStrictEqual(pressHash(createEditor([{ text: "Review row 6" }], 6, 7)), {
+    handled: false,
+    prevented: false,
+    dismissedToolbar: 0,
+    openedSelectionTag: 0,
+  });
 });

@@ -125,10 +125,10 @@ export function handleLineKeyDown(
     event.preventDefault();
     return true;
   }
-  // Matches reference `aX.onKeyDown`: `#` over non-whitespace text selection prevents overwriting the
-  // selected text and opens query-input tag selection instead. Intentional deviation until CELC-68
-  // adds inline mention creation: partial selections tag the host node rather than extracting a new
-  // inline-referenced node, while whole-line selection matches the reference (`Aye`) identically.
+  // Matches reference `aX.onKeyDown` / `Aye`: `#` over non-whitespace text selection prevents
+  // overwriting the selected text. Whole-line selection opens query-input tagging for the host node.
+  // Intentional deviation until CELC-68 adds inline mention creation: partial selections preserve
+  // the text and do not silently write a tag to the whole host row (reference extracts an inline ref).
   if (
     props.writable &&
     props.onSelectionTag !== undefined &&
@@ -143,8 +143,11 @@ export function handleLineKeyDown(
       .trim();
     if (selected.length > 0) {
       event.preventDefault();
-      callbacks.dismissSelectionToolbar();
-      props.onSelectionTag();
+      const full = active.state.doc.textBetween(1, active.state.doc.content.size - 1, "", "\uFFFC").trim();
+      if (selected === full) {
+        callbacks.dismissSelectionToolbar();
+        props.onSelectionTag();
+      }
       return true;
     }
   }

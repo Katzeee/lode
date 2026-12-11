@@ -26,6 +26,7 @@ import {
   insertReference,
   isProjected,
   makeFieldDiscoverable,
+  pin,
   removeOptionalField,
   removeTag,
   replaceFieldValue,
@@ -1227,11 +1228,15 @@ test("createTuple, createWithText, and projected template rows execute atomicall
   ok(w.undo());
   equal(w.readOutline(inst).rows.length, 1);
 
-  // 4. Collapsed empty row with empty plain child(ren) prunes them during becomeTuple and restores them on single Undo;
-  //    non-empty child, tuple child, or nested empty child still refuses becomeTuple (matching reference `FW`).
+  // 4. Collapsed empty row with empty plain child(ren) prunes them via `removeChild` (never moving them to
+  //    Trash or unpinning them, matching reference `FW -> pruneEmptyChildren -> removeChild`) and restores them
+  //    on single Undo; non-empty child, tuple child, or nested empty child still refuses becomeTuple.
   const parentWithEmpty = w.execute(create, w.system.home)!;
   const emptyChildA = w.execute(create, parentWithEmpty)!;
   const emptyChildB = w.execute(create, parentWithEmpty)!;
+  const pinnedEmptyChildA = { workspace: w.id, node: emptyChildA };
+  w.execute(pin, pinnedEmptyChildA);
+  deepStrictEqual(w.readNavigation("pinned"), [pinnedEmptyChildA]);
   equal(w.readOutline(w.system.home).rows.find((r) => r.node === parentWithEmpty)?.canBecomeTuple, true);
   const convertedWithEmpty = w.execute(
     becomeTuple,
@@ -1243,12 +1248,18 @@ test("createTuple, createWithText, and projected template rows execute atomicall
   ok(convertedWithEmpty);
   equal(w.readOutline(w.system.home).rows.find((r) => r.node === parentWithEmpty)?.kind, "tuple");
   equal(w.readOutline(parentWithEmpty).rows.length, 1); // only the new tuple value node
+  equal(
+    w.readOutline(w.system.trash).rows.some((r) => r.node === emptyChildA || r.node === emptyChildB),
+    false,
+  );
+  deepStrictEqual(w.readNavigation("pinned"), [pinnedEmptyChildA]);
   ok(w.undo());
   equal(w.readOutline(w.system.home).rows.find((r) => r.node === parentWithEmpty)?.kind, undefined);
   deepStrictEqual(
     w.readOutline(parentWithEmpty).rows.map((r) => r.node),
     [emptyChildA, emptyChildB],
   );
+  deepStrictEqual(w.readNavigation("pinned"), [pinnedEmptyChildA]);
 
   // Non-empty child refuses becomeTuple.
   const parentWithNamed = w.execute(create, w.system.home)!;

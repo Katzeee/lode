@@ -51,6 +51,7 @@ export type NodeTreePane = PaneEphemeralState &
     pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
     pasteAtRow: (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => void;
     handleTagTrigger: (
+      editorId: symbol,
       row: TreeRow,
       trigger: TagTrigger | undefined,
       anchor?: TagAnchorRect,
@@ -157,8 +158,15 @@ export function NodeTreeProvider({
     [focus, replica, t],
   );
   const handleTagTrigger = useCallback(
-    (row: TreeRow, trigger: TagTrigger | undefined, anchor?: TagAnchorRect, onDismissEditor?: () => void) => {
+    (
+      editorId: symbol,
+      row: TreeRow,
+      trigger: TagTrigger | undefined,
+      anchor?: TagAnchorRect,
+      onDismissEditor?: () => void,
+    ) => {
       host.handleTagTrigger(
+        editorId,
         replica,
         row.line.node,
         trigger,

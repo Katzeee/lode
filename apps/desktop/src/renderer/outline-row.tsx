@@ -37,6 +37,7 @@ import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 export type RowInteractionHandlers = Readonly<{
   onKeyIntercept: (event: KeyboardEvent) => boolean;
   onTagTrigger: (
+    editorId: symbol,
     row: TreeRow,
     trigger: TagTrigger | undefined,
     anchor?: TagAnchorRect,
@@ -200,7 +201,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       onSelectionTag={canInlineTag ? () => commandHost.ui.openAddTag([line.node]) : undefined}
       onTagTrigger={
         canInlineTag
-          ? (trigger, anchor, dismiss) => interactions.onTagTrigger(row, trigger, anchor, dismiss)
+          ? (editorId, trigger, anchor, dismiss) => interactions.onTagTrigger(editorId, row, trigger, anchor, dismiss)
           : undefined
       }
       placeholder={tags === undefined ? placeholder : undefined}

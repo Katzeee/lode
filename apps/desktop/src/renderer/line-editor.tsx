@@ -66,7 +66,7 @@ export function LineEditor(props: LineEditorProps) {
         if (active.composing) {
           scheduleFlush(active, 15);
         } else {
-          flushLineComposition(active, ime, current.current.props);
+          flushLineComposition(active, editorId, ime, current.current.props);
         }
       }, delayMs);
     };
@@ -118,13 +118,13 @@ export function LineEditor(props: LineEditorProps) {
         blur: (active) => {
           pointer.clear();
           if (ime.phase !== "idle") {
-            flushLineComposition(active, ime, current.current.props);
+            flushLineComposition(active, editorId, ime, current.current.props);
           }
           const closeTr = closeTagSessionTransaction(active.state);
           if (closeTr !== undefined) {
             active.dispatch(closeTr);
           }
-          current.current.props.onTagTrigger?.(undefined);
+          current.current.props.onTagTrigger?.(editorId, undefined);
           toolbarRef.current?.dismiss(editorId);
           current.current.props.onBlur?.();
           return false;
@@ -134,7 +134,7 @@ export function LineEditor(props: LineEditorProps) {
             return false;
           }
           if (ime.phase === "ending") {
-            flushLineComposition(active, ime, current.current.props);
+            flushLineComposition(active, editorId, ime, current.current.props);
           }
           clearFlushTimer();
           ime.phase = "composing";
@@ -153,7 +153,7 @@ export function LineEditor(props: LineEditorProps) {
       handlePaste: (active, event) => handleLinePaste(active, event, current.current.props),
       handleKeyDown: (active, event) =>
         handleLineKeyDown(active, event, current.current.props, ime, {
-          flushComposition: () => flushLineComposition(active, ime, current.current.props),
+          flushComposition: () => flushLineComposition(active, editorId, ime, current.current.props),
           dismissSelectionToolbar: () => toolbarRef.current?.dismiss(editorId),
         }),
       dispatchTransaction: (transaction) => {
@@ -176,7 +176,7 @@ export function LineEditor(props: LineEditorProps) {
             return;
           }
           if (ime.phase === "ending") {
-            flushLineComposition(view, ime, current.current.props);
+            flushLineComposition(view, editorId, ime, current.current.props);
             return;
           }
           try {
@@ -192,7 +192,7 @@ export function LineEditor(props: LineEditorProps) {
           }
         }
         if (transaction.docChanged || transaction.selectionSet || transaction.getMeta(TAG_SESSION_KEY) !== undefined) {
-          emitTagTrigger(view, current.current.props, ime);
+          emitTagTrigger(view, editorId, current.current.props, ime);
         }
         if (!pointer.isSelecting() && (transaction.docChanged || transaction.selectionSet)) {
           const modality = transaction.docChanged && !transaction.selectionSet ? "sync" : "keyboard";
@@ -206,6 +206,7 @@ export function LineEditor(props: LineEditorProps) {
     return () => {
       pointer.clear();
       clearFlushTimer();
+      current.current.props.onTagTrigger?.(editorId, undefined);
       toolbarRef.current?.dismiss(editorId);
       ime.phase = "idle";
       ime.baseline = null;
@@ -250,10 +251,10 @@ export function LineEditor(props: LineEditorProps) {
     if (!props.writable || props.hasRowSelection === true) {
       toolbarRef.current?.dismiss(editorIdRef.current);
       if (docUpdated) {
-        emitTagTrigger(view, props, composition.current);
+        emitTagTrigger(view, editorIdRef.current, props, composition.current);
       }
     } else if (docUpdated) {
-      emitTagTrigger(view, props, composition.current);
+      emitTagTrigger(view, editorIdRef.current, props, composition.current);
       reportLineSelectionToolbar(view, editorIdRef.current, props, composition.current, toolbarRef.current, "sync");
     }
   }, [

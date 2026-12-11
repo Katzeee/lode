@@ -50,6 +50,7 @@ export type CommandHostApi = Readonly<{
   setActiveSurface: (surface: ActiveCommandSurface) => void;
   clearActiveSurface: (id: string) => void;
   handleTagTrigger: (
+    editorId: symbol,
     replica: Workspace,
     host: NodeAddress,
     trigger: TagTrigger | undefined,

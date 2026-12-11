@@ -57,7 +57,12 @@ export type LineEditorProps = {
   onResetGoal?: () => void;
   onClearSelection?: () => void;
   onKeyIntercept?: (event: KeyboardEvent) => boolean;
-  onTagTrigger?: (trigger: TagTrigger | undefined, anchor?: TagAnchorRect, dismiss?: () => void) => void;
+  onTagTrigger?: (
+    editorId: symbol,
+    trigger: TagTrigger | undefined,
+    anchor?: TagAnchorRect,
+    dismiss?: () => void,
+  ) => void;
   onSelectionTag?: () => void;
   onAnchorEdit?: (edit: AnchorEdit) => void;
   onCopyRows?: (event: ClipboardEvent) => boolean;
@@ -173,13 +178,18 @@ export function editorAttributes(
   return attributes;
 }
 
-export function emitTagTrigger(active: EditorView, props: LineEditorProps, ime: CompositionState): void {
+export function emitTagTrigger(
+  active: EditorView,
+  editorId: symbol,
+  props: LineEditorProps,
+  ime: CompositionState,
+): void {
   const report = props.onTagTrigger;
   if (report === undefined) {
     return;
   }
   if (!props.writable) {
-    report(undefined);
+    report(editorId, undefined);
     return;
   }
   if (active.composing || ime.phase !== "idle") {
@@ -187,19 +197,19 @@ export function emitTagTrigger(active: EditorView, props: LineEditorProps, ime: 
   }
   const trigger = activeTagTrigger(active.state);
   if (trigger === undefined) {
-    report(undefined);
+    report(editorId, undefined);
     return;
   }
   try {
     const coords = active.coordsAtPos(trigger.start + 1);
-    report(trigger, { left: coords.left, top: coords.top, bottom: coords.bottom }, () => {
+    report(editorId, trigger, { left: coords.left, top: coords.top, bottom: coords.bottom }, () => {
       const closeTr = closeTagSessionTransaction(active.state);
       if (closeTr !== undefined) {
         active.dispatch(closeTr);
       }
     });
   } catch {
-    report(undefined);
+    report(editorId, undefined);
   }
 }
 
@@ -222,7 +232,12 @@ export function commitLineChange(
   }
 }
 
-export function flushLineComposition(active: EditorView, ime: CompositionState, props: LineEditorProps): void {
+export function flushLineComposition(
+  active: EditorView,
+  editorId: symbol,
+  ime: CompositionState,
+  props: LineEditorProps,
+): void {
   if (ime.timer !== undefined) {
     clearTimeout(ime.timer);
     ime.timer = undefined;
@@ -258,7 +273,7 @@ export function flushLineComposition(active: EditorView, ime: CompositionState, 
     active.dispatch(setTagSessionMeta(active.state.tr, { type: "open", anchor: openedAnchor }));
     return;
   }
-  emitTagTrigger(active, props, ime);
+  emitTagTrigger(active, editorId, props, ime);
 }
 
 export function handleInlineAnchorClick(active: EditorView, event: MouseEvent, props: LineEditorProps): boolean {
