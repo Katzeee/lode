@@ -174,6 +174,25 @@ export function NodeTreeProvider({
       anchor?: InlineAnchorRect,
       onDismissEditor?: () => void,
     ) => {
+      const allowed =
+        trigger === undefined
+          ? true
+          : trigger.kind === "mention"
+            ? replica.canMentionFromText(row.line.node, undefined, row.line.parent)
+            : replica.canTagFromText(row.line.node);
+      if (!allowed) {
+        onDismissEditor?.();
+        host.handleInlineTrigger(
+          editorId,
+          replica,
+          row.line.node,
+          row.line.parent,
+          undefined,
+          undefined,
+          () => undefined,
+        );
+        return;
+      }
       host.handleInlineTrigger(
         editorId,
         replica,

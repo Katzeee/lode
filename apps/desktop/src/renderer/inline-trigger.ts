@@ -126,14 +126,21 @@ function latestOpenedCandidate(
   inserted: string,
   state: EditorState,
   policy?: InlineTriggerPolicy,
+  activeKind?: InlineTriggerKind,
 ): InlineSession | null {
   const candidates: InlineSession[] = [];
 
-  if (isAllowedKind(policy, "tag")) {
+  // Inside an active `@`/`[[` session, `#` stays part of the mention query rather than stealing focus.
+  if (activeKind !== "mention" && isAllowedKind(policy, "tag")) {
     const hashOffset = inserted.lastIndexOf("#");
     if (hashOffset >= 0) {
       candidates.push({ kind: "tag", prefix: "#", anchor: prefix + hashOffset });
-    } else if (prefix >= 1 && beforeText[prefix - 1] === "#" && isValidInlineQuery(inserted)) {
+    } else if (
+      activeKind === undefined &&
+      prefix >= 1 &&
+      beforeText[prefix - 1] === "#" &&
+      isValidInlineQuery(inserted)
+    ) {
       candidates.push({ kind: "tag", prefix: "#", anchor: prefix - 1 });
     }
   }
@@ -176,6 +183,7 @@ function detectOpenedSession(
   oldState: EditorState,
   newState: EditorState,
   policy?: InlineTriggerPolicy,
+  activeKind?: InlineTriggerKind,
 ): InlineSession | null {
   if (!oldState.selection.empty || !newState.selection.empty) {
     return null;
@@ -194,7 +202,7 @@ function detectOpenedSession(
     return null;
   }
   const inserted = afterText.slice(beforeStart, afterCaret);
-  return latestOpenedCandidate(beforeText, afterText, beforeStart, inserted, newState, policy);
+  return latestOpenedCandidate(beforeText, afterText, beforeStart, inserted, newState, policy, activeKind);
 }
 
 /** Detects a newly typed `#`, `@`, or `[[` trigger across a full IME composition flush. */
@@ -202,6 +210,7 @@ export function detectOpenedSessionFromDocs(
   baseline: PMNode,
   state: EditorState,
   policy?: InlineTriggerPolicy,
+  activeKind?: InlineTriggerKind,
 ): InlineSession | undefined {
   if (!state.selection.empty) {
     return undefined;
@@ -217,7 +226,7 @@ export function detectOpenedSessionFromDocs(
   const inserted = afterText.slice(prefix, caret);
   return inserted.length === 0
     ? undefined
-    : (latestOpenedCandidate(beforeText, afterText, prefix, inserted, state, policy) ?? undefined);
+    : (latestOpenedCandidate(beforeText, afterText, prefix, inserted, state, policy, activeKind) ?? undefined);
 }
 
 export function inlineSessionPlugin(getPolicy?: () => InlineTriggerPolicy | undefined): Plugin<InlineSession | null> {
@@ -240,6 +249,12 @@ export function inlineSessionPlugin(getPolicy?: () => InlineTriggerPolicy | unde
           }
         }
         if (prev !== null) {
+          if (tr.docChanged) {
+            const reopened = detectOpenedSession(oldState, newState, policy, prev.kind);
+            if (reopened !== null) {
+              return reopened;
+            }
+          }
           return mapAndValidateSession(tr, prev, newState, policy);
         }
         return tr.docChanged ? detectOpenedSession(oldState, newState, policy) : null;

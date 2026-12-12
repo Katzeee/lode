@@ -258,6 +258,19 @@ export function TrashedItemBanner({ closing, onRestore }: Readonly<{ closing: bo
   );
 }
 
+export function ShellErrorCallout({ message }: Readonly<{ message: string }>) {
+  return (
+    <Callout.Root role="alert" tone="danger">
+      <Callout.Icon>
+        <Icon glyph={CircleAlert} size="sm" />
+      </Callout.Icon>
+      <Callout.Body>
+        <Callout.Text>{message}</Callout.Text>
+      </Callout.Body>
+    </Callout.Root>
+  );
+}
+
 export function EmptyTrashView() {
   const { t } = useI18n();
   return (

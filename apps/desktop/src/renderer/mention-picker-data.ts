@@ -1,8 +1,8 @@
-// Purpose: Builds DOM-free `@` / `[[` mention suggestions, default active IDs, and modifier-aware acceptance decisions.
+// Purpose: Builds DOM-free `@` / `[[` mention suggestions, default active IDs, and keyboard/pointer acceptance routing.
 
 import type { InlineMentionChoice, NodeAddress, NodeId, SearchEntry, Workspace } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
-import type { SuggestionKeyBinding, SuggestionModifiers } from "@cairn/ui";
+import type { SuggestionKeyBinding, SuggestionKeyboardEvent, SuggestionModifiers } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
 import { buildNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-data.ts";
 
@@ -29,7 +29,8 @@ export const MENTION_KEY_BINDINGS: readonly SuggestionKeyBinding[] = [
  * Builds ordered `@` / `[[` mention suggestions and the default highlighted item ID:
  * - Empty query: per-workspace MRU recents (no Create row), defaulting to the first recent node.
  * - Non-empty query: Create row first, followed by ranked existing matches, defaulting to the first
- *   existing match when present (matching the reference system's `selectedIndex = +(len > 1 && first is action)`).
+ *   existing match when present. While a refined daemon query is in-flight, previous ready matches
+ *   are re-filtered synchronously through Core so still-matching candidates stay highlighted.
  */
 export function buildMentionOptions(
   replica: Workspace,
@@ -40,6 +41,7 @@ export function buildMentionOptions(
   recentNodes: readonly NodeId[],
   t: Translator,
   createLeading?: MentionOption["leading"],
+  previousEntries?: readonly SearchEntry[],
 ): Readonly<{ items: MentionOption[]; defaultActiveId: string | null }> {
   const trimmed = query.trim();
   if (trimmed === "") {
@@ -61,6 +63,10 @@ export function buildMentionOptions(
     const local = replica.readLocalInlineMentionSuggestions(host, query, MENTION_LIMIT, parent);
     entries = local.entries;
     canCreate = local.canCreate;
+  } else if (previousEntries !== undefined && previousEntries.length > 0) {
+    const retained = replica.readInlineMentionSuggestions(host, query, previousEntries, MENTION_LIMIT, parent);
+    entries = retained.entries;
+    canCreate = retained.canCreate;
   } else {
     canCreate = replica.canMentionFromText(host, undefined, parent);
   }
@@ -84,20 +90,77 @@ export function buildMentionOptions(
   return { items, defaultActiveId };
 }
 
-/**
- * Resolves the accepted mention choice and inline-force flag from keyboard/pointer modifiers:
- * `Ctrl/Cmd+Enter` jumps directly to the Create row when available, and `Shift` forces inline insertion.
- */
-export function resolveMentionAcceptance(
-  items: readonly MentionOption[],
-  activeItem: MentionOption,
+/** Converts a directly accepted/clicked option into a Core choice; only `Shift` forces inline insertion. */
+export function resolveMentionItemChoice(
+  item: MentionOption,
   modifiers: SuggestionModifiers,
 ): Readonly<{ choice: InlineMentionChoice; forceInline: boolean }> {
-  const createItem = items.find(
-    (candidate): candidate is Extract<MentionOption, { kind: "create" }> => candidate.kind === "create",
-  );
-  const chosen = (modifiers.ctrlKey || modifiers.metaKey) && createItem !== undefined ? createItem : activeItem;
   const choice: InlineMentionChoice =
-    chosen.kind === "existing" ? { kind: "existing", node: chosen.node } : { kind: "create", name: chosen.name };
+    item.kind === "existing" ? { kind: "existing", node: item.node } : { kind: "create", name: item.name };
   return { choice, forceInline: modifiers.shiftKey };
+}
+
+/** Resolves the authoritative default mention choice synchronously against the local replica while daemon results are still in-flight. */
+export function resolveFreshDefaultMentionChoice(
+  replica: Workspace,
+  host: NodeAddress,
+  parent: NodeAddress | undefined,
+  query: string,
+): InlineMentionChoice | undefined {
+  const trimmed = query.trim();
+  if (trimmed === "") {
+    return undefined;
+  }
+  const fresh = replica.readLocalInlineMentionSuggestions(host, query, MENTION_LIMIT, parent);
+  const first = fresh.entries[0];
+  if (first !== undefined) {
+    return { kind: "existing", node: first.node };
+  }
+  return fresh.canCreate ? { kind: "create", name: trimmed } : undefined;
+}
+
+export type MentionKeyContext = Readonly<{
+  items: readonly MentionOption[];
+  activeId: string | null;
+  defaultActiveId: string | null;
+  loading: boolean;
+  onAcceptChoice: (choice: InlineMentionChoice, forceInline: boolean) => void;
+  onAcceptFreshDefault: (forceInline: boolean) => void;
+  onDismiss: () => void;
+  forwardToController: (event: SuggestionKeyboardEvent) => boolean;
+}>;
+
+/**
+ * Routes keyboard input for the mention popup:
+ * - Empty list lets `Enter`/`Tab` fall back to the editor while `Escape` dismisses.
+ * - `Ctrl/Cmd+Enter` and `Ctrl/Cmd+Tab` jump directly to the Create row on keyboard only (never on click).
+ * - Plain/Shift `Enter`/`Tab` on the default highlight while a query is in-flight resolves synchronously
+ *   against the local replica so typing ahead never creates a duplicate node.
+ */
+export function handleMentionKeyDown(event: SuggestionKeyboardEvent, ctx: MentionKeyContext): boolean {
+  if (event.isComposing) {
+    return false;
+  }
+  if (ctx.items.length === 0) {
+    if (event.key === "Escape" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      ctx.onDismiss();
+      return true;
+    }
+    return false;
+  }
+  if ((event.key === "Enter" || event.key === "Tab") && !event.altKey) {
+    if (event.ctrlKey || event.metaKey) {
+      const createItem = ctx.items.find(
+        (candidate): candidate is Extract<MentionOption, { kind: "create" }> => candidate.kind === "create",
+      );
+      if (createItem !== undefined) {
+        ctx.onAcceptChoice({ kind: "create", name: createItem.name }, event.shiftKey);
+        return true;
+      }
+    } else if (ctx.loading && ctx.activeId !== null && ctx.activeId === ctx.defaultActiveId) {
+      ctx.onAcceptFreshDefault(event.shiftKey);
+      return true;
+    }
+  }
+  return ctx.forwardToController(event);
 }

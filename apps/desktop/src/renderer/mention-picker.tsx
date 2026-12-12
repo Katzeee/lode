@@ -5,8 +5,10 @@ import {
   addressKey,
   completeInlineMention,
   type DocId,
+  type InlineMentionChoice,
   type NodeAddress,
   type NodeId,
+  type SearchEntry,
   type Workspace,
 } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
@@ -16,9 +18,11 @@ import { useI18n } from "../i18n/react.tsx";
 import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
 import {
   buildMentionOptions,
+  handleMentionKeyDown,
   MENTION_KEY_BINDINGS,
   MENTION_LIMIT,
-  resolveMentionAcceptance,
+  resolveFreshDefaultMentionChoice,
+  resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
 import { renderNodePickerItem } from "./node-picker-item.tsx";
 import {
@@ -31,9 +35,12 @@ import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export {
   buildMentionOptions,
+  handleMentionKeyDown,
   MENTION_CREATE_ID,
   MENTION_KEY_BINDINGS,
-  resolveMentionAcceptance,
+  resolveFreshDefaultMentionChoice,
+  resolveMentionItemChoice,
+  type MentionKeyContext,
   type MentionOption,
 } from "./mention-picker-data.ts";
 
@@ -44,12 +51,14 @@ export function useMentionQuery(
   host: NodeAddress | undefined,
   parent: NodeAddress | undefined,
   query: string,
-): { result: SearchResult | undefined; loading: boolean } {
+): { result: SearchResult | undefined; previousEntries: readonly SearchEntry[] | undefined; loading: boolean } {
   const trimmed = query.trim();
   const hostKey = host === undefined ? "" : addressKey(host);
   const parentKey = parent === undefined ? "" : addressKey(parent);
+  const scopeKey = `${replica.id}:${hostKey}:${parentKey}`;
+  const requestKey = `${scopeKey}:${query}`;
   const [state, setState] = useState<{ key: string; result: SearchResult }>();
-  const requestKey = `${replica.id}:${hostKey}:${parentKey}:${query}`;
+  const [lastReady, setLastReady] = useState<{ scope: string; entries: readonly SearchEntry[] }>();
 
   useEffect(() => {
     if (!open || host === undefined || trimmed === "") {
@@ -67,6 +76,9 @@ export function useMentionQuery(
         return;
       }
       setState({ key: requestKey, result });
+      if (result.status === "ready" && result.kind === "mentions") {
+        setLastReady({ scope: scopeKey, entries: result.entries });
+      }
       if (result.status === "rebuilding" || result.status === "notCaughtUp") {
         timer = setTimeout(() => void load(), 150);
       }
@@ -76,11 +88,12 @@ export function useMentionQuery(
       lifetime.abort();
       clearTimeout(timer);
     };
-  }, [open, sessions, replica, host, parent, query, trimmed, requestKey]);
+  }, [open, sessions, replica, host, parent, query, trimmed, scopeKey, requestKey]);
 
   const matched = state?.key === requestKey ? state.result : undefined;
   return {
     result: matched,
+    previousEntries: lastReady?.scope === scopeKey ? lastReady.entries : undefined,
     loading:
       open &&
       trimmed !== "" &&
@@ -111,7 +124,14 @@ export function InlineMentionPopup({
   const panelRef = useRef<HTMLDivElement>(null);
   const query = session.trigger.query;
   const trimmed = query.trim();
-  const { result, loading } = useMentionQuery(true, sessions, replica, session.host, session.parent, query);
+  const { result, previousEntries, loading } = useMentionQuery(
+    true,
+    sessions,
+    replica,
+    session.host,
+    session.parent,
+    query,
+  );
   const recentNodes = trimmed === "" ? recentNodesFor(replica.id) : [];
   const { items, defaultActiveId } = buildMentionOptions(
     replica,
@@ -122,7 +142,40 @@ export function InlineMentionPopup({
     recentNodes,
     t,
     <Icon glyph={Plus} size="xs" />,
+    previousEntries,
   );
+
+  const commitChoice = (choice: InlineMentionChoice, forceInline: boolean) => {
+    if (!matchesLiveInlineTrigger(replica.readNodeHeader(session.host).name, session.trigger)) {
+      onDismiss();
+      return;
+    }
+    const completed = replica.execute(
+      completeInlineMention,
+      {
+        host: session.host,
+        parent: session.parent,
+        start: session.trigger.start,
+        end: session.trigger.end,
+        expectedText: `${session.trigger.prefix}${session.trigger.query}`,
+      },
+      choice,
+      { query: session.trigger.query, forceInline },
+    );
+    if (completed === undefined) {
+      onDismiss();
+      return;
+    }
+    if (completed.kind === "inline") {
+      onAccepted({ host: completed.host, caret: completed.caret });
+    } else {
+      onAccepted({
+        host: session.host,
+        caret: runsTextLength(replica.readNodeHeader(completed.node).name),
+        replacedWith: completed.reused ? undefined : completed.node,
+      });
+    }
+  };
 
   const controller = useSuggestionList({
     items,
@@ -130,42 +183,31 @@ export function InlineMentionPopup({
     defaultActiveId,
     keyBindings: MENTION_KEY_BINDINGS,
     onAccept: (item, modifiers) => {
-      if (!matchesLiveInlineTrigger(replica.readNodeHeader(session.host).name, session.trigger)) {
-        onDismiss();
-        return;
-      }
-      const { choice, forceInline } = resolveMentionAcceptance(items, item, modifiers);
-      const completed = replica.execute(
-        completeInlineMention,
-        {
-          host: session.host,
-          parent: session.parent,
-          start: session.trigger.start,
-          end: session.trigger.end,
-          expectedText: `${session.trigger.prefix}${session.trigger.query}`,
-        },
-        choice,
-        { query: session.trigger.query, forceInline },
-      );
-      if (completed === undefined) {
-        onDismiss();
-        return;
-      }
-      if (completed.kind === "inline") {
-        onAccepted({ host: completed.host, caret: completed.caret });
-      } else {
-        onAccepted({
-          host: session.host,
-          caret: runsTextLength(replica.readNodeHeader(completed.node).name),
-          replacedWith: completed.reused ? undefined : completed.node,
-        });
-      }
+      const { choice, forceInline } = resolveMentionItemChoice(item, modifiers);
+      commitChoice(choice, forceInline);
     },
     onDismiss,
   });
 
-  const latestKeyHandler = useRef(controller.handleKeyDown);
-  latestKeyHandler.current = controller.handleKeyDown;
+  const latestKeyHandler = useRef<(event: SuggestionKeyboardEvent) => boolean>(() => false);
+  latestKeyHandler.current = (event) =>
+    handleMentionKeyDown(event, {
+      items,
+      activeId: controller.activeId,
+      defaultActiveId,
+      loading,
+      onAcceptChoice: commitChoice,
+      onAcceptFreshDefault: (forceInline) => {
+        const fresh = resolveFreshDefaultMentionChoice(replica, session.host, session.parent, query);
+        if (fresh === undefined) {
+          onDismiss();
+        } else {
+          commitChoice(fresh, forceInline);
+        }
+      },
+      onDismiss,
+      forwardToController: controller.handleKeyDown,
+    });
   useLayoutEffect(() => {
     const forward = (event: SuggestionKeyboardEvent) => latestKeyHandler.current(event);
     keyHandlerRef.current = forward;

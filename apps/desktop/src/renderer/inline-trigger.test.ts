@@ -119,6 +119,64 @@ test("`@` obeys the reference boundary rule (start, space, punctuation, emoji, H
   }
 });
 
+test("a second valid `@` or `[[` inside an active session re-anchors the trigger while `#` stays inside an active `@` query", () => {
+  // Typing `see @Al` then ` @Bo` re-anchors to `@Bo`, preserving `see @Al `.
+  let state = createEditor([{ text: "see " }], 4);
+  state = typeText(state, "@Al");
+  deepStrictEqual(activeInlineTrigger(state), { kind: "mention", prefix: "@", start: 4, end: 7, query: "Al" });
+  state = typeText(state, " ");
+  deepStrictEqual(activeInlineTrigger(state), { kind: "mention", prefix: "@", start: 4, end: 8, query: "Al " });
+  state = typeText(state, "@");
+  deepStrictEqual(activeInlineTrigger(state), { kind: "mention", prefix: "@", start: 8, end: 9, query: "" });
+  state = typeText(state, "Bo");
+  deepStrictEqual(activeInlineTrigger(state), { kind: "mention", prefix: "@", start: 8, end: 11, query: "Bo" });
+
+  // A mid-word `@` (`see @Al@`) is not a valid boundary and does not re-anchor.
+  let midWord = createEditor([{ text: "see " }], 4);
+  midWord = typeText(midWord, "@Al");
+  midWord = typeText(midWord, "@");
+  deepStrictEqual(activeInlineTrigger(midWord), { kind: "mention", prefix: "@", start: 4, end: 8, query: "Al@" });
+
+  // Typing `#` inside an active `@` session keeps the mention session open (supports `@#Person` queries).
+  let tagInsideMention = createEditor([{ text: "see " }], 4);
+  tagInsideMention = typeText(tagInsideMention, "@");
+  tagInsideMention = typeText(tagInsideMention, "#Person");
+  deepStrictEqual(activeInlineTrigger(tagInsideMention), {
+    kind: "mention",
+    prefix: "@",
+    start: 4,
+    end: 12,
+    query: "#Person",
+  });
+
+  // Typing `[[` inside an active `@` session re-anchors to `[[`.
+  let bracketReanchor = createEditor([{ text: "see " }], 4);
+  bracketReanchor = typeText(bracketReanchor, "@Al ");
+  bracketReanchor = typeText(bracketReanchor, "[");
+  bracketReanchor = typeText(bracketReanchor, "[");
+  bracketReanchor = typeText(bracketReanchor, "Bo");
+  deepStrictEqual(activeInlineTrigger(bracketReanchor), {
+    kind: "mention",
+    prefix: "[[",
+    start: 8,
+    end: 12,
+    query: "Bo",
+  });
+
+  // Typing `@` or `#` inside an active `#tag` session re-anchors cleanly.
+  let tagToMention = createEditor([], 0);
+  tagToMention = typeText(tagToMention, "#tag ");
+  tagToMention = typeText(tagToMention, "@Bo");
+  deepStrictEqual(activeInlineTrigger(tagToMention), { kind: "mention", prefix: "@", start: 5, end: 8, query: "Bo" });
+
+  // IME flush inside an active `@Al` session committing ` @项目` re-anchors to `@项目`.
+  const activeBaseline = lineDocument([{ text: "see @Al" }]);
+  deepStrictEqual(
+    detectOpenedSessionFromDocs(activeBaseline, createEditor([{ text: "see @Al @项目" }], 11), undefined, "mention"),
+    { kind: "mention", prefix: "@", anchor: 8 },
+  );
+});
+
 test("`[[` opens a mention session on the second bracket even mid-word, tracks query, and closes when second bracket or leading space breaks it", () => {
   let state = createEditor([{ text: "foo" }], 3);
   state = typeText(state, "[");

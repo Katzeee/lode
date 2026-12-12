@@ -4,8 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { createRoot } from "react-dom/client";
 import { addWorkspaceArea, findOrCreateJournalPart, removeWorkspaceArea, type DocId, type Workspace } from "@lode/core";
 import { electronDragRegion } from "@cairn/host-electron";
-import { AppShell, Box, CairnTheme, Callout, Icon, Text, ToastProvider } from "@cairn/ui";
-import { CircleAlert } from "lucide-react";
+import { AppShell, Box, CairnTheme, Text, ToastProvider } from "@cairn/ui";
 import "@cairn/ui/styles.css";
 import "@cairn/ui/themes/patina.css";
 import "./outline.css";
@@ -16,7 +15,12 @@ import { createPinFor } from "./commands/pin.ts";
 import { exportWorkspaceEmergencySnapshot } from "./emergency-snapshot.ts";
 import { todayIsoDate } from "./journal-format.ts";
 import { OutlinePage } from "./outline.tsx";
-import { CloseTimeoutDialog, CorruptedWorkspaceView, WorkspaceChooserView } from "./recovery-views.tsx";
+import {
+  CloseTimeoutDialog,
+  CorruptedWorkspaceView,
+  ShellErrorCallout,
+  WorkspaceChooserView,
+} from "./recovery-views.tsx";
 import { SearchDialog } from "./search-dialog.tsx";
 import { WorkspaceSidebar } from "./sidebar.tsx";
 import { useDesktopNavigation } from "./use-desktop-navigation.ts";
@@ -184,16 +188,7 @@ function DesktopShell() {
   const exportEmergencySnapshot = () =>
     void exportWorkspaceEmergencySnapshot(desktop, view?.workspace ?? root, t).catch(problem);
 
-  const report = error !== undefined && (
-    <Callout.Root role="alert" tone="danger">
-      <Callout.Icon>
-        <Icon glyph={CircleAlert} size="sm" />
-      </Callout.Icon>
-      <Callout.Body>
-        <Callout.Text>{error}</Callout.Text>
-      </Callout.Body>
-    </Callout.Root>
-  );
+  const report = error !== undefined && <ShellErrorCallout message={error} />;
 
   const activeWorkspace = view?.workspace ?? root;
 

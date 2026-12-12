@@ -242,15 +242,14 @@ export function flushLineComposition(
     return;
   }
   const activeSession = activeInlineSession(active.state, props.inlineTriggers);
-  const openedSession =
-    activeSession === undefined ? detectOpenedSessionFromDocs(baseline, active.state, props.inlineTriggers) : undefined;
+  const openedSession = detectOpenedSessionFromDocs(baseline, active.state, props.inlineTriggers, activeSession?.kind);
   try {
     commitLineChange(
       baseline,
       active.state.doc,
       Math.max(0, active.state.selection.head - 1),
       props,
-      activeSession ?? openedSession,
+      openedSession ?? activeSession,
     );
   } catch {
     const end = baseline.content.size - 1;

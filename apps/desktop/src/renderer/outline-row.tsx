@@ -90,34 +90,35 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const fieldDefForIcon = isTuple ? line.definition : line.isFieldDefinition ? line.node : undefined;
   const lineNodeKey = addressKey(line.node);
   const fieldDefKey = fieldDefForIcon === undefined ? "" : addressKey(fieldDefForIcon);
-  const {
-    fieldDataType,
-    journalDate,
-    canInlineTag,
-    canInlineMention,
-    doneState,
-    availableOptional,
-    hasCustomChildView,
-  } = useWorkspaceRead(
-    replica,
-    () => ({
-      fieldDataType: fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType,
-      journalDate: line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined,
-      canInlineTag: !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node),
-      canInlineMention:
-        !closing && !line.hasAlias && !isTuple && replica.canMentionFromText(line.node, undefined, line.parent),
-      doneState: !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined,
-      availableOptional: expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [],
-      hasCustomChildView:
-        !isTrashRoot &&
-        !isTuple &&
-        (row.nodeView !== undefined
-          ? row.nodeView.config.viewType !== "outline"
-          : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline"),
-    }),
-    // prettier-ignore
-    [lineNodeKey, addressKey(line.parent), isTuple, line.kind, line.hasAlias, fieldDefKey, closing, isTrashRoot, expanded, row.nodeView?.config.viewType],
-  );
+  const { fieldDataType, journalDate, canInlineTag, doneState, availableOptional, hasCustomChildView } =
+    useWorkspaceRead(
+      replica,
+      () => ({
+        fieldDataType: fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType,
+        journalDate: line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined,
+        canInlineTag: !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node),
+        doneState: !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined,
+        availableOptional: expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [],
+        hasCustomChildView:
+          !isTrashRoot &&
+          !isTuple &&
+          (row.nodeView !== undefined
+            ? row.nodeView.config.viewType !== "outline"
+            : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline"),
+      }),
+      // prettier-ignore
+      [lineNodeKey, isTuple, line.kind, line.hasAlias, fieldDefKey, closing, isTrashRoot, expanded, row.nodeView?.config.viewType],
+    );
+  const canInlineMention =
+    !closing &&
+    !isTrashRoot &&
+    !line.hasAlias &&
+    line.canEditName &&
+    line.kind !== "tuple" &&
+    line.kind !== "chat" &&
+    line.kind !== "associatedData" &&
+    line.kind !== "metanode" &&
+    line.kind !== "viewDef";
   const insideSearch = inSearchExpression;
   const rawName = plainText(line.name);
   const isUnnamed = journalDate === undefined && rawName.trim() === "";
