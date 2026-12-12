@@ -174,3 +174,36 @@ test("suggestMentions matches local fallback ordering across Unicode case foldin
     w.close();
   }
 });
+
+test("search and suggestMentions match combining sequences that only precompose in lowercase (e.g. J+caron and precomposed ǰ)", () => {
+  const w = Workspace.create(1n);
+  const index = new SearchIndex(":memory:");
+  try {
+    const { home, library } = w.system;
+    const host = w.execute(create, home)!;
+    const decomposedUpper = w.execute(create, library)!;
+    w.execute(editText, decomposedUpper, [{ insert: "J\u030C" }]);
+    const precomposedLower = w.execute(create, library)!;
+    w.execute(editText, precomposedLower, [{ insert: "\u01F0" }]);
+
+    index.advance(w);
+
+    const expected = [decomposedUpper, precomposedLower].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+    for (const query of ["J\u030C", "j\u030C", "\u01F0"]) {
+      const fromNodes = index
+        .search(w, { type: "searchNodes", query, limit: 10 })
+        .map((entry) => entry.node)
+        .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      const fromDaemon = index
+        .suggestMentions(w, { type: "searchMentions", host, parent: home, query, limit: 10 })
+        .entries.map((entry) => entry.node);
+      const fromLocal = w.readLocalInlineMentionSuggestions(host, query, 10, home).entries.map((entry) => entry.node);
+      deepStrictEqual(fromNodes, expected);
+      deepStrictEqual(fromDaemon, expected);
+      deepStrictEqual(fromLocal, expected);
+    }
+  } finally {
+    index.close();
+    w.close();
+  }
+});

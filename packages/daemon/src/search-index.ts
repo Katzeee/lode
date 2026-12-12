@@ -13,7 +13,7 @@ import {
 } from "@lode/core";
 import type { SearchRequest } from "./protocol.ts";
 
-const schemaVersion = 3;
+const schemaVersion = 4;
 
 export class SearchIndex {
   readonly #path: string;
@@ -98,7 +98,10 @@ export class SearchIndex {
           continue;
         }
         const id = upsert.get(node, entry.name, JSON.stringify(entry.tags), Number(entry.isSupertag))!.id as number;
-        addTerms.run(id, [...new Set([entry.name, ...entry.tags].flatMap((text) => tokens(text)))].join(" "));
+        addTerms.run(
+          id,
+          [...new Set([entry.name, ...entry.tags].flatMap((text) => tokens(foldSearchText(text))))].join(" "),
+        );
         if (entry.isSupertag && entry.name.trim() !== "") {
           addTag.run(id);
         }
@@ -163,7 +166,7 @@ export class SearchIndex {
     const query = this.#db.prepare(
       `SELECT node, name, labels, is_supertag FROM nodes ${tagTable} ${matched} ${orderBy}`,
     );
-    const grams = [...new Set(tokens(term, Array.from(term).length > 1))];
+    const grams = [...new Set(tokens(term, true))];
     const rows = term === "" ? query.iterate() : query.iterate(grams.join(" AND "));
     for (const row of rows) {
       const node = row.node as NodeId;
@@ -273,8 +276,8 @@ function open(path: string): { db: DatabaseSync; cursor: unknown } {
 }
 
 /** ASCII tokens encode Unicode code points so FTS can match CJK bigrams as well as Latin substrings. */
-function tokens(text: string, onlyBigrams = false): string[] {
-  const points = Array.from(foldSearchText(text), (character) => character.codePointAt(0)!.toString(16));
+function tokens(folded: string, preferBigrams = false): string[] {
+  const points = Array.from(folded, (character) => character.codePointAt(0)!.toString(16));
   const bigrams = points.slice(1).map((point, index) => `b${points[index]}x${point}`);
-  return onlyBigrams ? bigrams : [...points.map((point) => `u${point}`), ...bigrams];
+  return preferBigrams && points.length > 1 ? bigrams : [...points.map((point) => `u${point}`), ...bigrams];
 }

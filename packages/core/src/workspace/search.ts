@@ -81,9 +81,9 @@ export function isInlineMentionSuggestionCandidate(graph: Graph, resolvedHost: N
   return kind !== "journal" && kind !== "journalPart" && kind !== "tuple" && !isPureDateRef(graph, node);
 }
 
-/** Normalizes and case-folds text identically across the local fallback and daemon FTS index. */
+/** Normalizes and case-folds text idempotently across the local fallback and daemon FTS index. */
 export function foldSearchText(text: string): string {
-  return text.normalize("NFC").toLowerCase();
+  return text.toLowerCase().normalize("NFC");
 }
 
 /**
