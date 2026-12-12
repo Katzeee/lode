@@ -3,7 +3,8 @@
 ## Design
 
 - Lode has no production data or released compatibility surface yet; update data formats, APIs,
-  and callers directly in place.
+  and callers directly in place, rebuild dev workspaces rather than migrating old state, and keep
+  compatibility shims and legacy fallback paths out of the codebase.
 - Trace production consumers and walk a representative future change before adding or deleting an
   abstraction. Delete speculative machinery with no consumer; keep explicit seams, exhaustive
   dispatch, and atomic state boundaries that keep future operations local.
