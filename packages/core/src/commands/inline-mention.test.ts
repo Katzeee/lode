@@ -13,6 +13,7 @@ import {
   insertReference,
   isProjected,
   move,
+  removeTag,
   setAlias,
   setShowCheckbox,
   setViewType,
@@ -806,5 +807,78 @@ test("cutting a UTF-16 surrogate pair refuses before allocation, leaving Library
     equal(w.canRedo(), true);
   } finally {
     w.close();
+  }
+});
+
+test("stale completion under a vanished projected template branch refuses for both projected children and shared referenced nodes", () => {
+  for (const removal of ["untag", "moveGroup"] as const) {
+    const a = Workspace.create(1n);
+    const { home, library } = a.system;
+    const instance = named(a, home, "Instance");
+    const tag = a.execute(createAndApplyTag, [instance], "Template")!;
+    const group = named(a, tag, "Group");
+    const projectedLeafSource = named(a, group, "@Alice");
+    const sharedNode = named(a, home, "@Bob");
+    ok(a.execute(insertReference, { workspace: a.id, node: sharedNode }, { kind: "insert", parent: group }));
+    const otherParent = named(a, home, "Elsewhere");
+
+    const projectedGroup = a.readOutline(instance).rows[0]!.node;
+    ok(isProjected(projectedGroup));
+    const groupRows = a.readOutline(projectedGroup).rows;
+    const projectedChild = groupRows[0]!.node;
+    const sharedChild = groupRows[1]!.node;
+    ok(isProjected(projectedChild));
+    equal(sharedChild, sharedNode);
+
+    const baseVersion = a.version();
+    const b = Workspace.open(a.snapshot(), 2n);
+    try {
+      ok(
+        removal === "untag"
+          ? b.execute(removeTag, [instance], tag)
+          : b.execute(move, { parent: tag, node: group }, otherParent),
+      );
+      a.importUpdates(b.exportUpdates(baseVersion));
+      deepStrictEqual(a.readOutline(instance).rows, []);
+
+      // Seed redo availability to verify rejections never clear Redo.
+      named(a, home, "Temp");
+      ok(a.undo());
+      equal(a.canRedo(), true);
+      const beforeVersion = a.version();
+
+      equal(a.canMentionFromText(projectedChild), false);
+      equal(a.canMentionFromText(projectedChild, undefined, projectedGroup), false);
+      equal(a.canMentionFromText(sharedChild, undefined, projectedGroup), false);
+
+      equal(
+        a.execute(
+          completeInlineMention,
+          { host: projectedChild, parent: projectedGroup, start: 0, end: 6, expectedText: "@Alice" },
+          { kind: "create", name: "Alice" },
+          { query: "Alice" },
+        ),
+        undefined,
+      );
+      equal(
+        a.execute(
+          completeInlineMention,
+          { host: sharedChild, parent: projectedGroup, start: 0, end: 4, expectedText: "@Bob" },
+          { kind: "create", name: "Bob" },
+          { query: "Bob" },
+        ),
+        undefined,
+      );
+
+      deepStrictEqual(a.version(), beforeVersion);
+      deepStrictEqual(a.readOutline(instance).rows, []);
+      deepStrictEqual(a.readNodeHeader(projectedLeafSource).name, [{ text: "@Alice" }]);
+      deepStrictEqual(a.readNodeHeader(sharedNode).name, [{ text: "@Bob" }]);
+      deepStrictEqual(a.readOutline(library).rows, []);
+      equal(a.canRedo(), true);
+    } finally {
+      a.close();
+      b.close();
+    }
   }
 });

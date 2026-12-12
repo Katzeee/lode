@@ -67,8 +67,9 @@ export type InlineMentionResult =
  * 1. **Whole-line create reuse (`Ke` / `Vat`)**: when `choice.kind === "create"` and `host` is a
  *    simple owned line under `parent` eligible for reuse in `Library`, keeps the same node ID,
  *    lists it at the end of `Library`, moves its owner to `Library`, trims its name via a minimal
- *    CRDT delta (so concurrent whole-line Creates converge on one copy of the text), and leaves the
- *    original slot under `parent` as a reference.
+ *    CRDT delta (so concurrent whole-line Creates whose cleaned name sits intact in the existing
+ *    text converge without duplicating it), and leaves the original slot under `parent` as a
+ *    reference.
  * 2. **Resolve or create target (`x9e(createInStash: true)`)**: uses `choice.node` for an existing
  *    target, or allocates a new node at the end of `Library` for `create`.
  * 3. **Place target (`Ue` / `S9e`)**: when `host` is a simple owned line under `parent` whose whole
@@ -230,8 +231,11 @@ function sanitizeCreateName(raw: string): string {
 }
 
 /**
- * Computes a minimal CRDT-friendly text delta transforming `raw` into `next` while preserving
- * existing character identities so concurrent identical whole-line Creates converge on one copy.
+ * Computes a minimal CRDT text delta transforming `raw` into `next`. When `next` already appears
+ * intact after any leading `@` / `[[` trigger, only surrounding prefix/suffix characters are deleted
+ * (preserving every character's CRDT identity so concurrent identical whole-line Creates converge on
+ * one copy). When new characters must be inserted (e.g. control-character replacement), standard
+ * Loro CRDT text insertion merge applies.
  */
 function minimalNameDelta(raw: string, next: string): Delta<string>[] {
   if (raw === next) {

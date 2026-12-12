@@ -37,10 +37,22 @@ function isInTrashAt(graph: Graph, address: NodeAddress): boolean {
 }
 
 /**
+ * Whether `address` currently resolves to a live, non-trashed node: a stored node must be present
+ * and outside Trash, and a projected address must still be shown by its live, non-trashed instance.
+ */
+function isLiveAddress(graph: Graph, address: NodeAddress): boolean {
+  const resolved = resolveAddress(graph, address);
+  if (isInTrashAt(graph, resolved)) {
+    return false;
+  }
+  return isProjected(resolved) ? showsProjectedRow(graph, resolved) : isPresent(graph, resolved);
+}
+
+/**
  * Whether inline `@` mention completion is allowed on `host` (within `parent`'s outline occurrence
- * when `parent` is provided, or standalone when omitted): live, outside Trash, editable as its own
- * name (not an alias, tuple label, chat, or internal metadata container), and still shown under
- * `parent` when an occurrence parent is given.
+ * when `parent` is provided, or standalone when omitted): both host and optional parent must be
+ * live outside Trash, the host must be editable as its own name (not an alias, tuple label, chat,
+ * or internal metadata container), and still shown under `parent` when an occurrence parent is given.
  */
 export function canCompleteInlineMention(graph: Graph, host: NodeAddress, parent?: NodeAddress): boolean {
   const resolvedHost = resolveAddress(graph, host);
@@ -51,21 +63,20 @@ export function canCompleteInlineMention(graph: Graph, host: NodeAddress, parent
     kind === "associatedData" ||
     kind === "metanode" ||
     kind === "viewDef" ||
-    isInTrashAt(graph, resolvedHost)
+    !isLiveAddress(graph, resolvedHost)
   ) {
     return false;
   }
   if (parent !== undefined) {
     const resolvedParent = resolveAddress(graph, parent);
     return (
-      !isInTrashAt(graph, resolvedParent) &&
+      isLiveAddress(graph, resolvedParent) &&
       shownUnder(graph, resolvedParent, resolvedHost) &&
       lineTextTarget(graph, resolvedParent, resolvedHost).kind === "name" &&
       canEditLineText(graph, resolvedParent, resolvedHost)
     );
   }
-  const visible = isProjected(resolvedHost) ? showsProjectedRow(graph, resolvedHost) : isPresent(graph, resolvedHost);
-  return visible && canEditName(graph, endOf(resolvedHost));
+  return canEditName(graph, endOf(resolvedHost));
 }
 
 /**
