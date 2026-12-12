@@ -59,6 +59,7 @@ test(
       applicationProcess = application.process();
       await watchSpawn(application);
       const reopened = await application.firstWindow();
+      await expandRestoredParent(reopened);
       await expectOutline(reopened, [
         ["English", 0],
         ["中文", 1],
@@ -96,6 +97,7 @@ test(
       application = await launch(profile);
       applicationProcess = application.process();
       const recovered = await application.firstWindow();
+      await expandRestoredParent(recovered);
       await expectOutline(recovered, [
         ["English", 0],
         ["中文离线😀", 1],
@@ -427,6 +429,15 @@ function leased(path: string, peer: number) {
     return db.prepare("SELECT state, counter FROM peer_leases WHERE peer_id = ?").get(peer);
   } finally {
     db.close();
+  }
+}
+
+// Indenting opens the parent in the current pane, but a new window starts with ordinary rows collapsed.
+async function expandRestoredParent(page: Page): Promise<void> {
+  const outline = page.getByRole("list", { name: "Workspace 大纲", exact: true });
+  const parent = outline.getByRole("listitem").first();
+  if ((await parent.getAttribute("data-expanded", { timeout: 10_000 })) === "false") {
+    await parent.getByRole("button", { name: "展开节点", exact: true }).click();
   }
 }
 
