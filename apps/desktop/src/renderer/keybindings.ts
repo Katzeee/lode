@@ -1,17 +1,10 @@
 // Purpose: Declares the desktop shortcut table, platform-aware matcher, override resolution, and display formatting.
 
-export type KeybindingScope = "global" | "outline" | "format";
-export type KeybindingPlatform = "mac" | "other";
+import { matchesKeyChord, type KeyChord, type KeyEventLike, type KeyPlatform } from "@cairn/input";
 
-export type KeyChord = Readonly<{
-  key: string;
-  code?: string;
-  mod?: boolean;
-  alt?: boolean;
-  shift?: boolean;
-  ctrl?: boolean;
-  meta?: boolean;
-}>;
+export type { KeyChord };
+export type KeybindingScope = "global" | "outline" | "format";
+export type KeybindingPlatform = KeyPlatform;
 
 export type CommandId =
   | "command.openLine"
@@ -58,14 +51,7 @@ export type KeybindingDefinition = Readonly<{
 
 export type KeybindingOverrides = Readonly<Partial<Record<CommandId, readonly KeyChord[]>>>;
 
-export type KeyboardEventLike = Readonly<{
-  key: string;
-  code?: string;
-  ctrlKey: boolean;
-  metaKey: boolean;
-  altKey: boolean;
-  shiftKey: boolean;
-}>;
+export type KeyboardEventLike = KeyEventLike;
 
 export const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
 export const currentPlatform: KeybindingPlatform = isMac ? "mac" : "other";
@@ -195,21 +181,7 @@ export function matchesChord(
   chord: KeyChord,
   platform: KeybindingPlatform = currentPlatform,
 ): boolean {
-  const expectedCtrl = chord.ctrl ?? (chord.mod === true && platform === "other");
-  const expectedMeta = chord.meta ?? (chord.mod === true && platform === "mac");
-  const expectedAlt = chord.alt ?? false;
-  const expectedShift = chord.shift ?? false;
-  if (
-    event.ctrlKey !== expectedCtrl ||
-    event.metaKey !== expectedMeta ||
-    event.altKey !== expectedAlt ||
-    event.shiftKey !== expectedShift
-  ) {
-    return false;
-  }
-  const keyMatches =
-    event.key.length === 1 ? event.key.toLowerCase() === chord.key.toLowerCase() : event.key === chord.key;
-  return keyMatches || (chord.code !== undefined && event.code === chord.code);
+  return matchesKeyChord(event, chord, platform);
 }
 
 export function matchCommand(

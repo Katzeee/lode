@@ -1,4 +1,4 @@
-// Purpose: Handles caret-local outline editor actions (including cross-view vertical focus) and delegates all shared structural, navigation, done, and tag shortcuts to the Command Registry.
+// Purpose: Handles caret-local outline editor actions, selection-mode keyboard dispatch, and logical vertical navigation through the FocusScope stack.
 
 import {
   deleteOccurrence,
@@ -9,7 +9,11 @@ import {
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
+import type { KeyEventLike } from "@cairn/input";
+import { isRegistryCommandId } from "./commands/registry.ts";
 import type { RegistryCommandId } from "./commands/types.ts";
+import { resolveOutlineVerticalTarget } from "./spatial-navigation.ts";
+import { matchCommand } from "./keybindings.ts";
 import type { LineAction, LineRange } from "./line-editor.tsx";
 import type { OutlineSelection } from "./outline-selection.ts";
 import {
@@ -120,6 +124,40 @@ export function runDraftAction(
   return false;
 }
 
+export type SelectedRowsKeyDispatchOptions = Readonly<{
+  hasSelection: boolean;
+  stepSelection: (direction: "up" | "down") => boolean;
+  moveFromSelection?: (direction: "up" | "down") => boolean;
+  executeSelectedCommand: (id: RegistryCommandId) => boolean;
+}>;
+
+/**
+ * Unified keyboard dispatcher when an outline/table surface owns an active item selection
+ * (used identically by non-textbox FocusScope keydown and blurred selection recovery).
+ */
+export function dispatchSelectedRowsKeyDown(event: KeyEventLike, options: SelectedRowsKeyDispatchOptions): boolean {
+  if (!options.hasSelection) {
+    return false;
+  }
+  const outlineCmd = matchCommand(event, "outline");
+  if (outlineCmd === undefined) {
+    return false;
+  }
+  if (outlineCmd === "outline.selectUp" || outlineCmd === "outline.selectDown") {
+    return options.stepSelection(outlineCmd === "outline.selectUp" ? "up" : "down");
+  }
+  if (outlineCmd === "outline.moveUp" || outlineCmd === "outline.moveDown") {
+    return options.moveFromSelection?.(outlineCmd === "outline.moveUp" ? "up" : "down") ?? false;
+  }
+  const mapped: RegistryCommandId | undefined =
+    outlineCmd === "outline.backspaceStart" || outlineCmd === "outline.deleteEnd"
+      ? "outline.deleteNode"
+      : isRegistryCommandId(outlineCmd)
+        ? outlineCmd
+        : undefined;
+  return mapped !== undefined && options.executeSelectedCommand(mapped);
+}
+
 export type ActionContext = Readonly<{
   replica: Workspace;
   visible: readonly TreeRow[];
@@ -128,8 +166,7 @@ export type ActionContext = Readonly<{
   selectedTopLevel: readonly TreeRow[];
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
   moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
-  moveFocusVerticalPath?: (pathKey: string, direction: "up" | "down", range: LineRange) => void;
-  resolveVerticalTarget?: (pathKey: string, direction: "up" | "down") => string | undefined;
+  onBoundaryNavigate?: (direction: "up" | "down", range: LineRange) => boolean;
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   executeCommand: (id: RegistryCommandId, row: TreeRow, range: LineRange) => boolean;
@@ -146,8 +183,7 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     selectedTopLevel,
     directFocus,
     moveFocusVertical,
-    moveFocusVerticalPath,
-    resolveVerticalTarget,
+    onBoundaryNavigate,
     resetGoal,
     executeCommand,
     onStepSelection,
@@ -218,30 +254,24 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       if (hasMulti) {
         onClearSelection?.();
       }
-      const domTarget = resolveVerticalTarget?.(pathKey, "up");
-      if (domTarget !== undefined && moveFocusVerticalPath !== undefined) {
-        moveFocusVerticalPath(domTarget, "up", range);
-        break;
-      }
-      const previous = index > 0 ? visible[index - 1] : undefined;
+      const previous = resolveOutlineVerticalTarget(visible, pathKey, "up");
       if (previous !== undefined) {
         moveFocusVertical(previous.line.node, "up", range, previous.pathKey);
+        break;
       }
+      onBoundaryNavigate?.("up", range);
       break;
     }
     case "outline.moveDown": {
       if (hasMulti) {
         onClearSelection?.();
       }
-      const domTarget = resolveVerticalTarget?.(pathKey, "down");
-      if (domTarget !== undefined && moveFocusVerticalPath !== undefined) {
-        moveFocusVerticalPath(domTarget, "down", range);
-        break;
-      }
-      const next = index >= 0 ? visible[index + 1] : undefined;
+      const next = resolveOutlineVerticalTarget(visible, pathKey, "down");
       if (next !== undefined) {
         moveFocusVertical(next.line.node, "down", range, next.pathKey);
+        break;
       }
+      onBoundaryNavigate?.("down", range);
       break;
     }
     case "outline.selectUp":

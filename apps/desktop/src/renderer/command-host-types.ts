@@ -1,7 +1,8 @@
-// Purpose: Declares the desktop CommandHostApi, ActiveCommandSurface, and provider environment contracts.
+// Purpose: Declares the desktop CommandHostApi, FocusScope surface payload, and provider environment contracts.
 
 import type { ReactNode } from "react";
 import type { DocId, NodeAddress, NodeId, Workspace } from "@lode/core";
+import type { FocusScopeRegistry } from "@cairn/input";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
 import type { PinFor } from "./commands/pin.ts";
@@ -14,21 +15,23 @@ import type {
   RegistryCommandId,
 } from "./commands/types.ts";
 import type { InlineTrigger } from "./inline-trigger.ts";
+import type { LineRange } from "./line-editor-events.ts";
 import type { InlineAnchorRect, InlineCompletionAccepted } from "./use-inline-completion-host.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
-export type ActiveCommandSurface = Readonly<{
-  id: string;
-  getTarget: () => CommandTarget | undefined;
+export type SurfaceScopeData = Readonly<{
+  getTarget?: () => CommandTarget | undefined;
   getView?: () => CommandViewContext | undefined;
-  stepSelection?: (direction: "up" | "down") => boolean;
   copySelectedRows?: (event: ClipboardEvent) => boolean;
   clearSelection?: () => void;
+  focusEdge?: (edge: "first" | "last", range?: LineRange) => boolean;
+  stepSelectionForPath?: (pathKey: string, direction: "up" | "down") => boolean;
 }>;
 
 export type CommandHostApi = Readonly<{
   ui: CommandUiActions;
+  scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
   inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
   buildContext: (
     target: CommandTarget,
@@ -48,8 +51,6 @@ export type CommandHostApi = Readonly<{
     onCreatedSupertag?: (node: NodeAddress, caret: number) => void,
   ) => void;
   clearPageContext: (token: symbol) => void;
-  setActiveSurface: (surface: ActiveCommandSurface) => void;
-  clearActiveSurface: (id: string) => void;
   handleInlineTrigger: (
     editorId: symbol,
     replica: Workspace,

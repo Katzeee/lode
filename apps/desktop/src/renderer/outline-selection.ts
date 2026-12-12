@@ -1,104 +1,79 @@
-// Purpose: Manages occurrence-path outline multi-selection, Shift range stepping, top-level filtering, and drag-box intersection.
+// Purpose: Bridges @cairn/input three-state SurfaceSelectionState with Lode's occurrence-path outline multi-selection, top-level filtering, and path remapping.
 
 import { addressKey, type MovedOccurrence, type NodeAddress, type Workspace } from "@lode/core";
+import {
+  clearSelection,
+  EMPTY_SURFACE_STATE,
+  hasItemSelection,
+  isItemExplicitlySelected,
+  pruneSurfaceSelection,
+  selectedItemKeys,
+  selectItemRange,
+  selectSingleItem,
+  setContextAnchor,
+  setCursor,
+  setItemSelection,
+  stepItemSelection,
+  toggleItemSelection,
+  type SelectionDirection,
+  type SurfaceSelectionState,
+} from "@cairn/input";
 import { stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
 
-export type SelectionDirection = "forward" | "backward";
+export { clearSelection, setContextAnchor, setCursor, type SelectionDirection };
 
-export type OutlineSelection = Readonly<{
-  paths: ReadonlySet<string>;
-  anchorKey?: string;
-  focusKey?: string;
-  direction: SelectionDirection;
-}>;
+/** Alias preserving concise domain naming while backed directly by @cairn/input's orthogonal three-state model. */
+export type OutlineSelection = SurfaceSelectionState;
 
-export const EMPTY_SELECTION: OutlineSelection = {
-  paths: new Set<string>(),
-  direction: "forward",
-};
+export const EMPTY_SELECTION: OutlineSelection = EMPTY_SURFACE_STATE;
 
 export function hasSelection(selection: OutlineSelection): boolean {
-  return selection.paths.size > 0;
+  return hasItemSelection(selection);
 }
 
-export function selectSinglePath(pathKey: string): OutlineSelection {
-  return {
-    paths: new Set([pathKey]),
-    anchorKey: pathKey,
-    focusKey: pathKey,
-    direction: "forward",
-  };
+export function selectionPaths(selection: OutlineSelection): ReadonlySet<string> {
+  return selectedItemKeys(selection);
+}
+
+export function selectSinglePath(pathKey: string, base: OutlineSelection = EMPTY_SELECTION): OutlineSelection {
+  return selectSingleItem(base, pathKey);
 }
 
 export function toggleSelectedPath(selection: OutlineSelection, pathKey: string): OutlineSelection {
-  const next = new Set(selection.paths);
-  if (next.has(pathKey)) {
-    next.delete(pathKey);
-    if (next.size === 0) {
-      return EMPTY_SELECTION;
-    }
-    return {
-      paths: next,
-      anchorKey: selection.anchorKey === pathKey ? [...next].at(-1) : selection.anchorKey,
-      focusKey: selection.focusKey === pathKey ? [...next].at(-1) : selection.focusKey,
-      direction: selection.direction,
-    };
-  }
-  next.add(pathKey);
-  return {
-    paths: next,
-    anchorKey: selection.anchorKey ?? pathKey,
-    focusKey: pathKey,
-    direction: selection.direction,
-  };
+  return toggleItemSelection(selection, pathKey);
 }
 
-export function selectPathRange(visible: readonly TreeRow[], anchorKey: string, targetKey: string): OutlineSelection {
-  const anchorIndex = visible.findIndex((row) => row.pathKey === anchorKey);
-  const targetIndex = visible.findIndex((row) => row.pathKey === targetKey);
-  if (anchorIndex < 0 || targetIndex < 0) {
-    return targetIndex >= 0 ? selectSinglePath(targetKey) : EMPTY_SELECTION;
-  }
-  const start = Math.min(anchorIndex, targetIndex);
-  const end = Math.max(anchorIndex, targetIndex);
-  const paths = new Set<string>();
-  for (let i = start; i <= end; i++) {
-    paths.add(visible[i]!.pathKey);
-  }
-  return {
-    paths,
+export function selectPathRange(
+  visible: readonly TreeRow[],
+  anchorKey: string,
+  targetKey: string,
+  base: OutlineSelection = EMPTY_SELECTION,
+): OutlineSelection {
+  return selectItemRange(
+    base,
+    visible.map((row) => row.pathKey),
     anchorKey,
-    focusKey: targetKey,
-    direction: targetIndex >= anchorIndex ? "forward" : "backward",
-  };
+    targetKey,
+  );
 }
 
+/**
+ * Steps Shift+Arrow node selection. Matches the reference system (`nC`): the first press from an
+ * empty selection selects the current row only, and subsequent presses extend or shrink the range.
+ */
 export function stepShiftSelection(
   selection: OutlineSelection,
   visible: readonly TreeRow[],
   fallbackRowKey: string,
   direction: "up" | "down",
 ): OutlineSelection {
-  if (visible.length === 0) {
-    return EMPTY_SELECTION;
-  }
-  const delta = direction === "down" ? 1 : -1;
-  if (!hasSelection(selection)) {
-    const startIndex = visible.findIndex((row) => row.pathKey === fallbackRowKey);
-    if (startIndex < 0) {
-      return EMPTY_SELECTION;
-    }
-    const nextIndex = Math.max(0, Math.min(visible.length - 1, startIndex + delta));
-    return selectPathRange(visible, visible[startIndex]!.pathKey, visible[nextIndex]!.pathKey);
-  }
-  const anchorKey = selection.anchorKey ?? fallbackRowKey;
-  const focusKey = selection.focusKey ?? fallbackRowKey;
-  const focusIndex = visible.findIndex((row) => row.pathKey === focusKey);
-  if (focusIndex < 0) {
-    return selectSinglePath(fallbackRowKey);
-  }
-  const nextIndex = Math.max(0, Math.min(visible.length - 1, focusIndex + delta));
-  return selectPathRange(visible, anchorKey, visible[nextIndex]!.pathKey);
+  return stepItemSelection(
+    selection,
+    visible.map((row) => row.pathKey),
+    fallbackRowKey,
+    direction,
+    { selectCurrentFirst: true },
+  );
 }
 
 /**
@@ -111,61 +86,40 @@ export function selectAllVisibleRows(
   currentPathKey?: string,
 ): OutlineSelection {
   if (visible.length === 0) {
-    return EMPTY_SELECTION;
+    return clearSelection(selection);
   }
+  const activeKeys = selectedItemKeys(selection);
   if (currentPathKey !== undefined) {
     const current = visible.find((row) => row.pathKey === currentPathKey);
     if (current !== undefined) {
       const parentPrefix = parentPathPrefix(current.pathKey);
       const siblings = visible.filter((row) => parentPathPrefix(row.pathKey) === parentPrefix);
-      const allSiblingsSelected = siblings.length > 0 && siblings.every((row) => selection.paths.has(row.pathKey));
+      const allSiblingsSelected = siblings.length > 0 && siblings.every((row) => activeKeys.has(row.pathKey));
       if (!allSiblingsSelected && siblings.length < visible.length) {
-        return {
-          paths: new Set(siblings.map((row) => row.pathKey)),
-          anchorKey: siblings[0]!.pathKey,
-          focusKey: siblings.at(-1)!.pathKey,
-          direction: "forward",
-        };
+        return setItemSelection(
+          selection,
+          siblings.map((row) => row.pathKey),
+          "forward",
+          siblings[0]!.pathKey,
+          siblings.at(-1)!.pathKey,
+        );
       }
     }
   }
-  return {
-    paths: new Set(visible.map((row) => row.pathKey)),
-    anchorKey: visible[0]!.pathKey,
-    focusKey: visible.at(-1)!.pathKey,
-    direction: "forward",
-  };
+  return setItemSelection(
+    selection,
+    visible.map((row) => row.pathKey),
+    "forward",
+    visible[0]!.pathKey,
+    visible.at(-1)!.pathKey,
+  );
 }
 
 export function pruneSelection(selection: OutlineSelection, visible: readonly TreeRow[]): OutlineSelection {
-  if (!hasSelection(selection)) {
-    return selection;
-  }
-  const live = new Set(visible.map((row) => row.pathKey));
-  let changed = false;
-  const next = new Set<string>();
-  for (const key of selection.paths) {
-    if (live.has(key)) {
-      next.add(key);
-    } else {
-      changed = true;
-    }
-  }
-  if (!changed) {
-    return selection;
-  }
-  if (next.size === 0) {
-    return EMPTY_SELECTION;
-  }
-  const remaining = visible.filter((row) => next.has(row.pathKey));
-  return {
-    paths: next,
-    anchorKey:
-      selection.anchorKey !== undefined && next.has(selection.anchorKey) ? selection.anchorKey : remaining[0]?.pathKey,
-    focusKey:
-      selection.focusKey !== undefined && next.has(selection.focusKey) ? selection.focusKey : remaining.at(-1)?.pathKey,
-    direction: selection.direction,
-  };
+  return pruneSurfaceSelection(
+    selection,
+    visible.map((row) => row.pathKey),
+  );
 }
 
 function hasSelectedAncestor(paths: ReadonlySet<string>, pathKey: string): boolean {
@@ -187,7 +141,7 @@ export function parentPathPrefix(pathKey: string): string {
 
 /** True when the row itself or any of its ancestors is selected (matches reference visual highlight). */
 export function isRowEffectivelySelected(selection: OutlineSelection, pathKey: string): boolean {
-  return selection.paths.has(pathKey) || hasSelectedAncestor(selection.paths, pathKey);
+  return isItemExplicitlySelected(selection, pathKey) || hasSelectedAncestor(selectedItemKeys(selection), pathKey);
 }
 
 export type FocusRetentionContext = Readonly<{
@@ -202,30 +156,35 @@ export function shouldClearSelectionOnFocusTarget(
   context: FocusRetentionContext,
 ): boolean {
   return (
-    hasSelection(selection) &&
+    hasItemSelection(selection) &&
     !context.inOverlay &&
-    !(context.isOwnRowTextbox && context.rowPathKey !== undefined && selection.paths.has(context.rowPathKey))
+    !(
+      context.isOwnRowTextbox &&
+      context.rowPathKey !== undefined &&
+      isItemExplicitlySelected(selection, context.rowPathKey)
+    )
   );
 }
 
 /** Every explicitly selected row in visible order (used by node-property commands like Done and Tag). */
 export function resolveSelectedRows(selection: OutlineSelection, visible: readonly TreeRow[]): TreeRow[] {
-  return !hasSelection(selection) ? [] : visible.filter((row) => selection.paths.has(row.pathKey));
+  const paths = selectedItemKeys(selection);
+  return paths.size === 0 ? [] : visible.filter((row) => paths.has(row.pathKey));
 }
 
 /** Selected rows in visible order with descendants of already-selected ancestors excluded (for tree moves/deletes). */
 export function resolveTopLevelRows(selection: OutlineSelection, visible: readonly TreeRow[]): TreeRow[] {
-  return !hasSelection(selection)
+  const paths = selectedItemKeys(selection);
+  return paths.size === 0
     ? []
-    : visible.filter((row) => selection.paths.has(row.pathKey) && !hasSelectedAncestor(selection.paths, row.pathKey));
+    : visible.filter((row) => paths.has(row.pathKey) && !hasSelectedAncestor(paths, row.pathKey));
 }
 
 /**
  * Remaps selected occurrence paths after a structural batch move using Core's exact `{ from, to, effect }`
  * result so:
  * - moving one occurrence never widens selection to other occurrences of the same node,
- * - outdenting an occurrence targeted under two grandparents only remaps the winning grandparent's path
- *   (dropping the non-winning occurrence instead of fabricating a match to an unselected direct reference),
+ * - outdenting an occurrence targeted under two grandparents only remaps the winning grandparent's path,
  * - `"referenced"` effects (live-search outdent) keep selection on the original search path.
  */
 export function remapMovedSelectionPaths(
@@ -266,7 +225,7 @@ export function remapMovedSelectionPaths(
     topRemap.set(row.pathKey, nextPath);
   }
   const remapped: string[] = [];
-  for (const pathKey of selection.paths) {
+  for (const pathKey of selectedItemKeys(selection)) {
     if (dropped.has(pathKey)) {
       continue;
     }

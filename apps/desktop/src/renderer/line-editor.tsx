@@ -26,7 +26,12 @@ import {
   type CompositionState,
   type LineEditorProps,
 } from "./line-editor-events.ts";
-import { handleLineBeforeInput, handleLineKeyDown, handleNonTextSelectionInput } from "./line-shortcuts.ts";
+import {
+  handleLineBeforeInput,
+  handleLineKeyDown,
+  handleNonTextSelectionInput,
+  isModifierRowSelectionMouseDown,
+} from "./line-shortcuts.ts";
 import { createPointerSelectionTracker, reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
 
@@ -103,6 +108,10 @@ export function LineEditor(props: LineEditorProps) {
         },
         mousedown: (active, event) => {
           current.current.props.onResetGoal?.();
+          if (isModifierRowSelectionMouseDown(event)) {
+            event.preventDefault();
+            return true;
+          }
           if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
             current.current.props.onClearSelection?.();
           }
@@ -273,6 +282,7 @@ export function LineEditor(props: LineEditorProps) {
       emitInlineTrigger(view, editorIdRef.current, props, composition.current);
       reportLineSelectionToolbar(view, editorIdRef.current, props, composition.current, toolbarRef.current, "sync");
     }
+    // prettier-ignore
   }, [
     props.runs,
     props.writable,
@@ -304,7 +314,5 @@ export function LineEditor(props: LineEditorProps) {
     applyEditorFocus(view, props.focus);
   }, [props.focus]);
 
-  return (
-    <div className="lode-line-editor" data-inline={props.inline || undefined} data-nav-key={props.navKey} ref={host} />
-  );
+  return <div className="lode-line-editor" data-inline={props.inline || undefined} ref={host} />;
 }

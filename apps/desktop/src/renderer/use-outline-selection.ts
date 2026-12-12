@@ -1,4 +1,4 @@
-// Purpose: Manages outline selection state, Shift/Cmd click selection, Shift+Arrow stepping, and cross-row drag selection without re-rendering on single-row focus moves.
+// Purpose: Manages three-state outline selection (cursor, batch selection, transient context anchor), Shift/Cmd click, Shift+Arrow stepping, and delegates marquee drag.
 
 import {
   useCallback,
@@ -10,23 +10,27 @@ import {
   type RefObject,
 } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
+import { setItemSelection } from "@cairn/input";
 import type { FocusController } from "./focus-controller.ts";
 import {
+  clearSelection,
   EMPTY_SELECTION,
   hasSelection,
-  intersectingRowPathKeys,
   pruneSelection,
   resolveSelectedRows,
   resolveTopLevelRows,
   selectAllVisibleRows,
+  selectionPaths,
   selectPathRange,
   selectSinglePath,
+  setContextAnchor,
+  setCursor,
   shouldClearSelectionOnFocusTarget,
   stepShiftSelection,
   toggleSelectedPath,
   type OutlineSelection,
-  type RowVerticalBounds,
 } from "./outline-selection.ts";
+import { useOutlineMarquee } from "./use-outline-marquee.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
@@ -36,8 +40,17 @@ type Options = Readonly<{
   visibleIndex: ReadonlyMap<string, number>;
   rootRef: RefObject<HTMLDivElement | null>;
   focusController: FocusController;
+  allowPageMarquee?: boolean;
+  delegateMultiSelectToParent?: boolean;
   onActivateSurface: () => void;
 }>;
+
+const dismissTextCaret = () => {
+  if (document.activeElement instanceof HTMLElement && document.activeElement.closest('[role="textbox"]') !== null) {
+    document.activeElement.blur();
+  }
+  window.getSelection()?.removeAllRanges();
+};
 
 export function useOutlineSelection({
   replica,
@@ -46,6 +59,8 @@ export function useOutlineSelection({
   visibleIndex,
   rootRef,
   focusController,
+  allowPageMarquee = false,
+  delegateMultiSelectToParent = false,
   onActivateSurface,
 }: Options) {
   const [rawSelection, setRawSelection] = useState<OutlineSelection>(EMPTY_SELECTION);
@@ -70,12 +85,15 @@ export function useOutlineSelection({
     const retainedSet = new Set(retained);
     const matched = visible.filter((row) => retainedSet.has(row.pathKey));
     if (matched.length > 0) {
-      setRawSelection({
-        paths: new Set(matched.map((row) => row.pathKey)),
-        anchorKey: matched[0]!.pathKey,
-        focusKey: matched.at(-1)!.pathKey,
-        direction: "forward",
-      });
+      setRawSelection((current) =>
+        setItemSelection(
+          current,
+          matched.map((row) => row.pathKey),
+          "forward",
+          matched[0]!.pathKey,
+          matched.at(-1)!.pathKey,
+        ),
+      );
       focusedPathKeyRef.current = matched.at(-1)!.pathKey;
     }
   }, [visible]);
@@ -88,8 +106,7 @@ export function useOutlineSelection({
   const selectionActive = hasSelection(selection);
 
   // Single selection-lifetime boundary: while rows are selected, focusing any non-overlay element
-  // outside an explicitly selected row's own textbox exits row selection (matching reference behavior
-  // without coupling individual controls like hidden-field toggles, checkboxes, or chips to selection).
+  // outside an explicitly selected row's own textbox exits row selection.
   useEffect(() => {
     if (!selectionActive) {
       return;
@@ -114,7 +131,7 @@ export function useOutlineSelection({
           rowPathKey: isOwnRowTextbox ? rowEl.dataset.outlineRow : undefined,
         })
       ) {
-        setRawSelection(EMPTY_SELECTION);
+        setRawSelection((current) => clearSelection(current));
       }
     };
     document.addEventListener("focusin", onDocumentFocusIn);
@@ -122,24 +139,32 @@ export function useOutlineSelection({
   }, [rootRef, selectionActive]);
 
   const getFocusedPathKey = useCallback(() => focusedPathKeyRef.current, []);
-  const clearSelection = useCallback(() => setRawSelection(EMPTY_SELECTION), []);
+  const clearRowSelection = useCallback(() => setRawSelection((current) => clearSelection(current)), []);
   const clearFocus = useCallback(() => {
     focusedPathKeyRef.current = undefined;
   }, []);
   const selectSingle = useCallback((pathKey: string) => {
-    setRawSelection(selectSinglePath(pathKey));
+    setRawSelection((current) => selectSinglePath(pathKey, current));
     focusedPathKeyRef.current = pathKey;
   }, []);
   const retainSelectionPaths = useCallback((paths: readonly string[]) => {
     pendingRetainPaths.current = paths;
+  }, []);
+  const onContextMenuOpenChange = useCallback((row: TreeRow, open: boolean) => {
+    setRawSelection((current) => {
+      if (open) {
+        return setContextAnchor(current, row.pathKey);
+      }
+      return current.contextAnchor === row.pathKey ? setContextAnchor(current, undefined) : current;
+    });
   }, []);
 
   const stepSelection = useCallback((row: TreeRow, direction: "up" | "down") => {
     const rows = visibleRef.current;
     setRawSelection((current) => {
       const next = stepShiftSelection(pruneSelection(current, rows), rows, row.pathKey, direction);
-      if (next.focusKey !== undefined) {
-        focusedPathKeyRef.current = next.focusKey;
+      if (next.selection.kind === "items" && next.selection.focusKey !== undefined) {
+        focusedPathKeyRef.current = next.selection.focusKey;
       }
       return next;
     });
@@ -148,13 +173,13 @@ export function useOutlineSelection({
 
   const stepSelectionFromActive = useCallback(
     (direction: "up" | "down"): boolean => {
-      if (!hasSelection(selection) || selectedTopLevel.length === 0) {
+      if (!hasSelection(selectionRef.current) || selectedTopLevel.length === 0) {
         return false;
       }
       stepSelection(selectedTopLevel[0]!, direction);
       return true;
     },
-    [selectedTopLevel, selection, stepSelection],
+    [selectedTopLevel, stepSelection],
   );
 
   const selectAll = useCallback((row?: TreeRow) => {
@@ -168,24 +193,24 @@ export function useOutlineSelection({
   const onRowFocus = useCallback(
     (row: TreeRow) => {
       focusController.abortPending();
-      if (hasSelection(selectionRef.current) && !selectionRef.current.paths.has(row.pathKey)) {
-        setRawSelection(EMPTY_SELECTION);
-      }
+      const paths = selectionPaths(selectionRef.current);
+      setRawSelection((current) =>
+        setCursor(paths.size > 0 && !paths.has(row.pathKey) ? clearSelection(current) : current, {
+          itemKey: row.pathKey,
+        }),
+      );
       focusedPathKeyRef.current = row.pathKey;
       onActivateSurface();
     },
-    [focusController, onActivateSurface],
+    [delegateMultiSelectToParent, focusController, onActivateSurface],
   );
-
-  const blurActiveElement = () => {
-    if (document.activeElement instanceof HTMLElement) {
-      document.activeElement.blur();
-    }
-  };
 
   const onRowMouseDown = useCallback(
     (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => {
       if (event.button !== 0) {
+        return;
+      }
+      if (delegateMultiSelectToParent && (event.shiftKey || event.metaKey || event.ctrlKey)) {
         return;
       }
       focusController.abortPending();
@@ -195,123 +220,50 @@ export function useOutlineSelection({
       if (event.shiftKey) {
         event.preventDefault();
         event.stopPropagation();
-        blurActiveElement();
-        const anchor = current.anchorKey ?? focusedPathKeyRef.current ?? row.pathKey;
-        setRawSelection(selectPathRange(rows, anchor, row.pathKey));
+        dismissTextCaret();
+        const existingAnchor = current.selection.kind === "items" ? current.selection.anchorKey : undefined;
+        const anchor = existingAnchor ?? focusedPathKeyRef.current ?? row.pathKey;
+        setRawSelection(selectPathRange(rows, anchor, row.pathKey, current));
         focusedPathKeyRef.current = row.pathKey;
-        window.getSelection()?.removeAllRanges();
         return;
       }
       if (event.metaKey || event.ctrlKey) {
         event.preventDefault();
         event.stopPropagation();
-        blurActiveElement();
+        dismissTextCaret();
         setRawSelection((existing) => toggleSelectedPath(pruneSelection(existing, rows), row.pathKey));
         focusedPathKeyRef.current = row.pathKey;
-        window.getSelection()?.removeAllRanges();
         return;
       }
       if (hasSelection(current)) {
-        setRawSelection(EMPTY_SELECTION);
+        setRawSelection((existing) => clearSelection(existing));
       }
       focusedPathKeyRef.current = row.pathKey;
     },
-    [focusController, onActivateSurface],
+    [delegateMultiSelectToParent, focusController, onActivateSurface],
   );
 
-  const onRootMouseDown = useCallback(
-    (event: ReactMouseEvent<HTMLDivElement>) => {
-      if (event.button !== 0 || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) {
-        return;
-      }
-      event.stopPropagation();
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      if (target?.closest("button, input, textarea, [role='checkbox']") !== null) {
-        return;
-      }
-      const container = rootRef.current;
-      if (container === null) {
-        return;
-      }
-      const startedInTextbox = target?.closest('[role="textbox"]') !== null;
-      const startRowKey = target?.closest<HTMLElement>("[data-outline-row]")?.dataset.outlineRow;
-      const startY = event.clientY;
-      let dragActive = false;
-
-      const collectRowBounds = (): RowVerticalBounds[] => {
-        const bounds: RowVerticalBounds[] = [];
-        for (const el of container.querySelectorAll<HTMLElement>("[data-outline-row]")) {
-          const pathKey = el.dataset.outlineRow;
-          if (pathKey !== undefined && visibleIndexRef.current.has(pathKey)) {
-            const rect = el.getBoundingClientRect();
-            bounds.push({ pathKey, top: rect.top, bottom: rect.bottom });
-          }
-        }
-        return bounds;
-      };
-
-      const onMouseMove = (moveEvent: MouseEvent) => {
-        if (!dragActive && Math.abs(moveEvent.clientY - startY) < 4) {
-          return;
-        }
-        const hits = intersectingRowPathKeys(
-          collectRowBounds(),
-          Math.min(startY, moveEvent.clientY),
-          Math.max(startY, moveEvent.clientY),
-        );
-        if (!dragActive) {
-          const crossedMultiple =
-            hits.length > 1 || (hits.length === 1 && startRowKey !== undefined && hits[0] !== startRowKey);
-          if ((startedInTextbox && !crossedMultiple) || hits.length === 0) {
-            return;
-          }
-          dragActive = true;
-          blurActiveElement();
-          onActivateSurface();
-          window.getSelection()?.removeAllRanges();
-        }
-        if (hits.length > 0) {
-          const direction = moveEvent.clientY >= startY ? "forward" : "backward";
-          setRawSelection({
-            paths: new Set(hits),
-            anchorKey: direction === "forward" ? hits[0] : hits.at(-1),
-            focusKey: direction === "forward" ? hits.at(-1) : hits[0],
-            direction,
-          });
-          window.getSelection()?.removeAllRanges();
-        }
-      };
-
-      const cleanup = () => {
-        document.removeEventListener("mousemove", onMouseMove);
-        document.removeEventListener("mouseup", cleanup);
-        document.removeEventListener("keydown", onDragKeyDown, true);
-      };
-      const onDragKeyDown = (keyEvent: KeyboardEvent) => {
-        if (keyEvent.key === "Escape") {
-          keyEvent.preventDefault();
-          keyEvent.stopPropagation();
-          setRawSelection(EMPTY_SELECTION);
-          cleanup();
-        }
-      };
-
-      document.addEventListener("mousemove", onMouseMove);
-      document.addEventListener("mouseup", cleanup);
-      document.addEventListener("keydown", onDragKeyDown, true);
-    },
-    [onActivateSurface, rootRef],
-  );
+  const { onRootMouseDown } = useOutlineMarquee({
+    rootRef,
+    visibleIndexRef,
+    selectionRef,
+    allowPageMarquee,
+    onActivateSurface,
+    dismissTextCaret,
+    setRawSelection,
+  });
 
   return {
     selection,
+    contextAnchor: selection.contextAnchor,
     selectedRows,
     selectedTopLevel,
     getFocusedPathKey,
-    clearSelection,
+    clearSelection: clearRowSelection,
     clearFocus,
     selectSingle,
     retainSelectionPaths,
+    onContextMenuOpenChange,
     stepSelection,
     stepSelectionFromActive,
     selectAll,

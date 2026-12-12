@@ -1,8 +1,8 @@
 // Purpose: Manages pane-scoped imperative focus scheduling, goal-column vertical navigation, and inline draft activation.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
-import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
+import { draftFocusKey, FocusController, leafKeyOf } from "./focus-controller.ts";
 import type { InlineSession } from "./inline-trigger.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
 import { stableAddressKey } from "./workspace-helpers.ts";
@@ -10,7 +10,6 @@ import { stableAddressKey } from "./workspace-helpers.ts";
 type Options = Readonly<{
   replica: Workspace;
   paneRoot: NodeAddress;
-  paneRef: RefObject<HTMLDivElement | null>;
   expandedByPath: ReadonlyMap<string, boolean>;
   hiddenFieldsVersion: number;
   clearInlineCompletion: () => void;
@@ -19,7 +18,6 @@ type Options = Readonly<{
 export function useNodeTreeFocus({
   replica,
   paneRoot,
-  paneRef,
   expandedByPath,
   hiddenFieldsVersion,
   clearInlineCompletion,
@@ -52,6 +50,9 @@ export function useNodeTreeFocus({
 
   const needsCaretX = useCallback(() => goalColumn.current === undefined, []);
   const resetGoal = useCallback(() => void (goalColumn.current = undefined), []);
+  const captureVerticalGoal = useCallback((range: LineRange) => {
+    goalColumn.current ??= { x: range.caretX, column: range.start };
+  }, []);
 
   const directFocus = useCallback(
     (
@@ -107,9 +108,9 @@ export function useNodeTreeFocus({
   );
 
   const moveFocusVerticalPath = useCallback(
-    (pathKey: string, direction: "up" | "down", range: LineRange) => {
+    (pathKey: string, direction: "up" | "down", range: LineRange, fallbackPathKey?: string): boolean => {
       const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
-      focusController.focusNow({
+      const focused = focusController.focusNow({
         key: leafKeyOf(pathKey),
         pathKey,
         offset: goal.column,
@@ -117,13 +118,22 @@ export function useNodeTreeFocus({
         fromDirection: direction,
         sequence: ++focusSequence.current,
       });
+      if (focused) {
+        return true;
+      }
+      if (fallbackPathKey !== undefined && fallbackPathKey !== pathKey) {
+        return focusController.focusNow({
+          key: leafKeyOf(fallbackPathKey),
+          pathKey: fallbackPathKey,
+          offset: goal.column,
+          targetX: goal.x,
+          fromDirection: direction,
+          sequence: ++focusSequence.current,
+        });
+      }
+      return false;
     },
     [focusController],
-  );
-
-  const resolveVerticalTarget = useCallback(
-    (pathKey: string, direction: "up" | "down") => resolveVerticalNavTarget(paneRef.current, pathKey, direction),
-    [paneRef],
   );
 
   const activateDraft = useCallback(
@@ -152,9 +162,9 @@ export function useNodeTreeFocus({
     focusPath,
     moveFocusVertical,
     moveFocusVerticalPath,
-    resolveVerticalTarget,
     needsCaretX,
     resetGoal,
+    captureVerticalGoal,
     activateDraft,
     clearDraft,
   };

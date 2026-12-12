@@ -21,23 +21,6 @@ export function leafKeyOf(pathKey: string): string {
   return slash >= 0 ? pathKey.slice(slash + 1) : pathKey;
 }
 
-export function resolveVerticalNavTarget(
-  container: HTMLElement | null,
-  pathKey: string,
-  direction: "up" | "down",
-): string | undefined {
-  if (container === null) {
-    return undefined;
-  }
-  const items = [...container.querySelectorAll<HTMLElement>("[data-nav-key]")];
-  const index = items.findIndex((element) => element.dataset.navKey === pathKey);
-  if (index < 0) {
-    return undefined;
-  }
-  const next = direction === "up" ? items[index - 1] : items[index + 1];
-  return next?.dataset.navKey;
-}
-
 /**
  * Imperative focus registry modeled on the reference system's FocusService:
  * - Pure navigation (`focusNow`) dispatches directly to the target editor in O(1) with zero React renders.

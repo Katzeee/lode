@@ -18,6 +18,7 @@ import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { OutlineRowsTarget } from "./commands/types.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
+import { FocusScopeParentProvider } from "./focus-scope.tsx";
 import type { InlineTrigger } from "./inline-trigger.ts";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
@@ -40,6 +41,7 @@ import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RowInteractionHandlers = Readonly<{
+  treeScopeId: string;
   onKeyIntercept: (event: KeyboardEvent) => boolean;
   onInlineTrigger: (
     editorId: symbol,
@@ -53,6 +55,7 @@ export type RowInteractionHandlers = Readonly<{
   onRowFocus: (row: TreeRow) => void;
   onRowMouseDown: (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onClearSelection: () => void;
+  onContextMenuOpenChange: (row: TreeRow, open: boolean) => void;
   buildMenuTarget: (row: TreeRow) => OutlineRowsTarget;
 }>;
 
@@ -163,7 +166,6 @@ export const OutlineRow = memo(function OutlineRowImpl({
       immediatePlaceholder={isTopTrashItem}
       inline={tags !== undefined}
       inlineTriggers={canInlineTag || canInlineMention ? { tag: canInlineTag, mention: canInlineMention } : undefined}
-      navKey={inTableCell ? undefined : pathKey}
       needsCaretX={needsCaretX}
       onAnchorEdit={line.hasAlias || !line.canEditName ? undefined : handleAnchorEdit}
       onClearSelection={interactions.onClearSelection}
@@ -195,13 +197,15 @@ export const OutlineRow = memo(function OutlineRowImpl({
   ) : undefined;
   const rowContent = isHorizontalTuple ? (
     <Outline.Property label={editor} trailing={validationBadge}>
-      <FieldValueControl
-        closing={closing}
-        context={insideSearch ? "search" : isTemplateOrConfig ? "template" : "outline"}
-        fieldDefinition={line.definition}
-        tupleAddress={line.node}
-        tuplePath={path}
-      />
+      <FocusScopeParentProvider value={{ scopeId: interactions.treeScopeId, hostRowPathKey: pathKey, slot: "value" }}>
+        <FieldValueControl
+          closing={closing}
+          context={insideSearch ? "search" : isTemplateOrConfig ? "template" : "outline"}
+          fieldDefinition={line.definition}
+          tupleAddress={line.node}
+          tuplePath={path}
+        />
+      </FocusScopeParentProvider>
     </Outline.Property>
   ) : (
     editor
@@ -224,29 +228,31 @@ export const OutlineRow = memo(function OutlineRowImpl({
   ) : undefined;
   const childTemplateOrConfig = isTemplateOrConfig || insideSearch || line.isSupertag;
   const childContent = isHorizontalTuple ? undefined : (
-    <OutlineRowChildren
-      availableOptional={availableOptional}
-      childTemplateOrConfig={childTemplateOrConfig}
-      hasCustomChildView={hasCustomChildView}
-      insideSearch={insideSearch}
-      pane={pane}
-      rawName={rawName}
-      renderChildRow={(child) => (
-        <OutlineRow
-          actionContextRef={actionContextRef}
-          inSearchExpression={insideSearch}
-          inTableCell={inTableCell}
-          interactions={interactions}
-          isTemplateOrConfig={childTemplateOrConfig}
-          key={child.pathKey}
-          renderPlaceholder={renderPlaceholder}
-          row={child}
-          selection={selection}
-        />
-      )}
-      renderPlaceholder={renderPlaceholder}
-      row={row}
-    />
+    <FocusScopeParentProvider value={{ scopeId: interactions.treeScopeId, hostRowPathKey: pathKey, slot: "primary" }}>
+      <OutlineRowChildren
+        availableOptional={availableOptional}
+        childTemplateOrConfig={childTemplateOrConfig}
+        hasCustomChildView={hasCustomChildView}
+        insideSearch={insideSearch}
+        pane={pane}
+        rawName={rawName}
+        renderChildRow={(child) => (
+          <OutlineRow
+            actionContextRef={actionContextRef}
+            inSearchExpression={insideSearch}
+            inTableCell={inTableCell}
+            interactions={interactions}
+            isTemplateOrConfig={childTemplateOrConfig}
+            key={child.pathKey}
+            renderPlaceholder={renderPlaceholder}
+            row={child}
+            selection={selection}
+          />
+        )}
+        renderPlaceholder={renderPlaceholder}
+        row={row}
+      />
+    </FocusScopeParentProvider>
   );
 
   return (
@@ -254,6 +260,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       bulletLabel={line.link === "reference" ? t("outline.openReference") : t("outline.openNode")}
       collapseLabel={t("outline.collapseNode")}
       content={rowContent}
+      contextAnchored={!inTable && selection.contextAnchor === pathKey}
       contextMenu={contextMenu}
       depth={depth}
       done={doneState?.isDone ?? false}
@@ -275,10 +282,11 @@ export const OutlineRow = memo(function OutlineRowImpl({
           pane.onOpenNode(isTuple && line.definition !== undefined ? line.definition : line.node);
         }
       }}
+      onContextMenuOpenChange={(open) => interactions.onContextMenuOpenChange(row, open)}
       onRowMouseDown={(event) => interactions.onRowMouseDown(row, event)}
       onToggleExpand={canExpand ? () => pane.setExpanded(pathKey, !expanded) : undefined}
       reference={line.link === "reference"}
-      selected={selected}
+      selected={!inTable && selected}
       tags={tags}
       trailing={isVerticalTuple ? validationBadge : searchQueryButton}
     >

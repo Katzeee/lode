@@ -51,7 +51,6 @@ export type LineEditorProps = {
   writable: boolean;
   inline?: boolean;
   inlineTriggers?: InlineTriggerPolicy;
-  navKey?: string;
   label?: string;
   placeholder?: string;
   immediatePlaceholder?: boolean;

@@ -1,10 +1,11 @@
-// Purpose: Runs the single global keydown dispatcher, routing global and selection-mode shortcuts through the unified Command Registry.
+// Purpose: Runs the single global keydown and copy dispatcher, routing global commands and delegating active surface shortcuts through FocusScopeRegistry.
 
-import { useEffect, type RefObject } from "react";
+import { useEffect } from "react";
 import type { Workspace } from "@lode/core";
-import type { ActiveCommandSurface } from "./command-host-types.ts";
+import { isComposingEvent, type FocusScopeRegistry } from "@cairn/input";
+import type { SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand, isRegistryCommandId } from "./commands/registry.ts";
-import type { CommandContext, CommandTarget, CommandViewContext, RegistryCommandId } from "./commands/types.ts";
+import type { CommandContext, CommandTarget, CommandViewContext } from "./commands/types.ts";
 import { matchCommand } from "./keybindings.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -34,7 +35,7 @@ type FocusTargetLike = Readonly<{
   isContentEditable?: boolean;
 }>;
 
-/** True when keyboard focus sits inside an interactive control or editable surface that owns its own Backspace/Delete/key handling. */
+/** True when keyboard focus sits inside an interactive control or editable surface that owns its own key handling. */
 export function isInteractiveControlTarget(target: FocusTargetLike | null): boolean {
   return (
     target !== null && (target.isContentEditable === true || target.closest(INTERACTIVE_CONTROL_SELECTOR) !== null)
@@ -45,7 +46,7 @@ type Options = Readonly<{
   sessions: WorkspaceSessions | undefined;
   activeWorkspace: Workspace | undefined;
   closing: boolean;
-  activeSurfaceRef: RefObject<ActiveCommandSurface | undefined>;
+  scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
   resolveActiveCommandTarget: () => Readonly<{ target: CommandTarget; view?: CommandViewContext }>;
   buildContext: (
     target: CommandTarget,
@@ -60,7 +61,7 @@ export function useGlobalShortcuts({
   sessions,
   activeWorkspace,
   closing,
-  activeSurfaceRef,
+  scopeRegistry,
   resolveActiveCommandTarget,
   buildContext,
   onToggleCommandLine,
@@ -71,7 +72,7 @@ export function useGlobalShortcuts({
       return;
     }
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing) {
+      if (event.defaultPrevented || isComposingEvent(event)) {
         return;
       }
       const target = event.target instanceof HTMLElement ? event.target : null;
@@ -100,41 +101,18 @@ export function useGlobalShortcuts({
         return;
       }
 
-      const surface = activeSurfaceRef.current;
-      const activeTarget = surface?.getTarget();
-      const outlineCmd = matchCommand(event, "outline");
-      if (outlineCmd === undefined) {
-        return;
-      }
-
-      // Selection-mode shortcuts only apply when focus is outside interactive controls and text editors
-      // (selected LineEditors handle their own keydown; blurred selection lives on body/containers).
-      if (
-        !isInteractiveControlTarget(target) &&
-        activeTarget?.kind === "outline-rows" &&
-        activeTarget.selectedRows.length > 0
-      ) {
-        if (outlineCmd === "outline.selectUp" || outlineCmd === "outline.selectDown") {
-          if (surface?.stepSelection?.(outlineCmd === "outline.selectUp" ? "up" : "down") === true) {
-            event.preventDefault();
-          }
+      // Non-textbox focus (blurred selection, surface containers, or body) routes directly through
+      // the active FocusScopeRegistry chain, sharing the exact same scope handler as focused editors.
+      if (!isInteractiveControlTarget(target)) {
+        if (scopeRegistry.dispatchKeyDown(event)) {
+          event.preventDefault();
           return;
         }
-        const mapped: RegistryCommandId | undefined =
-          outlineCmd === "outline.backspaceStart" || outlineCmd === "outline.deleteEnd"
-            ? "outline.deleteNode"
-            : isRegistryCommandId(outlineCmd)
-              ? outlineCmd
-              : undefined;
-        if (mapped !== undefined && executeRegistryCommand(mapped, buildContext(activeTarget))) {
-          event.preventDefault();
-        }
-        return;
-      }
-
-      if (outlineCmd === "outline.undo" || outlineCmd === "outline.redo") {
-        if (executeRegistryCommand(outlineCmd, buildContext({ kind: "global" }))) {
-          event.preventDefault();
+        const historyCmd = matchCommand(event, "outline");
+        if (historyCmd === "outline.undo" || historyCmd === "outline.redo") {
+          if (executeRegistryCommand(historyCmd, buildContext({ kind: "global" }))) {
+            event.preventDefault();
+          }
         }
       }
     };
@@ -146,7 +124,7 @@ export function useGlobalShortcuts({
         target?.closest('[role="dialog"], [role="menu"], [role="listbox"]') == null &&
         window.getSelection()?.isCollapsed !== false
       ) {
-        activeSurfaceRef.current?.copySelectedRows?.(event);
+        scopeRegistry.findInActivePath((scope) => (scope.data?.copySelectedRows?.(event) === true ? true : undefined));
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -156,13 +134,13 @@ export function useGlobalShortcuts({
       window.removeEventListener("copy", onCopy);
     };
   }, [
-    activeSurfaceRef,
     activeWorkspace,
     buildContext,
     closing,
     onCloseCommandLine,
     onToggleCommandLine,
     resolveActiveCommandTarget,
+    scopeRegistry,
     sessions,
   ]);
 }

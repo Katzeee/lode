@@ -47,6 +47,7 @@ export function NodeOutlineView({
     viewItems,
     excludeFieldDefinitions,
     inTableCell,
+    inFieldValue,
     inSearchExpression: effectiveSearchExpression,
     suppressHiddenFields: inFieldValue,
   });

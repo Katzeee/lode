@@ -215,6 +215,15 @@ export function handleLineBeforeInput(
   return false;
 }
 
+/** True when a modifier click targets row selection rather than inline anchor navigation, preventing ProseMirror from stealing focus. */
+export function isModifierRowSelectionMouseDown(event: MouseEvent): boolean {
+  return (
+    event.button === 0 &&
+    (event.shiftKey || event.metaKey || event.ctrlKey) &&
+    !(event.target instanceof HTMLElement && event.target.closest("[data-inline-kind], a[href]") !== null)
+  );
+}
+
 /** Handles ProseMirror's `keypress -> handleTextInput` fallback exclusively when selection is non-TextSelection (e.g. NodeSelection on an inline anchor), avoiding overlap with `beforeinput`. */
 export function handleNonTextSelectionInput(
   active: EditorView,

@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@cairn/host-electron": "workspace:*",
+    "@cairn/input": "workspace:*",
     "@cairn/ui": "workspace:*",
     "@lode/core": "workspace:*",
     "@lode/daemon": "workspace:*",

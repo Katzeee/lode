@@ -14,6 +14,7 @@ import {
 } from "@lode/core";
 import { Outline, Table, Text } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import { FocusScopeParentProvider } from "./focus-scope.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { TableFieldColumnHead, TableTitleHead } from "./node-table-header.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
@@ -21,7 +22,7 @@ import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import type { ActionContext } from "./outline-actions.ts";
 import { OutlineRow, type RowInteractionHandlers } from "./outline-row.tsx";
-import type { OutlineSelection } from "./outline-selection.ts";
+import { isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { useOutlineTree } from "./use-outline-tree.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
@@ -87,8 +88,15 @@ const NodeTableRow = memo(function NodeTableRowImpl({
     [rowNodeKey, columnsKey],
     sameRowCellTuples,
   );
+  const rowSelected = isRowEffectivelySelected(selection, row.pathKey);
+  const rowContextAnchored = selection.contextAnchor === row.pathKey;
   return (
-    <Table.Row interactive onFocusCapture={() => onRowFocus(row)}>
+    <Table.Row
+      contextAnchored={rowContextAnchored}
+      interactive
+      onFocusCapture={() => onRowFocus(row)}
+      selected={rowSelected}
+    >
       <Table.Cell minWidth="lg">
         <Outline.Root busy={closing} inset="inline">
           <OutlineRow
@@ -103,12 +111,16 @@ const NodeTableRow = memo(function NodeTableRowImpl({
       </Table.Cell>
       {cells.map((cell) => (
         <Table.Cell key={cell.fieldId} minWidth="sm">
-          <TableFieldCell
-            fieldId={cell.fieldId}
-            rowPath={row.path}
-            tupleAddress={cell.address}
-            tupleDefinition={cell.definition}
-          />
+          <FocusScopeParentProvider
+            value={{ scopeId: interactions.treeScopeId, hostRowPathKey: row.pathKey, slot: `cell:${cell.fieldId}` }}
+          >
+            <TableFieldCell
+              fieldId={cell.fieldId}
+              rowPath={row.path}
+              tupleAddress={cell.address}
+              tupleDefinition={cell.definition}
+            />
+          </FocusScopeParentProvider>
         </Table.Cell>
       ))}
       <Table.Cell />

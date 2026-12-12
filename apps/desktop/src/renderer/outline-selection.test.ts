@@ -26,8 +26,10 @@ import {
   resolveSelectedRows,
   resolveTopLevelRows,
   selectAllVisibleRows,
+  selectionPaths,
   selectPathRange,
   selectSinglePath,
+  setContextAnchor,
   shouldClearSelectionOnFocusTarget,
   stepShiftSelection,
   toggleSelectedPath,
@@ -116,26 +118,34 @@ test("occurrence-path selection distinguishes duplicate occurrences and filters 
     const bothChild = toggleSelectedPath(selectSinglePath(rowChild!.pathKey), rowChildRef!.pathKey);
     strictEqual(distinctRowNodes(resolveTopLevelRows(bothChild, visible)).length, 1);
 
-    // Shift+Down extends selection from parent through sibling, Shift+Up shrinks back toward anchor.
+    // Shift+Down matches reference `nC`: first press selects the current row only, subsequent presses extend/shrink range.
     let stepped = stepShiftSelection(EMPTY_SELECTION, visible, rowParent!.pathKey, "down");
-    deepStrictEqual([...stepped.paths], [rowParent!.pathKey, rowChild!.pathKey]);
+    deepStrictEqual([...selectionPaths(stepped)], [rowParent!.pathKey]);
     stepped = stepShiftSelection(stepped, visible, rowParent!.pathKey, "down");
-    deepStrictEqual([...stepped.paths], [rowParent!.pathKey, rowChild!.pathKey, rowSibling!.pathKey]);
+    deepStrictEqual([...selectionPaths(stepped)], [rowParent!.pathKey, rowChild!.pathKey]);
+    stepped = stepShiftSelection(stepped, visible, rowParent!.pathKey, "down");
+    deepStrictEqual([...selectionPaths(stepped)], [rowParent!.pathKey, rowChild!.pathKey, rowSibling!.pathKey]);
     stepped = stepShiftSelection(stepped, visible, rowParent!.pathKey, "up");
-    deepStrictEqual([...stepped.paths], [rowParent!.pathKey, rowChild!.pathKey]);
+    deepStrictEqual([...selectionPaths(stepped)], [rowParent!.pathKey, rowChild!.pathKey]);
+
+    // Context menu anchor is orthogonal to batch selection and never widens or clears selected rows.
+    const anchored = setContextAnchor(stepped, rowSibling!.pathKey);
+    strictEqual(anchored.contextAnchor, rowSibling!.pathKey);
+    deepStrictEqual([...selectionPaths(anchored)], [rowParent!.pathKey, rowChild!.pathKey]);
 
     // Select-all selects siblings first, then all visible rows on second press.
     const firstAll = selectAllVisibleRows(EMPTY_SELECTION, visible, rowSibling!.pathKey);
-    deepStrictEqual([...firstAll.paths], [rowParent!.pathKey, rowSibling!.pathKey, rowChildRef!.pathKey]);
+    deepStrictEqual([...selectionPaths(firstAll)], [rowParent!.pathKey, rowSibling!.pathKey, rowChildRef!.pathKey]);
     const secondAll = selectAllVisibleRows(firstAll, visible, rowSibling!.pathKey);
-    strictEqual(secondAll.paths.size, 4);
+    strictEqual(selectionPaths(secondAll).size, 4);
 
     // Range & prune & drag intersection helpers.
     const ranged = selectPathRange(visible, rowSibling!.pathKey, rowParent!.pathKey);
-    strictEqual(ranged.direction, "backward");
-    strictEqual(ranged.paths.size, 3);
+    strictEqual(ranged.selection.kind, "items");
+    strictEqual(ranged.selection.direction, "backward");
+    strictEqual(selectionPaths(ranged).size, 3);
     const pruned = pruneSelection(ranged, [rowParent!, rowSibling!]);
-    deepStrictEqual([...pruned.paths], [rowParent!.pathKey, rowSibling!.pathKey]);
+    deepStrictEqual([...selectionPaths(pruned)], [rowParent!.pathKey, rowSibling!.pathKey]);
 
     deepStrictEqual(
       intersectingRowPathKeys(

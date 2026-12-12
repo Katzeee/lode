@@ -1,11 +1,12 @@
-// Purpose: Hosts the referentially-stable desktop Command Host, split ViewToolbarController context, and single overlay host.
+// Purpose: Hosts the referentially-stable desktop Command Host, FocusScopeRegistry, split ViewToolbarController context, and single overlay host.
 
-import { createContext, useCallback, useContext, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { isProjected, type NodeAddress, type Workspace } from "@lode/core";
+import { FocusScopeRegistry } from "@cairn/input";
 import { toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { writeReferenceClipboard } from "./clipboard.ts";
-import type { ActiveCommandSurface, CommandHostApi, CommandHostProviderProps, HostEnv } from "./command-host-types.ts";
+import type { CommandHostApi, CommandHostProviderProps, HostEnv, SurfaceScopeData } from "./command-host-types.ts";
 import { CommandLineDialog } from "./command-line-dialog.tsx";
 import { executeRegistryCommand } from "./commands/registry.ts";
 import { runWorkspaceHistory } from "./outline-actions.ts";
@@ -40,15 +41,28 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const [createSupertagOpen, setCreateSupertagOpen] = useState(false);
   const [debugInspectorNode, setDebugInspectorNode] = useState<NodeAddress>();
   const inlineHost = useInlineCompletionHost(activeWorkspace);
+  const scopeRegistry = useMemo(() => new FocusScopeRegistry<SurfaceScopeData>(), []);
   const pageTokenRef = useRef<symbol | undefined>(undefined);
   const pageHeaderRef = useRef<PageHeaderTarget | undefined>(undefined);
   const pageViewRef = useRef<CommandViewContext | undefined>(undefined);
   const createdSupertagRef = useRef<((node: NodeAddress, caret: number) => void) | undefined>(undefined);
-  const activeSurfaceRef = useRef<ActiveCommandSurface | undefined>(undefined);
 
   // Keep volatile shell props in a ref so CommandHostApi stays referentially stable across keystrokes.
   const envRef = useRef<HostEnv>({ ...shell, toolbar, t });
   envRef.current = { ...shell, toolbar, t };
+
+  // Register inline completion (#/@) as a high-priority overlay scope while active.
+  useEffect(() => {
+    if (inlineHost.inlineCompletion === undefined) {
+      return;
+    }
+    return scopeRegistry.register({
+      id: "__overlay:inline-completion__",
+      layer: "overlay",
+      order: 100,
+      onKeyDown: (event) => inlineHost.inlineKeyHandlerRef.current?.(event as KeyboardEvent) ?? false,
+    });
+  }, [inlineHost.inlineCompletion, inlineHost.inlineKeyHandlerRef, scopeRegistry]);
 
   const copyReference = useCallback((replica: Workspace, node: NodeAddress, label: string) => {
     if (isProjected(node)) {
@@ -168,19 +182,6 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     }
   }, []);
 
-  const setActiveSurface = useCallback((surface: ActiveCommandSurface) => {
-    if (activeSurfaceRef.current !== undefined && activeSurfaceRef.current.id !== surface.id) {
-      activeSurfaceRef.current.clearSelection?.();
-    }
-    activeSurfaceRef.current = surface;
-  }, []);
-
-  const clearActiveSurface = useCallback((id: string) => {
-    if (activeSurfaceRef.current?.id === id) {
-      activeSurfaceRef.current = undefined;
-    }
-  }, []);
-
   const toggleCommandLine = useCallback(() => {
     setCommandLineOverride(undefined);
     setCommandLineOpen((open) => !open);
@@ -200,21 +201,24 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     target: CommandTarget;
     view?: CommandViewContext;
   }> => {
-    const surfaceTarget = activeSurfaceRef.current?.getTarget();
-    if (surfaceTarget !== undefined) {
-      return { target: surfaceTarget, view: activeSurfaceRef.current?.getView?.() };
+    const resolved = scopeRegistry.findInActivePath((scope) => {
+      const target = scope.data?.getTarget?.();
+      return target === undefined ? undefined : { target, view: scope.data?.getView?.() };
+    });
+    if (resolved !== undefined) {
+      return resolved;
     }
     return {
       target: pageHeaderRef.current ?? { kind: "global" },
       view: pageViewRef.current,
     };
-  }, []);
+  }, [scopeRegistry]);
 
   useGlobalShortcuts({
     sessions,
     activeWorkspace,
     closing,
-    activeSurfaceRef,
+    scopeRegistry,
     resolveActiveCommandTarget,
     buildContext,
     onToggleCommandLine: toggleCommandLine,
@@ -233,26 +237,24 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const api: CommandHostApi = useMemo(
     () => ({
       ui,
+      scopeRegistry,
       inlineKeyHandlerRef: inlineHost.inlineKeyHandlerRef,
       buildContext,
       executeCommand,
       registerPageContext,
       clearPageContext,
-      setActiveSurface,
-      clearActiveSurface,
       handleInlineTrigger: inlineHost.handleInlineTrigger,
       clearInlineCompletion: inlineHost.clearInlineCompletion,
     }),
     [
       buildContext,
-      clearActiveSurface,
       clearPageContext,
       executeCommand,
       inlineHost.clearInlineCompletion,
       inlineHost.handleInlineTrigger,
       inlineHost.inlineKeyHandlerRef,
       registerPageContext,
-      setActiveSurface,
+      scopeRegistry,
       ui,
     ],
   );

@@ -50,6 +50,9 @@ importers:
       '@cairn/host-electron':
         specifier: workspace:*
         version: link:../../deps/cairn/packages/hosts/electron
+      '@cairn/input':
+        specifier: workspace:*
+        version: link:../../deps/cairn/packages/input
       '@cairn/ui':
         specifier: workspace:*
         version: link:../../deps/cairn/packages/ui
@@ -128,6 +131,12 @@ importers:
         version: link:../../design-tokens
 
   deps/cairn/packages/hosts/tauri: {}
+
+  deps/cairn/packages/input:
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
 
   deps/cairn/packages/lint:
     dependencies:
