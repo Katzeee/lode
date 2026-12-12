@@ -94,7 +94,13 @@ const NodeTableRow = memo(function NodeTableRowImpl({
     <Table.Row
       contextAnchored={rowContextAnchored}
       interactive
-      onFocusCapture={() => onRowFocus(row)}
+      onFocusCapture={(event) => {
+        const innerRow =
+          event.target instanceof Element ? event.target.closest<HTMLElement>("[data-outline-row]") : null;
+        if (innerRow === null || innerRow.dataset.outlineRow === row.pathKey) {
+          onRowFocus(row);
+        }
+      }}
       selected={rowSelected}
     >
       <Table.Cell minWidth="lg">

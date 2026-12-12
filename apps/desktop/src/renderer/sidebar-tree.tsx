@@ -164,6 +164,7 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
 
   return (
     <div
+      data-sidebar-workspace={replica.id}
       onFocus={(event) => {
         if (event.target.closest(".cairn-AppShellNavNode") === branchRef.current?.firstElementChild) {
           focusReporter?.reportFocus({

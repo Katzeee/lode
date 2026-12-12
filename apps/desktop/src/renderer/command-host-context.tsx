@@ -7,8 +7,7 @@ import { toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { writeReferenceClipboard } from "./clipboard.ts";
 import {
-  focusNextScopeRegion,
-  focusScopeRegion,
+  createScopedCommandUi,
   resolveScopeCommandTarget,
   type CommandHostApi,
   type CommandHostProviderProps,
@@ -80,60 +79,18 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   }, []);
 
   const scopedUiFor = useCallback(
-    (resolveReplica: () => Workspace | undefined): CommandUiActions => ({
-      openNode: (node) => envRef.current.onOpenNode(node),
-      openConfigure: (node) => envRef.current.onOpenConfigure(node),
-      openDebugInspector: (node) => {
-        const replica = resolveReplica();
-        if (replica !== undefined) {
-          setDebugInspector({ replica, node });
-        }
-      },
-      openToday: () => envRef.current.onOpenToday(),
-      openSearch: () => envRef.current.onOpenSearch(),
-      openCommandLine: commandLine.openWith,
-      goBack: () => envRef.current.onGoBack(),
-      goForward: () => envRef.current.onGoForward(),
-      get canGoBack() {
-        return envRef.current.canGoBack;
-      },
-      get canGoForward() {
-        return envRef.current.canGoForward;
-      },
-      focusSidebar: () => focusScopeRegion(scopeRegistry, "sidebar"),
-      focusMain: () => focusScopeRegion(scopeRegistry, "main"),
-      focusNextRegion: () => focusNextScopeRegion(scopeRegistry),
-      openAddTag: (hosts) => {
-        const replica = resolveReplica();
-        if (replica !== undefined && hosts.length > 0) {
-          setAddTag({ replica, hosts });
-        }
-      },
-      openAlias: (target) => {
-        const replica = resolveReplica();
-        if (replica !== undefined) {
-          setAlias({ replica, target });
-        }
-      },
-      openCreateSupertag: () => {
-        const replica = resolveReplica();
-        if (replica !== undefined) {
-          setCreateSupertagReplica(replica);
-        }
-      },
-      copyReference: (node, label) => {
-        const replica = resolveReplica();
-        if (replica !== undefined) {
-          copyReference(replica, node, label);
-        }
-      },
-      history: (action) => {
-        const replica = resolveReplica();
-        if (replica !== undefined) {
-          runWorkspaceHistory(replica, action, envRef.current.closing);
-        }
-      },
-    }),
+    (resolveReplica: () => Workspace | undefined): CommandUiActions =>
+      createScopedCommandUi(resolveReplica, {
+        getEnv: () => envRef.current,
+        scopeRegistry,
+        openCommandLine: commandLine.openWith,
+        openDebugInspector: (replica, node) => setDebugInspector({ replica, node }),
+        openAddTag: (replica, hosts) => setAddTag({ replica, hosts }),
+        openAlias: (replica, target) => setAlias({ replica, target }),
+        openCreateSupertag: (replica) => setCreateSupertagReplica(replica),
+        copyReference,
+        runHistory: runWorkspaceHistory,
+      }),
     [commandLine.openWith, copyReference, scopeRegistry],
   );
 
@@ -264,7 +221,11 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
               onClearAlias={() => setAlias(undefined)}
               onClearCreateSupertag={() => setCreateSupertagReplica(undefined)}
               onClearDebugInspector={() => setDebugInspector(undefined)}
-              onCreatedSupertag={(node, caret) => createdSupertagRef.current?.(node, caret)}
+              onCreatedSupertag={(node, caret) => {
+                if (createSupertagReplica === activeWorkspace) {
+                  createdSupertagRef.current?.(node, caret);
+                }
+              }}
               onDismissInlineCompletion={inlineHost.dismissInlineCompletion}
               onInlineCompletionAccepted={inlineHost.handleInlineAccepted}
               onInspectNode={setDebugInspector}

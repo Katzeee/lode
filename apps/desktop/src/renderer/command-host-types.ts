@@ -82,9 +82,9 @@ export type ShellCallbacks = Readonly<{
   canGoForward: boolean;
   onGoBack: () => void;
   onGoForward: () => void;
-  onOpenNode: (node: NodeAddress) => void;
-  onOpenConfigure: (node: NodeAddress) => void;
-  onOpenToday: () => void;
+  onOpenNode: (workspace: Workspace, node: NodeAddress) => void;
+  onOpenConfigure: (workspace: Workspace, node: NodeAddress) => void;
+  onOpenToday: (workspace?: Workspace) => void;
   onOpenSearch: () => void;
 }>;
 
@@ -196,6 +196,93 @@ export function focusNextScopeRegion(scopeRegistry: FocusScopeRegistry<SurfaceSc
     }
   }
   return false;
+}
+
+export type ScopedCommandUiHandlers = Readonly<{
+  getEnv: () => HostEnv;
+  scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
+  openCommandLine: (
+    explicitTarget?: CommandTarget,
+    explicitReplica?: Workspace,
+    explicitView?: CommandViewContext,
+  ) => void;
+  openDebugInspector: (replica: Workspace, node: NodeAddress) => void;
+  openAddTag: (replica: Workspace, hosts: readonly NodeAddress[]) => void;
+  openAlias: (replica: Workspace, target: Parameters<CommandUiActions["openAlias"]>[0]) => void;
+  openCreateSupertag: (replica: Workspace) => void;
+  copyReference: (replica: Workspace, node: NodeAddress, label: string) => void;
+  runHistory: (replica: Workspace, action: "undo" | "redo", closing: boolean) => void;
+}>;
+
+/** Builds a CommandUiActions facade whose workspace-sensitive actions always bind to `resolveReplica()`. */
+export function createScopedCommandUi(
+  resolveReplica: () => Workspace | undefined,
+  handlers: ScopedCommandUiHandlers,
+): CommandUiActions {
+  return {
+    openNode: (node) => {
+      const replica = resolveReplica();
+      if (replica !== undefined) {
+        handlers.getEnv().onOpenNode(replica, node);
+      }
+    },
+    openConfigure: (node) => {
+      const replica = resolveReplica();
+      if (replica !== undefined) {
+        handlers.getEnv().onOpenConfigure(replica, node);
+      }
+    },
+    openDebugInspector: (node) => {
+      const replica = resolveReplica();
+      if (replica !== undefined) {
+        handlers.openDebugInspector(replica, node);
+      }
+    },
+    openToday: () => handlers.getEnv().onOpenToday(resolveReplica()),
+    openSearch: () => handlers.getEnv().onOpenSearch(),
+    openCommandLine: (target, view) => handlers.openCommandLine(target, resolveReplica(), view),
+    goBack: () => handlers.getEnv().onGoBack(),
+    goForward: () => handlers.getEnv().onGoForward(),
+    get canGoBack() {
+      return handlers.getEnv().canGoBack;
+    },
+    get canGoForward() {
+      return handlers.getEnv().canGoForward;
+    },
+    focusSidebar: () => focusScopeRegion(handlers.scopeRegistry, "sidebar"),
+    focusMain: () => focusScopeRegion(handlers.scopeRegistry, "main"),
+    focusNextRegion: () => focusNextScopeRegion(handlers.scopeRegistry),
+    openAddTag: (hosts) => {
+      const replica = resolveReplica();
+      if (replica !== undefined && hosts.length > 0) {
+        handlers.openAddTag(replica, hosts);
+      }
+    },
+    openAlias: (target) => {
+      const replica = resolveReplica();
+      if (replica !== undefined) {
+        handlers.openAlias(replica, target);
+      }
+    },
+    openCreateSupertag: () => {
+      const replica = resolveReplica();
+      if (replica !== undefined) {
+        handlers.openCreateSupertag(replica);
+      }
+    },
+    copyReference: (node, label) => {
+      const replica = resolveReplica();
+      if (replica !== undefined) {
+        handlers.copyReference(replica, node, label);
+      }
+    },
+    history: (action) => {
+      const replica = resolveReplica();
+      if (replica !== undefined) {
+        handlers.runHistory(replica, action, handlers.getEnv().closing);
+      }
+    },
+  };
 }
 
 /** Restores keyboard focus after an overlay (Search / Command Line) closes without transferring focus elsewhere. */

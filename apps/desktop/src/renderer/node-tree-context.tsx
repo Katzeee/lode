@@ -240,6 +240,7 @@ export function NodeTreeProvider({
     setQueryEditorOpen: ephemeral.setQueryEditorOpen,
     toggleQueryEditor: ephemeral.toggleQueryEditor,
     pasteAtRow,
+    onOpenNode: stableOpenNode,
     onZoomOut: stableZoomOut,
     onRestoreFromTrash: stableRestoreFromTrash,
   });

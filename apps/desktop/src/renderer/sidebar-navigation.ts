@@ -76,20 +76,46 @@ export function findDisclosureButton(item: HTMLElement): HTMLButtonElement | nul
   );
 }
 
-/** Finds the closest remaining sidebar item within the same workspace branch when `item` is removed. */
+export function findWorkspaceRootNode(item: HTMLElement | null): HTMLElement | null {
+  let topNode = item?.closest<HTMLElement>(".cairn-AppShellNavNode") ?? null;
+  while (topNode?.parentElement?.closest<HTMLElement>(".cairn-AppShellNavNode") != null) {
+    topNode = topNode.parentElement.closest<HTMLElement>(".cairn-AppShellNavNode");
+  }
+  return topNode;
+}
+
+export function queryWorkspaceSidebarItems(
+  container: HTMLElement | null,
+  workspaceId: string | undefined,
+): HTMLElement[] {
+  return container === null || workspaceId === undefined
+    ? []
+    : querySidebarItems(container).filter(
+        (el) => el.closest<HTMLElement>("[data-sidebar-workspace]")?.dataset.sidebarWorkspace === workspaceId,
+      );
+}
+
+/** Finds the closest surviving sidebar item in the same workspace branch when `item` (and its expanded subtree) is removed. */
 export function findAdjacentSidebarItem(items: readonly HTMLElement[], item: HTMLElement): HTMLElement | null {
   const index = items.indexOf(item);
   if (index < 0) {
     return items[0] ?? null;
   }
-  let topNode = item.closest<HTMLElement>(".cairn-AppShellNavNode");
-  while (topNode?.parentElement?.closest<HTMLElement>(".cairn-AppShellNavNode") != null) {
-    topNode = topNode.parentElement.closest<HTMLElement>(".cairn-AppShellNavNode");
+  const ownNode = item.closest<HTMLElement>(".cairn-AppShellNavNode");
+  const topNode = findWorkspaceRootNode(item);
+  const inDeletedSubtree = (el: HTMLElement) => el === item || (ownNode !== null && ownNode.contains(el));
+  const inSameTree = (el: HTMLElement) => topNode === null || topNode.contains(el);
+  for (let i = index + 1; i < items.length; i++) {
+    const candidate = items[i]!;
+    if (!inDeletedSubtree(candidate) && inSameTree(candidate)) {
+      return candidate;
+    }
   }
-  const next = items[index + 1] ?? null;
-  const prev = items[index - 1] ?? null;
-  if (next !== null && (topNode === null || topNode.contains(next))) {
-    return next;
+  for (let i = index - 1; i >= 0; i--) {
+    const candidate = items[i]!;
+    if (!inDeletedSubtree(candidate) && inSameTree(candidate)) {
+      return candidate;
+    }
   }
-  return prev !== null && (topNode === null || topNode.contains(prev)) ? prev : (prev ?? next);
+  return null;
 }

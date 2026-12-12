@@ -213,10 +213,10 @@ function DesktopShell() {
             closing={closing}
             onGoBack={nav.zoomOutOrBack}
             onGoForward={nav.goForward}
-            onOpenConfigure={(node) => activeWorkspace && selectNode(activeWorkspace, node, "configure")}
-            onOpenNode={(node) => activeWorkspace && selectNode(activeWorkspace, node)}
+            onOpenConfigure={(workspace, node) => selectNode(workspace, node, "configure")}
+            onOpenNode={selectNode}
             onOpenSearch={toggleSearch}
-            onOpenToday={() => openToday()}
+            onOpenToday={openToday}
             pinFor={pinFor}
             recentNodesFor={nav.recentNodesFor}
             sessions={sessions}

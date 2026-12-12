@@ -47,6 +47,7 @@ export type PaneSelectionOptions = Readonly<{
   setQueryEditorOpen: (pathKey: string, open: boolean) => void;
   toggleQueryEditor: (pathKey: string) => void;
   pasteAtRow: (row: TreeRow) => void;
+  onOpenNode: (node: NodeAddress) => void;
   onZoomOut: () => void;
   onRestoreFromTrash: (node: NodeAddress) => void;
 }>;
@@ -73,6 +74,7 @@ export type BuildPaneRowsTargetEnv = Readonly<{
   clearSelection: () => void;
   retainSelectionPaths: (paths: readonly string[]) => void;
   pasteAtRow: (row: TreeRow) => void;
+  onOpenNode: (node: NodeAddress) => void;
   onZoomOut: () => void;
 }>;
 
@@ -151,7 +153,7 @@ export function buildPaneRowsTarget(
       singleRow === undefined
         ? undefined
         : {
-            open: () => env.host.ui.openNode(singleRow.line.node),
+            open: () => env.onOpenNode(singleRow.line.node),
             isReference: singleRow.line.link === "reference",
             zoomable: true,
           },

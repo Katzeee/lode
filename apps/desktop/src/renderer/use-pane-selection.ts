@@ -20,6 +20,7 @@ import {
   createPaneFocusScope,
   dismissTextCaret,
   focusPaneContainer,
+  resolveInnermostFocusedRowPathKey,
   shouldClearPaneSelectionOnFocus,
 } from "./pane-focus-scope.ts";
 import { buildPaneRowsTarget, type PaneSelectionOptions, type RegisteredPaneView } from "./pane-rows-target.ts";
@@ -145,11 +146,11 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   const selectAll = useCallback(
     (row?: TreeRow) => {
       const model = getModel();
-      const key = row?.pathKey ?? focusedPathKeyRef.current;
+      const key = row?.pathKey ?? resolveInnermostFocusedRowPathKey(paneRef.current) ?? focusedPathKeyRef.current;
       setSelection((cur) => selectAllInPane(cur, model, key));
       window.getSelection()?.removeAllRanges();
     },
-    [getModel],
+    [getModel, paneRef],
   );
 
   const buildRowsTarget = useCallback(
@@ -165,7 +166,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
           model: getModel(),
           views: viewsRef.current,
           selection: selectionRef.current,
-          focusedPathKey: focusedPathKeyRef.current,
+          focusedPathKey: resolveInnermostFocusedRowPathKey(paneRef.current) ?? focusedPathKeyRef.current,
           navigateVertical,
           selectSingle,
           selectAll,
@@ -177,7 +178,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
         caretRange,
         overrideSelectedTopLevel,
       ),
-    [clearRowSelection, getModel, navigateVertical, retainSelectionPaths, selectAll, selectSingle],
+    [clearRowSelection, getModel, navigateVertical, paneRef, retainSelectionPaths, selectAll, selectSingle],
   );
 
   const buildMenuTarget = useCallback(
@@ -269,7 +270,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
           host,
           replica,
           getSelection: () => selectionRef.current,
-          getFocusedPathKey: () => focusedPathKeyRef.current,
+          getFocusedPathKey: () => resolveInnermostFocusedRowPathKey(paneRef.current) ?? focusedPathKeyRef.current,
           stepSelection,
           navigateVertical,
           clearSelection: clearRowSelection,

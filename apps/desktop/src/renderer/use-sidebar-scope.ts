@@ -18,6 +18,7 @@ import {
   findDisclosureButton,
   findParentSidebarItem,
   querySidebarItems,
+  queryWorkspaceSidebarItems,
   resolveSidebarKeyAction,
 } from "./sidebar-navigation.ts";
 import type { SidebarFocusedEntry, SidebarFocusReporter } from "./sidebar-tree.tsx";
@@ -35,33 +36,50 @@ export function useSidebarScope() {
   const focusedEntryRef = useRef<SidebarFocusedEntry | undefined>(undefined);
   const lastReplicaRef = useRef<Workspace | undefined>(undefined);
 
-  const focusSidebarItem = useCallback((): boolean => {
-    const container = navRef.current;
-    if (container === null || container.inert || container.closest("[inert]") !== null) {
+  const focusSidebarItem = useCallback(
+    (options?: Readonly<{ stayInCurrentWorkspace?: boolean }>): boolean => {
+      const container = navRef.current;
+      if (container === null || container.inert || container.closest("[inert]") !== null) {
+        return false;
+      }
+      const items = querySidebarItems(container);
+      if (items.length === 0) {
+        return false;
+      }
+      const stayInWorkspace = options?.stayInCurrentWorkspace === true;
+      const targetWorkspaceId = lastReplicaRef.current?.id;
+      const matchesWorkspace = (el: HTMLElement) =>
+        !stayInWorkspace ||
+        targetWorkspaceId === undefined ||
+        el.closest<HTMLElement>("[data-sidebar-workspace]")?.dataset.sidebarWorkspace === targetWorkspaceId;
+      const remembered = lastFocusedItemRef.current;
+      const neighbor = fallbackNeighborRef.current;
+      const sameWorkspaceItem = queryWorkspaceSidebarItems(container, targetWorkspaceId)[0] ?? null;
+      const active = stayInWorkspace ? null : container.querySelector<HTMLElement>('[aria-current="page"]');
+      const candidate =
+        remembered !== null && remembered.isConnected && container.contains(remembered) && matchesWorkspace(remembered)
+          ? remembered
+          : neighbor !== null && neighbor.isConnected && container.contains(neighbor) && matchesWorkspace(neighbor)
+            ? neighbor
+            : sameWorkspaceItem !== null
+              ? sameWorkspaceItem
+              : active !== null && items.includes(active)
+                ? active
+                : stayInWorkspace
+                  ? null
+                  : items[Math.min(lastFocusedIndexRef.current, items.length - 1)]!;
+      if (candidate === null) {
+        return false;
+      }
+      candidate.focus();
+      if (document.activeElement === candidate) {
+        commandHost.scopeRegistry.activate(SIDEBAR_SCOPE_ID);
+        return true;
+      }
       return false;
-    }
-    const items = querySidebarItems(container);
-    if (items.length === 0) {
-      return false;
-    }
-    const remembered = lastFocusedItemRef.current;
-    const neighbor = fallbackNeighborRef.current;
-    const active = container.querySelector<HTMLElement>('[aria-current="page"]');
-    const candidate =
-      remembered !== null && remembered.isConnected && container.contains(remembered)
-        ? remembered
-        : neighbor !== null && neighbor.isConnected && container.contains(neighbor)
-          ? neighbor
-          : active !== null && items.includes(active)
-            ? active
-            : items[Math.min(lastFocusedIndexRef.current, items.length - 1)]!;
-    candidate.focus();
-    if (document.activeElement === candidate) {
-      commandHost.scopeRegistry.activate(SIDEBAR_SCOPE_ID);
-      return true;
-    }
-    return false;
-  }, [commandHost.scopeRegistry]);
+    },
+    [commandHost.scopeRegistry],
+  );
 
   const focusSidebar = useCallback((): boolean => {
     const handle = handleRef.current;
@@ -129,7 +147,7 @@ export function useSidebarScope() {
             commandHost.scopeRegistry.getActiveId() === SIDEBAR_SCOPE_ID &&
             (document.activeElement === document.body || document.activeElement === null)
           ) {
-            focusSidebarItem();
+            focusSidebarItem({ stayInCurrentWorkspace: true });
           }
         });
       },
@@ -215,11 +233,15 @@ export function useSidebarScope() {
           }
           if (entry !== undefined) {
             const nextNeighbor = findAdjacentSidebarItem(items, item);
-            if (commandHost.executeCommand(action.command, entry.getTarget(), entry.replica) && nextNeighbor !== null) {
-              fallbackNeighborRef.current = nextNeighbor;
+            fallbackNeighborRef.current = nextNeighbor;
+            if (commandHost.executeCommand(action.command, entry.getTarget(), entry.replica)) {
               requestAnimationFrame(() => {
-                if (!item.isConnected && nextNeighbor.isConnected) {
-                  nextNeighbor.focus();
+                if (!item.isConnected) {
+                  if (nextNeighbor !== null && nextNeighbor.isConnected) {
+                    nextNeighbor.focus();
+                  } else {
+                    focusSidebarItem({ stayInCurrentWorkspace: true });
+                  }
                 }
               });
             }

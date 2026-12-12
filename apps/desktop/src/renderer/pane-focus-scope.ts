@@ -48,6 +48,14 @@ export function shouldClearPaneSelectionOnFocus(
   });
 }
 
+/** Resolves the innermost `[data-outline-row]` path key owning current DOM focus inside a Pane container. */
+export function resolveInnermostFocusedRowPathKey(container: HTMLElement | null): string | undefined {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  return container !== null && active instanceof HTMLElement && container.contains(active)
+    ? active.closest<HTMLElement>("[data-outline-row]")?.dataset.outlineRow
+    : undefined;
+}
+
 /** Focuses the preferred row textbox, first visible spine row, or first focusable control inside a Pane container. */
 export function focusPaneContainer(
   container: HTMLElement | null,
@@ -134,6 +142,7 @@ export function createPaneFocusScope(
         const target = args.buildRowsTarget();
         return target.rowContext === undefined ? undefined : target;
       },
+      getReplica: () => args.replica,
       copySelectedRows: (event) => args.copyRows(event),
       clearSelection: args.clearSelection,
     },
