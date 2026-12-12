@@ -66,8 +66,11 @@ import {
   type OutlineChildSummary,
 } from "./outline.ts";
 import {
+  readInlineMentionSuggestions,
+  readLocalInlineMentionSuggestions,
   readPublishedFields,
   readPublishedSupertags,
+  readRecentInlineMentionSuggestions,
   readSearchIndexRecord,
   readTextTagSuggestions,
   type SearchEntry,
@@ -315,6 +318,26 @@ export abstract class WorkspaceReads {
   /** Filters indexed candidates against one committed outline view before limiting the result. */
   readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
     return readTextTagSuggestions(this.committedGraph(), host, matches, limit);
+  }
+
+  /** Filters indexed mention candidates against one committed outline view before limiting the result. */
+  readInlineMentionSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number, parent?: NodeAddress) {
+    return readInlineMentionSuggestions(this.committedGraph(), host, matches, limit, parent);
+  }
+
+  /** Scans local workspace nodes when the daemon search index is unavailable. */
+  readLocalInlineMentionSuggestions(host: NodeAddress, query: string, limit: number, parent?: NodeAddress) {
+    return readLocalInlineMentionSuggestions(this.committedGraph(), host, query, limit, parent);
+  }
+
+  /** Filters per-workspace recently visited nodes into valid empty-query `@` mention candidates. */
+  readRecentInlineMentionSuggestions(
+    host: NodeAddress,
+    recent: readonly NodeId[],
+    limit: number,
+    parent?: NodeAddress,
+  ) {
+    return readRecentInlineMentionSuggestions(this.committedGraph(), host, recent, limit, parent);
   }
 
   searchIndexNodes(): IterableIterator<NodeId> {

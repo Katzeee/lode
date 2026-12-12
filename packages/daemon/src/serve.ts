@@ -84,7 +84,8 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
       try {
         switch (message.type) {
           case "searchNodes":
-          case "searchTags": {
+          case "searchTags":
+          case "searchMentions": {
             if (authority !== undefined) {
               throw new Error("Search requires a separate read-only connection");
             }

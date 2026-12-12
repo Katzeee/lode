@@ -2,15 +2,18 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { addressKey, type DocId, type NodeId } from "@lode/core";
+import { addressKey, type DocId, type NodeId, type Projected } from "@lode/core";
 import {
   findBackIndex,
   findForwardIndex,
   initialHistory,
   pushHistory,
+  recentNodesForWorkspace,
+  recordRecentNode,
   replaceCurrentHistory,
   stepHistory,
   type HistoryEntry,
+  type RecentNodesByWorkspace,
 } from "./navigation-history.ts";
 
 const ws = "doc-1" as DocId;
@@ -87,4 +90,27 @@ test("back and forward skip entries that are no longer valid", () => {
 
   const replaced = replaceCurrentHistory(forward.state, entry("fallback"));
   strictEqual(replaced.entries[replaced.index]?.node, "fallback");
+});
+
+test("per-workspace MRU recents isolate workspaces, deduplicate revisits, skip projections, and survive history truncation", () => {
+  const ws2 = "doc-2" as DocId;
+  let recents: RecentNodesByWorkspace = {};
+  recents = recordRecentNode(recents, ws, "home" as NodeId);
+  recents = recordRecentNode(recents, ws, "n1" as NodeId);
+  recents = recordRecentNode(recents, ws2, "other" as NodeId);
+  recents = recordRecentNode(recents, ws, "n2" as NodeId);
+  recents = recordRecentNode(recents, ws, "n1" as NodeId);
+
+  const projected: Projected = {
+    instance: "n1" as NodeId,
+    root: "r1" as NodeId,
+    source: "s1" as NodeId,
+    mode: "template",
+  };
+  const afterProjected = recordRecentNode(recents, ws, projected);
+  strictEqual(afterProjected, recents);
+
+  deepStrictEqual(recentNodesForWorkspace(recents, ws), ["n1", "n2", "home"]);
+  deepStrictEqual(recentNodesForWorkspace(recents, ws2), ["other"]);
+  deepStrictEqual(recentNodesForWorkspace(recents, "missing" as DocId), []);
 });

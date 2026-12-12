@@ -131,6 +131,21 @@ export class WorkspaceSessions {
     return session?.search({ type: "searchTags", host, query }, signal) ?? { status: "unavailable" };
   }
 
+  async searchMentions(
+    workspace: DocId,
+    host: NodeAddress,
+    query: string,
+    options?: Readonly<{ parent?: NodeAddress; limit?: number; signal?: AbortSignal }>,
+  ): Promise<SearchResult> {
+    const session = await this.#sessions.get(workspace);
+    return (
+      session?.search(
+        { type: "searchMentions", host, parent: options?.parent, query, limit: options?.limit },
+        options?.signal,
+      ) ?? { status: "unavailable" }
+    );
+  }
+
   async openSearchHit(hit: SearchHit, signal?: AbortSignal): Promise<SearchTarget> {
     const session = await this.#sessions.get(hit.workspace);
     return session?.openSearchHit(hit, signal) ?? { status: "gone" };

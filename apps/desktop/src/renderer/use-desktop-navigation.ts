@@ -15,11 +15,14 @@ import {
   findForwardIndex,
   initialHistory,
   pushHistory,
+  recentNodesForWorkspace,
+  recordRecentNode,
   replaceCurrentHistory,
   stepHistory,
   type HistoryEntry,
   type NavigationHistoryState,
   type PageMode,
+  type RecentNodesByWorkspace,
 } from "./navigation-history.ts";
 import { isFieldWrapperAncestor } from "./page-breadcrumbs.ts";
 import { useSpaceRead } from "./use-workspace-read.ts";
@@ -50,11 +53,13 @@ function sameViewValidity(a: ViewValidity | undefined, b: ViewValidity | undefin
 export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, spaceRevision: number) {
   const [view, setView] = useState<ActiveView>();
   const [historyState, setHistoryState] = useState<NavigationHistoryState>();
+  const [recentNodes, setRecentNodes] = useState<RecentNodesByWorkspace>({});
   const lastPath = useRef<CachedPath | undefined>(undefined);
 
   const initializeView = useCallback((workspace: Workspace, node: NodeAddress) => {
     setView({ workspace, node });
     setHistoryState(initialHistory({ workspaceId: workspace.id, node }));
+    setRecentNodes((current) => recordRecentNode(current, workspace.id, node));
   }, []);
 
   const isEntryNavigable = useCallback(
@@ -77,6 +82,7 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
   const selectNode = useCallback((workspace: Workspace, node: NodeAddress, mode?: PageMode) => {
     setView({ workspace, node, mode });
     setHistoryState((current) => pushHistory(current, { workspaceId: workspace.id, node, mode }));
+    setRecentNodes((current) => recordRecentNode(current, workspace.id, node));
   }, []);
 
   const stepNav = useCallback(
@@ -88,6 +94,7 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
       }
       setHistoryState(stepped.state);
       setView({ workspace, node: stepped.entry.node, mode: stepped.entry.mode });
+      setRecentNodes((current) => recordRecentNode(current, workspace.id, stepped.entry.node));
       return true;
     },
     [historyState, isEntryNavigable, sessions],
@@ -186,10 +193,16 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
     setHistoryState((current) => replaceCurrentHistory(current, { workspaceId: view.workspace.id, node: fallback }));
   }, [sessions, view, viewValidity]);
 
+  const recentNodesFor = useCallback(
+    (workspaceId: DocId): readonly NodeId[] => recentNodesForWorkspace(recentNodes, workspaceId),
+    [recentNodes],
+  );
+
   return {
     view,
     canGoBack: findBackIndex(historyState, isEntryNavigable) >= 0,
     canGoForward: findForwardIndex(historyState, isEntryNavigable) >= 0,
+    recentNodesFor,
     initializeView,
     selectNode,
     goBack: () => void stepNav("back"),

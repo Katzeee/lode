@@ -1,6 +1,6 @@
-// Purpose: Tracks per-window browsing history for back and forward navigation across workspaces and nodes.
+// Purpose: Tracks per-window browsing history and per-workspace MRU recent nodes across workspaces.
 
-import { sameAddress, type DocId, type NodeAddress } from "@lode/core";
+import { isProjected, sameAddress, type DocId, type NodeAddress, type NodeId } from "@lode/core";
 
 export type PageMode = "default" | "configure";
 
@@ -16,6 +16,31 @@ export type NavigationHistoryState = Readonly<{
 }>;
 
 const MAX_HISTORY_ENTRIES = 200;
+const MAX_RECENT_NODES = 50;
+
+export type RecentNodesByWorkspace = Readonly<Record<string, readonly NodeId[]>>;
+
+/** Records a visited stored node at the front of its workspace's MRU list (skipping projected addresses). */
+export function recordRecentNode(
+  recents: RecentNodesByWorkspace,
+  workspaceId: DocId,
+  node: NodeAddress,
+): RecentNodesByWorkspace {
+  if (isProjected(node)) {
+    return recents;
+  }
+  const existing = recents[workspaceId] ?? [];
+  if (existing[0] === node) {
+    return recents;
+  }
+  const next = [node, ...existing.filter((id) => id !== node)].slice(0, MAX_RECENT_NODES);
+  return { ...recents, [workspaceId]: next };
+}
+
+/** Returns a workspace's most-recently-visited stored node IDs in MRU order. */
+export function recentNodesForWorkspace(recents: RecentNodesByWorkspace, workspaceId: DocId): readonly NodeId[] {
+  return recents[workspaceId] ?? [];
+}
 
 export function sameHistoryEntry(a: HistoryEntry, b: HistoryEntry): boolean {
   return (

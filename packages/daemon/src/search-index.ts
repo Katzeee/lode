@@ -131,18 +131,40 @@ export class SearchIndex {
     );
   }
 
+  suggestMentions(workspace: Workspace, request: Extract<SearchRequest, { type: "searchMentions" }>) {
+    return this.#recover(
+      () =>
+        workspace.readInlineMentionSuggestions(
+          request.host,
+          this.#matches(request),
+          request.limit ?? 30,
+          request.parent,
+        ),
+      () => this.#advance(workspace),
+    );
+  }
+
   *#matches(request: SearchRequest): IterableIterator<SearchEntry> {
     const term = fold(request.query.trim());
-    if (term === "" && request.type === "searchNodes") {
+    if (term === "" && (request.type === "searchNodes" || request.type === "searchMentions")) {
       return;
     }
     const matched = term === "" ? "" : "JOIN terms ON terms.rowid = nodes.id WHERE terms MATCH ?";
     const tagTable = request.type === "searchTags" ? "JOIN tags ON tags.id = nodes.id" : "";
+    const orderBy =
+      request.type === "searchMentions"
+        ? "ORDER BY CASE WHEN lower(nodes.name) = ? THEN 0 WHEN lower(nodes.name) LIKE ? ESCAPE '\\' THEN 1 WHEN instr(lower(nodes.name), ?) > 0 THEN 2 ELSE 3 END, length(nodes.name), nodes.id"
+        : "ORDER BY nodes.id";
     const query = this.#db.prepare(
-      `SELECT node, name, labels, is_supertag FROM nodes ${tagTable} ${matched} ORDER BY nodes.id`,
+      `SELECT node, name, labels, is_supertag FROM nodes ${tagTable} ${matched} ${orderBy}`,
     );
     const grams = [...new Set(tokens(term, Array.from(term).length > 1))];
-    const rows = term === "" ? query.iterate() : query.iterate(grams.join(" AND "));
+    const rows =
+      term === ""
+        ? query.iterate()
+        : request.type === "searchMentions"
+          ? query.iterate(grams.join(" AND "), term, `${escapeLike(term)}%`, term)
+          : query.iterate(grams.join(" AND "));
     for (const row of rows) {
       const node = row.node as NodeId;
       const name = row.name as string;
@@ -252,6 +274,10 @@ function open(path: string): { db: DatabaseSync; cursor: unknown } {
 
 function fold(text: string): string {
   return text.normalize("NFC").toLowerCase();
+}
+
+function escapeLike(text: string): string {
+  return text.replace(/[\\%_]/g, "\\$&");
 }
 
 /** ASCII tokens encode Unicode code points so FTS can match CJK bigrams as well as Latin substrings. */

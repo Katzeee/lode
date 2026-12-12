@@ -25,12 +25,16 @@ export type WorkspaceRequest = Hello | Sync | Release;
 export type SearchQuery = {
   query: string;
   limit?: number;
-} & ({ type: "searchNodes" } | { type: "searchTags"; host: NodeAddress });
+} & (
+  | { type: "searchNodes" }
+  | { type: "searchTags"; host: NodeAddress }
+  | { type: "searchMentions"; host: NodeAddress; parent?: NodeAddress }
+);
 export type SearchRequest = SearchQuery & { minVersion?: WorkspaceVersion };
 export type Query = SearchRequest & { workspace: DocId };
 export type SearchResult =
   | ({ status: "ready"; version: WorkspaceVersion; entries: SearchEntry[] } & (
-      { kind: "nodes" } | { kind: "tags"; canCreate: boolean }
+      { kind: "nodes" } | { kind: "tags"; canCreate: boolean } | { kind: "mentions"; canCreate: boolean }
     ))
   | { status: "rebuilding" | "notCaughtUp" | "unavailable" };
 export type SearchResponse = { type: "searchResult"; result: SearchResult };

@@ -1,12 +1,13 @@
 // Purpose: Guards WorkspaceSession failure escalation to error state, manual retry recovery, and bounded close-flush timeout.
 
-import { strictEqual } from "node:assert/strict";
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, coversVersion, create, deleteOccurrence, editText } from "@lode/core";
-import type { Response, WorkspaceRequest } from "@lode/daemon/protocol";
+import { Workspace, coversVersion, create, deleteOccurrence, editText, type DocId } from "@lode/core";
+import type { Response, SearchRequest, WorkspaceRequest } from "@lode/daemon/protocol";
 import type { StoredSnapshot } from "@lode/store/snapshot";
-import type { WorkspaceConnection } from "../bridge.ts";
+import type { Desktop, WorkspaceConnection } from "../bridge.ts";
 import { PERSISTENT_FAILURE_THRESHOLD, WorkspaceSession, type SaveStatus } from "./session.ts";
+import { WorkspaceSessions } from "./workspace-sessions.ts";
 
 function fakeDaemon() {
   const authority = Workspace.create(999n, { name: "SessionTest" });
@@ -19,9 +20,13 @@ function fakeDaemon() {
   let online = true;
   let released = false;
   let disconnectListener: (() => void) | undefined;
+  const searchCalls: SearchRequest[] = [];
 
   const connection: WorkspaceConnection = {
-    search: () => Promise.resolve({ status: "unavailable" }),
+    search: (_id, request) => {
+      searchCalls.push(request);
+      return Promise.resolve({ status: "unavailable" });
+    },
     cancelSearch() {},
     snapshot: () => stored,
     connect() {
@@ -77,6 +82,7 @@ function fakeDaemon() {
       }
     },
     isReleased: () => released,
+    searchCalls,
   };
 }
 
@@ -163,5 +169,35 @@ test("idle periodic sync ACKs do not publish duplicate SaveStatus notifications"
   } finally {
     session.finalizeClose();
     daemon.authority.close();
+  }
+});
+
+test("WorkspaceSessions.searchMentions queries only the target workspace session and never leaks across mounted workspaces", async () => {
+  const daemonA = fakeDaemon();
+  const daemonB = fakeDaemon();
+  const desktop = {
+    workspace: (id: DocId) => Promise.resolve(id === daemonA.authority.id ? daemonA.connection : daemonB.connection),
+  } as unknown as Desktop;
+  const sessions = await WorkspaceSessions.open(desktop, daemonA.authority.id);
+  try {
+    await sessions.mount(daemonB.authority.id);
+    const hostA = daemonA.authority.system.home;
+    const res = await sessions.searchMentions(daemonA.authority.id, hostA, "Alice", {
+      parent: daemonA.authority.system.root,
+      limit: 12,
+    });
+    deepStrictEqual(res, { status: "unavailable" });
+    strictEqual(daemonA.searchCalls.length, 1);
+    strictEqual(daemonB.searchCalls.length, 0);
+    strictEqual(daemonA.searchCalls[0]?.type, "searchMentions");
+    strictEqual(daemonA.searchCalls[0]?.query, "Alice");
+    strictEqual(daemonA.searchCalls[0]?.limit, 12);
+
+    const missing = await sessions.searchMentions("unmounted" as DocId, hostA, "Alice");
+    deepStrictEqual(missing, { status: "unavailable" });
+  } finally {
+    sessions.forceClose();
+    daemonA.authority.close();
+    daemonB.authority.close();
   }
 });

@@ -450,6 +450,121 @@ test(
   },
 );
 
+test(
+  "searchMentions scopes queries to one workspace and validates (host, parent) occurrence liveness in the worker",
+  { timeout: 15_000 },
+  async () => {
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "lode-daemon-mentions-")));
+    const daemon = serve(directory, { idleMs: 60 });
+    let syncA: DaemonConnection | undefined;
+    let syncB: DaemonConnection | undefined;
+    let modelA: Workspace | undefined;
+    let modelB: Workspace | undefined;
+    try {
+      const dirA = join(directory, "a");
+      const dirB = join(directory, "b");
+      mkdirSync(dirA);
+      mkdirSync(dirB);
+      syncA = await connect(directory);
+      const wsA = await mount(syncA, dirA, "AlphaWS");
+      await attach(syncA, wsA);
+      const snapA = latestSnapshot(dirA);
+      const openedA = await hello(syncA, snapA.generation, snapA.version);
+      modelA = Workspace.open(snapA.snapshot, BigInt(openedA.lease.peer));
+
+      syncB = await connect(directory);
+      const wsB = await mount(syncB, dirB, "BetaWS");
+      await attach(syncB, wsB);
+      const snapB = latestSnapshot(dirB);
+      const openedB = await hello(syncB, snapB.generation, snapB.version);
+      modelB = Workspace.open(snapB.snapshot, BigInt(openedB.lease.peer));
+
+      const hostA = modelA.execute(create, modelA.system.home)!;
+      modelA.execute(editText, hostA, [{ insert: "Project self" }]);
+      const targetA = modelA.execute(create, modelA.system.library)!;
+      modelA.execute(editText, targetA, [{ insert: "Project Alpha" }]);
+      const targetB = modelB.execute(create, modelB.system.library)!;
+      modelB.execute(editText, targetB, [{ insert: "Project Beta" }]);
+
+      const versionA = modelA.version();
+      const ackA = await syncA.request({
+        type: "sync",
+        version: versionA,
+        push: modelA.exportUpdates(openedA.version),
+      });
+      ok(ackA.type === "ack");
+      const ackB = await syncB.request({
+        type: "sync",
+        version: modelB.version(),
+        push: modelB.exportUpdates(openedB.version),
+      });
+      ok(ackB.type === "ack");
+
+      let result = await searchWorkspace(directory, wsA.id, {
+        type: "searchMentions",
+        query: "Project",
+        host: hostA,
+        parent: modelA.system.home,
+        minVersion: versionA,
+      });
+      for (let retry = 0; retry < 5 && result.status !== "ready"; retry++) {
+        result = await searchWorkspace(directory, wsA.id, {
+          type: "searchMentions",
+          query: "Project",
+          host: hostA,
+          parent: modelA.system.home,
+          minVersion: versionA,
+        });
+      }
+      ok(result.status === "ready" && result.kind === "mentions");
+      deepStrictEqual(
+        result.entries.map((entry) => entry.node),
+        [targetA],
+      );
+      strictEqual(result.canCreate, true);
+
+      // Deleting hostA makes (hostA, home) stale -> worker refuses suggestions with canCreate=false.
+      ok(modelA.execute(deleteOccurrence, { parent: modelA.system.home, node: hostA }));
+      const deletedVersion = modelA.version();
+      const ackDel = await syncA.request({
+        type: "sync",
+        version: deletedVersion,
+        push: modelA.exportUpdates(versionA),
+      });
+      ok(ackDel.type === "ack");
+      let stale = await searchWorkspace(directory, wsA.id, {
+        type: "searchMentions",
+        query: "Project",
+        host: hostA,
+        parent: modelA.system.home,
+        minVersion: deletedVersion,
+      });
+      for (let retry = 0; retry < 5 && stale.status !== "ready"; retry++) {
+        stale = await searchWorkspace(directory, wsA.id, {
+          type: "searchMentions",
+          query: "Project",
+          host: hostA,
+          parent: modelA.system.home,
+          minVersion: deletedVersion,
+        });
+      }
+      ok(stale.status === "ready" && stale.kind === "mentions");
+      deepStrictEqual(stale.entries, []);
+      strictEqual(stale.canCreate, false);
+
+      await syncA.request({ type: "release" });
+      await syncB.request({ type: "release" });
+    } finally {
+      modelA?.close();
+      modelB?.close();
+      syncA?.close();
+      syncB?.close();
+      await daemon;
+      rmSync(directory, { recursive: true, force: true });
+    }
+  },
+);
+
 async function mount(connection: DaemonConnection, directory: string, name: string): Promise<MountedWorkspace> {
   const response = await connection.request({ type: "mount", directory, create: { name } });
   ok(response.type === "mounted");

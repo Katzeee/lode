@@ -188,7 +188,8 @@ function validate(request: SearchRequest, id: DocId): SearchRequest {
     limit < 1 ||
     limit > 100 ||
     (minVersion !== undefined && minVersion.id !== id) ||
-    (request.type === "searchTags" && request.host == null)
+    ((request.type === "searchTags" || request.type === "searchMentions") && request.host == null) ||
+    (request.type === "searchMentions" && request.parent === null)
   ) {
     throw new Error("Invalid workspace search request");
   }

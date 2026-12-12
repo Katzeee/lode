@@ -65,7 +65,7 @@ function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
         profile === undefined ||
         searches.size >= 8 ||
         searches.has(id) ||
-        (request.type !== "searchNodes" && request.type !== "searchTags")
+        (request.type !== "searchNodes" && request.type !== "searchTags" && request.type !== "searchMentions")
       ) {
         return { status: "unavailable" };
       }

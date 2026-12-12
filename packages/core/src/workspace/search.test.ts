@@ -7,14 +7,17 @@ import {
   convertToSupertag,
   create,
   createAndApplyTag,
+  createTuple,
   deleteOccurrence,
   editText,
   findOrCreateJournalPart,
   insertReference,
   isProjected,
+  move,
   publish,
   removeTag,
   setAlias,
+  setDateValue,
   tagFromText,
   Workspace,
 } from "../index.ts";
@@ -177,5 +180,77 @@ test("Library is navigable with indexed children, while Library itself and assoc
     equal(workspace.readSearchIndexRecord(holders[0]!).entry, undefined);
   } finally {
     workspace.close();
+  }
+});
+
+test("inline mention suggestions filter self, calendar parts, pure date refs, tuples, containers, and stale occurrences while ranking local matches and recents", () => {
+  const w = Workspace.create(1n);
+  try {
+    const { home, library, schema } = w.system;
+    const host = w.execute(create, home)!;
+    w.execute(editText, host, [{ insert: "Al host" }]);
+
+    const exact = w.execute(create, library)!;
+    w.execute(editText, exact, [{ insert: "Al" }]);
+    const prefix = w.execute(create, home)!;
+    w.execute(editText, prefix, [{ insert: "Alice" }]);
+    const contains = w.execute(create, home)!;
+    w.execute(editText, contains, [{ insert: "Talk" }]);
+    const tag = w.execute(createAndApplyTag, [contains], "Alert")!;
+    const taggedOnly = w.execute(create, home)!;
+    w.execute(editText, taggedOnly, [{ insert: "Memo" }]);
+    const tag2 = w.execute(createAndApplyTag, [taggedOnly], "AllHands")!;
+    const day = w.execute(findOrCreateJournalPart, "2026-12-12");
+    const pureDate = w.execute(create, home)!;
+    w.execute(setDateValue, pureDate, "2026-12-12");
+    const tuple = w.execute(createTuple, home, { name: "Owner" }, "Bob")!;
+    const trashed = w.execute(create, home)!;
+    w.execute(editText, trashed, [{ insert: "Al deleted" }]);
+    w.execute(deleteOccurrence, { parent: home, node: trashed });
+
+    // Local fallback ranks exact > prefix > substring > tag-only and excludes self/calendar/tuple/dateref/trashed.
+    const local = w.readLocalInlineMentionSuggestions(host, "al", 10, home);
+    equal(local.canCreate, true);
+    equal(local.entries[0]?.node, exact);
+    // Prefix matches ("Alice", "#Alert", "#AllHands") come before substring ("Talk") and tag-only ("Memo").
+    const ids = local.entries.map((entry) => entry.node);
+    ok(
+      ids.includes(prefix) &&
+        ids.includes(tag) &&
+        ids.includes(tag2) &&
+        ids.includes(contains) &&
+        ids.includes(taggedOnly),
+    );
+    ok(ids.indexOf(prefix) < ids.indexOf(contains));
+    ok(ids.indexOf(tag) < ids.indexOf(contains));
+    ok(ids.indexOf(contains) < ids.indexOf(taggedOnly));
+    equal(
+      ids.some((id) => [host, day, pureDate, tuple, trashed, schema, library, `${home}:journal`].includes(id)),
+      false,
+    );
+
+    // Recents keep MRU order, deduplicate, exclude ineligible nodes, and report canCreate=false.
+    const recents = w.readRecentInlineMentionSuggestions(
+      host,
+      [host, day, pureDate, tuple, trashed, schema, library, prefix, exact, prefix],
+      10,
+      home,
+    );
+    equal(recents.canCreate, false);
+    deepStrictEqual(
+      recents.entries.map((entry) => entry.node),
+      [prefix, exact],
+    );
+
+    // Moving host away invalidates the stale (host, home) occurrence for both search and recents.
+    const other = w.execute(create, home)!;
+    ok(w.execute(move, { parent: home, node: host }, other));
+    deepStrictEqual(w.readLocalInlineMentionSuggestions(host, "al", 10, home), { entries: [], canCreate: false });
+    deepStrictEqual(w.readRecentInlineMentionSuggestions(host, [prefix, exact], 10, home), {
+      entries: [],
+      canCreate: false,
+    });
+  } finally {
+    w.close();
   }
 });
