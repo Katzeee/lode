@@ -55,35 +55,34 @@ export function focusPaneContainer(
   firstSpinePathKey: string | undefined,
   onActivated: () => void,
 ): boolean {
-  if (container === null) {
+  if (container === null || container.closest("[inert]") !== null) {
     return false;
   }
+  const focusAndConfirm = (el: HTMLElement | null): boolean => {
+    if (el === null) {
+      return false;
+    }
+    el.focus();
+    if (document.activeElement === el || el.contains(document.activeElement)) {
+      onActivated();
+      return true;
+    }
+    return false;
+  };
   const tryFocusRow = (pathKey: string | undefined): boolean => {
     if (pathKey === undefined) {
       return false;
     }
     for (const el of container.querySelectorAll<HTMLElement>("[data-outline-row]")) {
       if (el.dataset.outlineRow === pathKey) {
-        const tb = el.querySelector<HTMLElement>('[role="textbox"]');
-        if (tb !== null) {
-          tb.focus();
-          onActivated();
-          return true;
-        }
+        return focusAndConfirm(el.querySelector<HTMLElement>('[role="textbox"]'));
       }
     }
     return false;
   };
-  if (tryFocusRow(preferredPathKey) || tryFocusRow(firstSpinePathKey)) {
-    return true;
-  }
-  const fallback = container.querySelector<HTMLElement>('[role="textbox"], button:not(:disabled)');
-  if (fallback !== null) {
-    fallback.focus();
-    onActivated();
-    return true;
-  }
-  return false;
+  return tryFocusRow(preferredPathKey) || tryFocusRow(firstSpinePathKey)
+    ? true
+    : focusAndConfirm(container.querySelector<HTMLElement>('[role="textbox"], button:not(:disabled)'));
 }
 
 export function createPaneFocusScope(

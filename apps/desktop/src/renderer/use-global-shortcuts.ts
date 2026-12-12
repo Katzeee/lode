@@ -115,7 +115,8 @@ export function useGlobalShortcuts({
         }
         const historyCmd = matchCommand(event, "outline");
         if (historyCmd === "outline.undo" || historyCmd === "outline.redo") {
-          if (executeRegistryCommand(historyCmd, buildContext(GLOBAL_COMMAND_TARGET))) {
+          const historyReplica = scopeRegistry.findInActivePath((scope) => scope.data?.getReplica?.());
+          if (executeRegistryCommand(historyCmd, buildContext(GLOBAL_COMMAND_TARGET, historyReplica))) {
             event.preventDefault();
           }
         }

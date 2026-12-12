@@ -1,6 +1,6 @@
-// Purpose: Renders lazily-expanded memoized sidebar rows with capability-driven CommandTargets and focus reporting to the Sidebar FocusScope.
+// Purpose: Renders lazily-expanded memoized sidebar rows with live capability CommandTargets and unmount-safe focus reporting to the Sidebar FocusScope.
 
-import { createContext, memo, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { addressKey, sameAddress, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
 import { AppShell, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
 import { Ellipsis } from "lucide-react";
@@ -17,11 +17,17 @@ import { plainText } from "./workspace-helpers.ts";
 const maxTreeDepth = 4;
 
 export type SidebarFocusedEntry = Readonly<{
-  target: CommandTarget;
+  id: string;
+  getTarget: () => CommandTarget;
   replica: Workspace;
 }>;
 
-const SidebarFocusContext = createContext<((entry: SidebarFocusedEntry | undefined) => void) | undefined>(undefined);
+export type SidebarFocusReporter = Readonly<{
+  reportFocus: (entry: SidebarFocusedEntry | undefined) => void;
+  reportUnmount: (id: string) => void;
+}>;
+
+const SidebarFocusContext = createContext<SidebarFocusReporter | undefined>(undefined);
 
 export const SidebarFocusProvider = SidebarFocusContext.Provider;
 
@@ -81,7 +87,8 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
 }: TreeBranchProps): ReactNode {
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
-  const reportFocus = useContext(SidebarFocusContext);
+  const focusReporter = useContext(SidebarFocusContext);
+  const branchId = useId();
   const [expanded, setExpanded] = useState(defaultExpanded ?? false);
   const branchRef = useRef<HTMLDivElement>(null);
   const callbacksRef = useRef({ onSelectNode, onOpenToday, onRemoveWorkspace });
@@ -127,7 +134,20 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
     onSelect: select,
     onRemoveWorkspace: onRemoveWorkspace === undefined ? undefined : () => callbacksRef.current.onRemoveWorkspace?.(),
   });
-  const getMenuContext = () => commandHost.buildContext(sidebarTarget, replica);
+  // Keep a live ref so the Sidebar FocusScope always reads fresh capabilities (e.g. after ArrowRight expand).
+  const latestTargetRef = useRef(sidebarTarget);
+  latestTargetRef.current = sidebarTarget;
+  const reporterRef = useRef(focusReporter);
+  reporterRef.current = focusReporter;
+
+  useEffect(
+    () => () => {
+      reporterRef.current?.reportUnmount(branchId);
+    },
+    [branchId],
+  );
+
+  const getMenuContext = () => commandHost.buildContext(latestTargetRef.current, replica);
 
   const actions = hasQuickActions ? (
     <DropdownMenu.Root>
@@ -146,7 +166,11 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
     <div
       onFocus={(event) => {
         if (event.target.closest(".cairn-AppShellNavNode") === branchRef.current?.firstElementChild) {
-          reportFocus?.({ target: sidebarTarget, replica });
+          focusReporter?.reportFocus({
+            id: branchId,
+            getTarget: () => latestTargetRef.current,
+            replica,
+          });
         }
       }}
       ref={branchRef}

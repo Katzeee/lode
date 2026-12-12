@@ -119,10 +119,10 @@ describe("Sidebar keyboard tree navigation", () => {
       }),
       { kind: "focusMain" },
     );
-    // Mod+Shift+Backspace routes directly to outline.deleteNode through the Command Registry.
-    const mod = process.platform === "darwin" ? { metaKey: true, shiftKey: true } : { ctrlKey: true, shiftKey: true };
+    // Mod+Shift+Backspace, Mod+Z, and Mod+Shift+Z route through the Command Registry on the sidebar workspace.
+    const mod = process.platform === "darwin" ? { metaKey: true } : { ctrlKey: true };
     assert.deepEqual(
-      resolveSidebarKeyAction(key("Backspace", mod), {
+      resolveSidebarKeyAction(key("Backspace", { ...mod, shiftKey: true }), {
         index: 1,
         count: 4,
         expandable: false,
@@ -130,6 +130,26 @@ describe("Sidebar keyboard tree navigation", () => {
         hasParent: false,
       }),
       { kind: "executeCommand", command: "outline.deleteNode" },
+    );
+    assert.deepEqual(
+      resolveSidebarKeyAction(key("z", mod), {
+        index: 1,
+        count: 4,
+        expandable: false,
+        expanded: false,
+        hasParent: false,
+      }),
+      { kind: "executeCommand", command: "outline.undo" },
+    );
+    assert.deepEqual(
+      resolveSidebarKeyAction(key("z", { ...mod, shiftKey: true }), {
+        index: 1,
+        count: 4,
+        expandable: false,
+        expanded: false,
+        hasParent: false,
+      }),
+      { kind: "executeCommand", command: "outline.redo" },
     );
   });
 });
@@ -200,5 +220,60 @@ describe("FocusScope region round-trip and split-pane readiness", () => {
     registry.activate("pane:2");
     assert.equal(resolveScopeCommandTarget(registry, pageFallback, undefined).target, pageFallback);
     assert.equal(resolveScopeCommandTarget(registry, undefined, undefined).target, GLOBAL_COMMAND_TARGET);
+  });
+
+  it("closes an overlay drawer via exitOverlay before focusing Main and never activates a region that refuses focus", () => {
+    const registry = new FocusScopeRegistry<SurfaceScopeData>();
+    let drawerOpen = true;
+    let mainFocused = false;
+    const sidebarTarget: CommandTarget = { describe: { kind: "single", label: "Branch" } };
+    const mainTarget: CommandTarget = { describe: { kind: "single", label: "Charlie" } };
+
+    registry.register({
+      id: "region:sidebar",
+      data: {
+        region: "sidebar",
+        focus: () => {
+          if (!drawerOpen) {
+            return false;
+          }
+          registry.activate("region:sidebar");
+          return true;
+        },
+        exitOverlay: () => {
+          if (!drawerOpen) {
+            return false;
+          }
+          drawerOpen = false;
+          return true;
+        },
+        getTarget: () => (drawerOpen ? sidebarTarget : undefined),
+      },
+    });
+    registry.register({
+      id: "pane:1",
+      data: {
+        region: "main",
+        focus: () => {
+          if (drawerOpen) {
+            return false;
+          }
+          mainFocused = true;
+          registry.activate("pane:1");
+          return true;
+        },
+        getTarget: () => mainTarget,
+      },
+    });
+
+    registry.activate("region:sidebar");
+    assert.equal(focusScopeRegion(registry, "main"), true);
+    assert.equal(drawerOpen, false);
+    assert.equal(mainFocused, true);
+    assert.equal(registry.getActiveId(), "pane:1");
+
+    assert.equal(focusScopeRegion(registry, "sidebar"), false);
+    assert.equal(registry.getActiveId(), "pane:1");
+    assert.equal(resolveScopeCommandTarget(registry, undefined, undefined).target, mainTarget);
   });
 });

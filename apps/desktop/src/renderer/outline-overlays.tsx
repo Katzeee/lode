@@ -1,4 +1,4 @@
-// Purpose: Renders the single shell-level overlay host for inline completion (`#tag` and `@`/`[[` mention), batch Add Tag, Alias, and Create Supertag dialogs.
+// Purpose: Renders the single shell-level overlay host for inline completion, Add Tag, Alias, Create Supertag, and Debug Inspector scoped to each overlay's originating workspace.
 
 import type { DocId, NodeAddress, NodeId, Workspace } from "@lode/core";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
@@ -12,24 +12,28 @@ import type { InlineCompletionAccepted, InlineCompletionSession } from "./use-in
 import { runsTextLength } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
+export type ScopedAddTag = Readonly<{ replica: Workspace; hosts: readonly NodeAddress[] }>;
+export type ScopedAlias = Readonly<{ replica: Workspace; target: AliasEditTarget }>;
+export type ScopedDebugInspector = Readonly<{ replica: Workspace; node: NodeAddress }>;
+
 type OutlineOverlaysProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
   inlineCompletionReplica: Workspace;
   inlineCompletion: InlineCompletionSession | undefined;
   recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
-  addTagHosts: readonly NodeAddress[] | undefined;
-  aliasTarget: AliasEditTarget | undefined;
-  createSupertagOpen: boolean;
-  debugInspectorNode: NodeAddress | undefined;
+  addTag: ScopedAddTag | undefined;
+  alias: ScopedAlias | undefined;
+  createSupertagReplica: Workspace | undefined;
+  debugInspector: ScopedDebugInspector | undefined;
   inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
   onInlineCompletionAccepted: (result: InlineCompletionAccepted) => void;
   onDismissInlineCompletion: () => void;
   onClearAddTag: () => void;
   onClearAlias: () => void;
   onClearDebugInspector: () => void;
-  onInspectNode: (node: NodeAddress) => void;
-  onSetCreateSupertagOpen: (open: boolean) => void;
+  onInspectNode: (next: ScopedDebugInspector) => void;
+  onClearCreateSupertag: () => void;
   onCreatedSupertag: (node: NodeAddress, caret: number) => void;
 }>;
 
@@ -39,10 +43,10 @@ export function OutlineOverlays({
   inlineCompletionReplica,
   inlineCompletion,
   recentNodesFor,
-  addTagHosts,
-  aliasTarget,
-  createSupertagOpen,
-  debugInspectorNode,
+  addTag,
+  alias,
+  createSupertagReplica,
+  debugInspector,
   inlineKeyHandlerRef,
   onInlineCompletionAccepted,
   onDismissInlineCompletion,
@@ -50,9 +54,11 @@ export function OutlineOverlays({
   onClearAlias,
   onClearDebugInspector,
   onInspectNode,
-  onSetCreateSupertagOpen,
+  onClearCreateSupertag,
   onCreatedSupertag,
 }: OutlineOverlaysProps) {
+  const createReplica = createSupertagReplica ?? replica;
+  const debugReplica = debugInspector?.replica ?? replica;
   return (
     <>
       {inlineCompletion?.trigger.kind === "tag" ? (
@@ -76,13 +82,13 @@ export function OutlineOverlays({
         />
       ) : null}
       <AddTagDialog
-        hosts={addTagHosts}
+        hosts={addTag?.hosts}
         onOpenChange={(open) => {
           if (!open) {
             onClearAddTag();
           }
         }}
-        replica={replica}
+        replica={addTag?.replica ?? replica}
         sessions={sessions}
       />
       <AliasDialog
@@ -91,22 +97,26 @@ export function OutlineOverlays({
             onClearAlias();
           }
         }}
-        replica={replica}
-        target={aliasTarget}
+        replica={alias?.replica ?? replica}
+        target={alias?.target}
       />
       <CreateSupertagDialog
         onCreated={(node) => {
-          onCreatedSupertag(node, runsTextLength(replica.readNodeHeader(node).name));
+          onCreatedSupertag(node, runsTextLength(createReplica.readNodeHeader(node).name));
         }}
-        onOpenChange={onSetCreateSupertagOpen}
-        open={createSupertagOpen}
-        replica={replica}
+        onOpenChange={(open) => {
+          if (!open) {
+            onClearCreateSupertag();
+          }
+        }}
+        open={createSupertagReplica !== undefined}
+        replica={createReplica}
       />
       <NodeInspectorDialog
-        node={debugInspectorNode}
+        node={debugInspector?.node}
         onClose={onClearDebugInspector}
-        onSelectInspectNode={onInspectNode}
-        replica={replica}
+        onSelectInspectNode={(node) => onInspectNode({ replica: debugReplica, node })}
+        replica={debugReplica}
       />
     </>
   );

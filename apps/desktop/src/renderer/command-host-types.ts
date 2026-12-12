@@ -27,6 +27,8 @@ export type SurfaceScopeData = Readonly<{
   paneId?: string;
   /** Focuses this surface region, restoring its last focused item or focusing its first focusable item. */
   focus?: () => boolean;
+  /** Closes a modal/overlay presentation of this region (e.g. narrow-window drawer) before transferring focus. */
+  exitOverlay?: () => boolean;
   hasSelection?: () => boolean;
   getTarget?: () => CommandTarget | undefined;
   getReplica?: () => Workspace | undefined;
@@ -132,6 +134,32 @@ function focusableRegionScopes(
   return [...sidebar, ...main, ...rest];
 }
 
+function transferRegionFocus(
+  scopeRegistry: FocusScopeRegistry<SurfaceScopeData>,
+  targetScope: FocusScope<SurfaceScopeData>,
+): boolean {
+  const focusTarget = targetScope.data?.focus;
+  if (focusTarget === undefined) {
+    return false;
+  }
+  const exitedOverlay =
+    scopeRegistry.findInActivePath((scope) =>
+      scope.id !== targetScope.id && scope.data?.exitOverlay?.() === true ? true : undefined,
+    ) === true;
+  if (exitedOverlay) {
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(() => {
+        if (!focusTarget()) {
+          requestAnimationFrame(() => void focusTarget());
+        }
+      });
+      return true;
+    }
+    return focusTarget();
+  }
+  return focusTarget();
+}
+
 /** Focuses a registered region (`"sidebar"` or `"main"`), preferring the currently active scope when multiple panes exist. */
 export function focusScopeRegion(
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>,
@@ -140,11 +168,11 @@ export function focusScopeRegion(
   const activeMatch = scopeRegistry.findInActivePath((scope) =>
     scope.data?.region === region && scope.data.focus !== undefined ? scope : undefined,
   );
-  if (activeMatch?.data?.focus?.() === true) {
+  if (activeMatch !== undefined && transferRegionFocus(scopeRegistry, activeMatch)) {
     return true;
   }
   for (const scope of focusableRegionScopes(scopeRegistry)) {
-    if (scope.data?.region === region && scope.data.focus?.() === true) {
+    if (scope.data?.region === region && transferRegionFocus(scopeRegistry, scope)) {
       return true;
     }
   }
@@ -163,7 +191,7 @@ export function focusNextScopeRegion(scopeRegistry: FocusScopeRegistry<SurfaceSc
   const currentIndex = activeRegionId === undefined ? -1 : regions.findIndex((scope) => scope.id === activeRegionId);
   for (let offset = 1; offset <= regions.length; offset++) {
     const candidate = regions[(currentIndex + offset + regions.length) % regions.length]!;
-    if (candidate.data?.focus?.() === true) {
+    if (transferRegionFocus(scopeRegistry, candidate)) {
       return true;
     }
   }

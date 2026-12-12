@@ -1,36 +1,43 @@
-// Purpose: Registers the Sidebar FocusScope and wires keyboard navigation, focus memory, and Command Registry dispatch for WorkspaceSidebar.
+// Purpose: Registers the Sidebar FocusScope with live targets, narrow-drawer open/exit coordination, delete focus handoff, and workspace-aware Undo/Redo.
 
 import {
   useCallback,
   useEffect,
+  useMemo,
   useRef,
   useState,
   type FocusEvent as ReactFocusEvent,
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
+import type { Workspace } from "@lode/core";
+import type { AppShellNavigationHandle } from "@cairn/ui";
 import { useCommandHost } from "./command-host-context.tsx";
+import { GLOBAL_COMMAND_TARGET } from "./commands/types.ts";
 import {
+  findAdjacentSidebarItem,
   findDisclosureButton,
   findParentSidebarItem,
   querySidebarItems,
   resolveSidebarKeyAction,
 } from "./sidebar-navigation.ts";
-import type { SidebarFocusedEntry } from "./sidebar-tree.tsx";
+import type { SidebarFocusedEntry, SidebarFocusReporter } from "./sidebar-tree.tsx";
 
 const SIDEBAR_SCOPE_ID = "region:sidebar";
 
 export function useSidebarScope() {
   const commandHost = useCommandHost();
   const [navOpen, setNavOpen] = useState(true);
-  const navOpenRef = useRef(navOpen);
-  navOpenRef.current = navOpen;
   const navRef = useRef<HTMLElement>(null);
+  const handleRef = useRef<AppShellNavigationHandle | null>(null);
   const lastFocusedItemRef = useRef<HTMLElement | null>(null);
+  const fallbackNeighborRef = useRef<HTMLElement | null>(null);
+  const lastFocusedIndexRef = useRef(0);
   const focusedEntryRef = useRef<SidebarFocusedEntry | undefined>(undefined);
+  const lastReplicaRef = useRef<Workspace | undefined>(undefined);
 
   const focusSidebarItem = useCallback((): boolean => {
     const container = navRef.current;
-    if (container === null) {
+    if (container === null || container.inert || container.closest("[inert]") !== null) {
       return false;
     }
     const items = querySidebarItems(container);
@@ -38,55 +45,114 @@ export function useSidebarScope() {
       return false;
     }
     const remembered = lastFocusedItemRef.current;
+    const neighbor = fallbackNeighborRef.current;
     const active = container.querySelector<HTMLElement>('[aria-current="page"]');
     const candidate =
       remembered !== null && remembered.isConnected && container.contains(remembered)
         ? remembered
-        : active !== null && items.includes(active)
-          ? active
-          : items[0]!;
+        : neighbor !== null && neighbor.isConnected && container.contains(neighbor)
+          ? neighbor
+          : active !== null && items.includes(active)
+            ? active
+            : items[Math.min(lastFocusedIndexRef.current, items.length - 1)]!;
     candidate.focus();
-    commandHost.scopeRegistry.activate(SIDEBAR_SCOPE_ID);
-    return true;
+    if (document.activeElement === candidate) {
+      commandHost.scopeRegistry.activate(SIDEBAR_SCOPE_ID);
+      return true;
+    }
+    return false;
   }, [commandHost.scopeRegistry]);
 
   const focusSidebar = useCallback((): boolean => {
-    if (!navOpenRef.current) {
-      setNavOpen(true);
-      requestAnimationFrame(() => void focusSidebarItem());
+    const handle = handleRef.current;
+    const presentation = handle?.presentation();
+    if (presentation === "collapsed" || presentation === "hidden") {
+      handle?.open();
+      requestAnimationFrame(() => {
+        if (!focusSidebarItem()) {
+          requestAnimationFrame(() => void focusSidebarItem());
+        }
+      });
       return true;
     }
     return focusSidebarItem();
   }, [focusSidebarItem]);
 
+  const exitOverlay = useCallback((): boolean => {
+    const handle = handleRef.current;
+    if (handle?.presentation() === "overlay") {
+      handle.close();
+      return true;
+    }
+    return false;
+  }, []);
+
   useEffect(
     () =>
       commandHost.scopeRegistry.register({
         id: SIDEBAR_SCOPE_ID,
+        onDeactivate: () => {
+          focusedEntryRef.current = undefined;
+          lastReplicaRef.current = undefined;
+        },
         data: {
           region: "sidebar",
           focus: focusSidebar,
-          getTarget: () => focusedEntryRef.current?.target,
-          getReplica: () => focusedEntryRef.current?.replica,
+          exitOverlay,
+          getTarget: () => (navRef.current?.inert ? undefined : focusedEntryRef.current?.getTarget()),
+          getReplica: () =>
+            navRef.current?.inert ? undefined : (focusedEntryRef.current?.replica ?? lastReplicaRef.current),
         },
       }),
-    [commandHost.scopeRegistry, focusSidebar],
+    [commandHost.scopeRegistry, exitOverlay, focusSidebar],
   );
 
-  const onReportFocus = useCallback((entry: SidebarFocusedEntry | undefined) => {
-    focusedEntryRef.current = entry;
-  }, []);
+  const focusReporter = useMemo<SidebarFocusReporter>(
+    () => ({
+      reportFocus: (entry) => {
+        focusedEntryRef.current = entry;
+        if (entry !== undefined) {
+          lastReplicaRef.current = entry.replica;
+        }
+      },
+      reportUnmount: (id) => {
+        if (focusedEntryRef.current?.id === id) {
+          focusedEntryRef.current = undefined;
+        }
+        // If the focused sidebar node just unmounted (e.g. deleted), hand focus to its nearest neighbor
+        // instead of dropping focus to document.body.
+        if (commandHost.scopeRegistry.getActiveId() !== SIDEBAR_SCOPE_ID) {
+          return;
+        }
+        requestAnimationFrame(() => {
+          if (
+            commandHost.scopeRegistry.getActiveId() === SIDEBAR_SCOPE_ID &&
+            (document.activeElement === document.body || document.activeElement === null)
+          ) {
+            focusSidebarItem();
+          }
+        });
+      },
+    }),
+    [commandHost.scopeRegistry, focusSidebarItem],
+  );
 
   const onFocusCapture = useCallback(
     (event: ReactFocusEvent<HTMLElement>) => {
       const target = event.target instanceof HTMLElement ? event.target : null;
-      if (target === null) {
+      if (target === null || navRef.current?.inert) {
         return;
       }
       commandHost.scopeRegistry.activate(SIDEBAR_SCOPE_ID);
       const item = target.closest<HTMLElement>("button.cairn-AppShellNavAction, button.cairn-AppShellNavRowMain");
       if (item !== null) {
+        const items = querySidebarItems(navRef.current);
         lastFocusedItemRef.current = item;
+        fallbackNeighborRef.current = findAdjacentSidebarItem(items, item);
+        const idx = items.indexOf(item);
+        if (idx >= 0) {
+          lastFocusedIndexRef.current = idx;
+        }
         if (item.classList.contains("cairn-AppShellNavAction")) {
           focusedEntryRef.current = undefined;
         }
@@ -112,10 +178,11 @@ export function useSidebarScope() {
         }
         return;
       }
+      const index = items.indexOf(item);
       const nodeEl = item.closest<HTMLElement>(".cairn-AppShellNavNode");
       const expandedAttr = nodeEl?.getAttribute("data-expanded");
       const action = resolveSidebarKeyAction(event.nativeEvent, {
-        index: items.indexOf(item),
+        index,
         count: items.length,
         expandable: expandedAttr !== null && expandedAttr !== undefined,
         expanded: expandedAttr === "true",
@@ -141,8 +208,21 @@ export function useSidebarScope() {
           break;
         case "executeCommand": {
           const entry = focusedEntryRef.current;
+          if (action.command === "outline.undo" || action.command === "outline.redo") {
+            const historyReplica = entry?.replica ?? lastReplicaRef.current;
+            commandHost.executeCommand(action.command, GLOBAL_COMMAND_TARGET, historyReplica);
+            break;
+          }
           if (entry !== undefined) {
-            commandHost.executeCommand(action.command, entry.target, entry.replica);
+            const nextNeighbor = findAdjacentSidebarItem(items, item);
+            if (commandHost.executeCommand(action.command, entry.getTarget(), entry.replica) && nextNeighbor !== null) {
+              fallbackNeighborRef.current = nextNeighbor;
+              requestAnimationFrame(() => {
+                if (!item.isConnected && nextNeighbor.isConnected) {
+                  nextNeighbor.focus();
+                }
+              });
+            }
           }
           break;
         }
@@ -151,5 +231,5 @@ export function useSidebarScope() {
     [commandHost],
   );
 
-  return { navOpen, setNavOpen, navRef, onReportFocus, onFocusCapture, onKeyDown };
+  return { navOpen, setNavOpen, navRef, handleRef, focusReporter, onFocusCapture, onKeyDown };
 }

@@ -114,13 +114,14 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   return (
     <AppShell.Navigation
       collapsible
+      handleRef={sidebarScope.handleRef}
       navRef={sidebarScope.navRef}
       onFocusCapture={sidebarScope.onFocusCapture}
       onKeyDown={sidebarScope.onKeyDown}
       onOpenChange={sidebarScope.setNavOpen}
       open={sidebarScope.navOpen}
     >
-      <SidebarFocusProvider value={sidebarScope.onReportFocus}>
+      <SidebarFocusProvider value={sidebarScope.focusReporter}>
         <AppShell.NavGroup>
           <AppShell.NavAction
             contextMenu={space === undefined ? undefined : shortcutMenu(t("nav.search"), Search, onOpenSearch)}

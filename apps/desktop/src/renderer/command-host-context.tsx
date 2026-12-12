@@ -1,4 +1,4 @@
-// Purpose: Hosts the referentially-stable desktop Command Host, FocusScopeRegistry, split ViewToolbarController context, and single overlay host.
+// Purpose: Hosts the referentially-stable desktop Command Host, FocusScopeRegistry, split ViewToolbarController context, and workspace-scoped overlay host.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { isProjected, type NodeAddress, type Workspace } from "@lode/core";
@@ -25,8 +25,12 @@ import type {
   RegistryCommandId,
 } from "./commands/types.ts";
 import { runWorkspaceHistory } from "./outline-actions.ts";
-import { OutlineOverlays } from "./outline-overlays.tsx";
-import type { AliasEditTarget } from "./reference-dialogs.tsx";
+import {
+  OutlineOverlays,
+  type ScopedAddTag,
+  type ScopedAlias,
+  type ScopedDebugInspector,
+} from "./outline-overlays.tsx";
 import { SelectionToolbarProvider } from "./selection-toolbar-context.tsx";
 import { useCommandLineOverlay } from "./use-command-line-overlay.ts";
 import { useGlobalShortcuts } from "./use-global-shortcuts.ts";
@@ -40,10 +44,10 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const { t } = useI18n();
   const toolbar = useViewToolbarController();
   const { sessions, activeWorkspace, closing } = shell;
-  const [addTagHosts, setAddTagHosts] = useState<readonly NodeAddress[]>();
-  const [aliasTarget, setAliasTarget] = useState<AliasEditTarget>();
-  const [createSupertagOpen, setCreateSupertagOpen] = useState(false);
-  const [debugInspectorNode, setDebugInspectorNode] = useState<NodeAddress>();
+  const [addTag, setAddTag] = useState<ScopedAddTag>();
+  const [alias, setAlias] = useState<ScopedAlias>();
+  const [createSupertagReplica, setCreateSupertagReplica] = useState<Workspace>();
+  const [debugInspector, setDebugInspector] = useState<ScopedDebugInspector>();
   const inlineHost = useInlineCompletionHost(activeWorkspace);
   const scopeRegistry = useMemo(() => new FocusScopeRegistry<SurfaceScopeData>(), []);
   const commandLine = useCommandLineOverlay(scopeRegistry);
@@ -75,11 +79,16 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     toast({ title: envRef.current.t("reference.copiedToast") });
   }, []);
 
-  const ui: CommandUiActions = useMemo(
-    () => ({
+  const scopedUiFor = useCallback(
+    (resolveReplica: () => Workspace | undefined): CommandUiActions => ({
       openNode: (node) => envRef.current.onOpenNode(node),
       openConfigure: (node) => envRef.current.onOpenConfigure(node),
-      openDebugInspector: (node) => setDebugInspectorNode(node),
+      openDebugInspector: (node) => {
+        const replica = resolveReplica();
+        if (replica !== undefined) {
+          setDebugInspector({ replica, node });
+        }
+      },
       openToday: () => envRef.current.onOpenToday(),
       openSearch: () => envRef.current.onOpenSearch(),
       openCommandLine: commandLine.openWith,
@@ -95,27 +104,40 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       focusMain: () => focusScopeRegion(scopeRegistry, "main"),
       focusNextRegion: () => focusNextScopeRegion(scopeRegistry),
       openAddTag: (hosts) => {
-        if (hosts.length > 0) {
-          setAddTagHosts(hosts);
+        const replica = resolveReplica();
+        if (replica !== undefined && hosts.length > 0) {
+          setAddTag({ replica, hosts });
         }
       },
-      openAlias: (target) => setAliasTarget(target),
-      openCreateSupertag: () => setCreateSupertagOpen(true),
+      openAlias: (target) => {
+        const replica = resolveReplica();
+        if (replica !== undefined) {
+          setAlias({ replica, target });
+        }
+      },
+      openCreateSupertag: () => {
+        const replica = resolveReplica();
+        if (replica !== undefined) {
+          setCreateSupertagReplica(replica);
+        }
+      },
       copyReference: (node, label) => {
-        const replica = envRef.current.activeWorkspace;
+        const replica = resolveReplica();
         if (replica !== undefined) {
           copyReference(replica, node, label);
         }
       },
       history: (action) => {
-        const { activeWorkspace: replica, closing: isClosing } = envRef.current;
+        const replica = resolveReplica();
         if (replica !== undefined) {
-          runWorkspaceHistory(replica, action, isClosing);
+          runWorkspaceHistory(replica, action, envRef.current.closing);
         }
       },
     }),
     [commandLine.openWith, copyReference, scopeRegistry],
   );
+
+  const ui: CommandUiActions = useMemo(() => scopedUiFor(() => envRef.current.activeWorkspace), [scopedUiFor]);
 
   const buildContext = useCallback(
     (target: CommandTarget, replicaOverride?: Workspace, viewOverride?: CommandViewContext): CommandContext => {
@@ -124,14 +146,10 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       if (replica === undefined) {
         throw new Error("CommandHostProvider requires an active workspace to build a command context");
       }
-      const scopedUi: CommandUiActions =
+      const scopedUi =
         replicaOverride === undefined || replicaOverride === env.activeWorkspace
           ? ui
-          : {
-              ...ui,
-              copyReference: (node, label) => copyReference(replicaOverride, node, label),
-              history: (action) => void runWorkspaceHistory(replicaOverride, action, envRef.current.closing),
-            };
+          : scopedUiFor(() => replicaOverride);
       return {
         sessions: env.sessions,
         replica,
@@ -144,7 +162,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
         t: env.t,
       };
     },
-    [copyReference, ui],
+    [scopedUiFor, ui],
   );
 
   const executeCommand = useCallback(
@@ -235,21 +253,21 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
         {sessions !== undefined && activeWorkspace !== undefined && (
           <>
             <OutlineOverlays
-              addTagHosts={addTagHosts}
-              aliasTarget={aliasTarget}
-              createSupertagOpen={createSupertagOpen}
-              debugInspectorNode={debugInspectorNode}
+              addTag={addTag}
+              alias={alias}
+              createSupertagReplica={createSupertagReplica}
+              debugInspector={debugInspector}
               inlineCompletion={inlineHost.inlineCompletion?.session}
               inlineCompletionReplica={inlineHost.inlineCompletion?.replica ?? activeWorkspace}
               inlineKeyHandlerRef={inlineHost.inlineKeyHandlerRef}
-              onClearAddTag={() => setAddTagHosts(undefined)}
-              onClearAlias={() => setAliasTarget(undefined)}
-              onClearDebugInspector={() => setDebugInspectorNode(undefined)}
+              onClearAddTag={() => setAddTag(undefined)}
+              onClearAlias={() => setAlias(undefined)}
+              onClearCreateSupertag={() => setCreateSupertagReplica(undefined)}
+              onClearDebugInspector={() => setDebugInspector(undefined)}
               onCreatedSupertag={(node, caret) => createdSupertagRef.current?.(node, caret)}
               onDismissInlineCompletion={inlineHost.dismissInlineCompletion}
               onInlineCompletionAccepted={inlineHost.handleInlineAccepted}
-              onInspectNode={setDebugInspectorNode}
-              onSetCreateSupertagOpen={setCreateSupertagOpen}
+              onInspectNode={setDebugInspector}
               recentNodesFor={shell.recentNodesFor}
               replica={activeWorkspace}
               sessions={sessions}

@@ -50,7 +50,9 @@ export function resolveSidebarKeyAction(event: KeyEventLike, state: SidebarKeySt
     }
   }
   const outlineCmd = matchCommand(event, "outline");
-  return outlineCmd === "outline.deleteNode" ? { kind: "executeCommand", command: "outline.deleteNode" } : undefined;
+  return outlineCmd === "outline.deleteNode" || outlineCmd === "outline.undo" || outlineCmd === "outline.redo"
+    ? { kind: "executeCommand", command: outlineCmd }
+    : undefined;
 }
 
 const SIDEBAR_ITEM_SELECTOR =
@@ -72,4 +74,22 @@ export function findDisclosureButton(item: HTMLElement): HTMLButtonElement | nul
     row?.querySelector<HTMLButtonElement>(":scope > .cairn-AppShellNavDisclosureSlot > .cairn-AppShellNavDisclosure") ??
     null
   );
+}
+
+/** Finds the closest remaining sidebar item within the same workspace branch when `item` is removed. */
+export function findAdjacentSidebarItem(items: readonly HTMLElement[], item: HTMLElement): HTMLElement | null {
+  const index = items.indexOf(item);
+  if (index < 0) {
+    return items[0] ?? null;
+  }
+  let topNode = item.closest<HTMLElement>(".cairn-AppShellNavNode");
+  while (topNode?.parentElement?.closest<HTMLElement>(".cairn-AppShellNavNode") != null) {
+    topNode = topNode.parentElement.closest<HTMLElement>(".cairn-AppShellNavNode");
+  }
+  const next = items[index + 1] ?? null;
+  const prev = items[index - 1] ?? null;
+  if (next !== null && (topNode === null || topNode.contains(next))) {
+    return next;
+  }
+  return prev !== null && (topNode === null || topNode.contains(prev)) ? prev : (prev ?? next);
 }
