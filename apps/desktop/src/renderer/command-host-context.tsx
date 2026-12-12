@@ -7,6 +7,8 @@ import { toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { writeReferenceClipboard } from "./clipboard.ts";
 import {
+  focusNextScopeRegion,
+  focusScopeRegion,
   resolveScopeCommandTarget,
   type CommandHostApi,
   type CommandHostProviderProps,
@@ -15,18 +17,18 @@ import {
 } from "./command-host-types.ts";
 import { CommandLineDialog } from "./command-line-dialog.tsx";
 import { executeRegistryCommand } from "./commands/registry.ts";
-import { runWorkspaceHistory } from "./outline-actions.ts";
 import type {
   CommandContext,
   CommandTarget,
   CommandUiActions,
   CommandViewContext,
-  PageHeaderTarget,
   RegistryCommandId,
 } from "./commands/types.ts";
+import { runWorkspaceHistory } from "./outline-actions.ts";
 import { OutlineOverlays } from "./outline-overlays.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
 import { SelectionToolbarProvider } from "./selection-toolbar-context.tsx";
+import { useCommandLineOverlay } from "./use-command-line-overlay.ts";
 import { useGlobalShortcuts } from "./use-global-shortcuts.ts";
 import { useInlineCompletionHost } from "./use-inline-completion-host.ts";
 import { useViewToolbarController, type ViewToolbarController } from "./view-toolbar-controller.ts";
@@ -38,26 +40,21 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const { t } = useI18n();
   const toolbar = useViewToolbarController();
   const { sessions, activeWorkspace, closing } = shell;
-  const [commandLineOpen, setCommandLineOpen] = useState(false);
-  const [commandLineOverride, setCommandLineOverride] = useState<
-    Readonly<{ target: CommandTarget; view?: CommandViewContext }> | undefined
-  >();
   const [addTagHosts, setAddTagHosts] = useState<readonly NodeAddress[]>();
   const [aliasTarget, setAliasTarget] = useState<AliasEditTarget>();
   const [createSupertagOpen, setCreateSupertagOpen] = useState(false);
   const [debugInspectorNode, setDebugInspectorNode] = useState<NodeAddress>();
   const inlineHost = useInlineCompletionHost(activeWorkspace);
   const scopeRegistry = useMemo(() => new FocusScopeRegistry<SurfaceScopeData>(), []);
+  const commandLine = useCommandLineOverlay(scopeRegistry);
   const pageTokenRef = useRef<symbol | undefined>(undefined);
-  const pageHeaderRef = useRef<PageHeaderTarget | undefined>(undefined);
+  const pageHeaderRef = useRef<CommandTarget | undefined>(undefined);
   const pageViewRef = useRef<CommandViewContext | undefined>(undefined);
   const createdSupertagRef = useRef<((node: NodeAddress, caret: number) => void) | undefined>(undefined);
 
-  // Keep volatile shell props in a ref so CommandHostApi stays referentially stable across keystrokes.
   const envRef = useRef<HostEnv>({ ...shell, toolbar, t });
   envRef.current = { ...shell, toolbar, t };
 
-  // Register inline completion (#/@) as a high-priority overlay scope while active.
   useEffect(() => {
     if (inlineHost.inlineCompletion === undefined) {
       return;
@@ -85,12 +82,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       openDebugInspector: (node) => setDebugInspectorNode(node),
       openToday: () => envRef.current.onOpenToday(),
       openSearch: () => envRef.current.onOpenSearch(),
-      openCommandLine: (explicitTarget, explicitView) => {
-        setCommandLineOverride(
-          explicitTarget === undefined ? undefined : { target: explicitTarget, view: explicitView },
-        );
-        setCommandLineOpen(true);
-      },
+      openCommandLine: commandLine.openWith,
       goBack: () => envRef.current.onGoBack(),
       goForward: () => envRef.current.onGoForward(),
       get canGoBack() {
@@ -99,6 +91,9 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       get canGoForward() {
         return envRef.current.canGoForward;
       },
+      focusSidebar: () => focusScopeRegion(scopeRegistry, "sidebar"),
+      focusMain: () => focusScopeRegion(scopeRegistry, "main"),
+      focusNextRegion: () => focusNextScopeRegion(scopeRegistry),
       openAddTag: (hosts) => {
         if (hosts.length > 0) {
           setAddTagHosts(hosts);
@@ -119,7 +114,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
         }
       },
     }),
-    [copyReference],
+    [commandLine.openWith, copyReference, scopeRegistry],
   );
 
   const buildContext = useCallback(
@@ -135,9 +130,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
           : {
               ...ui,
               copyReference: (node, label) => copyReference(replicaOverride, node, label),
-              history: (action) => {
-                runWorkspaceHistory(replicaOverride, action, envRef.current.closing);
-              },
+              history: (action) => void runWorkspaceHistory(replicaOverride, action, envRef.current.closing),
             };
       return {
         sessions: env.sessions,
@@ -167,7 +160,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const registerPageContext = useCallback(
     (
       token: symbol,
-      pageHeader: PageHeaderTarget | undefined,
+      pageHeader: CommandTarget | undefined,
       view: CommandViewContext | undefined,
       onCreatedSupertag?: (node: NodeAddress, caret: number) => void,
     ) => {
@@ -188,21 +181,6 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     }
   }, []);
 
-  const toggleCommandLine = useCallback(() => {
-    setCommandLineOverride(undefined);
-    setCommandLineOpen((open) => !open);
-  }, []);
-  const closeCommandLine = useCallback(() => {
-    setCommandLineOverride(undefined);
-    setCommandLineOpen(false);
-  }, []);
-  const handleCommandLineOpenChange = useCallback((open: boolean) => {
-    if (!open) {
-      setCommandLineOverride(undefined);
-    }
-    setCommandLineOpen(open);
-  }, []);
-
   const resolveActiveCommandTarget = useCallback(
     () => resolveScopeCommandTarget(scopeRegistry, pageHeaderRef.current, pageViewRef.current),
     [scopeRegistry],
@@ -215,17 +193,21 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     scopeRegistry,
     resolveActiveCommandTarget,
     buildContext,
-    onToggleCommandLine: toggleCommandLine,
-    onCloseCommandLine: closeCommandLine,
+    onToggleCommandLine: commandLine.toggle,
+    onCloseCommandLine: commandLine.close,
   });
 
   const resolvedCommandLine =
-    commandLineOpen && activeWorkspace !== undefined
-      ? (commandLineOverride ?? resolveActiveCommandTarget())
+    commandLine.open && activeWorkspace !== undefined
+      ? (commandLine.override ?? resolveActiveCommandTarget())
       : undefined;
   const commandLineContext =
     resolvedCommandLine !== undefined && activeWorkspace !== undefined
-      ? buildContext(resolvedCommandLine.target, activeWorkspace, resolvedCommandLine.view)
+      ? buildContext(
+          resolvedCommandLine.target,
+          resolvedCommandLine.replica ?? activeWorkspace,
+          resolvedCommandLine.view,
+        )
       : undefined;
 
   const api: CommandHostApi = useMemo(
@@ -240,17 +222,8 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       handleInlineTrigger: inlineHost.handleInlineTrigger,
       clearInlineCompletion: inlineHost.clearInlineCompletion,
     }),
-    [
-      buildContext,
-      clearPageContext,
-      executeCommand,
-      inlineHost.clearInlineCompletion,
-      inlineHost.handleInlineTrigger,
-      inlineHost.inlineKeyHandlerRef,
-      registerPageContext,
-      scopeRegistry,
-      ui,
-    ],
+    // prettier-ignore
+    [buildContext, clearPageContext, executeCommand, inlineHost.clearInlineCompletion, inlineHost.handleInlineTrigger, inlineHost.inlineKeyHandlerRef, registerPageContext, scopeRegistry, ui],
   );
 
   return (
@@ -283,8 +256,9 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
             />
             <CommandLineDialog
               context={commandLineContext}
-              onOpenChange={handleCommandLineOpenChange}
-              open={commandLineOpen}
+              onCommandExecuted={commandLine.markCommandExecuted}
+              onOpenChange={commandLine.onOpenChange}
+              open={commandLine.open}
             />
           </>
         )}

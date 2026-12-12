@@ -1,4 +1,4 @@
-// Purpose: Declares checkbox display, done-state toggle/cycle, and optional-field commands for single and multi-node targets.
+// Purpose: Declares checkbox display, done-state toggle/cycle, and optional-field commands for capability-bearing targets.
 
 import {
   cycleDoneState,
@@ -12,42 +12,28 @@ import {
 } from "@lode/core";
 import { ArrowDownToLine, ArrowUpToLine, CheckSquare, Plus, Square } from "lucide-react";
 import { plainText } from "../workspace-helpers.ts";
-import {
-  singleOutlineRow,
-  targetNodeAddresses,
-  targetOutlineRows,
-  type CommandContext,
-  type CommandDefinition,
-} from "./types.ts";
+import { singleOutlineRow, singleTargetNode, type CommandContext, type CommandDefinition } from "./types.ts";
 
 function doneEligibleNodes(ctx: CommandContext): readonly NodeAddress[] {
-  if (ctx.target.kind === "outline-rows") {
-    if (ctx.target.isTrashRoot) {
-      return [];
-    }
-    const rows = targetOutlineRows(ctx).filter((row) => row.line.kind !== "tuple");
-    return rows.map((row) => row.line.node);
+  if (ctx.target.nodes?.editable !== true) {
+    return [];
   }
-  if (ctx.target.kind === "table-row") {
-    return [ctx.target.node];
-  }
-  if (ctx.target.kind === "page-header") {
-    const node = ctx.target.node;
-    return node === ctx.replica.system.schema ||
-      node === ctx.replica.system.library ||
-      node === ctx.replica.system.trash ||
-      node === ctx.replica.system.home
-      ? []
-      : [node];
-  }
-  return [];
+  return ctx.target.rowContext !== undefined
+    ? ctx.target.rowContext.rows.filter((row) => row.line.kind !== "tuple").map((row) => row.line.node)
+    : ctx.target.nodes.addresses.filter(
+        (node) =>
+          node !== ctx.replica.system.schema &&
+          node !== ctx.replica.system.library &&
+          node !== ctx.replica.system.trash &&
+          node !== ctx.replica.system.home,
+      );
 }
 
 export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "done.toggleShowCheckbox",
     group: "done",
-    placements: ["table-row-menu", "command-line"],
+    placements: ["command-line"],
     iconFor: (ctx) => {
       const nodes = doneEligibleNodes(ctx);
       const allShown = nodes.length > 0 && nodes.every((n) => ctx.replica.readDoneState(n).showCheckbox);
@@ -71,7 +57,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "done.toggleDone",
     group: "done",
-    placements: ["table-row-menu", "command-line"],
+    placements: ["command-line"],
     shortcutId: "outline.cycleDone",
     iconFor: (ctx) => {
       const nodes = doneEligibleNodes(ctx);
@@ -111,18 +97,14 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
       if (nodes.length === 0) {
         return;
       }
+      const rc = ctx.target.rowContext;
       if (
         ctx.replica.execute(cycleDoneState, nodes) &&
-        ctx.target.kind === "outline-rows" &&
-        ctx.target.selectedRows.length === 0 &&
-        ctx.target.focusedRow !== undefined &&
-        ctx.target.caretRange !== undefined
+        rc?.singleRow !== undefined &&
+        rc.caretRange !== undefined &&
+        (ctx.target.selection?.selectedCount ?? 0) === 0
       ) {
-        ctx.target.onRestoreCaret?.(
-          ctx.target.focusedRow.line.node,
-          ctx.target.caretRange,
-          ctx.target.focusedRow.pathKey,
-        );
+        rc.restoreCaret(rc.singleRow.line.node, rc.caretRange, rc.singleRow.pathKey);
       }
     },
   },
@@ -136,8 +118,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     when: (ctx) => {
       const row = singleOutlineRow(ctx);
       return (
-        ctx.target.kind === "outline-rows" &&
-        !ctx.target.isTrashRoot &&
+        ctx.target.nodes?.editable === true &&
         row !== undefined &&
         row.line.kind === "tuple" &&
         !isProjected(row.line.node) &&
@@ -162,8 +143,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     when: (ctx) => {
       const row = singleOutlineRow(ctx);
       return (
-        ctx.target.kind === "outline-rows" &&
-        !ctx.target.isTrashRoot &&
+        ctx.target.nodes?.editable === true &&
         row !== undefined &&
         row.line.kind === "tuple" &&
         !isProjected(row.line.node) &&
@@ -190,23 +170,22 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => ctx.t("optionalField.insert"),
     keywords: () => ["insert field", "optional field", "插入字段", "可选字段"],
     when: (ctx) => {
-      if (ctx.target.kind === "outline-rows" && ctx.target.isTrashRoot) {
+      if (ctx.target.nodes?.editable !== true) {
         return false;
       }
       const row = singleOutlineRow(ctx);
       if (row !== undefined && row.line.kind === "tuple") {
         return false;
       }
-      const nodes = targetNodeAddresses(ctx);
-      return nodes.length === 1 && ctx.replica.readAvailableOptionalFields(nodes[0]!).length > 0;
+      const host = singleTargetNode(ctx);
+      return host !== undefined && ctx.replica.readAvailableOptionalFields(host).length > 0;
     },
     disabled: (ctx) => ctx.closing,
     subcommands: (ctx) => {
-      const nodes = targetNodeAddresses(ctx);
-      if (nodes.length !== 1) {
+      const host = singleTargetNode(ctx);
+      if (host === undefined) {
         return [];
       }
-      const host = nodes[0]!;
       return ctx.replica.readAvailableOptionalFields(host).map((entry) => {
         const name = plainText(ctx.replica.readNodeHeader(entry.field).name).trim() || ctx.t("nav.untitled");
         return {

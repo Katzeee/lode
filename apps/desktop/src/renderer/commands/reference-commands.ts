@@ -11,17 +11,12 @@ function canCopyTarget(ctx: CommandContext): boolean {
   if (node === undefined || isProjected(node) || sameAddress(node, ctx.replica.system.trash)) {
     return false;
   }
-  return ctx.target.kind === "page-header" || ctx.target.kind === "sidebar-node"
-    ? !sameAddress(node, ctx.replica.system.schema)
-    : true;
+  return ctx.target.rowContext === undefined ? !sameAddress(node, ctx.replica.system.schema) : true;
 }
 
 function labelForCopy(ctx: CommandContext): string {
-  if (ctx.target.kind === "page-header") {
-    return ctx.target.title;
-  }
-  if (ctx.target.kind === "sidebar-node") {
-    return ctx.target.label;
+  if (ctx.target.nodes?.label !== undefined) {
+    return ctx.target.nodes.label;
   }
   const row = singleOutlineRow(ctx);
   if (row !== undefined) {
@@ -35,7 +30,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "reference.copy",
     group: "reference",
-    placements: ["row-menu", "header-menu", "sidebar-menu", "table-row-menu", "command-line"],
+    placements: ["row-menu", "header-menu", "sidebar-menu", "command-line"],
     icon: Copy,
     label: (ctx) => ctx.t("reference.copy"),
     keywords: () => ["copy reference", "link", "复制引用"],
@@ -54,29 +49,8 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     icon: ClipboardPaste,
     label: (ctx) => ctx.t("reference.paste"),
     keywords: () => ["paste reference", "粘贴引用"],
-    when: (ctx) => {
-      if (ctx.closing) {
-        return false;
-      }
-      if (ctx.target.kind === "outline-rows") {
-        return !ctx.target.isTrashRoot && singleOutlineRow(ctx) !== undefined && ctx.target.onPasteAtRow !== undefined;
-      }
-      return ctx.target.kind === "page-header"
-        ? ctx.target.offersChildInput && ctx.target.onPasteInRoot !== undefined
-        : false;
-    },
-    run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
-        const row = singleOutlineRow(ctx);
-        if (row !== undefined) {
-          ctx.target.onPasteAtRow?.(row);
-        }
-        return;
-      }
-      if (ctx.target.kind === "page-header") {
-        ctx.target.onPasteInRoot?.();
-      }
-    },
+    when: (ctx) => !ctx.closing && ctx.target.pasteable !== undefined,
+    run: (ctx) => ctx.target.pasteable?.paste(),
   },
   {
     id: "reference.promote",
@@ -85,10 +59,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     icon: LocateFixed,
     label: (ctx) => ctx.t("reference.promote"),
     keywords: () => ["promote", "bring here", "original", "提升为原件"],
-    when: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return row !== undefined && row.line.canPromote;
-    },
+    when: (ctx) => singleOutlineRow(ctx)?.line.canPromote === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const row = singleOutlineRow(ctx);
@@ -104,10 +75,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     icon: PencilLine,
     label: (ctx) => (singleOutlineRow(ctx)?.line.hasAlias ? ctx.t("reference.editAlias") : ctx.t("reference.setAlias")),
     keywords: () => ["alias", "rename reference", "别名"],
-    when: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return row !== undefined && row.line.canSetAlias;
-    },
+    when: (ctx) => singleOutlineRow(ctx)?.line.canSetAlias === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const row = singleOutlineRow(ctx);
@@ -128,10 +96,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     icon: Unlink,
     label: (ctx) => ctx.t("reference.removeAlias"),
     keywords: () => ["remove alias", "clear alias", "移除别名"],
-    when: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return row !== undefined && row.line.hasAlias;
-    },
+    when: (ctx) => singleOutlineRow(ctx)?.line.hasAlias === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const row = singleOutlineRow(ctx);

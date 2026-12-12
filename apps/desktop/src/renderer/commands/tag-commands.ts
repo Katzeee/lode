@@ -13,18 +13,12 @@ import {
 } from "./types.ts";
 
 function taggableTargets(ctx: CommandContext): readonly NodeAddress[] {
-  if (ctx.target.kind === "outline-rows") {
-    return targetOutlineRows(ctx)
-      .filter((row) => row.line.canTag)
-      .map((row) => row.line.node);
+  if (ctx.target.nodes?.editable !== true) {
+    return [];
   }
-  if (ctx.target.kind === "page-header") {
-    return ctx.replica.readNodeHeader(ctx.target.node).canTag ? [ctx.target.node] : [];
-  }
-  if (ctx.target.kind === "table-row") {
-    return ctx.replica.readNodeHeader(ctx.target.node).canTag ? [ctx.target.node] : [];
-  }
-  return [];
+  return ctx.target.rowContext !== undefined
+    ? ctx.target.rowContext.rows.filter((row) => row.line.canTag).map((row) => row.line.node)
+    : ctx.target.nodes.addresses.filter((node) => ctx.replica.readNodeHeader(node).canTag);
 }
 
 function removableTags(
@@ -50,7 +44,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "tag.add",
     group: "tags",
-    placements: ["header-menu", "table-row-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     shortcutId: "tag.add",
     icon: Tag,
     label: (ctx) => ctx.t("tag.add"),
@@ -67,7 +61,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "tag.remove",
     group: "tags",
-    placements: ["header-menu", "table-row-menu", "command-line"],
+    placements: ["header-menu", "command-line"],
     icon: X,
     label: (ctx) => ctx.t("tag.removeTagMenu"),
     keywords: () => ["remove tag", "untag", "移除标签"],
@@ -91,17 +85,19 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => ctx.t("tag.convertToSupertag"),
     keywords: () => ["convert to supertag", "make supertag", "转为 supertag", "转换为标签"],
     when: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
+      if (ctx.target.nodes?.editable !== true) {
+        return false;
+      }
+      if (ctx.target.rowContext !== undefined) {
         const rows = targetOutlineRows(ctx);
         return rows.length > 0 && rows.every((row) => row.line.canConvertToSupertag);
       }
-      return ctx.target.kind === "page-header"
-        ? ctx.replica.readNodeHeader(ctx.target.node).canConvertToSupertag
-        : false;
+      const node = singleTargetNode(ctx);
+      return node !== undefined && ctx.replica.readNodeHeader(node).canConvertToSupertag;
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
+      if (ctx.target.rowContext !== undefined) {
         const rows = targetOutlineRows(ctx);
         const first = rows[0];
         if (first === undefined) {
@@ -129,11 +125,15 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => ctx.t("tag.publishToSchema"),
     keywords: () => ["publish", "schema", "发布到 Schema"],
     when: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
+      if (ctx.target.nodes?.editable !== true) {
+        return false;
+      }
+      if (ctx.target.rowContext !== undefined) {
         const row = singleOutlineRow(ctx);
         return row !== undefined && row.line.canPublish;
       }
-      return ctx.target.kind === "page-header" ? ctx.replica.readNodeHeader(ctx.target.node).canPublish : false;
+      const node = singleTargetNode(ctx);
+      return node !== undefined && ctx.replica.readNodeHeader(node).canPublish;
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {

@@ -1,12 +1,11 @@
-// Purpose: Declares the strictly-typed command registry contract, target contexts, placements, and helper selectors.
+// Purpose: Declares the capability-driven CommandTarget contract, command registry types, placements, and node/row selectors.
 
-import type { EffectiveNodeView, NodeAddress, NodeId, OutlineRow, Workspace } from "@lode/core";
+import type { EffectiveNodeView, NodeAddress, NodeId, Workspace } from "@lode/core";
 import type { IconGlyph } from "@cairn/ui";
 import type { Translator } from "../../i18n/types.ts";
 import type { HideFieldAction } from "../hidden-fields-state.ts";
 import type { CommandId } from "../keybindings.ts";
 import type { LineRange } from "../line-editor-events.ts";
-import { distinctRowNodes } from "../outline-selection.ts";
 import type { AliasEditTarget } from "../reference-dialogs.tsx";
 import type { ViewToolbarController } from "../view-toolbar-controller.ts";
 import type { NodePath, TreeRow } from "../workspace-helpers.ts";
@@ -16,8 +15,7 @@ import type { PinFor } from "./pin.ts";
 export type CommandGroup =
   "navigation" | "selection" | "outline" | "done" | "fields" | "tags" | "reference" | "view" | "danger" | "debug";
 
-export type CommandPlacement =
-  "command-line" | "row-menu" | "header-menu" | "sidebar-menu" | "table-row-menu" | "homepage-tab-menu";
+export type CommandPlacement = "command-line" | "row-menu" | "header-menu" | "sidebar-menu" | "homepage-tab-menu";
 
 export type RegistryCommandId =
   | "command.openLine"
@@ -31,6 +29,9 @@ export type RegistryCommandId =
   | "nav.openTrash"
   | "nav.back"
   | "nav.forward"
+  | "nav.focusSidebar"
+  | "nav.focusMain"
+  | "nav.focusNextRegion"
   | "nav.removeWorkspace"
   | "outline.toggleExpand"
   | "outline.expand"
@@ -124,66 +125,112 @@ export type HiddenFieldCommands = Readonly<{
   toggleHiddenSectionExpanded: (parentPathKey: string) => void;
 }>;
 
-export type OutlineRowsTarget = Readonly<{
-  kind: "outline-rows";
+export type TargetDescription =
+  Readonly<{ kind: "single" | "page"; label: string }> | Readonly<{ kind: "selected"; count: number }>;
+
+export type TargetNodeDescriptor = Readonly<{
+  /** Distinct node addresses targeted by node-level commands (Pin, Copy Ref, Debug, Tag, Done). */
+  addresses: readonly NodeAddress[];
+  /** Explicit label for reference copying when not backed by a single TreeRow. */
+  label?: string;
+  /** True on editable document surfaces (non-Trash outline/table rows and page headers); false on Sidebar/Trash. */
+  editable?: boolean;
+}>;
+
+export type OpenableCapability = Readonly<{
+  open: () => void;
+  isReference?: boolean;
+  zoomable?: boolean;
+}>;
+
+export type DeletableCapability = Readonly<{
+  count: number;
+  isReference?: boolean;
+  delete: () => void;
+}>;
+
+export type SelectionCapability = Readonly<{
+  selectedCount: number;
+  selectAll: () => void;
+  clearSelection: () => void;
+  selectFocused?: () => void;
+}>;
+
+export type TreeEditCapability = Readonly<{
+  canIndent: boolean;
+  canOutdent: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  indent: () => void;
+  outdent: () => void;
+  moveUp: () => void;
+  moveDown: () => void;
+}>;
+
+export type ExpandableCapability = Readonly<{
+  canExpand: boolean;
+  expanded: boolean;
+  setExpanded: (open: boolean) => void;
+}>;
+
+export type PasteableCapability = Readonly<{
+  paste: () => void;
+}>;
+
+export type QueryEditorCapability = Readonly<{
+  toggle: () => void;
+}>;
+
+export type TrashRestorableCapability = Readonly<{
+  restore: () => void;
+}>;
+
+export type HiddenFieldsCapability = Readonly<{
+  host: NodeAddress;
+  hostPathKey: string;
+  sectionPath: NodePath;
+  commands: HiddenFieldCommands;
+}>;
+
+export type RowContextCapability = Readonly<{
+  /** All explicitly selected rows (or `[focusedRow]`) for row-scoped commands. */
+  rows: readonly TreeRow[];
+  singleRow?: TreeRow;
   root: NodeAddress;
   rootPath?: NodePath;
-  focusedRow?: TreeRow;
-  caretRange?: LineRange;
-  /** All explicitly selected rows in visible order (used by node-level commands like Done and Tag). */
-  selectedRows: readonly TreeRow[];
-  /** Ancestor-pruned top-level selected rows (used by structural tree commands like Indent/Outdent/Move/Delete). */
-  selectedTopLevelRows?: readonly TreeRow[];
   isTrashRoot: boolean;
   inTableCell?: boolean;
-  hiddenFields?: HiddenFieldCommands;
-  onToggleExpand?: (pathKey: string, open: boolean) => void;
-  onToggleQueryEditor?: (pathKey: string) => void;
-  onOpenQueryEditor?: (pathKey: string) => void;
-  onRestoreFromTrash?: (node: NodeAddress) => void;
-  onDeleteRows?: (rows: readonly TreeRow[]) => void;
-  onIndentRows?: (rows: readonly TreeRow[], range?: LineRange) => void;
-  onOutdentRows?: (rows: readonly TreeRow[], range?: LineRange) => void;
-  onMoveRows?: (rows: readonly TreeRow[], direction: "up" | "down", range?: LineRange) => void;
-  onRestoreCaret?: (node: NodeAddress, range: LineRange, pathKey?: string) => void;
-  onSelectSingle?: (pathKey: string) => void;
-  onSelectAll?: () => void;
-  onClearSelection?: () => void;
-  onPasteAtRow?: (row: TreeRow) => void;
-  onZoomOut?: () => void;
+  caretRange?: LineRange;
+  restoreCaret: (node: NodeAddress, range: LineRange, pathKey?: string) => void;
+  openQueryEditor?: (pathKey: string) => void;
+  zoomOut?: () => void;
 }>;
 
-export type PageHeaderTarget = Readonly<{
-  kind: "page-header";
-  node: NodeAddress;
-  nodePath?: NodePath;
-  title: string;
-  offersChildInput: boolean;
-  isSchemaRoot: boolean;
-  hiddenFields?: HiddenFieldCommands;
-  onToggleQueryEditor?: () => void;
-  onPasteInRoot?: () => void;
+export type WorkspaceRemovableCapability = Readonly<{
+  removeWorkspace: () => void;
 }>;
 
-export type TableRowTarget = Readonly<{
-  kind: "table-row";
-  root: NodeAddress;
-  node: NodeAddress;
-  canDelete?: boolean;
-  onDelete?: () => void;
+/**
+ * Capability-driven target carried by CommandContext. Every capability bundle declared on a target
+ * guarantees its required action implementation, preventing view-name branching and silent no-ops.
+ */
+export type CommandTarget = Readonly<{
+  describe?: TargetDescription;
+  nodes?: TargetNodeDescriptor;
+  openable?: OpenableCapability;
+  deletable?: DeletableCapability;
+  selection?: SelectionCapability;
+  treeEdit?: TreeEditCapability;
+  expandable?: ExpandableCapability;
+  pasteable?: PasteableCapability;
+  queryEditor?: QueryEditorCapability;
+  trashRestorable?: TrashRestorableCapability;
+  hiddenFields?: HiddenFieldsCapability;
+  rowContext?: RowContextCapability;
+  workspaceRemovable?: WorkspaceRemovableCapability;
 }>;
 
-export type SidebarNodeTarget = Readonly<{
-  kind: "sidebar-node";
-  node: NodeAddress;
-  label: string;
-  row?: OutlineRow;
-  onSelect: () => void;
-  onRemoveWorkspace?: () => void;
-}>;
-
-export type CommandTarget =
-  OutlineRowsTarget | PageHeaderTarget | TableRowTarget | SidebarNodeTarget | Readonly<{ kind: "global" }>;
+export const GLOBAL_COMMAND_TARGET: CommandTarget = {};
 
 export type CommandUiActions = Readonly<{
   openNode: (node: NodeAddress) => void;
@@ -196,6 +243,9 @@ export type CommandUiActions = Readonly<{
   goForward: () => void;
   canGoBack: boolean;
   canGoForward: boolean;
+  focusSidebar: () => boolean;
+  focusMain: () => boolean;
+  focusNextRegion: () => boolean;
   openAddTag: (hosts: readonly NodeAddress[]) => void;
   openAlias: (target: AliasEditTarget) => void;
   openCreateSupertag: () => void;
@@ -239,55 +289,23 @@ export type CommandDefinition = Readonly<{
   when: (ctx: CommandContext) => boolean;
   disabled?: (ctx: CommandContext) => boolean;
   run?: (ctx: CommandContext) => void;
-  /** Dynamic sub-items: rendered as submenu in menus, and expanded into flat searchable commands in Command Line. */
   subcommands?: (ctx: CommandContext) => readonly CommandSubItem[];
-  /** Dynamic flat items expanded directly in both menus and Command Line (e.g. inline mentions on the row). */
   expandItems?: (ctx: CommandContext) => readonly CommandSubItem[];
 }>;
 
-/** All explicitly selected outline rows (or `[focusedRow]`), used by node-property commands like Done and Tag. */
+/** All explicitly selected outline rows (or `[focusedRow]`) when operating on an outline/table row target. */
 export function targetOutlineRows(ctx: CommandContext): readonly TreeRow[] {
-  if (ctx.target.kind !== "outline-rows") {
-    return [];
-  }
-  if (ctx.target.selectedRows.length > 0) {
-    return ctx.target.selectedRows;
-  }
-  return ctx.target.focusedRow === undefined ? [] : [ctx.target.focusedRow];
-}
-
-/** Ancestor-pruned top-level outline rows (or `[focusedRow]`), used by structural tree commands. */
-export function targetTopLevelOutlineRows(ctx: CommandContext): readonly TreeRow[] {
-  if (ctx.target.kind !== "outline-rows") {
-    return [];
-  }
-  const top = ctx.target.selectedTopLevelRows ?? ctx.target.selectedRows;
-  if (top.length > 0) {
-    return top;
-  }
-  return ctx.target.focusedRow === undefined ? [] : [ctx.target.focusedRow];
+  return ctx.target.rowContext?.rows ?? [];
 }
 
 /** Primary single row when not operating on a multi-node selection. */
 export function singleOutlineRow(ctx: CommandContext): TreeRow | undefined {
-  const rows = targetOutlineRows(ctx);
-  return rows.length === 1 ? rows[0] : undefined;
+  return ctx.target.rowContext?.singleRow;
 }
 
-/** Distinct node addresses targeted by node-level commands across outline, header, table, or sidebar. */
+/** Distinct node addresses targeted by node-level commands across any surface. */
 export function targetNodeAddresses(ctx: CommandContext): readonly NodeAddress[] {
-  switch (ctx.target.kind) {
-    case "outline-rows":
-      return distinctRowNodes(targetOutlineRows(ctx));
-    case "page-header":
-      return [ctx.target.node];
-    case "table-row":
-      return [ctx.target.node];
-    case "sidebar-node":
-      return [ctx.target.node];
-    case "global":
-      return [];
-  }
+  return ctx.target.nodes?.addresses ?? [];
 }
 
 /** Single focused/active node address (undefined when multi-selected or global). */

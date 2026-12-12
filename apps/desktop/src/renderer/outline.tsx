@@ -7,7 +7,8 @@ import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
 import { SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
-import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
+import { buildPageHeaderTarget } from "./commands/targets.ts";
+import type { CommandViewContext } from "./commands/types.ts";
 import { FieldConfigPage } from "./field-configure.tsx";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import type { PageMode } from "./navigation-history.ts";
@@ -134,17 +135,15 @@ function OutlinePageBody({
             return resolveCandidateFields();
           },
         };
-  const pageHeaderTarget: PageHeaderTarget = {
-    kind: "page-header",
+  const pageHeaderTarget = buildPageHeaderTarget({
     node: root,
     nodePath: rootPath,
     title,
     offersChildInput: rootHeader.offersChildInput,
-    isSchemaRoot,
     hiddenFields: isTrashRoot ? undefined : pane.hiddenFieldCommands,
     onToggleQueryEditor: isSearchPage ? () => pane.toggleQueryEditor(pageQueryKey) : undefined,
     onPasteInRoot: () => pane.pasteInParent(root, rootPath),
-  };
+  });
 
   usePageCommandContext(
     homepage === undefined && !isFieldConfigPage,

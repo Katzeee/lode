@@ -1,6 +1,5 @@
 // Purpose: Declares reference-aligned hidden-field visibility commands (Hide field, Show/Hide/Reset fields, section toggle, and Collapse hidden fields preference).
 
-import type { NodeAddress } from "@lode/core";
 import { Eye, EyeOff, RotateCcw } from "lucide-react";
 import {
   canHideFieldRow,
@@ -10,47 +9,15 @@ import {
 } from "../hidden-fields-state.ts";
 import { readUiPreferences, toggleCollapseHiddenFields } from "../ui-preferences.ts";
 import { pathKeyOf } from "../workspace-helpers.ts";
-import { singleOutlineRow, type CommandContext, type CommandDefinition, type HiddenFieldCommands } from "./types.ts";
+import { singleOutlineRow, type CommandContext, type CommandDefinition } from "./types.ts";
 
-function fieldVisibilityHostForContext(
-  ctx: CommandContext,
-): Readonly<{ host: NodeAddress; hostPathKey: string; hiddenFields: HiddenFieldCommands }> | undefined {
-  if (ctx.target.kind === "outline-rows") {
-    if (ctx.target.isTrashRoot || ctx.target.hiddenFields === undefined) {
-      return undefined;
-    }
-    const row = singleOutlineRow(ctx);
-    if (row === undefined) {
-      return undefined;
-    }
-    // Matches the reference `D0e`: when focused on a tuple field, visibility commands target its parent node.
-    return row.line.kind === "tuple"
-      ? { host: row.line.parent, hostPathKey: pathKeyOf(row.path.slice(0, -1)), hiddenFields: ctx.target.hiddenFields }
-      : { host: row.line.node, hostPathKey: row.pathKey, hiddenFields: ctx.target.hiddenFields };
+function nearestHiddenSectionForContext(ctx: CommandContext) {
+  const hf = ctx.target.hiddenFields;
+  if (hf === undefined) {
+    return undefined;
   }
-  if (ctx.target.kind === "page-header" && ctx.target.nodePath !== undefined && ctx.target.hiddenFields !== undefined) {
-    return {
-      host: ctx.target.node,
-      hostPathKey: pathKeyOf(ctx.target.nodePath),
-      hiddenFields: ctx.target.hiddenFields,
-    };
-  }
-  return undefined;
-}
-
-function nearestHiddenSectionForContext(
-  ctx: CommandContext,
-): Readonly<{ sectionPathKey: string; hiddenFields: HiddenFieldCommands }> | undefined {
-  if (ctx.target.kind === "outline-rows" && !ctx.target.isTrashRoot && ctx.target.hiddenFields !== undefined) {
-    const path = singleOutlineRow(ctx)?.path ?? ctx.target.rootPath;
-    const sectionPathKey = path === undefined ? undefined : ctx.target.hiddenFields.findNearestHiddenSection(path);
-    return sectionPathKey === undefined ? undefined : { sectionPathKey, hiddenFields: ctx.target.hiddenFields };
-  }
-  if (ctx.target.kind === "page-header" && ctx.target.nodePath !== undefined && ctx.target.hiddenFields !== undefined) {
-    const sectionPathKey = ctx.target.hiddenFields.findNearestHiddenSection(ctx.target.nodePath);
-    return sectionPathKey === undefined ? undefined : { sectionPathKey, hiddenFields: ctx.target.hiddenFields };
-  }
-  return undefined;
+  const sectionPathKey = hf.commands.findNearestHiddenSection(hf.sectionPath);
+  return sectionPathKey === undefined ? undefined : { sectionPathKey, commands: hf.commands };
 }
 
 function makeFieldVisibilityCommand(
@@ -68,13 +35,13 @@ function makeFieldVisibilityCommand(
     label: (ctx) => ctx.t(labelKey),
     keywords: () => keywords,
     when: (ctx) => {
-      const target = fieldVisibilityHostForContext(ctx);
-      return target !== undefined && canRunHideFieldStateAction(ctx.replica, target.host, action);
+      const hf = ctx.target.hiddenFields;
+      return hf !== undefined && canRunHideFieldStateAction(ctx.replica, hf.host, action);
     },
     run: (ctx) => {
-      const target = fieldVisibilityHostForContext(ctx);
-      if (target !== undefined) {
-        target.hiddenFields.setHideFieldState(target.host, target.hostPathKey, action);
+      const hf = ctx.target.hiddenFields;
+      if (hf !== undefined) {
+        hf.commands.setHideFieldState(hf.host, hf.hostPathKey, action);
       }
     },
   };
@@ -89,23 +56,19 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => ctx.t("field.hide"),
     keywords: () => ["hide field", "hidden field", "隐藏字段"],
     when: (ctx) => {
-      if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot || ctx.target.hiddenFields === undefined) {
-        return false;
-      }
+      const hf = ctx.target.hiddenFields;
       const row = singleOutlineRow(ctx);
-      return row !== undefined && canHideFieldRow(ctx.replica, row.line.parent, row.line);
+      return hf !== undefined && row !== undefined && canHideFieldRow(ctx.replica, row.line.parent, row.line);
     },
     run: (ctx) => {
-      if (ctx.target.kind !== "outline-rows" || ctx.target.hiddenFields === undefined) {
-        return;
-      }
+      const hf = ctx.target.hiddenFields;
       const row = singleOutlineRow(ctx);
-      if (row === undefined) {
+      if (hf === undefined || row === undefined) {
         return;
       }
       const fieldKey = hiddenFieldKeyForRow(ctx.replica, row.line.parent, row.line);
       if (fieldKey !== undefined) {
-        ctx.target.hiddenFields.hideField(pathKeyOf(row.path.slice(0, -1)), fieldKey);
+        hf.commands.hideField(pathKeyOf(row.path.slice(0, -1)), fieldKey);
       }
     },
   },
@@ -135,11 +98,11 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     iconFor: (ctx) => {
       const target = nearestHiddenSectionForContext(ctx);
-      return target !== undefined && target.hiddenFields.isHiddenSectionExpanded(target.sectionPathKey) ? EyeOff : Eye;
+      return target !== undefined && target.commands.isHiddenSectionExpanded(target.sectionPathKey) ? EyeOff : Eye;
     },
     label: (ctx) => {
       const target = nearestHiddenSectionForContext(ctx);
-      return target !== undefined && target.hiddenFields.isHiddenSectionExpanded(target.sectionPathKey)
+      return target !== undefined && target.commands.isHiddenSectionExpanded(target.sectionPathKey)
         ? ctx.t("field.collapseHiddenSection")
         : ctx.t("field.expandHiddenSection");
     },
@@ -156,7 +119,7 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const target = nearestHiddenSectionForContext(ctx);
       if (target !== undefined) {
-        target.hiddenFields.toggleHiddenSectionExpanded(target.sectionPathKey);
+        target.commands.toggleHiddenSectionExpanded(target.sectionPathKey);
       }
     },
   },

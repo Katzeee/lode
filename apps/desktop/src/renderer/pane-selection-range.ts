@@ -7,7 +7,10 @@ import {
   hasSelection,
   pruneSelection,
   selectAllVisibleRows,
+  selectionPaths,
   selectSinglePath,
+  setContextAnchor,
+  setCursor,
   toggleSelectedPath,
   type OutlineSelection,
 } from "./outline-selection.ts";
@@ -22,6 +25,8 @@ import type { TreeRow } from "./workspace-helpers.ts";
 const resolvedKey = (model: PaneNavigationModel, target: PaneVerticalTarget | undefined): string | undefined =>
   target === undefined ? undefined : model.byPathKey.has(target.pathKey) ? target.pathKey : target.fallbackPathKey;
 
+type TrackWalkResult = Readonly<{ trail: readonly string[]; reached: boolean }>;
+
 function walkVerticalTrack(
   replica: Workspace,
   model: PaneNavigationModel,
@@ -30,7 +35,7 @@ function walkVerticalTrack(
   direction: "up" | "down",
   targetPos: number,
   targetViewId: string,
-): readonly string[] | undefined {
+): TrackWalkResult {
   const trail = [anchorKey];
   const visited = new Set(trail);
   let cursor = anchorKey;
@@ -38,20 +43,20 @@ function walkVerticalTrack(
     const nextKey = resolvedKey(model, resolvePaneVerticalTarget(replica, model, cursor, direction));
     const nextEntry = nextKey === undefined || visited.has(nextKey) ? undefined : model.byPathKey.get(nextKey);
     if (nextKey === undefined || nextEntry === undefined) {
-      return undefined;
+      return { trail, reached: false };
     }
     if (nextKey === targetKey) {
       trail.push(nextKey);
-      return trail;
+      return { trail, reached: true };
     }
     const nextPos = spinePosOf(model, nextEntry);
     if (nextPos !== undefined) {
       if ((direction === "down" && nextPos > targetPos) || (direction === "up" && nextPos < targetPos)) {
-        return undefined;
+        return { trail, reached: false };
       }
       if (nextPos === targetPos && nextEntry.viewId !== targetViewId) {
         trail.push(targetKey);
-        return trail;
+        return { trail, reached: true };
       }
     }
     visited.add(nextKey);
@@ -94,29 +99,26 @@ export function selectPaneRange(
     forward = b >= a;
   }
   const dir = forward ? "down" : "up";
-  const track = walkVerticalTrack(replica, model, anchorKey, targetKey, dir, targetPos, target.viewId);
-  if (track !== undefined) {
+  const walked = walkVerticalTrack(replica, model, anchorKey, targetKey, dir, targetPos, target.viewId);
+  if (walked.reached) {
     return setItemSelection(
       base,
-      forward ? track : [...track].reverse(),
+      forward ? walked.trail : [...walked.trail].reverse(),
       forward ? "forward" : "backward",
       anchorKey,
       targetKey,
     );
   }
-  const start = Math.min(anchorPos, targetPos);
-  const end = Math.max(anchorPos, targetPos);
-  const keys: string[] = [];
-  for (let i = start; i <= end; i++) {
-    keys.push(
-      i === anchorPos && anchor.spineIndex === undefined
-        ? anchorKey
-        : i === targetPos && target.spineIndex === undefined
-          ? targetKey
-          : model.spine[i]!.pathKey,
-    );
+  // Preserve any values already traversed along the column/track before crossing out onto the spine.
+  const combined = [...walked.trail];
+  const lastEntry = model.byPathKey.get(combined.at(-1)!);
+  const lastPos = lastEntry === undefined ? anchorPos : (spinePosOf(model, lastEntry) ?? anchorPos);
+  const step = forward ? 1 : -1;
+  for (let i = lastPos + step; forward ? i <= targetPos : i >= targetPos; i += step) {
+    combined.push(i === targetPos && target.spineIndex === undefined ? targetKey : model.spine[i]!.pathKey);
   }
-  return setItemSelection(base, keys, forward ? "forward" : "backward", anchorKey, targetKey);
+  const ordered = forward ? combined : combined.reverse();
+  return setItemSelection(base, ordered, forward ? "forward" : "backward", anchorKey, targetKey);
 }
 
 /** Steps Shift+Arrow selection along the Pane's vertical track, shrinking cleanly back toward the anchor when reversing. */
@@ -192,6 +194,18 @@ export function reconcilePaneSelection(
     }
   }
   return { selection: pruneSelection(current, allRows) };
+}
+
+export function updateContextMenuAnchor(current: OutlineSelection, pathKey: string, open: boolean): OutlineSelection {
+  if (open) {
+    return setContextAnchor(current, pathKey);
+  }
+  return current.contextAnchor === pathKey ? setContextAnchor(current, undefined) : current;
+}
+
+export function applyRowFocusSelection(current: OutlineSelection, pathKey: string): OutlineSelection {
+  const paths = selectionPaths(current);
+  return setCursor(paths.size > 0 && !paths.has(pathKey) ? clearSelection(current) : current, { itemKey: pathKey });
 }
 
 export function selectAllInPane(

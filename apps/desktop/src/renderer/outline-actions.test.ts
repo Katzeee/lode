@@ -64,24 +64,53 @@ function createContext(
       cleared += 1;
     },
     executeCommand: (id: RegistryCommandId, row: TreeRow, range) => {
+      const activeRows = selectedTopLevel.length > 0 ? selectedTopLevel : [row];
+      const deletable = activeRows.filter((entry) => entry.line.canDelete);
+      const singleRow = activeRows.length === 1 ? activeRows[0] : undefined;
       const ctx: CommandContext = {
         replica: workspace,
         closing: false,
         target: {
-          kind: "outline-rows",
-          root,
-          focusedRow: row,
-          caretRange: range,
-          selectedRows: selectedTopLevel,
-          isTrashRoot: false,
-          onDeleteRows: (rows) => void runBatchDelete(rows, context),
-          onIndentRows: (rows, r) => void runBatchIndent(rows, context, r),
-          onOutdentRows: (rows, r) => void runBatchOutdent(rows, context, r),
-          onMoveRows: (rows, dir, r) => void runBatchMove(rows, dir, context, r),
-          onRestoreCaret: (node, r, pathKey) => focused.push({ node, offset: r.start, pathKey }),
-          onClearSelection: context.onClearSelection,
-          onZoomOut: () => {
-            wentBack += 1;
+          nodes: { addresses: activeRows.map((entry) => entry.line.node), editable: true },
+          openable:
+            singleRow === undefined ? undefined : { open: () => opened.push(singleRow.line.node), zoomable: true },
+          deletable:
+            deletable.length === 0
+              ? undefined
+              : { count: deletable.length, delete: () => void runBatchDelete(deletable, context) },
+          selection: {
+            selectedCount: selectedTopLevel.length,
+            selectAll: () => {},
+            clearSelection: () => void context.onClearSelection?.(),
+          },
+          treeEdit: {
+            canIndent: activeRows.some((entry) => entry.previousSibling !== undefined),
+            canOutdent: activeRows.some((entry) => entry.grandparent !== undefined),
+            canMoveUp: activeRows.some((entry) => entry.siblingIndex > 0),
+            canMoveDown: activeRows.some((entry) => entry.siblingIndex < entry.siblingCount - 1),
+            indent: () => void runBatchIndent(activeRows, context, range),
+            outdent: () => void runBatchOutdent(activeRows, context, range),
+            moveUp: () => void runBatchMove(activeRows, "up", context, range),
+            moveDown: () => void runBatchMove(activeRows, "down", context, range),
+          },
+          expandable:
+            singleRow === undefined
+              ? undefined
+              : {
+                  canExpand: singleRow.canExpand,
+                  expanded: singleRow.expanded,
+                  setExpanded: (open) => expandedWrites.push({ key: singleRow.pathKey, open }),
+                },
+          rowContext: {
+            rows: activeRows,
+            singleRow,
+            root,
+            isTrashRoot: false,
+            caretRange: range,
+            restoreCaret: (node, r, pathKey) => focused.push({ node, offset: r.start, pathKey }),
+            zoomOut: () => {
+              wentBack += 1;
+            },
           },
         },
         pinFor: createPinFor(workspace),
@@ -106,6 +135,9 @@ function createContext(
           goForward: () => {},
           canGoBack: false,
           canGoForward: false,
+          focusSidebar: () => false,
+          focusMain: () => false,
+          focusNextRegion: () => false,
           openAddTag: () => {},
           openAlias: () => {},
           openCreateSupertag: () => {},

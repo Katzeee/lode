@@ -1,6 +1,6 @@
-// Purpose: Renders lazily-expanded memoized sidebar rows with navigation and menus sourced from the unified Command Registry.
+// Purpose: Renders lazily-expanded memoized sidebar rows with capability-driven CommandTargets and focus reporting to the Sidebar FocusScope.
 
-import { memo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useRef, useState, type ReactNode } from "react";
 import { addressKey, sameAddress, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
 import { AppShell, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
 import { Ellipsis } from "lucide-react";
@@ -8,12 +8,22 @@ import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { PinFor } from "./commands/pin.ts";
-import type { SidebarNodeTarget } from "./commands/types.ts";
+import { buildSidebarNodeTarget } from "./commands/targets.ts";
+import type { CommandTarget } from "./commands/types.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 const maxTreeDepth = 4;
+
+export type SidebarFocusedEntry = Readonly<{
+  target: CommandTarget;
+  replica: Workspace;
+}>;
+
+const SidebarFocusContext = createContext<((entry: SidebarFocusedEntry | undefined) => void) | undefined>(undefined);
+
+export const SidebarFocusProvider = SidebarFocusContext.Provider;
 
 function isEmptySidebarNode(child: OutlineRow): boolean {
   return plainText(child.name).trim() === "" && !child.hasChildren && child.tags.length === 0;
@@ -22,6 +32,7 @@ function isEmptySidebarNode(child: OutlineRow): boolean {
 type TreeBranchProps = Readonly<{
   replica: Workspace;
   address: NodeAddress;
+  activeNode?: NodeAddress;
   label: string;
   depth: number;
   closing: boolean;
@@ -38,6 +49,9 @@ function areBranchPropsEqual(prev: TreeBranchProps, next: TreeBranchProps): bool
   return (
     prev.replica === next.replica &&
     sameAddress(prev.address, next.address) &&
+    (prev.activeNode === undefined || next.activeNode === undefined
+      ? prev.activeNode === next.activeNode
+      : sameAddress(prev.activeNode, next.activeNode)) &&
     prev.label === next.label &&
     prev.depth === next.depth &&
     prev.closing === next.closing &&
@@ -53,6 +67,7 @@ function areBranchPropsEqual(prev: TreeBranchProps, next: TreeBranchProps): bool
 export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
   replica,
   address,
+  activeNode,
   label,
   depth,
   closing,
@@ -66,7 +81,9 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
 }: TreeBranchProps): ReactNode {
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
+  const reportFocus = useContext(SidebarFocusContext);
   const [expanded, setExpanded] = useState(defaultExpanded ?? false);
+  const branchRef = useRef<HTMLDivElement>(null);
   const callbacksRef = useRef({ onSelectNode, onOpenToday, onRemoveWorkspace });
   callbacksRef.current = { onSelectNode, onOpenToday, onRemoveWorkspace };
   const key = addressKey(address);
@@ -91,6 +108,7 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
   );
   const hasChildren = shouldLoadChildren ? children.length > 0 : depth < maxTreeDepth && row?.hasChildren === true;
   const displayLabel = untitled ? <Text tone="subtle">{t("nav.untitled")}</Text> : label;
+  const isActive = activeNode !== undefined && sameAddress(address, activeNode);
   const select = () =>
     row?.kind === "journal" && callbacksRef.current.onOpenToday !== undefined
       ? callbacksRef.current.onOpenToday()
@@ -98,14 +116,17 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
   const pinAction = pinFor(replica, address);
   const hasQuickActions = row?.canDelete === true || onRemoveWorkspace !== undefined || pinAction?.pinned === true;
 
-  const sidebarTarget: SidebarNodeTarget = {
-    kind: "sidebar-node",
+  const sidebarTarget = buildSidebarNodeTarget({
+    replica,
     node: address,
     label,
     row,
+    hasChildren,
+    expanded,
+    onSetExpanded: setExpanded,
     onSelect: select,
     onRemoveWorkspace: onRemoveWorkspace === undefined ? undefined : () => callbacksRef.current.onRemoveWorkspace?.(),
-  };
+  });
   const getMenuContext = () => commandHost.buildContext(sidebarTarget, replica);
 
   const actions = hasQuickActions ? (
@@ -122,34 +143,45 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
   ) : undefined;
 
   return (
-    <AppShell.NavNode
-      actions={actions}
-      collapseLabel={t("outline.collapseNode")}
-      contextMenu={<CommandMenuItems getContext={getMenuContext} placement="sidebar-menu" surface="context" />}
-      expanded={expanded}
-      expandLabel={t("outline.expandNode")}
-      hasChildren={hasChildren}
-      label={displayLabel}
-      onExpandedChange={setExpanded}
-      onSelect={select}
+    <div
+      onFocus={(event) => {
+        if (event.target.closest(".cairn-AppShellNavNode") === branchRef.current?.firstElementChild) {
+          reportFocus?.({ target: sidebarTarget, replica });
+        }
+      }}
+      ref={branchRef}
     >
-      {expanded && children.length > 0
-        ? children.map(({ row: child, label: childLabel }) => (
-            <SidebarTreeBranch
-              address={child.node}
-              closing={closing}
-              depth={depth + 1}
-              key={`${addressKey(child.node)}-${String(depth + 1)}`}
-              label={childLabel}
-              onOpenToday={onOpenToday}
-              onSelectNode={onSelectNode}
-              path={nextPath}
-              pinFor={pinFor}
-              replica={replica}
-              row={child}
-            />
-          ))
-        : undefined}
-    </AppShell.NavNode>
+      <AppShell.NavNode
+        actions={actions}
+        active={isActive}
+        collapseLabel={t("outline.collapseNode")}
+        contextMenu={<CommandMenuItems getContext={getMenuContext} placement="sidebar-menu" surface="context" />}
+        expanded={expanded}
+        expandLabel={t("outline.expandNode")}
+        hasChildren={hasChildren}
+        label={displayLabel}
+        onExpandedChange={setExpanded}
+        onSelect={select}
+      >
+        {expanded && children.length > 0
+          ? children.map(({ row: child, label: childLabel }) => (
+              <SidebarTreeBranch
+                activeNode={activeNode}
+                address={child.node}
+                closing={closing}
+                depth={depth + 1}
+                key={`${addressKey(child.node)}-${String(depth + 1)}`}
+                label={childLabel}
+                onOpenToday={onOpenToday}
+                onSelectNode={onSelectNode}
+                path={nextPath}
+                pinFor={pinFor}
+                replica={replica}
+                row={child}
+              />
+            ))
+          : undefined}
+      </AppShell.NavNode>
+    </div>
   );
 }, areBranchPropsEqual);

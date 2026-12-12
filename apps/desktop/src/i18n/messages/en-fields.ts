@@ -163,4 +163,7 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
   "mention.loading": "Searching nodes…",
   "mention.unavailable": "Search index unavailable",
   "mention.create": (name) => `Create "${name}"`,
+  "nav.focusSidebar": "Focus sidebar",
+  "nav.focusMain": "Focus main pane",
+  "nav.focusNextRegion": "Switch focus region",
 };

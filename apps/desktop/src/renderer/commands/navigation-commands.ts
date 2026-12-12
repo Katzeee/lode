@@ -1,4 +1,4 @@
-// Purpose: Declares navigation, zoom, pin, expand/collapse, search, and Command Line launcher commands.
+// Purpose: Declares navigation, region focus, zoom, pin, expand/collapse, search, and Command Line launcher commands.
 
 import {
   ArrowLeft,
@@ -8,6 +8,8 @@ import {
   ChevronDown,
   ChevronRight,
   Hash,
+  PanelLeft,
+  PanelRight,
   Pin,
   PinOff,
   Search,
@@ -15,32 +17,19 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { singleOutlineRow, singleTargetNode, type CommandDefinition } from "./types.ts";
+import { singleTargetNode, type CommandDefinition } from "./types.ts";
 
 export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
   {
     id: "nav.openNode",
     group: "navigation",
-    placements: ["sidebar-menu", "table-row-menu", "command-line"],
+    placements: ["sidebar-menu", "command-line"],
     shortcutId: "nav.zoomIn",
     icon: ArrowUpRight,
-    label: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return row?.line.link === "reference" ? ctx.t("outline.openReference") : ctx.t("outline.openNode");
-    },
+    label: (ctx) => (ctx.target.openable?.isReference ? ctx.t("outline.openReference") : ctx.t("outline.openNode")),
     keywords: () => ["zoom in", "open", "focus", "打开", "放大"],
-    when: (ctx) =>
-      ctx.target.kind === "sidebar-node" || ctx.target.kind === "table-row" || singleOutlineRow(ctx) !== undefined,
-    run: (ctx) => {
-      if (ctx.target.kind === "sidebar-node") {
-        ctx.target.onSelect();
-        return;
-      }
-      const node = singleTargetNode(ctx);
-      if (node !== undefined) {
-        ctx.ui.openNode(node);
-      }
-    },
+    when: (ctx) => ctx.target.openable !== undefined,
+    run: (ctx) => ctx.target.openable?.open(),
   },
   {
     id: "nav.zoomIn",
@@ -48,13 +37,8 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
     placements: [],
     shortcutId: "nav.zoomIn",
     label: (ctx) => ctx.t("outline.openNode"),
-    when: (ctx) => ctx.target.kind === "table-row" || singleOutlineRow(ctx) !== undefined,
-    run: (ctx) => {
-      const node = singleTargetNode(ctx);
-      if (node !== undefined) {
-        ctx.ui.openNode(node);
-      }
-    },
+    when: (ctx) => ctx.target.openable?.zoomable === true,
+    run: (ctx) => ctx.target.openable?.open(),
   },
   {
     id: "nav.zoomOut",
@@ -64,8 +48,8 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => ctx.t("nav.back"),
     when: () => true,
     run: (ctx) => {
-      if (ctx.target.kind === "outline-rows" && ctx.target.onZoomOut !== undefined) {
-        ctx.target.onZoomOut();
+      if (ctx.target.rowContext?.zoomOut !== undefined) {
+        ctx.target.rowContext.zoomOut();
         return;
       }
       ctx.ui.goBack();
@@ -75,22 +59,14 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
     id: "outline.toggleExpand",
     group: "navigation",
     placements: ["command-line"],
-    iconFor: (ctx) => (singleOutlineRow(ctx)?.expanded ? ChevronRight : ChevronDown),
-    label: (ctx) => (singleOutlineRow(ctx)?.expanded ? ctx.t("outline.collapseNode") : ctx.t("outline.expandNode")),
+    iconFor: (ctx) => (ctx.target.expandable?.expanded ? ChevronRight : ChevronDown),
+    label: (ctx) => (ctx.target.expandable?.expanded ? ctx.t("outline.collapseNode") : ctx.t("outline.expandNode")),
     keywords: () => ["expand", "collapse", "toggle", "展开", "折叠"],
-    when: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return (
-        row !== undefined &&
-        row.canExpand &&
-        ctx.target.kind === "outline-rows" &&
-        ctx.target.onToggleExpand !== undefined
-      );
-    },
+    when: (ctx) => ctx.target.expandable?.canExpand === true,
     run: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      if (row !== undefined && ctx.target.kind === "outline-rows") {
-        ctx.target.onToggleExpand?.(row.pathKey, !row.expanded);
+      const expandable = ctx.target.expandable;
+      if (expandable !== undefined) {
+        expandable.setExpanded(!expandable.expanded);
       }
     },
   },
@@ -100,21 +76,8 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
     placements: [],
     shortcutId: "outline.expand",
     label: (ctx) => ctx.t("outline.expandNode"),
-    when: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return (
-        row !== undefined &&
-        row.canExpand &&
-        ctx.target.kind === "outline-rows" &&
-        ctx.target.onToggleExpand !== undefined
-      );
-    },
-    run: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      if (row !== undefined && ctx.target.kind === "outline-rows") {
-        ctx.target.onToggleExpand?.(row.pathKey, true);
-      }
-    },
+    when: (ctx) => ctx.target.expandable?.canExpand === true,
+    run: (ctx) => ctx.target.expandable?.setExpanded(true),
   },
   {
     id: "outline.collapse",
@@ -122,26 +85,13 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
     placements: [],
     shortcutId: "outline.collapse",
     label: (ctx) => ctx.t("outline.collapseNode"),
-    when: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return (
-        row !== undefined &&
-        row.expanded &&
-        ctx.target.kind === "outline-rows" &&
-        ctx.target.onToggleExpand !== undefined
-      );
-    },
-    run: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      if (row !== undefined && ctx.target.kind === "outline-rows") {
-        ctx.target.onToggleExpand?.(row.pathKey, false);
-      }
-    },
+    when: (ctx) => ctx.target.expandable?.expanded === true,
+    run: (ctx) => ctx.target.expandable?.setExpanded(false),
   },
   {
     id: "nav.togglePin",
     group: "navigation",
-    placements: ["row-menu", "header-menu", "sidebar-menu", "table-row-menu", "command-line"],
+    placements: ["row-menu", "header-menu", "sidebar-menu", "command-line"],
     iconFor: (ctx) => {
       const node = singleTargetNode(ctx);
       return node !== undefined && ctx.pinFor(ctx.replica, node)?.pinned ? PinOff : Pin;
@@ -186,6 +136,39 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
     keywords: () => ["today", "daily", "journal", "今天", "日记"],
     when: () => true,
     run: (ctx) => ctx.ui.openToday(),
+  },
+  {
+    id: "nav.focusSidebar",
+    group: "navigation",
+    placements: ["command-line"],
+    shortcutId: "nav.focusSidebar",
+    icon: PanelLeft,
+    label: (ctx) => ctx.t("nav.focusSidebar"),
+    keywords: () => ["sidebar", "navigation", "explorer", "focus sidebar", "侧栏", "导航栏", "聚焦侧栏"],
+    when: () => true,
+    run: (ctx) => void ctx.ui.focusSidebar(),
+  },
+  {
+    id: "nav.focusMain",
+    group: "navigation",
+    placements: ["command-line"],
+    shortcutId: "nav.focusMain",
+    icon: PanelRight,
+    label: (ctx) => ctx.t("nav.focusMain"),
+    keywords: () => ["main", "pane", "editor", "outline", "focus main", "主区", "编辑区", "聚焦主内容区"],
+    when: () => true,
+    run: (ctx) => void ctx.ui.focusMain(),
+  },
+  {
+    id: "nav.focusNextRegion",
+    group: "navigation",
+    placements: ["command-line"],
+    shortcutId: "nav.focusNextRegion",
+    icon: PanelRight,
+    label: (ctx) => ctx.t("nav.focusNextRegion"),
+    keywords: () => ["next pane", "cycle focus", "region", "switch area", "切换区域", "下一个区域"],
+    when: () => true,
+    run: (ctx) => void ctx.ui.focusNextRegion(),
   },
   {
     id: "nav.openSupertags",
@@ -235,13 +218,9 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
     placements: ["sidebar-menu"],
     icon: X,
     label: (ctx) => ctx.t("nav.removeWorkspace"),
-    when: (ctx) => ctx.target.kind === "sidebar-node" && ctx.target.onRemoveWorkspace !== undefined,
+    when: (ctx) => ctx.target.workspaceRemovable !== undefined,
     disabled: (ctx) => ctx.closing,
-    run: (ctx) => {
-      if (ctx.target.kind === "sidebar-node") {
-        ctx.target.onRemoveWorkspace?.();
-      }
-    },
+    run: (ctx) => ctx.target.workspaceRemovable?.removeWorkspace(),
   },
   {
     id: "command.openLine",

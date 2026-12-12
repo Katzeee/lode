@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { writeCopiedRows } from "./clipboard.ts";
-import type { OutlineRowsTarget } from "./commands/types.ts";
+import type { CommandTarget } from "./commands/types.ts";
 import type { LineRange } from "./line-editor.tsx";
 import {
   clearSelection,
@@ -11,27 +11,25 @@ import {
   isRowEffectivelySelected,
   pruneSelection,
   resolveTopLevelRows,
-  selectionPaths,
   selectSinglePath,
-  setContextAnchor,
-  setCursor,
   type OutlineSelection,
 } from "./outline-selection.ts";
 import { buildPaneNavigationModel, resolvePaneVerticalTarget, type PaneNavigationModel } from "./pane-navigation.ts";
 import {
-  buildPaneRowsTarget,
   compareDomOrder,
   createPaneFocusScope,
   dismissTextCaret,
+  focusPaneContainer,
   shouldClearPaneSelectionOnFocus,
-  type PaneSelectionOptions,
-  type RegisteredPaneView,
-} from "./pane-rows-target.ts";
+} from "./pane-focus-scope.ts";
+import { buildPaneRowsTarget, type PaneSelectionOptions, type RegisteredPaneView } from "./pane-rows-target.ts";
 import {
+  applyRowFocusSelection,
   reconcilePaneSelection,
   resolveRowClickSelection,
   selectAllInPane,
   stepPaneSelection,
+  updateContextMenuAnchor,
 } from "./pane-selection-range.ts";
 import { useOutlineMarquee } from "./use-outline-marquee.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
@@ -109,15 +107,10 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     focusedPathKeyRef.current = pathKey;
   }, []);
   const retainSelectionPaths = useCallback((paths: readonly string[]) => void (pendingRetainPaths.current = paths), []);
-  const onContextMenuOpenChange = useCallback((row: TreeRow, open: boolean) => {
-    setSelection((cur) =>
-      open
-        ? setContextAnchor(cur, row.pathKey)
-        : cur.contextAnchor === row.pathKey
-          ? setContextAnchor(cur, undefined)
-          : cur,
-    );
-  }, []);
+  const onContextMenuOpenChange = useCallback(
+    (row: TreeRow, open: boolean) => setSelection((cur) => updateContextMenuAnchor(cur, row.pathKey, open)),
+    [],
+  );
 
   const navigateVertical = useCallback(
     (fromPathKey: string, direction: "up" | "down", range: LineRange): boolean => {
@@ -165,7 +158,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       overrideSelected?: readonly TreeRow[],
       caretRange?: LineRange,
       overrideSelectedTopLevel?: readonly TreeRow[],
-    ): OutlineRowsTarget =>
+    ): CommandTarget =>
       buildPaneRowsTarget(
         {
           ...optionsRef.current,
@@ -188,12 +181,11 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   );
 
   const buildMenuTarget = useCallback(
-    (row: TreeRow): OutlineRowsTarget => {
+    (row: TreeRow): CommandTarget => {
       const target = buildRowsTarget();
-      const partOfSel = target.selectedRows.length > 1 && isRowEffectivelySelected(selectionRef.current, row.pathKey);
-      return partOfSel
-        ? buildRowsTarget(row, target.selectedRows, undefined, target.selectedTopLevelRows)
-        : buildRowsTarget(row, [], undefined, []);
+      const partOfSel =
+        (target.selection?.selectedCount ?? 0) > 1 && isRowEffectivelySelected(selectionRef.current, row.pathKey);
+      return partOfSel ? buildRowsTarget(row) : buildRowsTarget(row, [], undefined, []);
     },
     [buildRowsTarget],
   );
@@ -214,10 +206,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   const onRowFocus = useCallback(
     (row: TreeRow) => {
       focusController.abortPending();
-      const paths = selectionPaths(selectionRef.current);
-      setSelection((cur) =>
-        setCursor(paths.size > 0 && !paths.has(row.pathKey) ? clearSelection(cur) : cur, { itemKey: row.pathKey }),
-      );
+      setSelection((cur) => applyRowFocusSelection(cur, row.pathKey));
       focusedPathKeyRef.current = row.pathKey;
       activatePane();
     },
@@ -266,6 +255,12 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     setRawSelection: setSelection,
   });
 
+  const focusPane = useCallback(
+    (): boolean =>
+      focusPaneContainer(paneRef.current, focusedPathKeyRef.current, getModel().spine[0]?.pathKey, activatePane),
+    [activatePane, getModel, paneRef],
+  );
+
   useEffect(
     () =>
       host.scopeRegistry.register(
@@ -280,9 +275,20 @@ export function usePaneSelection(options: PaneSelectionOptions) {
           clearSelection: clearRowSelection,
           buildRowsTarget,
           copyRows,
+          focusPane,
         }),
       ),
-    [buildRowsTarget, clearRowSelection, copyRows, host, navigateVertical, paneScopeId, replica, stepSelection],
+    [
+      buildRowsTarget,
+      clearRowSelection,
+      copyRows,
+      focusPane,
+      host,
+      navigateVertical,
+      paneScopeId,
+      replica,
+      stepSelection,
+    ],
   );
 
   return useMemo(

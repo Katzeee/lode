@@ -159,4 +159,7 @@ export type FieldAndSearchMessages = Readonly<{
   "mention.loading": string;
   "mention.unavailable": string;
   "mention.create": (name: string) => string;
+  "nav.focusSidebar": string;
+  "nav.focusMain": string;
+  "nav.focusNextRegion": string;
 }>;

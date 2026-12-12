@@ -20,7 +20,7 @@ import {
 import { Button, Chip, Flex, Icon, List, Page, PickerPopover, Switch, type BreadcrumbItem } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { PageHeaderTarget } from "./commands/types.ts";
+import { buildPageHeaderTarget } from "./commands/targets.ts";
 import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { collectDiscoverableFields } from "./node-view-helpers.ts";
@@ -96,16 +96,13 @@ export function SupertagConfigurePage({
   }, [replica, supertag, hasStoredMapping]);
 
   const supertagPath = [stableAddressKey(replica, supertag)];
-  const headerTarget: PageHeaderTarget = {
-    kind: "page-header",
+  const headerTarget = buildPageHeaderTarget({
     node: supertag,
     nodePath: supertagPath,
     title,
-    offersChildInput: false,
-    isSchemaRoot: false,
     hiddenFields: pane.isTrashRoot ? undefined : pane.hiddenFieldCommands,
     onPasteInRoot: onPasteReferenceInRoot,
-  };
+  });
   usePageCommandContext(true, headerTarget, undefined);
 
   const configureBreadcrumbs: readonly BreadcrumbItem[] = [

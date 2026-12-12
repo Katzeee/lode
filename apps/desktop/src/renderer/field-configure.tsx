@@ -17,7 +17,7 @@ import {
 import { Button, Chip, Flex, Icon, List, Page, Select, Switch, Text, toast, type BreadcrumbItem } from "@cairn/ui";
 import { Trash2, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { PageHeaderTarget } from "./commands/types.ts";
+import { buildPageHeaderTarget } from "./commands/targets.ts";
 import { FieldConfigureOptionsSection } from "./field-configure-options.tsx";
 import { FieldConfigureTypeOptions } from "./field-configure-type-options.tsx";
 import { fieldDataTypeLabel, fieldHideRuleLabel } from "./field-helpers.ts";
@@ -63,14 +63,11 @@ export function FieldConfigPage({
     [addressKey(field)],
   );
 
-  const headerTarget: PageHeaderTarget = {
-    kind: "page-header",
+  const headerTarget = buildPageHeaderTarget({
     node: field,
     title,
-    offersChildInput: false,
-    isSchemaRoot: false,
     onPasteInRoot: onPasteReferenceInRoot,
-  };
+  });
   usePageCommandContext(true, headerTarget, undefined);
 
   const handleMakeDiscoverable = () => {

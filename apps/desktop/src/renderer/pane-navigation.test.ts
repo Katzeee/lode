@@ -333,10 +333,41 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       [ann.valueKey, bob.valueKey, chris.valueKey],
     );
 
+    // Cross-boundary Shift+Click from table cell Ann to an outside Tail preserves traversed cell values [Ann, Bob, Chris] and appends only Tail.
+    const tail = addNamed(replica, home, "Tail");
+    const withTailVisible = buildOutlineTree(replica, home, new Map(), {
+      rootPath,
+      defaultCollapseTopLevel: true,
+    }).visible;
+    const gridTableModel = buildPaneNavigationModel([
+      viewSlice("root-tail", withTailVisible.slice(3), { order: 1 }),
+      viewSlice("table", withTailVisible.slice(0, 3), { inTable: true, order: 0 }),
+      viewSlice("c1", buildRows(replica, ann.tuple, ann.tuplePath), {
+        hostRowPathKey: ann.hostRowPathKey,
+        slot: cellSlot,
+        order: 2,
+      }),
+      viewSlice("c2", buildRows(replica, bob.tuple, bob.tuplePath), {
+        hostRowPathKey: bob.hostRowPathKey,
+        slot: cellSlot,
+        order: 3,
+      }),
+      viewSlice("c3", buildRows(replica, chris.tuple, chris.tuplePath), {
+        hostRowPathKey: chris.hostRowPathKey,
+        slot: cellSlot,
+        order: 4,
+      }),
+    ]);
+    const tailKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, tail)));
+    const crossed = selectPaneRange(replica, gridTableModel, ann.valueKey, tailKey, EMPTY_SELECTION);
+    assert.deepEqual([...selectionPaths(crossed)], [ann.valueKey, bob.valueKey, chris.valueKey, tailKey]);
+    const shrunkBack = stepPaneSelection(replica, crossed, gridTableModel, ann.valueKey, "up");
+    assert.deepEqual([...selectionPaths(shrunkBack)], [ann.valueKey, bob.valueKey, chris.valueKey]);
+
     // Batch deleting {Ann, Bob, Chris} clears all 3 cells while preserving all 3 host rows T1/T2/T3; single Undo restores all 3 values.
     const cellLines = [...selectionPaths(d3)].map((p) => model.byPathKey.get(p)!.row.line);
     assert.equal(replica.execute(deleteOccurrences, cellLines), true);
-    assert.deepEqual(rowNames(replica, home), ["T1", "T2", "T3"]);
+    assert.deepEqual(rowNames(replica, home), ["T1", "T2", "T3", "Tail"]);
     assert.deepEqual(rowNames(replica, h1.tuple), [""]);
     assert.deepEqual(rowNames(replica, h2.tuple), [""]);
     assert.deepEqual(rowNames(replica, h3.tuple), [""]);

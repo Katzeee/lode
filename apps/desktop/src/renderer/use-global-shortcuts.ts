@@ -3,9 +3,14 @@
 import { useEffect } from "react";
 import type { Workspace } from "@lode/core";
 import { isComposingEvent, type FocusScopeRegistry } from "@cairn/input";
-import type { SurfaceScopeData } from "./command-host-types.ts";
+import type { ResolvedScopeCommandTarget, SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand, isRegistryCommandId } from "./commands/registry.ts";
-import type { CommandContext, CommandTarget, CommandViewContext } from "./commands/types.ts";
+import {
+  GLOBAL_COMMAND_TARGET,
+  type CommandContext,
+  type CommandTarget,
+  type CommandViewContext,
+} from "./commands/types.ts";
 import { matchCommand } from "./keybindings.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -47,7 +52,7 @@ type Options = Readonly<{
   activeWorkspace: Workspace | undefined;
   closing: boolean;
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
-  resolveActiveCommandTarget: () => Readonly<{ target: CommandTarget; view?: CommandViewContext }>;
+  resolveActiveCommandTarget: () => ResolvedScopeCommandTarget;
   buildContext: (
     target: CommandTarget,
     replicaOverride?: Workspace,
@@ -90,7 +95,7 @@ export function useGlobalShortcuts({
           onCloseCommandLine();
         }
         const resolved = resolveActiveCommandTarget();
-        const ctx = buildContext(resolved.target, undefined, resolved.view);
+        const ctx = buildContext(resolved.target, resolved.replica, resolved.view);
         if (isRegistryCommandId(globalCmd) && executeRegistryCommand(globalCmd, ctx)) {
           event.preventDefault();
         }
@@ -110,7 +115,7 @@ export function useGlobalShortcuts({
         }
         const historyCmd = matchCommand(event, "outline");
         if (historyCmd === "outline.undo" || historyCmd === "outline.redo") {
-          if (executeRegistryCommand(historyCmd, buildContext({ kind: "global" }))) {
+          if (executeRegistryCommand(historyCmd, buildContext(GLOBAL_COMMAND_TARGET))) {
             event.preventDefault();
           }
         }

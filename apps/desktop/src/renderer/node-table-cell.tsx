@@ -5,7 +5,7 @@ import { editText, sameAddress, type NodeAddress, type NodeId, type OutlineNameR
 import { Box, Button, DropdownMenu, Flex, Icon, Outline, Table } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { PageHeaderTarget } from "./commands/types.ts";
+import { buildPageHeaderTarget } from "./commands/targets.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
 import { LineEditor, type Focus } from "./line-editor.tsx";
@@ -40,13 +40,10 @@ export function ColumnHeaderEditor({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const [focus, setFocus] = useState<Focus>();
-  const fieldTarget: PageHeaderTarget = {
-    kind: "page-header",
+  const fieldTarget = buildPageHeaderTarget({
     node: fieldId,
     title: plainText(runs).trim() || t("nav.untitled"),
-    offersChildInput: false,
-    isSchemaRoot: false,
-  };
+  });
   const activateFieldSurface = useHeaderCommandSurface(fieldTarget);
 
   useEffect(() => {

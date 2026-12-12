@@ -26,7 +26,7 @@ function resolveTargetView(ctx: CommandContext): CommandViewContext | undefined 
   if (ctx.view !== undefined) {
     return ctx.view;
   }
-  if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot) {
+  if (ctx.target.nodes?.editable !== true) {
     return undefined;
   }
   const row = singleOutlineRow(ctx);
@@ -39,13 +39,13 @@ function resolveTargetView(ctx: CommandContext): CommandViewContext | undefined 
     return undefined;
   }
   const viewItems = row.viewItems ?? ctx.replica.readViewItems(row.line.node, viewAccountFor(ctx.replica));
-  const { onToggleExpand } = ctx.target;
+  const { expandable } = ctx.target;
   return {
     address: row.line.node,
     viewKey: row.pathKey,
     view: viewItems.view,
     candidateFields: collectCandidateFields(ctx.replica, row.line.node, viewItems),
-    onExpandHost: onToggleExpand === undefined ? undefined : () => onToggleExpand(row.pathKey, true),
+    onExpandHost: expandable === undefined ? undefined : () => expandable.setExpanded(true),
   };
 }
 

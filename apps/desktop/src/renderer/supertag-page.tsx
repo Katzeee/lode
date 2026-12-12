@@ -15,7 +15,8 @@ import {
 import { Button, DropdownMenu, EmptyState, Flex, Icon, Page, PageBar, Tabs, type BreadcrumbItem } from "@cairn/ui";
 import { List as ListIcon, Plus, Search as SearchIcon, SlidersHorizontal, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
+import { buildPageHeaderTarget } from "./commands/targets.ts";
+import type { CommandViewContext } from "./commands/types.ts";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
@@ -100,14 +101,11 @@ export function SupertagPage({
           onToggleConfigure: onOpenConfigure,
         };
 
-  const headerTarget: PageHeaderTarget = {
-    kind: "page-header",
+  const headerTarget = buildPageHeaderTarget({
     node: root,
     title,
-    offersChildInput: false,
-    isSchemaRoot: false,
     onPasteInRoot: onPasteReferenceInRoot,
-  };
+  });
   usePageCommandContext(true, headerTarget, viewContext);
 
   const createQuickSearchView = (viewType: ViewType) => {

@@ -6,8 +6,7 @@ import { Terminal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { MessageKey } from "../i18n/types.ts";
 import { resolveCommandLineItems, type ResolvedCommandLineItem } from "./commands/registry.ts";
-import { singleOutlineRow, targetOutlineRows, type CommandContext, type CommandGroup } from "./commands/types.ts";
-import { plainText } from "./workspace-helpers.ts";
+import type { CommandContext, CommandGroup } from "./commands/types.ts";
 
 const GROUP_LABEL_KEY: Readonly<Record<CommandGroup, MessageKey>> = {
   navigation: "commandLine.groupNavigation",
@@ -25,35 +24,25 @@ const GROUP_LABEL_KEY: Readonly<Record<CommandGroup, MessageKey>> = {
 type CommandLineDialogProps = Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCommandExecuted?: () => void;
   context: CommandContext | undefined;
 }>;
 
 type PaletteCommandItem = SuggestionItem & Readonly<{ command: ResolvedCommandLineItem }>;
 
 function describeTarget(ctx: CommandContext): string | undefined {
-  const { target, t } = ctx;
-  if (target.kind === "outline-rows") {
-    const rows = targetOutlineRows(ctx);
-    if (rows.length > 1) {
-      return t("commandLine.targetSelected", rows.length);
-    }
-    const single = singleOutlineRow(ctx);
-    if (single !== undefined) {
-      const name = plainText(single.line.name).trim() || t("nav.untitled");
-      return t("commandLine.targetSingle", name);
-    }
+  const { describe } = ctx.target;
+  if (describe === undefined) {
+    return undefined;
   }
-  if (target.kind === "page-header") {
-    return t("commandLine.targetPage", target.title || t("nav.untitled"));
+  if (describe.kind === "selected") {
+    return ctx.t("commandLine.targetSelected", describe.count);
   }
-  if (target.kind === "table-row") {
-    const name = plainText(ctx.replica.readNodeHeader(target.node).name).trim() || t("nav.untitled");
-    return t("commandLine.targetSingle", name);
-  }
-  return undefined;
+  const name = describe.label.trim() || ctx.t("nav.untitled");
+  return describe.kind === "page" ? ctx.t("commandLine.targetPage", name) : ctx.t("commandLine.targetSingle", name);
 }
 
-export function CommandLineDialog({ open, onOpenChange, context }: CommandLineDialogProps) {
+export function CommandLineDialog({ open, onOpenChange, onCommandExecuted, context }: CommandLineDialogProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
 
@@ -85,6 +74,7 @@ export function CommandLineDialog({ open, onOpenChange, context }: CommandLineDi
     if (entry.command.disabled) {
       return;
     }
+    onCommandExecuted?.();
     onOpenChange(false);
     // Defer execution one microtask so the palette closes cleanly before opening follow-up dialogs or popovers.
     queueMicrotask(() => entry.command.run());

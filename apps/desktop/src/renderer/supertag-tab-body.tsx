@@ -13,7 +13,8 @@ import { List as ListIcon, Plus, SlidersHorizontal, Table2 } from "lucide-react"
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
-import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
+import { buildPageHeaderTarget } from "./commands/targets.ts";
+import type { CommandViewContext } from "./commands/types.ts";
 import { LineEditor } from "./line-editor.tsx";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import { NodeBullet } from "./node-line.tsx";
@@ -70,15 +71,13 @@ export function SupertagTabBody({
   const tabQueryKey = `query:${tabPath.join("/")}`;
   const queryEditorOpen = isSearchTab && pane.openQueryEditors.has(tabQueryKey);
 
-  const tabHeaderTarget: PageHeaderTarget = {
-    kind: "page-header",
+  const tabHeaderTarget = buildPageHeaderTarget({
     node: entry.node,
     title: tabTitle,
     offersChildInput: !isSearchTab && entry.header.offersChildInput,
-    isSchemaRoot: false,
     onToggleQueryEditor: isSearchTab ? () => pane.toggleQueryEditor(tabQueryKey) : undefined,
     onPasteInRoot: () => pane.pasteInParent(entry.node, tabPath),
-  };
+  });
 
   const tabViewContext: CommandViewContext = {
     address: entry.node,

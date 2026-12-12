@@ -98,7 +98,7 @@ function resolveDestructive(def: CommandDefinition, ctx: CommandContext): boolea
   return typeof def.destructive === "function" ? def.destructive(ctx) : def.destructive === true;
 }
 
-/** Resolves grouped menu items for any menu surface (`row-menu`, `header-menu`, `sidebar-menu`, `table-row-menu`). */
+/** Resolves grouped menu items for any menu surface (`row-menu`, `header-menu`, `sidebar-menu`, `homepage-tab-menu`). */
 export function resolveMenuGroups(
   placement: CommandPlacement,
   ctx: CommandContext,

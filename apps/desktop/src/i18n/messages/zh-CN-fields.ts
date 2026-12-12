@@ -161,4 +161,7 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "mention.loading": "正在搜索节点…",
   "mention.unavailable": "搜索索引暂不可用",
   "mention.create": (name) => `新建“${name}”`,
+  "nav.focusSidebar": "聚焦侧栏",
+  "nav.focusMain": "聚焦主内容区",
+  "nav.focusNextRegion": "切换焦点区域",
 };

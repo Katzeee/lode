@@ -12,6 +12,9 @@ export type CommandId =
   | "nav.today"
   | "nav.back"
   | "nav.forward"
+  | "nav.focusSidebar"
+  | "nav.focusMain"
+  | "nav.focusNextRegion"
   | "nav.zoomIn"
   | "nav.zoomOut"
   | "outline.enter"
@@ -85,6 +88,9 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
     mac: [{ key: "]", mod: true }],
     other: [{ key: "ArrowRight", alt: true }],
   },
+  { command: "nav.focusSidebar", scope: "global", all: [{ key: "e", mod: true, shift: true }] },
+  { command: "nav.focusMain", scope: "global", all: [{ key: "m", mod: true, shift: true }] },
+  { command: "nav.focusNextRegion", scope: "global", all: [{ key: "F6" }] },
   {
     command: "nav.zoomIn",
     scope: "outline",

@@ -1,6 +1,5 @@
-// Purpose: Declares structural outline, multi-selection, Escape, Trash restoration, and Undo/Redo commands.
+// Purpose: Declares structural outline, multi-selection, Escape, Trash restoration, and Undo/Redo commands using capability bundles.
 
-import { deleteOccurrence, move } from "@lode/core";
 import {
   ArrowDown,
   ArrowUp,
@@ -14,7 +13,7 @@ import {
   Unlink,
   X,
 } from "lucide-react";
-import { singleOutlineRow, targetTopLevelOutlineRows, type CommandDefinition } from "./types.ts";
+import type { CommandDefinition } from "./types.ts";
 
 export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
   {
@@ -25,12 +24,8 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     icon: CheckCheck,
     label: (ctx) => ctx.t("outline.selectAll"),
     keywords: () => ["select all", "全选"],
-    when: (ctx) => ctx.target.kind === "outline-rows" && ctx.target.onSelectAll !== undefined,
-    run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
-        ctx.target.onSelectAll?.();
-      }
-    },
+    when: (ctx) => ctx.target.selection !== undefined,
+    run: (ctx) => ctx.target.selection?.selectAll(),
   },
   {
     id: "outline.clearSelection",
@@ -40,15 +35,8 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     icon: X,
     label: (ctx) => ctx.t("outline.clearSelection"),
     keywords: () => ["unselect", "clear selection", "deselect", "取消选择", "清除选区"],
-    when: (ctx) =>
-      ctx.target.kind === "outline-rows" &&
-      ctx.target.selectedRows.length > 0 &&
-      ctx.target.onClearSelection !== undefined,
-    run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
-        ctx.target.onClearSelection?.();
-      }
-    },
+    when: (ctx) => (ctx.target.selection?.selectedCount ?? 0) > 0,
+    run: (ctx) => ctx.target.selection?.clearSelection(),
   },
   {
     id: "outline.escape",
@@ -56,16 +44,19 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: [],
     shortcutId: "outline.escape",
     label: (ctx) => ctx.t("outline.clearSelection"),
-    when: (ctx) =>
-      ctx.target.kind === "outline-rows" && (ctx.target.selectedRows.length > 0 || ctx.target.focusedRow !== undefined),
+    when: (ctx) => {
+      const sel = ctx.target.selection;
+      return sel !== undefined && (sel.selectedCount > 0 || sel.selectFocused !== undefined);
+    },
     run: (ctx) => {
-      if (ctx.target.kind !== "outline-rows") {
+      const sel = ctx.target.selection;
+      if (sel === undefined) {
         return;
       }
-      if (ctx.target.selectedRows.length > 0) {
-        ctx.target.onClearSelection?.();
-      } else if (ctx.target.focusedRow !== undefined) {
-        ctx.target.onSelectSingle?.(ctx.target.focusedRow.pathKey);
+      if (sel.selectedCount > 0) {
+        sel.clearSelection();
+      } else {
+        sel.selectFocused?.();
       }
     },
   },
@@ -77,19 +68,9 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     icon: IndentIncrease,
     label: (ctx) => ctx.t("outline.indent"),
     keywords: () => ["indent", "nest", "tab", "缩进"],
-    when: (ctx) => {
-      if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot || ctx.target.onIndentRows === undefined) {
-        return false;
-      }
-      const rows = targetTopLevelOutlineRows(ctx);
-      return rows.length > 0 && rows.some((row) => row.previousSibling !== undefined);
-    },
+    when: (ctx) => ctx.target.treeEdit?.canIndent === true,
     disabled: (ctx) => ctx.closing,
-    run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
-        ctx.target.onIndentRows?.(targetTopLevelOutlineRows(ctx), ctx.target.caretRange);
-      }
-    },
+    run: (ctx) => ctx.target.treeEdit?.indent(),
   },
   {
     id: "outline.outdent",
@@ -99,19 +80,9 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     icon: IndentDecrease,
     label: (ctx) => ctx.t("outline.outdent"),
     keywords: () => ["outdent", "unnest", "shift tab", "减少缩进", "反缩进"],
-    when: (ctx) => {
-      if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot || ctx.target.onOutdentRows === undefined) {
-        return false;
-      }
-      const rows = targetTopLevelOutlineRows(ctx);
-      return rows.length > 0 && rows.some((row) => row.grandparent !== undefined);
-    },
+    when: (ctx) => ctx.target.treeEdit?.canOutdent === true,
     disabled: (ctx) => ctx.closing,
-    run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
-        ctx.target.onOutdentRows?.(targetTopLevelOutlineRows(ctx), ctx.target.caretRange);
-      }
-    },
+    run: (ctx) => ctx.target.treeEdit?.outdent(),
   },
   {
     id: "outline.moveRowUp",
@@ -121,19 +92,9 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     icon: ArrowUp,
     label: (ctx) => ctx.t("outline.moveUp"),
     keywords: () => ["move up", "reorder up", "上移"],
-    when: (ctx) => {
-      if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot || ctx.target.onMoveRows === undefined) {
-        return false;
-      }
-      const rows = targetTopLevelOutlineRows(ctx);
-      return rows.length > 0 && rows.some((row) => row.siblingIndex > 0);
-    },
+    when: (ctx) => ctx.target.treeEdit?.canMoveUp === true,
     disabled: (ctx) => ctx.closing,
-    run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
-        ctx.target.onMoveRows?.(targetTopLevelOutlineRows(ctx), "up", ctx.target.caretRange);
-      }
-    },
+    run: (ctx) => ctx.target.treeEdit?.moveUp(),
   },
   {
     id: "outline.moveRowDown",
@@ -143,19 +104,9 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     icon: ArrowDown,
     label: (ctx) => ctx.t("outline.moveDown"),
     keywords: () => ["move down", "reorder down", "下移"],
-    when: (ctx) => {
-      if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot || ctx.target.onMoveRows === undefined) {
-        return false;
-      }
-      const rows = targetTopLevelOutlineRows(ctx);
-      return rows.length > 0 && rows.some((row) => row.siblingIndex < row.siblingCount - 1);
-    },
+    when: (ctx) => ctx.target.treeEdit?.canMoveDown === true,
     disabled: (ctx) => ctx.closing,
-    run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
-        ctx.target.onMoveRows?.(targetTopLevelOutlineRows(ctx), "down", ctx.target.caretRange);
-      }
-    },
+    run: (ctx) => ctx.target.treeEdit?.moveDown(),
   },
   {
     id: "outline.undo",
@@ -188,75 +139,27 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     icon: RotateCcw,
     label: (ctx) => ctx.t("trash.restoreToHome"),
     keywords: () => ["restore", "trash", "undelete", "恢复", "还原"],
-    when: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return ctx.target.kind === "outline-rows" && ctx.target.isTrashRoot && row !== undefined && row.depth === 0;
-    },
+    when: (ctx) => ctx.target.trashRestorable !== undefined,
     disabled: (ctx) => ctx.closing,
-    run: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      if (row === undefined) {
-        return;
-      }
-      if (ctx.target.kind === "outline-rows" && ctx.target.onRestoreFromTrash !== undefined) {
-        ctx.target.onRestoreFromTrash(row.line.node);
-        return;
-      }
-      ctx.replica.execute(move, { parent: ctx.replica.system.trash, node: row.line.node }, ctx.replica.system.home);
-    },
+    run: (ctx) => ctx.target.trashRestorable?.restore(),
   },
   {
     id: "outline.deleteNode",
     group: "danger",
-    placements: ["row-menu", "sidebar-menu", "table-row-menu", "command-line"],
+    placements: ["row-menu", "sidebar-menu", "command-line"],
     shortcutId: "outline.deleteNode",
-    iconFor: (ctx) => {
-      if (ctx.target.kind === "sidebar-node") {
-        return ctx.target.row?.link === "reference" ? Unlink : Trash2;
-      }
-      const row = singleOutlineRow(ctx);
-      return row?.line.link === "reference" ? Unlink : Trash2;
-    },
+    iconFor: (ctx) => (ctx.target.deletable?.isReference ? Unlink : Trash2),
     label: (ctx) => {
-      if (ctx.target.kind === "sidebar-node") {
-        return ctx.target.row?.link === "reference" ? ctx.t("outline.removeReference") : ctx.t("outline.deleteNode");
+      const deletable = ctx.target.deletable;
+      if (deletable !== undefined && deletable.count > 1) {
+        return ctx.t("outline.deleteSelected", deletable.count);
       }
-      const rows = targetTopLevelOutlineRows(ctx);
-      if (rows.length > 1) {
-        return ctx.t("outline.deleteSelected", rows.length);
-      }
-      const row = rows[0];
-      return row?.line.link === "reference" ? ctx.t("outline.removeReference") : ctx.t("outline.deleteNode");
+      return deletable?.isReference ? ctx.t("outline.removeReference") : ctx.t("outline.deleteNode");
     },
     keywords: () => ["delete", "remove", "trash", "unlink", "删除", "移除"],
     destructive: true,
-    when: (ctx) => {
-      if (ctx.target.kind === "sidebar-node") {
-        return ctx.target.row?.canDelete === true;
-      }
-      if (ctx.target.kind === "table-row") {
-        return ctx.target.canDelete === true && ctx.target.onDelete !== undefined;
-      }
-      if (ctx.target.kind !== "outline-rows") {
-        return false;
-      }
-      const rows = targetTopLevelOutlineRows(ctx);
-      return rows.length > 0 && rows.some((row) => row.line.canDelete);
-    },
+    when: (ctx) => ctx.target.deletable !== undefined,
     disabled: (ctx) => ctx.closing,
-    run: (ctx) => {
-      if (ctx.target.kind === "sidebar-node" && ctx.target.row !== undefined) {
-        ctx.replica.execute(deleteOccurrence, ctx.target.row);
-        return;
-      }
-      if (ctx.target.kind === "table-row") {
-        ctx.target.onDelete?.();
-        return;
-      }
-      if (ctx.target.kind === "outline-rows") {
-        const deletable = targetTopLevelOutlineRows(ctx).filter((row) => row.line.canDelete);
-        ctx.target.onDeleteRows?.(deletable);
-      }
-    },
+    run: (ctx) => ctx.target.deletable?.delete(),
   },
 ];

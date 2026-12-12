@@ -15,7 +15,7 @@ import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
-import type { OutlineRowsTarget } from "./commands/types.ts";
+import type { CommandTarget } from "./commands/types.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
 import { PaneViewParentProvider } from "./focus-scope.tsx";
@@ -55,7 +55,7 @@ export type RowInteractionHandlers = Readonly<{
   onRowMouseDown: (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => void;
   onClearSelection: () => void;
   onContextMenuOpenChange: (row: TreeRow, open: boolean) => void;
-  buildMenuTarget: (row: TreeRow) => OutlineRowsTarget;
+  buildMenuTarget: (row: TreeRow) => CommandTarget;
 }>;
 
 type OutlineRowProps = Readonly<{

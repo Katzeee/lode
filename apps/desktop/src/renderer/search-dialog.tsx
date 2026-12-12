@@ -5,6 +5,8 @@ import type { NodeAddress, Workspace } from "@lode/core";
 import { Chip, CommandPalette, Flex, Icon, Outline, Text, type SuggestionItem } from "@cairn/ui";
 import { Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { useCommandHost } from "./command-host-context.tsx";
+import { restoreFocusAfterOverlay, type FocusRegionKind } from "./command-host-types.ts";
 import { supertagHueByName } from "./supertag-hue.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -20,17 +22,44 @@ type SearchPaletteItem = SuggestionItem & Readonly<{ hit: WindowSearchEntry }>;
 
 export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: SearchDialogProps) {
   const { t } = useI18n();
+  const { scopeRegistry, ui } = useCommandHost();
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState<{ term: string; value: WindowSearch }>();
   const [selectionStatus, setSelectionStatus] = useState<"opening" | "notCaughtUp" | "gone">();
   const opening = useRef<AbortController | undefined>(undefined);
+  const preOpenFocusRef = useRef<Readonly<{ el: HTMLElement | null; region?: FocusRegionKind }>>({ el: null });
+  const selectedHitRef = useRef(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
     if (open) {
+      if (!wasOpenRef.current) {
+        preOpenFocusRef.current = {
+          el: document.activeElement instanceof HTMLElement ? document.activeElement : null,
+          region: scopeRegistry.findInActivePath((scope) => scope.data?.region),
+        };
+        selectedHitRef.current = false;
+      }
       setQuery("");
       setResponse(undefined);
+    } else if (wasOpenRef.current && !selectedHitRef.current) {
+      const saved = preOpenFocusRef.current;
+      requestAnimationFrame(() => restoreFocusAfterOverlay(saved.el, saved.region, scopeRegistry));
     }
-  }, [open]);
+    wasOpenRef.current = open;
+  }, [open, scopeRegistry]);
+
+  useEffect(() => {
+    if (!open) {
+      return;
+    }
+    return scopeRegistry.register({
+      id: "__overlay:search__",
+      layer: "overlay",
+      order: 90,
+      data: { region: "search" },
+    });
+  }, [open, scopeRegistry]);
 
   useEffect(() => {
     setSelectionStatus(undefined);
@@ -126,8 +155,10 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
       setSelectionStatus(target.status);
       return;
     }
+    selectedHitRef.current = true;
     onOpenChange(false);
     onSelectNode(target.workspace, target.node);
+    requestAnimationFrame(() => void ui.focusMain());
   };
 
   const statusText =

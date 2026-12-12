@@ -15,7 +15,7 @@ import { Hash, Plus, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
-import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
+import type { CommandTarget, CommandViewContext } from "./commands/types.ts";
 import { isCustomJournalName, isUntitledNode } from "./journal-format.ts";
 import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
@@ -191,7 +191,7 @@ type OutlinePageBarProps = Readonly<{
   title: string;
   breadcrumbs: readonly BreadcrumbItem[];
   closing: boolean;
-  headerTarget: PageHeaderTarget;
+  headerTarget: CommandTarget;
   viewContext?: CommandViewContext;
   banner?: ReactNode;
   back?: Readonly<{ label: string; onSelect: () => void }>;

@@ -1,4 +1,4 @@
-// Purpose: Declares field configuration, tuple layout, discoverability, field conversion, and LiveSearch conversion/query-builder commands in the Command Registry.
+// Purpose: Declares field configuration, tuple layout, discoverability, field conversion, and LiveSearch conversion/query-builder commands.
 
 import {
   becomeTuple,
@@ -11,44 +11,43 @@ import {
 import { Columns2, FileText, Rows2, Search, SlidersHorizontal, Upload } from "lucide-react";
 import { canTriggerBecomeTuple } from "../field-helpers.ts";
 import { todayIsoDate } from "../journal-format.ts";
-import { singleOutlineRow, type CommandContext, type CommandDefinition } from "./types.ts";
+import { singleOutlineRow, singleTargetNode, type CommandContext, type CommandDefinition } from "./types.ts";
 
 function fieldDefinitionForContext(ctx: CommandContext): NodeAddress | undefined {
-  if (ctx.target.kind === "outline-rows") {
-    if (ctx.target.isTrashRoot) {
-      return undefined;
-    }
-    const row = singleOutlineRow(ctx);
-    if (row === undefined) {
-      return undefined;
-    }
+  if (ctx.target.nodes?.editable !== true) {
+    return undefined;
+  }
+  const row = singleOutlineRow(ctx);
+  if (row !== undefined) {
     if (row.line.kind === "tuple" && row.line.definition !== undefined) {
       return row.line.definition;
     }
     return row.line.isFieldDefinition ? row.line.node : undefined;
   }
-  if (ctx.target.kind === "page-header") {
-    return ctx.replica.readNodeHeader(ctx.target.node).isFieldDefinition ? ctx.target.node : undefined;
+  if (ctx.target.rowContext !== undefined) {
+    return undefined;
   }
-  return undefined;
+  const node = singleTargetNode(ctx);
+  return node !== undefined && ctx.replica.readNodeHeader(node).isFieldDefinition ? node : undefined;
 }
 
 function searchTargetForContext(ctx: CommandContext): NodeAddress | undefined {
-  if (ctx.target.kind === "outline-rows") {
-    if (ctx.target.isTrashRoot) {
-      return undefined;
-    }
-    const row = singleOutlineRow(ctx);
-    return row !== undefined && row.line.kind === "search" ? row.line.node : undefined;
+  if (ctx.target.nodes?.editable !== true) {
+    return undefined;
   }
-  if (ctx.target.kind === "page-header") {
-    return ctx.replica.readNodeHeader(ctx.target.node).kind === "search" ? ctx.target.node : undefined;
+  const row = singleOutlineRow(ctx);
+  if (row !== undefined) {
+    return row.line.kind === "search" ? row.line.node : undefined;
   }
-  return undefined;
+  if (ctx.target.rowContext !== undefined) {
+    return undefined;
+  }
+  const node = singleTargetNode(ctx);
+  return node !== undefined && ctx.replica.readNodeHeader(node).kind === "search" ? node : undefined;
 }
 
 function canConvertRowToSearch(ctx: CommandContext): boolean {
-  if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot) {
+  if (ctx.target.nodes?.editable !== true) {
     return false;
   }
   const row = singleOutlineRow(ctx);
@@ -98,10 +97,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
         : ctx.t("field.displayVertically");
     },
     keywords: () => ["vertical", "horizontal", "tuple layout", "field layout", "纵向", "横向"],
-    when: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return ctx.target.kind === "outline-rows" && !ctx.target.isTrashRoot && row?.line.kind === "tuple";
-    },
+    when: (ctx) => ctx.target.nodes?.editable === true && singleOutlineRow(ctx)?.line.kind === "tuple",
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const row = singleOutlineRow(ctx);
@@ -137,29 +133,30 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => ctx.t("field.convertToField"),
     keywords: () => ["create field", "new field", "convert to field", "tuple", "创建字段", "新建字段", "转为字段"],
     when: (ctx) => {
-      if (ctx.target.kind !== "outline-rows" || ctx.target.isTrashRoot) {
-        return false;
-      }
-      const row = singleOutlineRow(ctx);
-      return row !== undefined && canTriggerBecomeTuple(row, ctx.target.inTableCell === true, ctx.target.isTrashRoot);
+      const rc = ctx.target.rowContext;
+      return (
+        rc !== undefined &&
+        rc.singleRow !== undefined &&
+        !rc.isTrashRoot &&
+        canTriggerBecomeTuple(rc.singleRow, rc.inTableCell === true, rc.isTrashRoot)
+      );
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
-      if (ctx.target.kind !== "outline-rows") {
+      const rc = ctx.target.rowContext;
+      const row = rc?.singleRow;
+      if (rc === undefined || row === undefined) {
         return;
       }
-      const row = singleOutlineRow(ctx);
-      if (row !== undefined) {
-        const converted = ctx.replica.execute(
-          becomeTuple,
-          { parent: row.line.parent, node: row.line.node },
-          { name: "" },
-          "",
-          todayIsoDate(),
-        );
-        if (converted !== undefined) {
-          ctx.target.onRestoreCaret?.(converted, { start: 0, end: 0 }, row.pathKey);
-        }
+      const converted = ctx.replica.execute(
+        becomeTuple,
+        { parent: row.line.parent, node: row.line.node },
+        { name: "" },
+        "",
+        todayIsoDate(),
+      );
+      if (converted !== undefined) {
+        rc.restoreCaret(converted, { start: 0, end: 0 }, row.pathKey);
       }
     },
   },
@@ -173,11 +170,9 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     when: canConvertRowToSearch,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
-      if (ctx.target.kind !== "outline-rows") {
-        return;
-      }
-      const row = singleOutlineRow(ctx);
-      if (row === undefined) {
+      const rc = ctx.target.rowContext;
+      const row = rc?.singleRow;
+      if (rc === undefined || row === undefined) {
         return;
       }
       const converted = ctx.replica.execute(
@@ -187,8 +182,8 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
         ctx.t("liveSearch.untitled"),
       );
       if (converted !== undefined) {
-        ctx.target.onToggleExpand?.(row.pathKey, true);
-        ctx.target.onOpenQueryEditor?.(row.pathKey);
+        ctx.target.expandable?.setExpanded(true);
+        rc.openQueryEditor?.(row.pathKey);
       }
     },
   },
@@ -199,19 +194,9 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     icon: SlidersHorizontal,
     label: (ctx) => ctx.t("liveSearch.editQuery"),
     keywords: () => ["edit query", "query builder", "search expression", "编辑查询", "查询构建器"],
-    when: (ctx) => searchTargetForContext(ctx) !== undefined,
+    when: (ctx) => ctx.target.queryEditor !== undefined && searchTargetForContext(ctx) !== undefined,
     disabled: (ctx) => ctx.closing,
-    run: (ctx) => {
-      if (ctx.target.kind === "outline-rows") {
-        const row = singleOutlineRow(ctx);
-        if (row !== undefined) {
-          ctx.target.onToggleExpand?.(row.pathKey, true);
-          ctx.target.onToggleQueryEditor?.(row.pathKey);
-        }
-      } else if (ctx.target.kind === "page-header") {
-        ctx.target.onToggleQueryEditor?.();
-      }
-    },
+    run: (ctx) => ctx.target.queryEditor?.toggle(),
   },
   {
     id: "search.convertToPlain",

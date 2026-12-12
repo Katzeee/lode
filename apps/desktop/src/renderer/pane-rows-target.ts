@@ -1,24 +1,22 @@
-// Purpose: Builds the Pane's unified OutlineRowsTarget, batch ActionContext, FocusScope registration, and DOM helpers.
+// Purpose: Builds the Pane's capability-bearing CommandTarget and batch ActionContext from live PaneNavigationModel and selection state.
 
 import type { RefObject } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
-import type { FocusScope } from "@cairn/input";
-import type { CommandHostApi, SurfaceScopeData } from "./command-host-types.ts";
-import type { HiddenFieldCommands, OutlineRowsTarget, RegistryCommandId } from "./commands/types.ts";
+import type { CommandHostApi } from "./command-host-types.ts";
+import type { CommandTarget, HiddenFieldCommands } from "./commands/types.ts";
 import type { FocusController } from "./focus-controller.ts";
 import type { LineRange } from "./line-editor.tsx";
-import { dispatchSelectedRowsKeyDown, type ActionContext } from "./outline-actions.ts";
+import type { ActionContext } from "./outline-actions.ts";
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
 import {
-  hasSelection,
+  distinctRowNodes,
   pruneSelection,
   resolveSelectedRows,
   resolveTopLevelRows,
-  shouldClearSelectionOnFocusTarget,
   type OutlineSelection,
 } from "./outline-selection.ts";
 import { isSideSlot, type PaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
-import type { NodePath, TreeRow } from "./workspace-helpers.ts";
+import { pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RegisteredPaneView = PaneViewSlice &
   Readonly<{
@@ -78,104 +76,13 @@ export type BuildPaneRowsTargetEnv = Readonly<{
   onZoomOut: () => void;
 }>;
 
-export function dismissTextCaret(): void {
-  if (document.activeElement instanceof HTMLElement && document.activeElement.closest('[role="textbox"]') !== null) {
-    document.activeElement.blur();
-  }
-  window.getSelection()?.removeAllRanges();
-}
-
-export function compareDomOrder(a: HTMLElement | null, b: HTMLElement | null): number {
-  if (a === null || b === null || a === b) {
-    return 0;
-  }
-  const pos = a.compareDocumentPosition(b);
-  if ((pos & Node.DOCUMENT_POSITION_FOLLOWING) !== 0) {
-    return -1;
-  }
-  return (pos & Node.DOCUMENT_POSITION_PRECEDING) !== 0 ? 1 : 0;
-}
-
-export function shouldClearPaneSelectionOnFocus(
-  selection: OutlineSelection,
-  container: HTMLElement | null,
-  target: EventTarget | null,
-): boolean {
-  if (!(target instanceof HTMLElement) || target === document.body || target === document.documentElement) {
-    return false;
-  }
-  const inOverlay = target.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null;
-  const textbox = target.closest<HTMLElement>('[role="textbox"]');
-  const rowEl =
-    textbox !== null && container !== null && container.contains(textbox)
-      ? textbox.closest<HTMLElement>("[data-outline-row]")
-      : null;
-  const isOwnRowTextbox = rowEl !== null && container !== null && container.contains(rowEl);
-  return shouldClearSelectionOnFocusTarget(selection, {
-    inOverlay,
-    isOwnRowTextbox,
-    rowPathKey: isOwnRowTextbox ? rowEl.dataset.outlineRow : undefined,
-  });
-}
-
-export function createPaneFocusScope(
-  args: Readonly<{
-    paneScopeId: string;
-    host: CommandHostApi;
-    replica: Workspace;
-    getSelection: () => OutlineSelection;
-    getFocusedPathKey: () => string | undefined;
-    stepSelection: (fallbackPathKey: string, direction: "up" | "down") => boolean;
-    navigateVertical: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
-    clearSelection: () => void;
-    buildRowsTarget: () => OutlineRowsTarget;
-    copyRows: (event: ClipboardEvent) => boolean;
-  }>,
-): FocusScope<SurfaceScopeData> {
-  const focusKey = () => {
-    const sel = args.getSelection();
-    return (sel.selection.kind === "items" ? sel.selection.focusKey : undefined) ?? args.getFocusedPathKey();
-  };
-  return {
-    id: args.paneScopeId,
-    onKeyDown: (event) =>
-      dispatchSelectedRowsKeyDown(event, {
-        hasSelection: hasSelection(args.getSelection()),
-        stepSelection: (dir) => {
-          const key = focusKey();
-          return key === undefined ? false : args.stepSelection(key, dir);
-        },
-        moveFromSelection: (dir) => {
-          const key = focusKey();
-          if (key === undefined) {
-            return false;
-          }
-          args.clearSelection();
-          return args.navigateVertical(key, dir, { start: 0, end: 0 });
-        },
-        executeSelectedCommand: (id: RegistryCommandId) =>
-          args.host.executeCommand(id, args.buildRowsTarget(), args.replica),
-      }),
-    onDeactivate: () => args.clearSelection(),
-    data: {
-      hasSelection: () => hasSelection(args.getSelection()),
-      getTarget: () => {
-        const target = args.buildRowsTarget();
-        return target.focusedRow === undefined && target.selectedRows.length === 0 ? undefined : target;
-      },
-      copySelectedRows: (event) => args.copyRows(event),
-      clearSelection: args.clearSelection,
-    },
-  };
-}
-
 export function buildPaneRowsTarget(
   env: BuildPaneRowsTargetEnv,
   overrideFocused?: TreeRow,
   overrideSelected?: readonly TreeRow[],
   caretRange?: LineRange,
   overrideSelectedTopLevel?: readonly TreeRow[],
-): OutlineRowsTarget {
+): CommandTarget {
   const { model, views, replica } = env;
   const allRows = model.all.map((entry) => entry.row);
   const currentSel = pruneSelection(env.selection, allRows);
@@ -187,6 +94,10 @@ export function buildPaneRowsTarget(
   const focusedEntry = focusedKey === undefined ? undefined : model.byPathKey.get(focusedKey);
   const focusedRow = overrideFocused ?? focusedEntry?.row ?? selectedTopLevel[0];
   const ownerView = focusedEntry === undefined ? undefined : views.get(focusedEntry.viewId);
+  const activeRows = selectedRows.length > 0 ? selectedRows : focusedRow === undefined ? [] : [focusedRow];
+  const activeTopLevel = selectedTopLevel.length > 0 ? selectedTopLevel : focusedRow === undefined ? [] : [focusedRow];
+  const singleRow = activeRows.length === 1 ? activeRows[0] : undefined;
+
   const anySideSlot =
     (focusedEntry !== undefined && isSideSlot(focusedEntry.slot)) ||
     selectedTopLevel.some((row) => {
@@ -209,30 +120,105 @@ export function buildPaneRowsTarget(
     onClearSelection: env.clearSelection,
     onRetainSelectionPaths: env.retainSelectionPaths,
   };
+  const deletableRows = activeTopLevel.filter((row) => row.line.canDelete);
+  const hiddenFields =
+    !env.isTrashRoot && !ownerView?.suppressHiddenFields && singleRow !== undefined
+      ? singleRow.line.kind === "tuple"
+        ? {
+            host: singleRow.line.parent,
+            hostPathKey: pathKeyOf(singleRow.path.slice(0, -1)),
+            sectionPath: singleRow.path,
+            commands: env.hiddenFieldCommands,
+          }
+        : {
+            host: singleRow.line.node,
+            hostPathKey: singleRow.pathKey,
+            sectionPath: singleRow.path,
+            commands: env.hiddenFieldCommands,
+          }
+      : undefined;
+
   return {
-    kind: "outline-rows",
-    root: ownerView?.root ?? env.paneRoot,
-    rootPath: ownerView?.rootPath,
-    focusedRow,
-    caretRange,
-    selectedRows,
-    selectedTopLevelRows: selectedTopLevel,
-    isTrashRoot: env.isTrashRoot,
-    inTableCell: ownerView?.inTableCell,
-    hiddenFields: ownerView?.suppressHiddenFields ? undefined : env.hiddenFieldCommands,
-    onToggleExpand: env.setExpanded,
-    onToggleQueryEditor: env.toggleQueryEditor,
-    onOpenQueryEditor: (pathKey) => env.setQueryEditorOpen(pathKey, true),
-    onRestoreFromTrash: env.onRestoreFromTrash,
-    onDeleteRows: (rows) => void runBatchDelete(rows, batchContext),
-    onIndentRows: (rows, range) => void runBatchIndent(rows, batchContext, range),
-    onOutdentRows: (rows, range) => void runBatchOutdent(rows, batchContext, range),
-    onMoveRows: (rows, dir, range) => void runBatchMove(rows, dir, batchContext, range),
-    onRestoreCaret: (node, range, pathKey) => env.directFocus(node, range.start, range.end, pathKey),
-    onSelectSingle: env.selectSingle,
-    onSelectAll: () => env.selectAll(focusedRow),
-    onClearSelection: env.clearSelection,
-    onPasteAtRow: env.pasteAtRow,
-    onZoomOut: env.onZoomOut,
+    describe:
+      activeRows.length > 1
+        ? { kind: "selected", count: activeRows.length }
+        : singleRow === undefined
+          ? undefined
+          : { kind: "single", label: plainText(singleRow.line.name) },
+    nodes:
+      activeRows.length === 0 ? undefined : { addresses: distinctRowNodes(activeRows), editable: !env.isTrashRoot },
+    openable:
+      singleRow === undefined
+        ? undefined
+        : {
+            open: () => env.host.ui.openNode(singleRow.line.node),
+            isReference: singleRow.line.link === "reference",
+            zoomable: true,
+          },
+    deletable:
+      deletableRows.length === 0
+        ? undefined
+        : {
+            count: deletableRows.length,
+            isReference: deletableRows.length === 1 && deletableRows[0]!.line.link === "reference",
+            delete: () => void runBatchDelete(deletableRows, batchContext),
+          },
+    selection: {
+      selectedCount: selectedRows.length,
+      selectAll: () => env.selectAll(focusedRow),
+      clearSelection: env.clearSelection,
+      selectFocused: focusedRow === undefined ? undefined : () => env.selectSingle(focusedRow.pathKey),
+    },
+    treeEdit:
+      env.isTrashRoot || activeTopLevel.length === 0
+        ? undefined
+        : {
+            canIndent: activeTopLevel.some((row) => row.previousSibling !== undefined),
+            canOutdent: activeTopLevel.some((row) => row.grandparent !== undefined),
+            canMoveUp: activeTopLevel.some((row) => row.siblingIndex > 0),
+            canMoveDown: activeTopLevel.some((row) => row.siblingIndex < row.siblingCount - 1),
+            indent: () => void runBatchIndent(activeTopLevel, batchContext, caretRange),
+            outdent: () => void runBatchOutdent(activeTopLevel, batchContext, caretRange),
+            moveUp: () => void runBatchMove(activeTopLevel, "up", batchContext, caretRange),
+            moveDown: () => void runBatchMove(activeTopLevel, "down", batchContext, caretRange),
+          },
+    expandable:
+      singleRow === undefined
+        ? undefined
+        : {
+            canExpand: singleRow.canExpand,
+            expanded: singleRow.expanded,
+            setExpanded: (open) => env.setExpanded(singleRow.pathKey, open),
+          },
+    pasteable: !env.isTrashRoot && singleRow !== undefined ? { paste: () => env.pasteAtRow(singleRow) } : undefined,
+    queryEditor:
+      !env.isTrashRoot && singleRow?.line.kind === "search"
+        ? {
+            toggle: () => {
+              env.setExpanded(singleRow.pathKey, true);
+              env.toggleQueryEditor(singleRow.pathKey);
+            },
+          }
+        : undefined,
+    trashRestorable:
+      env.isTrashRoot && singleRow !== undefined && singleRow.depth === 0
+        ? { restore: () => env.onRestoreFromTrash(singleRow.line.node) }
+        : undefined,
+    hiddenFields,
+    rowContext:
+      activeRows.length === 0
+        ? undefined
+        : {
+            rows: activeRows,
+            singleRow,
+            root: ownerView?.root ?? env.paneRoot,
+            rootPath: ownerView?.rootPath,
+            isTrashRoot: env.isTrashRoot,
+            inTableCell: ownerView?.inTableCell,
+            caretRange,
+            restoreCaret: (node, range, pathKey) => env.directFocus(node, range.start, range.end, pathKey),
+            openQueryEditor: (pathKey) => env.setQueryEditorOpen(pathKey, true),
+            zoomOut: env.onZoomOut,
+          },
   };
 }

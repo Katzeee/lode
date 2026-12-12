@@ -29,7 +29,13 @@ import {
 import { createTranslator } from "../i18n/index.ts";
 import { createPinFor } from "./commands/pin.ts";
 import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
-import type { CommandContext } from "./commands/types.ts";
+import { buildPageHeaderTarget } from "./commands/targets.ts";
+import {
+  GLOBAL_COMMAND_TARGET,
+  type CommandContext,
+  type CommandTarget,
+  type HiddenFieldCommands,
+} from "./commands/types.ts";
 import {
   canTriggerBecomeTuple,
   canTriggerDraftBecomeTuple,
@@ -53,13 +59,68 @@ import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import { readUiPreferences, resetUiPreferences } from "./ui-preferences.ts";
 import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
-import { buildOutlineTree, pathKeyOf, plainText, runsTextLength, stableAddressKey } from "./workspace-helpers.ts";
+import {
+  buildOutlineTree,
+  pathKeyOf,
+  plainText,
+  runsTextLength,
+  stableAddressKey,
+  type NodePath,
+  type TreeRow,
+} from "./workspace-helpers.ts";
+
+function rowTarget(
+  root: NodeAddress,
+  row: TreeRow | undefined,
+  options: Readonly<{
+    rootPath?: NodePath;
+    inTableCell?: boolean;
+    hiddenFields?: HiddenFieldCommands;
+    onToggleExpand?: (pathKey: string, open: boolean) => void;
+    onOpenQueryEditor?: (pathKey: string) => void;
+  }> = {},
+): CommandTarget {
+  const rows = row === undefined ? [] : [row];
+  return {
+    nodes: row === undefined ? undefined : { addresses: [row.line.node], editable: true },
+    expandable:
+      row !== undefined && options.onToggleExpand !== undefined
+        ? {
+            canExpand: row.canExpand,
+            expanded: row.expanded,
+            setExpanded: (open) => options.onToggleExpand!(row.pathKey, open),
+          }
+        : undefined,
+    hiddenFields:
+      row !== undefined && options.hiddenFields !== undefined
+        ? {
+            host: row.line.kind === "tuple" ? row.line.parent : row.line.node,
+            hostPathKey: row.line.kind === "tuple" ? pathKeyOf(row.path.slice(0, -1)) : row.pathKey,
+            sectionPath: row.path,
+            commands: options.hiddenFields,
+          }
+        : undefined,
+    rowContext:
+      row === undefined
+        ? undefined
+        : {
+            rows,
+            singleRow: row,
+            root,
+            rootPath: options.rootPath,
+            isTrashRoot: false,
+            inTableCell: options.inTableCell,
+            restoreCaret: () => {},
+            openQueryEditor: options.onOpenQueryEditor,
+          },
+  };
+}
 
 function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}): CommandContext {
   return {
     replica,
     closing: false,
-    target: { kind: "global" },
+    target: GLOBAL_COMMAND_TARGET,
     pinFor: createPinFor(replica),
     toolbar: {
       isVisible: (_key, fallback) => fallback,
@@ -80,6 +141,9 @@ function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}
       goForward: () => {},
       canGoBack: false,
       canGoForward: false,
+      focusSidebar: () => false,
+      focusMain: () => false,
+      focusNextRegion: () => false,
       openAddTag: () => {},
       openAlias: () => {},
       openCreateSupertag: () => {},
@@ -291,15 +355,13 @@ test("hidden-field Command Registry commands align with reference visibility act
     );
 
     const headerCtx = makeContext(replica, {
-      target: {
-        kind: "page-header",
+      target: buildPageHeaderTarget({
         node: inst,
         nodePath: rootPath,
         title: "Bug 1",
         offersChildInput: true,
-        isSchemaRoot: false,
         hiddenFields: hiddenFieldCommands,
-      },
+      }),
     });
 
     // `Expand/Collapse hidden field section` is unavailable while `collapseHiddenFields` is false (default).
@@ -314,15 +376,7 @@ test("hidden-field Command Registry commands align with reference visibility act
 
     // `Hide field` on visible tuple row `FilledField` hides it under `inst`.
     const rowCtx = makeContext(replica, {
-      target: {
-        kind: "outline-rows",
-        root: inst,
-        rootPath,
-        focusedRow: tree.roots[0],
-        selectedRows: [],
-        isTrashRoot: false,
-        hiddenFields: hiddenFieldCommands,
-      },
+      target: rowTarget(inst, tree.roots[0], { rootPath, hiddenFields: hiddenFieldCommands }),
     });
     ok(executeRegistryCommand("field.hide", rowCtx));
     tree = buildInst();
@@ -374,15 +428,10 @@ test("hidden-field Command Registry commands align with reference visibility act
     strictEqual(untaggedTree2.roots.length, 1);
     strictEqual(canHideFieldRow(replica, untagged, untaggedTree2.roots[0]!.line), false);
     const directRowCtx = makeContext(replica, {
-      target: {
-        kind: "outline-rows",
-        root: untagged,
+      target: rowTarget(untagged, untaggedTree2.roots[0], {
         rootPath: untaggedPath,
-        focusedRow: untaggedTree2.roots[0],
-        selectedRows: [],
-        isTrashRoot: false,
         hiddenFields: hiddenFieldCommands,
-      },
+      }),
     });
     strictEqual(executeRegistryCommand("field.hide", directRowCtx), false);
   } finally {
@@ -684,13 +733,7 @@ test("field and search Command Registry commands configure fields, toggle layout
 
     const configured: NodeAddress[] = [];
     const tupleCtx = makeContext(replica, {
-      target: {
-        kind: "outline-rows",
-        root: host,
-        focusedRow: tupleRow,
-        selectedRows: [],
-        isTrashRoot: false,
-      },
+      target: rowTarget(host, tupleRow),
       ui: {
         ...makeContext(replica).ui,
         openConfigure: (node) => configured.push(node),
@@ -706,15 +749,10 @@ test("field and search Command Registry commands configure fields, toggle layout
 
     // Create field follows the reference system: available only on empty leaf ordinary rows, atomic in one Undo step.
     const nonEmptyCtx = makeContext(replica, {
-      target: {
-        kind: "outline-rows",
-        root: replica.system.home,
-        focusedRow: buildOutlineTree(replica, replica.system.home, new Map()).roots.find(
-          (row) => row.line.node === host,
-        ),
-        selectedRows: [],
-        isTrashRoot: false,
-      },
+      target: rowTarget(
+        replica.system.home,
+        buildOutlineTree(replica, replica.system.home, new Map()).roots.find((row) => row.line.node === host),
+      ),
     });
     strictEqual(
       resolveCommandLineItems(nonEmptyCtx, "create field").some((item) => item.id === "field.convertToField"),
@@ -726,24 +764,11 @@ test("field and search Command Registry commands configure fields, toggle layout
       (row) => row.line.node === emptyForField,
     )!;
     const emptyCtx = makeContext(replica, {
-      target: {
-        kind: "outline-rows",
-        root: replica.system.home,
-        focusedRow: emptyRow,
-        selectedRows: [],
-        isTrashRoot: false,
-      },
+      target: rowTarget(replica.system.home, emptyRow),
     });
     ok(resolveCommandLineItems(emptyCtx, "create field").some((item) => item.id === "field.convertToField"));
     const inTableCellCtx = makeContext(replica, {
-      target: {
-        kind: "outline-rows",
-        root: replica.system.home,
-        focusedRow: emptyRow,
-        selectedRows: [],
-        isTrashRoot: false,
-        inTableCell: true,
-      },
+      target: rowTarget(replica.system.home, emptyRow, { inTableCell: true }),
     });
     strictEqual(
       resolveCommandLineItems(inTableCellCtx, "create field").some((item) => item.id === "field.convertToField"),
@@ -769,19 +794,14 @@ test("field and search Command Registry commands configure fields, toggle layout
     const expandedRows: string[] = [];
 
     const searchCtx = makeContext(replica, {
-      target: {
-        kind: "outline-rows",
-        root: replica.system.home,
-        focusedRow: searchRow,
-        selectedRows: [],
-        isTrashRoot: false,
+      target: rowTarget(replica.system.home, searchRow, {
         onToggleExpand: (pathKey, open) => {
           if (open) {
             expandedRows.push(pathKey);
           }
         },
         onOpenQueryEditor: (pathKey) => openedQueries.push(pathKey),
-      },
+      }),
     });
     ok(executeRegistryCommand("search.convertToSearch", searchCtx));
     strictEqual(replica.readNodeHeader(searchLeaf).kind, "search");
@@ -791,13 +811,7 @@ test("field and search Command Registry commands configure fields, toggle layout
     const convertedTree = buildOutlineTree(replica, replica.system.home, new Map());
     const convertedRow = convertedTree.roots.find((row) => row.line.node === searchLeaf)!;
     const convertPlainCtx = makeContext(replica, {
-      target: {
-        kind: "outline-rows",
-        root: replica.system.home,
-        focusedRow: convertedRow,
-        selectedRows: [],
-        isTrashRoot: false,
-      },
+      target: rowTarget(replica.system.home, convertedRow),
     });
     ok(executeRegistryCommand("search.convertToPlain", convertPlainCtx));
     strictEqual(replica.readNodeHeader(searchLeaf).kind, undefined);

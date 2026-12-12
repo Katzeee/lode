@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useId, useRef } from "react";
 import type { NodeAddress } from "@lode/core";
 import { useCommandHost } from "./command-host-context.tsx";
-import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
+import type { CommandTarget, CommandViewContext } from "./commands/types.ts";
 
 export function usePageCommandContext(
   active: boolean,
-  pageHeader: PageHeaderTarget | undefined,
+  pageHeader: CommandTarget | undefined,
   view: CommandViewContext | undefined,
   onCreatedSupertag?: (node: NodeAddress, caret: number) => void,
 ): void {
@@ -37,7 +37,7 @@ export function usePageCommandContext(
  * so keyboard command entry (Cmd/Ctrl+K) targets the exact same header target and view context as
  * the header's context menu, and deactivates any stale selection on sibling outline scopes.
  */
-export function useHeaderCommandSurface(target: PageHeaderTarget, view?: CommandViewContext): () => void {
+export function useHeaderCommandSurface(target: CommandTarget, view?: CommandViewContext): () => void {
   const { scopeRegistry } = useCommandHost();
   const surfaceId = useId();
   const latestRef = useRef({ target, view });
