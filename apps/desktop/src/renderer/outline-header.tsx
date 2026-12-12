@@ -52,8 +52,17 @@ function EditablePageTitle({
   onOpenNode,
 }: EditablePageTitleProps) {
   const { t } = useI18n();
+  const commandHost = useCommandHost();
   const [editing, setEditing] = useState(false);
   const [focus, setFocus] = useState<Focus>();
+  const { canInlineTag, canInlineMention } = useWorkspaceRead(
+    replica,
+    () => ({
+      canInlineTag: !closing && writable && replica.canTagFromText(node),
+      canInlineMention: !closing && writable && replica.canMentionFromText(node),
+    }),
+    [addressKey(node), closing, writable],
+  );
 
   useEffect(() => {
     setEditing(false);
@@ -91,14 +100,14 @@ function EditablePageTitle({
     );
   }
 
+  const hasInlineTriggers = canInlineTag || canInlineMention;
+  const focusAt = (offset: number) =>
+    setFocus((previous) => ({ key: addressKey(node), offset, sequence: (previous?.sequence ?? 0) + 1 }));
+
   const startEditing = () => {
     onFocusTitle();
     setEditing(true);
-    setFocus((previous) => ({
-      key: addressKey(node),
-      offset: runsTextLength(runs),
-      sequence: (previous?.sequence ?? 0) + 1,
-    }));
+    focusAt(runsTextLength(runs));
   };
 
   if (editing) {
@@ -122,17 +131,32 @@ function EditablePageTitle({
     return (
       <LineEditor
         act={act}
-        edit={(delta) => {
-          replica.execute(editText, node, delta);
-        }}
+        edit={(delta) => replica.execute(editText, node, delta)}
         focus={focus}
         immediatePlaceholder
+        inlineTriggers={hasInlineTriggers ? { tag: canInlineTag, mention: canInlineMention } : undefined}
         label={t("outline.editTitle")}
         onAnchorEdit={handleAnchorEdit}
         onBlur={() => setEditing(false)}
         onClickDate={handleClickDate}
         onClickMention={handleClickMention}
         onFocus={onFocusTitle}
+        onInlineTrigger={
+          hasInlineTriggers
+            ? (editorId, trigger, anchor, dismiss) =>
+                commandHost.handleInlineTrigger(
+                  editorId,
+                  replica,
+                  node,
+                  undefined,
+                  trigger,
+                  anchor,
+                  ({ caret }) => focusAt(caret),
+                  dismiss,
+                )
+            : undefined
+        }
+        onKeyIntercept={(event) => commandHost.inlineKeyHandlerRef.current?.(event) ?? false}
         placeholder={t("nav.untitled")}
         runs={runs}
         writable={writable}

@@ -151,4 +151,12 @@ export type FieldAndSearchMessages = Readonly<{
   "format.code": string;
   "format.highlight": string;
   "format.removeFormatting": string;
+  "mention.pickerHeading": string;
+  "mention.recentHeading": string;
+  "mention.pickerLabel": string;
+  "mention.empty": string;
+  "mention.recentEmpty": string;
+  "mention.loading": string;
+  "mention.unavailable": string;
+  "mention.create": (name: string) => string;
 }>;

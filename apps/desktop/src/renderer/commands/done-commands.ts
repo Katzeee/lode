@@ -33,7 +33,10 @@ function doneEligibleNodes(ctx: CommandContext): readonly NodeAddress[] {
   }
   if (ctx.target.kind === "page-header") {
     const node = ctx.target.node;
-    return node === ctx.replica.system.schema || node === ctx.replica.system.trash || node === ctx.replica.system.home
+    return node === ctx.replica.system.schema ||
+      node === ctx.replica.system.library ||
+      node === ctx.replica.system.trash ||
+      node === ctx.replica.system.home
       ? []
       : [node];
   }

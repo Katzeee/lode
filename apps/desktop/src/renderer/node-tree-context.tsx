@@ -6,11 +6,11 @@ import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { FocusController } from "./focus-controller.ts";
+import type { InlineSession, InlineTrigger } from "./inline-trigger.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
 import { runWorkspaceHistory } from "./outline-actions.ts";
 import { pasteClipboardRow } from "./reference-dialogs.tsx";
-import type { TagAnchorRect } from "./tag-picker.tsx";
-import type { TagTrigger } from "./tag-trigger.ts";
+import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
 import { useNodeTreeFocus } from "./use-node-tree-focus.ts";
 import { usePaneEphemeralState, type PaneEphemeralState } from "./use-pane-ephemeral-state.ts";
 import {
@@ -39,7 +39,7 @@ export type NodeTreePane = PaneEphemeralState &
       end?: number,
       pathKey?: string,
       fallback?: FocusFallback,
-      openTagAnchor?: number,
+      openInlineTrigger?: InlineSession,
     ) => void;
     focusPath: (pathKey: string, offset: number, end?: number) => void;
     moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
@@ -51,11 +51,11 @@ export type NodeTreePane = PaneEphemeralState &
     clearDraft: () => void;
     pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
     pasteAtRow: (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => void;
-    handleTagTrigger: (
+    handleInlineTrigger: (
       editorId: symbol,
       row: TreeRow,
-      trigger: TagTrigger | undefined,
-      anchor?: TagAnchorRect,
+      trigger: InlineTrigger | undefined,
+      anchor?: InlineAnchorRect,
       onDismissEditor?: () => void,
     ) => void;
     onOpenNode: (node: NodeAddress) => void;
@@ -113,7 +113,7 @@ export function NodeTreeProvider({
     paneRef,
     expandedByPath: ephemeral.expandedByPath,
     hiddenFieldsVersion: ephemeral.hiddenFieldsVersion,
-    clearInlineTag: host.clearInlineTag,
+    clearInlineCompletion: host.clearInlineCompletion,
   });
   markPendingRef.current = focus.markPendingCommit;
   const callbacksRef = useRef({ onOpenNode, onOpenConfigure, onZoomOut, onRestoreFromTrash });
@@ -166,21 +166,27 @@ export function NodeTreeProvider({
     },
     [focus, replica, t],
   );
-  const handleTagTrigger = useCallback(
+  const handleInlineTrigger = useCallback(
     (
       editorId: symbol,
       row: TreeRow,
-      trigger: TagTrigger | undefined,
-      anchor?: TagAnchorRect,
+      trigger: InlineTrigger | undefined,
+      anchor?: InlineAnchorRect,
       onDismissEditor?: () => void,
     ) => {
-      host.handleTagTrigger(
+      host.handleInlineTrigger(
         editorId,
         replica,
         row.line.node,
+        row.line.parent,
         trigger,
         anchor,
-        (acceptedHost, caret) => {
+        ({ host: acceptedHost, caret, replacedWith }) => {
+          if (replacedWith !== undefined) {
+            const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, replacedWith)));
+            focus.directFocus(replacedWith, caret, undefined, targetPath);
+            return;
+          }
           const updated = isProjected(acceptedHost)
             ? replica
                 .readOutline(row.line.parent)
@@ -215,7 +221,7 @@ export function NodeTreeProvider({
       clearDraft: focus.clearDraft,
       pasteInParent,
       pasteAtRow,
-      handleTagTrigger,
+      handleInlineTrigger,
       onOpenNode: stableOpenNode,
       onOpenConfigure: stableOpenConfigure,
       onZoomOut: stableZoomOut,
@@ -223,7 +229,7 @@ export function NodeTreeProvider({
       history,
     }),
     // prettier-ignore
-    [closing, ephemeral, focus, handleTagTrigger, history, isSchemaRoot, isTrashRoot, paneRoot, pasteAtRow, pasteInParent, replica, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
+    [closing, ephemeral, focus, handleInlineTrigger, history, isSchemaRoot, isTrashRoot, paneRoot, pasteAtRow, pasteInParent, replica, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
   );
 
   return (

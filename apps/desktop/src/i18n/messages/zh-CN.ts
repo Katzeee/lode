@@ -18,6 +18,7 @@ export const zhCNMessages: MessageCatalog = {
     "nav.workspaceMenu": "工作区菜单",
     "nav.search": "搜索",
     "nav.today": "今日笔记",
+    "nav.library": "资料库",
     "nav.supertags": "Supertags",
     "nav.trash": "回收站",
     "nav.back": "后退",

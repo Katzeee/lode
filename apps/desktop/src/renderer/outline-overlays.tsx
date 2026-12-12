@@ -1,26 +1,30 @@
-// Purpose: Renders the single shell-level overlay host for inline tag completion, batch Add Tag, Alias, and Create Supertag dialogs.
+// Purpose: Renders the single shell-level overlay host for inline completion (`#tag` and `@`/`[[` mention), batch Add Tag, Alias, and Create Supertag dialogs.
 
-import type { NodeAddress, Workspace } from "@lode/core";
+import type { DocId, NodeAddress, NodeId, Workspace } from "@lode/core";
+import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import { AddTagDialog } from "./add-tag-dialog.tsx";
+import { InlineMentionPopup } from "./mention-picker.tsx";
 import { NodeInspectorDialog } from "./node-inspector-dialog.tsx";
 import { AliasDialog, type AliasEditTarget } from "./reference-dialogs.tsx";
 import { CreateSupertagDialog } from "./schema-panel.tsx";
-import { InlineTagPopup, type InlineTagSession, type SuggestionKeyEvent } from "./tag-picker.tsx";
+import { InlineTagPopup } from "./tag-picker.tsx";
+import type { InlineCompletionAccepted, InlineCompletionSession } from "./use-inline-completion-host.ts";
 import { runsTextLength } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type OutlineOverlaysProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
-  inlineTagReplica: Workspace;
-  inlineTag: InlineTagSession | undefined;
+  inlineCompletionReplica: Workspace;
+  inlineCompletion: InlineCompletionSession | undefined;
+  recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
   addTagHosts: readonly NodeAddress[] | undefined;
   aliasTarget: AliasEditTarget | undefined;
   createSupertagOpen: boolean;
   debugInspectorNode: NodeAddress | undefined;
-  tagKeyHandlerRef: { current: ((event: SuggestionKeyEvent) => boolean) | undefined };
-  onTagAccepted: (host: NodeAddress, caret: number) => void;
-  onDismissInlineTag: () => void;
+  inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
+  onInlineCompletionAccepted: (result: InlineCompletionAccepted) => void;
+  onDismissInlineCompletion: () => void;
   onClearAddTag: () => void;
   onClearAlias: () => void;
   onClearDebugInspector: () => void;
@@ -32,15 +36,16 @@ type OutlineOverlaysProps = Readonly<{
 export function OutlineOverlays({
   sessions,
   replica,
-  inlineTagReplica,
-  inlineTag,
+  inlineCompletionReplica,
+  inlineCompletion,
+  recentNodesFor,
   addTagHosts,
   aliasTarget,
   createSupertagOpen,
   debugInspectorNode,
-  tagKeyHandlerRef,
-  onTagAccepted,
-  onDismissInlineTag,
+  inlineKeyHandlerRef,
+  onInlineCompletionAccepted,
+  onDismissInlineCompletion,
   onClearAddTag,
   onClearAlias,
   onClearDebugInspector,
@@ -50,14 +55,26 @@ export function OutlineOverlays({
 }: OutlineOverlaysProps) {
   return (
     <>
-      <InlineTagPopup
-        keyHandlerRef={tagKeyHandlerRef}
-        onAccepted={onTagAccepted}
-        onDismiss={onDismissInlineTag}
-        replica={inlineTagReplica}
-        session={inlineTag}
-        sessions={sessions}
-      />
+      {inlineCompletion?.trigger.kind === "tag" ? (
+        <InlineTagPopup
+          keyHandlerRef={inlineKeyHandlerRef}
+          onAccepted={onInlineCompletionAccepted}
+          onDismiss={onDismissInlineCompletion}
+          replica={inlineCompletionReplica}
+          session={inlineCompletion}
+          sessions={sessions}
+        />
+      ) : inlineCompletion?.trigger.kind === "mention" ? (
+        <InlineMentionPopup
+          keyHandlerRef={inlineKeyHandlerRef}
+          onAccepted={onInlineCompletionAccepted}
+          onDismiss={onDismissInlineCompletion}
+          recentNodesFor={recentNodesFor}
+          replica={inlineCompletionReplica}
+          session={inlineCompletion}
+          sessions={sessions}
+        />
+      ) : null}
       <AddTagDialog
         hosts={addTagHosts}
         onOpenChange={(open) => {

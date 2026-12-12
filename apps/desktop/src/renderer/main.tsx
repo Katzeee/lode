@@ -52,8 +52,8 @@ function DesktopShell() {
     setError(reason instanceof Error ? reason.message : String(reason));
   }, []);
   const toggleSearch = useCallback(() => setSearchOpen((open) => !open), []);
-  const { view, canGoBack, canGoForward, initializeView, selectNode, goBack, goForward, zoomOutOrBack } =
-    useDesktopNavigation(sessions, spaceRevision);
+  const nav = useDesktopNavigation(sessions, spaceRevision);
+  const { view, initializeView, selectNode } = nav;
 
   const attemptWindowClose = useCallback(async () => {
     const attempt = ++closeAttemptRef.current;
@@ -141,9 +141,10 @@ function DesktopShell() {
 
   const pinFor = useMemo(() => createPinFor(root), [root]);
   const openSearch = useCallback(() => setSearchOpen(true), []);
-  const handleRemoveWorkspace = useCallback((workspace: DocId) => {
-    sessionsRef.current?.space.root.execute(removeWorkspaceArea, workspace);
-  }, []);
+  const handleRemoveWorkspace = useCallback(
+    (workspace: DocId) => void sessionsRef.current?.space.root.execute(removeWorkspaceArea, workspace),
+    [],
+  );
 
   const openToday = useCallback(
     (targetWorkspace?: Workspace) => {
@@ -212,27 +213,28 @@ function DesktopShell() {
         ) : (
           <CommandHostProvider
             activeWorkspace={activeWorkspace}
-            canGoBack={canGoBack}
-            canGoForward={canGoForward}
+            canGoBack={nav.canGoBack}
+            canGoForward={nav.canGoForward}
             closing={closing}
-            onGoBack={zoomOutOrBack}
-            onGoForward={goForward}
+            onGoBack={nav.zoomOutOrBack}
+            onGoForward={nav.goForward}
             onOpenConfigure={(node) => activeWorkspace && selectNode(activeWorkspace, node, "configure")}
             onOpenNode={(node) => activeWorkspace && selectNode(activeWorkspace, node)}
             onOpenSearch={toggleSearch}
             onOpenToday={() => openToday()}
             pinFor={pinFor}
+            recentNodesFor={nav.recentNodesFor}
             sessions={sessions}
           >
             <AppShell.Root scroll="panes" windowChrome={electronDragRegion}>
               <AppShell.History
                 backLabel={t("nav.back")}
-                canBack={canGoBack}
-                canForward={canGoForward}
+                canBack={nav.canGoBack}
+                canForward={nav.canGoForward}
                 disabled={closing}
                 forwardLabel={t("nav.forward")}
-                onBack={goBack}
-                onForward={goForward}
+                onBack={nav.goBack}
+                onForward={nav.goForward}
               />
               <WorkspaceSidebar
                 activeWorkspace={view?.workspace}
@@ -259,7 +261,7 @@ function DesktopShell() {
                     onOpenNode={(node) => selectNode(view.workspace, node)}
                     onOpenToday={() => openToday(view.workspace)}
                     onRetrySync={() => sessions.retryAll()}
-                    onZoomOut={zoomOutOrBack}
+                    onZoomOut={nav.zoomOutOrBack}
                     replica={view.workspace}
                     root={view.node}
                     sessions={sessions}

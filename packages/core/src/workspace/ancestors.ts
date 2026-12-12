@@ -13,8 +13,8 @@ export function readAncestors(graph: Graph, address: NodeAddress): NodeId[] {
     return [];
   }
   const { ownership } = graph.store;
-  const { home, schema, trash, root } = graph.system;
-  const boundaries = new Set([home, schema, trash, root]);
+  const { home, schema, library, trash, root } = graph.system;
+  const boundaries = new Set([home, schema, library, trash, root]);
   const visited = new Set([node]);
   const ancestors: NodeId[] = [];
   let child = node;

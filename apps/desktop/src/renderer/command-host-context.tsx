@@ -21,7 +21,7 @@ import { OutlineOverlays } from "./outline-overlays.tsx";
 import type { AliasEditTarget } from "./reference-dialogs.tsx";
 import { SelectionToolbarProvider } from "./selection-toolbar-context.tsx";
 import { useGlobalShortcuts } from "./use-global-shortcuts.ts";
-import { useInlineTagHost } from "./use-inline-tag-host.ts";
+import { useInlineCompletionHost } from "./use-inline-completion-host.ts";
 import { useViewToolbarController, type ViewToolbarController } from "./view-toolbar-controller.ts";
 
 const CommandHostContext = createContext<CommandHostApi | undefined>(undefined);
@@ -39,7 +39,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const [aliasTarget, setAliasTarget] = useState<AliasEditTarget>();
   const [createSupertagOpen, setCreateSupertagOpen] = useState(false);
   const [debugInspectorNode, setDebugInspectorNode] = useState<NodeAddress>();
-  const inlineTagHost = useInlineTagHost(activeWorkspace);
+  const inlineHost = useInlineCompletionHost(activeWorkspace);
   const pageTokenRef = useRef<symbol | undefined>(undefined);
   const pageHeaderRef = useRef<PageHeaderTarget | undefined>(undefined);
   const pageViewRef = useRef<CommandViewContext | undefined>(undefined);
@@ -233,24 +233,24 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const api: CommandHostApi = useMemo(
     () => ({
       ui,
-      tagKeyHandlerRef: inlineTagHost.tagKeyHandlerRef,
+      inlineKeyHandlerRef: inlineHost.inlineKeyHandlerRef,
       buildContext,
       executeCommand,
       registerPageContext,
       clearPageContext,
       setActiveSurface,
       clearActiveSurface,
-      handleTagTrigger: inlineTagHost.handleTagTrigger,
-      clearInlineTag: inlineTagHost.clearInlineTag,
+      handleInlineTrigger: inlineHost.handleInlineTrigger,
+      clearInlineCompletion: inlineHost.clearInlineCompletion,
     }),
     [
       buildContext,
       clearActiveSurface,
       clearPageContext,
       executeCommand,
-      inlineTagHost.clearInlineTag,
-      inlineTagHost.handleTagTrigger,
-      inlineTagHost.tagKeyHandlerRef,
+      inlineHost.clearInlineCompletion,
+      inlineHost.handleInlineTrigger,
+      inlineHost.inlineKeyHandlerRef,
       registerPageContext,
       setActiveSurface,
       ui,
@@ -270,19 +270,20 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
               aliasTarget={aliasTarget}
               createSupertagOpen={createSupertagOpen}
               debugInspectorNode={debugInspectorNode}
-              inlineTag={inlineTagHost.inlineTag?.session}
-              inlineTagReplica={inlineTagHost.inlineTag?.replica ?? activeWorkspace}
+              inlineCompletion={inlineHost.inlineCompletion?.session}
+              inlineCompletionReplica={inlineHost.inlineCompletion?.replica ?? activeWorkspace}
+              inlineKeyHandlerRef={inlineHost.inlineKeyHandlerRef}
               onClearAddTag={() => setAddTagHosts(undefined)}
               onClearAlias={() => setAliasTarget(undefined)}
               onClearDebugInspector={() => setDebugInspectorNode(undefined)}
               onCreatedSupertag={(node, caret) => createdSupertagRef.current?.(node, caret)}
-              onDismissInlineTag={inlineTagHost.dismissInlineTag}
+              onDismissInlineCompletion={inlineHost.dismissInlineCompletion}
+              onInlineCompletionAccepted={inlineHost.handleInlineAccepted}
               onInspectNode={setDebugInspectorNode}
               onSetCreateSupertagOpen={setCreateSupertagOpen}
-              onTagAccepted={inlineTagHost.handleTagAccepted}
+              recentNodesFor={shell.recentNodesFor}
               replica={activeWorkspace}
               sessions={sessions}
-              tagKeyHandlerRef={inlineTagHost.tagKeyHandlerRef}
             />
             <CommandLineDialog
               context={commandLineContext}

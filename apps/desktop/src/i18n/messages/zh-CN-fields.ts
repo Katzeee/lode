@@ -153,4 +153,12 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "format.code": "行内代码",
   "format.highlight": "高亮",
   "format.removeFormatting": "清除格式",
+  "mention.pickerHeading": "引用节点",
+  "mention.recentHeading": "最近访问",
+  "mention.pickerLabel": "节点引用",
+  "mention.empty": "没有匹配的节点",
+  "mention.recentEmpty": "输入关键词以搜索或创建节点",
+  "mention.loading": "正在搜索节点…",
+  "mention.unavailable": "搜索索引暂不可用",
+  "mention.create": (name) => `新建“${name}”`,
 };

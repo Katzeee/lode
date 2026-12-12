@@ -16,6 +16,7 @@ export function createPinFor(root: Workspace | undefined): PinFor {
     const canPin =
       !sameAddress(node, workspace.system.home) &&
       !sameAddress(node, workspace.system.schema) &&
+      !sameAddress(node, workspace.system.library) &&
       workspace.canNavigateTo(node);
     return pinned || canPin
       ? { pinned, select: () => root.execute(pinned ? unpin : pin, { workspace: workspace.id, node }) }

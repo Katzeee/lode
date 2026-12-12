@@ -155,4 +155,12 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
   "format.code": "Format as code",
   "format.highlight": "Highlight",
   "format.removeFormatting": "Remove formatting",
+  "mention.pickerHeading": "Mention node",
+  "mention.recentHeading": "Recent",
+  "mention.pickerLabel": "Node mentions",
+  "mention.empty": "No matching nodes",
+  "mention.recentEmpty": "Type to search or create a node",
+  "mention.loading": "Searching nodes…",
+  "mention.unavailable": "Search index unavailable",
+  "mention.create": (name) => `Create "${name}"`,
 };

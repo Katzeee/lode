@@ -4,6 +4,7 @@ import { useCallback, useRef, type ReactNode } from "react";
 import { create, createWithText, editText, sameAddress, type NodeAddress } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import type { InlineSession } from "./inline-trigger.ts";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type LineAction } from "./line-editor.tsx";
 import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
@@ -47,7 +48,7 @@ export function useOutlineDraft({
     parentPath: NodePath,
     delta: LineDelta[],
     caret: number,
-    openTagAnchor?: number,
+    openInlineTrigger?: InlineSession,
   ) => {
     if (closing || !delta.some((op) => "insert" in op && op.insert.length > 0)) {
       return;
@@ -62,10 +63,16 @@ export function useOutlineDraft({
       node = replica.execute(createWithText, parent, delta);
     }
     if (node !== undefined) {
-      const tagAnchor = openTagAnchor !== undefined && replica.canTagFromText(node) ? openTagAnchor : undefined;
+      const allowedTrigger =
+        openInlineTrigger !== undefined &&
+        (openInlineTrigger.kind === "tag"
+          ? replica.canTagFromText(node)
+          : replica.canMentionFromText(node, undefined, parent))
+          ? openInlineTrigger
+          : undefined;
       pane.clearDraft();
       const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, node)));
-      pane.directFocus(node, caret, undefined, targetPath, undefined, tagAnchor);
+      pane.directFocus(node, caret, undefined, targetPath, undefined, allowedTrigger);
     }
   };
 
@@ -108,12 +115,13 @@ export function useOutlineDraft({
             content={
               <LineEditor
                 act={(action) => handlersRef.current.actDraft(parent, parentPath, action)}
-                edit={(delta, caret, openTagAnchor) =>
-                  handlersRef.current.materializeDraft(parent, parentPath, delta, caret, openTagAnchor)
+                edit={(delta, caret, openInlineTrigger) =>
+                  handlersRef.current.materializeDraft(parent, parentPath, delta, caret, openInlineTrigger)
                 }
                 focusController={pane.focusController}
                 focusNodeKey={key}
                 focusPathKey={key}
+                inlineTriggers={{ tag: !closing, mention: !closing }}
                 onBlur={pane.clearDraft}
                 onFocus={() => handlersRef.current.activateDraftSurface()}
                 onPasteRow={closing ? undefined : (item) => pane.pasteInParent(parent, parentPath, item)}

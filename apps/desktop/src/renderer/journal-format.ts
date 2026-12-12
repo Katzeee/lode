@@ -75,7 +75,8 @@ export function isUntitledNode(replica: Workspace, address: NodeAddress): boolea
   if (
     sameAddress(address, replica.system.trash) ||
     sameAddress(address, replica.system.home) ||
-    sameAddress(address, replica.system.schema)
+    sameAddress(address, replica.system.schema) ||
+    sameAddress(address, replica.system.library)
   ) {
     return false;
   }
@@ -92,6 +93,9 @@ export function nodeDisplayLabel(
 ): string {
   if (sameAddress(address, replica.system.trash)) {
     return t("nav.trash");
+  }
+  if (sameAddress(address, replica.system.library)) {
+    return t("nav.library");
   }
   const raw = plainText(replica.readNodeHeader(address).name);
   const journal = replica.readJournalDate(address);

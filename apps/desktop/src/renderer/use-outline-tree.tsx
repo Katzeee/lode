@@ -272,8 +272,8 @@ export function useOutlineTree({
 
   const rowInteractions: RowInteractionHandlers = useMemo(
     () => ({
-      onKeyIntercept: (event) => host.tagKeyHandlerRef.current?.(event) ?? false,
-      onTagTrigger: pane.handleTagTrigger,
+      onKeyIntercept: (event) => host.inlineKeyHandlerRef.current?.(event) ?? false,
+      onInlineTrigger: pane.handleInlineTrigger,
       onCopyRows: (event, focused) => liveRef.current.copyRows(event, focused),
       onPasteRow: pane.pasteAtRow,
       onRowFocus: sel.onRowFocus,
@@ -282,8 +282,8 @@ export function useOutlineTree({
       buildMenuTarget: (row) => liveRef.current.buildMenuTarget(row),
     }),
     [
-      host.tagKeyHandlerRef,
-      pane.handleTagTrigger,
+      host.inlineKeyHandlerRef,
+      pane.handleInlineTrigger,
       pane.pasteAtRow,
       sel.clearSelection,
       sel.onRowFocus,

@@ -45,10 +45,13 @@ export function buildPageBreadcrumbs(
     displayEntries.push({ id: ancestor, header: ancestorHeaders[index]! });
   }
   if (displayEntries.length === 0) {
-    return isSchemaRoot || isTrashRoot ? [homeCrumb] : [];
+    return isSchemaRoot || isTrashRoot || sameAddress(root, replica.system.library) ? [homeCrumb] : [];
   }
   const firstId = displayEntries[0]!.id;
-  const needsHomePrefix = sameAddress(firstId, replica.system.schema) || sameAddress(firstId, replica.system.trash);
+  const needsHomePrefix =
+    sameAddress(firstId, replica.system.schema) ||
+    sameAddress(firstId, replica.system.trash) ||
+    sameAddress(firstId, replica.system.library);
   return [
     ...(needsHomePrefix ? [homeCrumb] : []),
     ...displayEntries.map(({ id: ancestor, header }): BreadcrumbItem => {

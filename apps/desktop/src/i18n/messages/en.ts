@@ -18,6 +18,7 @@ export const enMessages: MessageCatalog = {
     "nav.workspaceMenu": "Workspace menu",
     "nav.search": "Search",
     "nav.today": "Today",
+    "nav.library": "Library",
     "nav.supertags": "Supertags",
     "nav.trash": "Trash",
     "nav.back": "Back",

@@ -1,7 +1,8 @@
 // Purpose: Declares the desktop CommandHostApi, ActiveCommandSurface, and provider environment contracts.
 
 import type { ReactNode } from "react";
-import type { NodeAddress, Workspace } from "@lode/core";
+import type { DocId, NodeAddress, NodeId, Workspace } from "@lode/core";
+import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
 import type { PinFor } from "./commands/pin.ts";
 import type {
@@ -12,8 +13,8 @@ import type {
   PageHeaderTarget,
   RegistryCommandId,
 } from "./commands/types.ts";
-import type { SuggestionKeyEvent, TagAnchorRect } from "./tag-picker.tsx";
-import type { TagTrigger } from "./tag-trigger.ts";
+import type { InlineTrigger } from "./inline-trigger.ts";
+import type { InlineAnchorRect, InlineCompletionAccepted } from "./use-inline-completion-host.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -28,7 +29,7 @@ export type ActiveCommandSurface = Readonly<{
 
 export type CommandHostApi = Readonly<{
   ui: CommandUiActions;
-  tagKeyHandlerRef: { current: ((event: SuggestionKeyEvent) => boolean) | undefined };
+  inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
   buildContext: (
     target: CommandTarget,
     replicaOverride?: Workspace,
@@ -49,16 +50,17 @@ export type CommandHostApi = Readonly<{
   clearPageContext: (token: symbol) => void;
   setActiveSurface: (surface: ActiveCommandSurface) => void;
   clearActiveSurface: (id: string) => void;
-  handleTagTrigger: (
+  handleInlineTrigger: (
     editorId: symbol,
     replica: Workspace,
     host: NodeAddress,
-    trigger: TagTrigger | undefined,
-    anchor: TagAnchorRect | undefined,
-    onAccepted: (host: NodeAddress, caret: number) => void,
+    parent: NodeAddress | undefined,
+    trigger: InlineTrigger | undefined,
+    anchor: InlineAnchorRect | undefined,
+    onAccepted: (result: InlineCompletionAccepted) => void,
     onDismissEditor?: () => void,
   ) => void;
-  clearInlineTag: () => void;
+  clearInlineCompletion: () => void;
 }>;
 
 export type ShellCallbacks = Readonly<{
@@ -66,6 +68,7 @@ export type ShellCallbacks = Readonly<{
   activeWorkspace: Workspace | undefined;
   closing: boolean;
   pinFor: PinFor;
+  recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
   canGoBack: boolean;
   canGoForward: boolean;
   onGoBack: () => void;

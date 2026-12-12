@@ -3,7 +3,7 @@
 import { memo } from "react";
 import type { DocId, NodeAddress, NodeSpace, Workspace } from "@lode/core";
 import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
-import { Calendar, Ellipsis, FolderOpen, Hash, Plus, Search, Trash2 } from "lucide-react";
+import { Calendar, Ellipsis, FolderOpen, Hash, Library, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
 import type { PinFor } from "./commands/pin.ts";
@@ -70,6 +70,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
     [targetWorkspace, locale, t],
   );
   const openToday = () => onOpenToday();
+  const openLibrary = () => {
+    if (targetWorkspace !== undefined) {
+      onSelectNode(targetWorkspace, targetWorkspace.system.library);
+    }
+  };
   const openSchema = () => {
     if (targetWorkspace !== undefined) {
       onSelectNode(targetWorkspace, targetWorkspace.system.schema);
@@ -119,6 +124,18 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           onClick={openToday}
         >
           {t("nav.today")}
+        </AppShell.NavAction>
+        <AppShell.NavAction
+          contextMenu={
+            space === undefined
+              ? undefined
+              : shortcutMenu(t("nav.openDestination", t("nav.library")), Library, openLibrary)
+          }
+          disabled={space === undefined}
+          icon={Library}
+          onClick={openLibrary}
+        >
+          {t("nav.library")}
         </AppShell.NavAction>
         <AppShell.NavAction
           contextMenu={

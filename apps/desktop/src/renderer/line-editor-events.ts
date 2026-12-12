@@ -6,16 +6,19 @@ import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { parseClipboardRows, type OutlineClipboard } from "./clipboard.ts";
 import type { FocusController } from "./focus-controller.ts";
+import {
+  activeInlineSession,
+  activeInlineTrigger,
+  closeInlineSessionTransaction,
+  detectOpenedSessionFromDocs,
+  setInlineSessionMeta,
+  type InlineSession,
+  type InlineTrigger,
+  type InlineTriggerPolicy,
+} from "./inline-trigger.ts";
 import { inlineAnchorEdit, lineDelta, type AnchorEdit, type LineDelta } from "./line-document.ts";
 import type { LineAction } from "./line-shortcuts.ts";
-import type { TagAnchorRect } from "./tag-picker.tsx";
-import {
-  activeTagTrigger,
-  closeTagSessionTransaction,
-  detectOpenedAnchorFromDocs,
-  setTagSessionMeta,
-  type TagTrigger,
-} from "./tag-trigger.ts";
+import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
 
 export type LineRange = { start: number; end: number; caretX?: number };
 export type FocusFallback = Readonly<{
@@ -33,8 +36,8 @@ export type Focus = {
   fromDirection?: "up" | "down";
   /** Optional target used on post-commit flush when the primary value target is not mounted. */
   fallback?: FocusFallback;
-  /** Opens a `#tag` completion session anchored at this UTF-16 offset after focus lands (e.g. draft `#` first key). */
-  openTagAnchor?: number;
+  /** Opens an inline completion session (`#`, `@`, `[[`) after focus lands (e.g. draft first keystroke). */
+  openInlineTrigger?: InlineSession;
   sequence: number;
 };
 
@@ -47,6 +50,7 @@ export type LineEditorProps = {
   needsCaretX?: () => boolean;
   writable: boolean;
   inline?: boolean;
+  inlineTriggers?: InlineTriggerPolicy;
   navKey?: string;
   label?: string;
   placeholder?: string;
@@ -58,10 +62,10 @@ export type LineEditorProps = {
   onClearSelection?: () => void;
   onKeyIntercept?: (event: KeyboardEvent) => boolean;
   onTextIntercept?: (text: string) => boolean;
-  onTagTrigger?: (
+  onInlineTrigger?: (
     editorId: symbol,
-    trigger: TagTrigger | undefined,
-    anchor?: TagAnchorRect,
+    trigger: InlineTrigger | undefined,
+    anchor?: InlineAnchorRect,
     dismiss?: () => void,
   ) => void;
   onSelectionTag?: () => void;
@@ -70,7 +74,7 @@ export type LineEditorProps = {
   onPasteRow?: (item: OutlineClipboard, options?: PasteOutlineOptions) => void;
   onClickMention?: (offset: number) => void;
   onClickDate?: (offset: number) => void;
-  edit?: (delta: LineDelta[], caret: number, openTagAnchor?: number) => void;
+  edit?: (delta: LineDelta[], caret: number, openInlineTrigger?: InlineSession) => void;
   /** Returns true when the host handled the action; false lets ProseMirror/browser handle the key natively. */
   act?: (action: LineAction, range: LineRange) => boolean;
 };
@@ -137,8 +141,8 @@ export function applyEditorFocus(view: EditorView, request: Focus): void {
     }
   }
   let tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, anchorPos, headPos)).scrollIntoView();
-  if (request.openTagAnchor !== undefined) {
-    tr = setTagSessionMeta(tr, { type: "open", anchor: request.openTagAnchor });
+  if (request.openInlineTrigger !== undefined) {
+    tr = setInlineSessionMeta(tr, { type: "open", session: request.openInlineTrigger });
   }
   view.dispatch(tr);
 }
@@ -167,13 +171,13 @@ export function editorAttributes(
   return attributes;
 }
 
-export function emitTagTrigger(
+export function emitInlineTrigger(
   active: EditorView,
   editorId: symbol,
   props: LineEditorProps,
   ime: CompositionState,
 ): void {
-  const report = props.onTagTrigger;
+  const report = props.onInlineTrigger;
   if (report === undefined) {
     return;
   }
@@ -184,7 +188,7 @@ export function emitTagTrigger(
   if (active.composing || ime.phase !== "idle") {
     return;
   }
-  const trigger = activeTagTrigger(active.state);
+  const trigger = activeInlineTrigger(active.state, props.inlineTriggers);
   if (trigger === undefined) {
     report(editorId, undefined);
     return;
@@ -192,7 +196,7 @@ export function emitTagTrigger(
   try {
     const coords = active.coordsAtPos(trigger.start + 1);
     report(editorId, trigger, { left: coords.left, top: coords.top, bottom: coords.bottom }, () => {
-      const closeTr = closeTagSessionTransaction(active.state);
+      const closeTr = closeInlineSessionTransaction(active.state);
       if (closeTr !== undefined) {
         active.dispatch(closeTr);
       }
@@ -207,7 +211,7 @@ export function commitLineChange(
   after: PMNode,
   caret: number,
   props: LineEditorProps,
-  openTagAnchor?: number,
+  openInlineTrigger?: InlineSession,
 ): void {
   props.onResetGoal?.();
   const anchor = inlineAnchorEdit(before, after);
@@ -217,7 +221,7 @@ export function commitLineChange(
   }
   const delta = lineDelta(before, after);
   if (delta.length > 0) {
-    props.edit?.(delta, caret, openTagAnchor);
+    props.edit?.(delta, caret, openInlineTrigger);
   }
 }
 
@@ -237,15 +241,16 @@ export function flushLineComposition(
   if (baseline === null) {
     return;
   }
-  const activeAnchor = activeTagTrigger(active.state)?.start;
-  const openedAnchor = activeAnchor === undefined ? detectOpenedAnchorFromDocs(baseline, active.state) : undefined;
+  const activeSession = activeInlineSession(active.state, props.inlineTriggers);
+  const openedSession =
+    activeSession === undefined ? detectOpenedSessionFromDocs(baseline, active.state, props.inlineTriggers) : undefined;
   try {
     commitLineChange(
       baseline,
       active.state.doc,
       Math.max(0, active.state.selection.head - 1),
       props,
-      activeAnchor ?? openedAnchor,
+      activeSession ?? openedSession,
     );
   } catch {
     const end = baseline.content.size - 1;
@@ -258,11 +263,11 @@ export function flushLineComposition(
       }),
     );
   }
-  if (openedAnchor !== undefined) {
-    active.dispatch(setTagSessionMeta(active.state.tr, { type: "open", anchor: openedAnchor }));
+  if (openedSession !== undefined) {
+    active.dispatch(setInlineSessionMeta(active.state.tr, { type: "open", session: openedSession }));
     return;
   }
-  emitTagTrigger(active, editorId, props, ime);
+  emitInlineTrigger(active, editorId, props, ime);
 }
 
 export function handleInlineAnchorClick(active: EditorView, event: MouseEvent, props: LineEditorProps): boolean {
@@ -306,7 +311,7 @@ export function handleLinePaste(active: EditorView, event: ClipboardEvent, props
   }
   const text = event.clipboardData?.getData("text/plain").replace(/[\r\n\t]+/g, " ");
   if (text !== undefined && text !== "") {
-    active.dispatch(setTagSessionMeta(active.state.tr.insertText(text), { type: "ignore" }));
+    active.dispatch(setInlineSessionMeta(active.state.tr.insertText(text), { type: "ignore" }));
   }
   return true;
 }

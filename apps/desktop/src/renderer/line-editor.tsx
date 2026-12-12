@@ -5,12 +5,18 @@ import type { OutlineNameRun } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import { useI18n } from "../i18n/react.tsx";
+import {
+  activeInlineSession,
+  closeInlineSessionTransaction,
+  INLINE_SESSION_KEY,
+  inlineSessionPlugin,
+} from "./inline-trigger.ts";
 import { lineDocument, lineSchema } from "./line-document.ts";
 import {
   applyEditorFocus,
   commitLineChange,
   editorAttributes,
-  emitTagTrigger,
+  emitInlineTrigger,
   flushLineComposition,
   handleInlineAnchorClick,
   handleLinePaste,
@@ -23,7 +29,6 @@ import {
 import { handleLineBeforeInput, handleLineKeyDown, handleNonTextSelectionInput } from "./line-shortcuts.ts";
 import { createPointerSelectionTracker, reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
-import { activeTagTrigger, closeTagSessionTransaction, TAG_SESSION_KEY, tagSessionPlugin } from "./tag-trigger.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
 export type { Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
@@ -79,7 +84,11 @@ export function LineEditor(props: LineEditorProps) {
       initialDoc.content.size <= 2,
     );
     const view = new EditorView(host.current, {
-      state: EditorState.create({ schema: lineSchema, doc: initialDoc, plugins: [tagSessionPlugin()] }),
+      state: EditorState.create({
+        schema: lineSchema,
+        doc: initialDoc,
+        plugins: [inlineSessionPlugin(() => current.current.props.inlineTriggers)],
+      }),
       attributes: initialAttributes,
       // Keep the browser's caret and selection on a locked name.
       handleDOMEvents: {
@@ -97,7 +106,7 @@ export function LineEditor(props: LineEditorProps) {
           if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
             current.current.props.onClearSelection?.();
           }
-          const closeTr = closeTagSessionTransaction(active.state);
+          const closeTr = closeInlineSessionTransaction(active.state);
           if (closeTr !== undefined) {
             active.dispatch(closeTr);
           }
@@ -118,11 +127,11 @@ export function LineEditor(props: LineEditorProps) {
           if (ime.phase !== "idle") {
             flushLineComposition(active, editorId, ime, current.current.props);
           }
-          const closeTr = closeTagSessionTransaction(active.state);
+          const closeTr = closeInlineSessionTransaction(active.state);
           if (closeTr !== undefined) {
             active.dispatch(closeTr);
           }
-          current.current.props.onTagTrigger?.(editorId, undefined);
+          current.current.props.onInlineTrigger?.(editorId, undefined);
           toolbarRef.current?.dismiss(editorId);
           current.current.props.onBlur?.();
           return false;
@@ -188,14 +197,18 @@ export function LineEditor(props: LineEditorProps) {
               after.doc,
               Math.max(0, after.selection.head - 1),
               current.current.props,
-              activeTagTrigger(after)?.start,
+              activeInlineSession(after, current.current.props.inlineTriggers),
             );
           } catch {
             view.updateState(before);
           }
         }
-        if (transaction.docChanged || transaction.selectionSet || transaction.getMeta(TAG_SESSION_KEY) !== undefined) {
-          emitTagTrigger(view, editorId, current.current.props, ime);
+        if (
+          transaction.docChanged ||
+          transaction.selectionSet ||
+          transaction.getMeta(INLINE_SESSION_KEY) !== undefined
+        ) {
+          emitInlineTrigger(view, editorId, current.current.props, ime);
         }
         if (!pointer.isSelecting() && (transaction.docChanged || transaction.selectionSet)) {
           const modality = transaction.docChanged && !transaction.selectionSet ? "sync" : "keyboard";
@@ -209,7 +222,7 @@ export function LineEditor(props: LineEditorProps) {
     return () => {
       pointer.clear();
       clearFlushTimer();
-      current.current.props.onTagTrigger?.(editorId, undefined);
+      current.current.props.onInlineTrigger?.(editorId, undefined);
       toolbarRef.current?.dismiss(editorId);
       ime.phase = "idle";
       ime.baseline = null;
@@ -254,10 +267,10 @@ export function LineEditor(props: LineEditorProps) {
     if (!props.writable || props.hasRowSelection === true) {
       toolbarRef.current?.dismiss(editorIdRef.current);
       if (docUpdated) {
-        emitTagTrigger(view, editorIdRef.current, props, composition.current);
+        emitInlineTrigger(view, editorIdRef.current, props, composition.current);
       }
     } else if (docUpdated) {
-      emitTagTrigger(view, editorIdRef.current, props, composition.current);
+      emitInlineTrigger(view, editorIdRef.current, props, composition.current);
       reportLineSelectionToolbar(view, editorIdRef.current, props, composition.current, toolbarRef.current, "sync");
     }
   }, [

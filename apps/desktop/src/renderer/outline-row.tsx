@@ -18,6 +18,7 @@ import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { OutlineRowsTarget } from "./commands/types.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
+import type { InlineTrigger } from "./inline-trigger.ts";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
 import { LineEditor } from "./line-editor.tsx";
@@ -34,18 +35,17 @@ import {
 import { hasSelection, isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
-import type { TagAnchorRect } from "./tag-picker.tsx";
-import type { TagTrigger } from "./tag-trigger.ts";
+import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RowInteractionHandlers = Readonly<{
   onKeyIntercept: (event: KeyboardEvent) => boolean;
-  onTagTrigger: (
+  onInlineTrigger: (
     editorId: symbol,
     row: TreeRow,
-    trigger: TagTrigger | undefined,
-    anchor?: TagAnchorRect,
+    trigger: InlineTrigger | undefined,
+    anchor?: InlineAnchorRect,
     onDismissEditor?: () => void,
   ) => void;
   onCopyRows: (event: ClipboardEvent, focused?: TreeRow) => boolean;
@@ -90,34 +90,34 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const fieldDefForIcon = isTuple ? line.definition : line.isFieldDefinition ? line.node : undefined;
   const lineNodeKey = addressKey(line.node);
   const fieldDefKey = fieldDefForIcon === undefined ? "" : addressKey(fieldDefForIcon);
-  const { fieldDataType, journalDate, canInlineTag, doneState, availableOptional, hasCustomChildView } =
-    useWorkspaceRead(
-      replica,
-      () => ({
-        fieldDataType: fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType,
-        journalDate: line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined,
-        canInlineTag: !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node),
-        doneState: !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined,
-        availableOptional: expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [],
-        hasCustomChildView:
-          !isTrashRoot &&
-          !isTuple &&
-          (row.nodeView !== undefined
-            ? row.nodeView.config.viewType !== "outline"
-            : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline"),
-      }),
-      [
-        lineNodeKey,
-        isTuple,
-        line.kind,
-        line.hasAlias,
-        fieldDefKey,
-        closing,
-        isTrashRoot,
-        expanded,
-        row.nodeView?.config.viewType,
-      ],
-    );
+  const {
+    fieldDataType,
+    journalDate,
+    canInlineTag,
+    canInlineMention,
+    doneState,
+    availableOptional,
+    hasCustomChildView,
+  } = useWorkspaceRead(
+    replica,
+    () => ({
+      fieldDataType: fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType,
+      journalDate: line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined,
+      canInlineTag: !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node),
+      canInlineMention:
+        !closing && !line.hasAlias && !isTuple && replica.canMentionFromText(line.node, undefined, line.parent),
+      doneState: !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined,
+      availableOptional: expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [],
+      hasCustomChildView:
+        !isTrashRoot &&
+        !isTuple &&
+        (row.nodeView !== undefined
+          ? row.nodeView.config.viewType !== "outline"
+          : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline"),
+    }),
+    // prettier-ignore
+    [lineNodeKey, addressKey(line.parent), isTuple, line.kind, line.hasAlias, fieldDefKey, closing, isTrashRoot, expanded, row.nodeView?.config.viewType],
+  );
   const insideSearch = inSearchExpression;
   const rawName = plainText(line.name);
   const isUnnamed = journalDate === undefined && rawName.trim() === "";
@@ -182,6 +182,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       hasRowSelection={anySelected}
       immediatePlaceholder={isTopTrashItem}
       inline={tags !== undefined}
+      inlineTriggers={canInlineTag || canInlineMention ? { tag: canInlineTag, mention: canInlineMention } : undefined}
       navKey={inTableCell ? undefined : pathKey}
       needsCaretX={needsCaretX}
       onAnchorEdit={line.hasAlias || !line.canEditName ? undefined : handleAnchorEdit}
@@ -190,6 +191,12 @@ export const OutlineRow = memo(function OutlineRowImpl({
       onClickMention={line.hasAlias ? undefined : handleClickMention}
       onCopyRows={(event) => interactions.onCopyRows(event, row)}
       onFocus={() => interactions.onRowFocus(row)}
+      onInlineTrigger={
+        canInlineTag || canInlineMention
+          ? (editorId, trigger, anchor, dismiss) =>
+              interactions.onInlineTrigger(editorId, row, trigger, anchor, dismiss)
+          : undefined
+      }
       onKeyIntercept={(event) =>
         interactions.onKeyIntercept(event) || interceptRowShortcutKey(event, row, pane, { isHorizontalTuple })
       }
@@ -197,11 +204,6 @@ export const OutlineRow = memo(function OutlineRowImpl({
       onPasteRow={closing || isTrashRoot ? undefined : (item, options) => interactions.onPasteRow(row, item, options)}
       onResetGoal={pane.resetGoal}
       onSelectionTag={canInlineTag ? () => commandHost.ui.openAddTag([line.node]) : undefined}
-      onTagTrigger={
-        canInlineTag
-          ? (editorId, trigger, anchor, dismiss) => interactions.onTagTrigger(editorId, row, trigger, anchor, dismiss)
-          : undefined
-      }
       placeholder={tags === undefined ? placeholder : undefined}
       runs={rowRuns}
       writable={!closing && line.canEditName && formattedDate === undefined}

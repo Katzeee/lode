@@ -83,8 +83,8 @@ export type NodeDebugSnapshot = Readonly<{
 
 function readRawPhysicalAncestors(graph: Graph, start: NodeId): NodeId[] {
   const { ownership } = graph.store;
-  const { home, schema, trash, root } = graph.system;
-  const boundaries = new Set([home, schema, trash, root]);
+  const { home, schema, library, trash, root } = graph.system;
+  const boundaries = new Set([home, schema, library, trash, root]);
   const visited = new Set([start]);
   const ancestors: NodeId[] = [];
   let child = start;

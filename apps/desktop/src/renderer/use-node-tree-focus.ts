@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
 import { draftFocusKey, FocusController, leafKeyOf, resolveVerticalNavTarget } from "./focus-controller.ts";
+import type { InlineSession } from "./inline-trigger.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
 import { stableAddressKey } from "./workspace-helpers.ts";
 
@@ -12,7 +13,7 @@ type Options = Readonly<{
   paneRef: RefObject<HTMLDivElement | null>;
   expandedByPath: ReadonlyMap<string, boolean>;
   hiddenFieldsVersion: number;
-  clearInlineTag: () => void;
+  clearInlineCompletion: () => void;
 }>;
 
 export function useNodeTreeFocus({
@@ -21,7 +22,7 @@ export function useNodeTreeFocus({
   paneRef,
   expandedByPath,
   hiddenFieldsVersion,
-  clearInlineTag,
+  clearInlineCompletion,
 }: Options) {
   const [draftPathKey, setDraftPathKey] = useState<string>();
   const [focusFlushTick, setFocusFlushTick] = useState(0);
@@ -39,8 +40,8 @@ export function useNodeTreeFocus({
   useEffect(() => {
     setDraftPathKey(undefined);
     goalColumn.current = undefined;
-    clearInlineTag();
-  }, [clearInlineTag, replica, paneRoot]);
+    clearInlineCompletion();
+  }, [clearInlineCompletion, replica, paneRoot]);
 
   useEffect(() => replica.subscribeChanges(() => void (pendingCommitRef.current = true)), [replica]);
 
@@ -59,7 +60,7 @@ export function useNodeTreeFocus({
       end?: number,
       pathKey?: string,
       fallback?: FocusFallback,
-      openTagAnchor?: number,
+      openInlineTrigger?: InlineSession,
     ) => {
       goalColumn.current = undefined;
       const wait = pendingCommitRef.current;
@@ -70,7 +71,7 @@ export function useNodeTreeFocus({
           offset,
           end,
           fallback,
-          openTagAnchor,
+          openInlineTrigger,
           sequence: ++focusSequence.current,
         },
         wait,

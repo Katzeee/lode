@@ -3,26 +3,21 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { addressKey, tagFromText, type NodeAddress, type NodeId, type SearchEntry, type Workspace } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
-import { Icon, SuggestionList, useSuggestionList, type SuggestionItem, type SuggestionListController } from "@cairn/ui";
+import { Icon, SuggestionList, useSuggestionList, type SuggestionKeyboardEvent } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
 import { renderNodePickerItem, supertagPickerVisual, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
-import { matchesLiveTagTrigger, type TagTrigger } from "./tag-trigger.ts";
+import {
+  positionInlinePopup,
+  type InlineCompletionAccepted,
+  type InlineCompletionSession,
+} from "./use-inline-completion-host.ts";
 import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
-export type SuggestionKeyEvent = Parameters<SuggestionListController<SuggestionItem>["handleKeyDown"]>[0];
-
 export type TagOption = NodePickerSuggestionItem &
   (Readonly<{ kind: "existing"; node: NodeId }> | Readonly<{ kind: "create"; name: string }>);
-
-export type TagAnchorRect = Readonly<{ left: number; top: number; bottom: number }>;
-
-export type InlineTagSession = Readonly<{
-  host: NodeAddress;
-  trigger: TagTrigger;
-  anchor: TagAnchorRect;
-}>;
 
 export function useTagQuery(
   open: boolean,
@@ -111,10 +106,10 @@ export function buildTagOptions(
 type InlineTagPopupProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
-  session: InlineTagSession | undefined;
-  onAccepted: (host: NodeAddress, caret: number) => void;
+  session: InlineCompletionSession;
+  onAccepted: (result: InlineCompletionAccepted) => void;
   onDismiss: () => void;
-  keyHandlerRef: { current: ((event: SuggestionKeyEvent) => boolean) | undefined };
+  keyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
 }>;
 
 export function InlineTagPopup({
@@ -127,19 +122,15 @@ export function InlineTagPopup({
 }: InlineTagPopupProps) {
   const { t } = useI18n();
   const panelRef = useRef<HTMLDivElement>(null);
-  const query = session?.trigger.query ?? "";
-  const { result, loading } = useTagQuery(session !== undefined, sessions, replica, session?.host, query);
-  const items =
-    session === undefined ? [] : buildTagOptions(replica, session.host, query, result, (name) => t("tag.create", name));
+  const query = session.trigger.query;
+  const { result, loading } = useTagQuery(true, sessions, replica, session.host, query);
+  const items = buildTagOptions(replica, session.host, query, result, (name) => t("tag.create", name));
 
   const controller = useSuggestionList({
     items,
-    sessionKey: session === undefined ? null : `${addressKey(session.host)}:${String(session.trigger.start)}`,
+    sessionKey: `${addressKey(session.host)}:${String(session.trigger.start)}`,
     onAccept: (item) => {
-      if (session === undefined) {
-        return;
-      }
-      if (!matchesLiveTagTrigger(replica.readNodeHeader(session.host).name, session.trigger)) {
+      if (!matchesLiveInlineTrigger(replica.readNodeHeader(session.host).name, session.trigger)) {
         onDismiss();
         return;
       }
@@ -150,7 +141,7 @@ export function InlineTagPopup({
         choice,
       );
       if (applied !== undefined) {
-        onAccepted(session.host, session.trigger.start);
+        onAccepted({ host: session.host, caret: session.trigger.start });
       } else {
         onDismiss();
       }
@@ -158,27 +149,24 @@ export function InlineTagPopup({
     onDismiss,
   });
 
-  keyHandlerRef.current = session === undefined ? undefined : controller.handleKeyDown;
+  const latestKeyHandler = useRef(controller.handleKeyDown);
+  latestKeyHandler.current = controller.handleKeyDown;
+  useLayoutEffect(() => {
+    const forward = (event: SuggestionKeyboardEvent) => latestKeyHandler.current(event);
+    keyHandlerRef.current = forward;
+    return () => {
+      if (keyHandlerRef.current === forward) {
+        keyHandlerRef.current = undefined;
+      }
+    };
+  }, [keyHandlerRef]);
 
   useLayoutEffect(() => {
-    const panel = panelRef.current;
-    if (session === undefined || panel === null) {
-      return;
+    if (panelRef.current !== null) {
+      positionInlinePopup(panelRef.current, session.anchor);
     }
-    const margin = 8;
-    const width = panel.offsetWidth || 288;
-    const height = panel.offsetHeight || 200;
-    const left = Math.max(margin, Math.min(session.anchor.left, window.innerWidth - width - margin));
-    const below = session.anchor.bottom + 4;
-    const top =
-      below + height <= window.innerHeight - margin ? below : Math.max(margin, session.anchor.top - height - 4);
-    panel.style.left = `${String(left)}px`;
-    panel.style.top = `${String(top)}px`;
   }, [session, items.length]);
 
-  if (session === undefined) {
-    return null;
-  }
   const emptyLabel = loading
     ? t("tag.loading")
     : result?.status === "unavailable"

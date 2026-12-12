@@ -21,6 +21,7 @@ export type MessageCatalog = Readonly<{
       "nav.workspaceMenu": string;
       "nav.search": string;
       "nav.today": string;
+      "nav.library": string;
       "nav.supertags": string;
       "nav.trash": string;
       "nav.back": string;
