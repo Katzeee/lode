@@ -121,8 +121,8 @@ export function resolveFreshDefaultMentionChoice(
 
 export type MentionKeyContext = Readonly<{
   items: readonly MentionOption[];
-  activeId: string | null;
-  defaultActiveId: string | null;
+  /** Explicit user selection from `useSuggestionList` (`null` while only the provisional default is active). */
+  selectedId: string | null;
   loading: boolean;
   onAcceptChoice: (choice: InlineMentionChoice, forceInline: boolean) => void;
   onAcceptFreshDefault: (forceInline: boolean) => void;
@@ -134,8 +134,8 @@ export type MentionKeyContext = Readonly<{
  * Routes keyboard input for the mention popup:
  * - Empty list lets `Enter`/`Tab` fall back to the editor while `Escape` dismisses.
  * - `Ctrl/Cmd+Enter` and `Ctrl/Cmd+Tab` jump directly to the Create row on keyboard only (never on click).
- * - Plain/Shift `Enter`/`Tab` on the default highlight while a query is in-flight resolves synchronously
- *   against the local replica so typing ahead never creates a duplicate node.
+ * - Plain/Shift `Enter`/`Tab` while a query is in-flight resolves synchronously against the local
+ *   replica ONLY when the user has not explicitly selected an item (`selectedId === null`).
  */
 export function handleMentionKeyDown(event: SuggestionKeyboardEvent, ctx: MentionKeyContext): boolean {
   if (event.isComposing) {
@@ -157,7 +157,7 @@ export function handleMentionKeyDown(event: SuggestionKeyboardEvent, ctx: Mentio
         ctx.onAcceptChoice({ kind: "create", name: createItem.name }, event.shiftKey);
         return true;
       }
-    } else if (ctx.loading && ctx.activeId !== null && ctx.activeId === ctx.defaultActiveId) {
+    } else if (ctx.loading && ctx.selectedId === null) {
       ctx.onAcceptFreshDefault(event.shiftKey);
       return true;
     }

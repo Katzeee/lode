@@ -24,7 +24,6 @@ import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-docum
 import { LineEditor } from "./line-editor.tsx";
 import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { viewAccountFor } from "./node-view-helpers.ts";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
 import {
   interceptRowShortcutKey,
@@ -32,6 +31,7 @@ import {
   OutlineRowChildren,
   SearchRowQueryButton,
 } from "./outline-row-controls.tsx";
+import { canInlineMentionOutlineRow, readOutlineRowState } from "./outline-row-reads.ts";
 import { hasSelection, isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
@@ -93,32 +93,11 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const { fieldDataType, journalDate, canInlineTag, doneState, availableOptional, hasCustomChildView } =
     useWorkspaceRead(
       replica,
-      () => ({
-        fieldDataType: fieldDefForIcon === undefined ? undefined : replica.readFieldConfig(fieldDefForIcon).dataType,
-        journalDate: line.kind === "journalPart" ? replica.readJournalDate(line.node) : undefined,
-        canInlineTag: !closing && !line.hasAlias && !isTuple && replica.canTagFromText(line.node),
-        doneState: !isTrashRoot && !isTuple ? replica.readDoneState(line.node) : undefined,
-        availableOptional: expanded && !isTrashRoot && !isTuple ? replica.readAvailableOptionalFields(line.node) : [],
-        hasCustomChildView:
-          !isTrashRoot &&
-          !isTuple &&
-          (row.nodeView !== undefined
-            ? row.nodeView.config.viewType !== "outline"
-            : replica.readNodeView(line.node, viewAccountFor(replica)).config.viewType !== "outline"),
-      }),
+      () => readOutlineRowState(replica, row, { fieldDefForIcon, closing, isTrashRoot }),
       // prettier-ignore
       [lineNodeKey, isTuple, line.kind, line.hasAlias, fieldDefKey, closing, isTrashRoot, expanded, row.nodeView?.config.viewType],
     );
-  const canInlineMention =
-    !closing &&
-    !isTrashRoot &&
-    !line.hasAlias &&
-    line.canEditName &&
-    line.kind !== "tuple" &&
-    line.kind !== "chat" &&
-    line.kind !== "associatedData" &&
-    line.kind !== "metanode" &&
-    line.kind !== "viewDef";
+  const canInlineMention = canInlineMentionOutlineRow(line, closing, isTrashRoot);
   const insideSearch = inSearchExpression;
   const rawName = plainText(line.name);
   const isUnnamed = journalDate === undefined && rawName.trim() === "";

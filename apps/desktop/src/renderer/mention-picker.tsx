@@ -193,8 +193,7 @@ export function InlineMentionPopup({
   latestKeyHandler.current = (event) =>
     handleMentionKeyDown(event, {
       items,
-      activeId: controller.activeId,
-      defaultActiveId,
+      selectedId: controller.selectedId,
       loading,
       onAcceptChoice: commitChoice,
       onAcceptFreshDefault: (forceInline) => {

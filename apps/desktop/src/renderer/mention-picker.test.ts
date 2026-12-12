@@ -25,7 +25,7 @@ import {
   resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
 import { recentNodesForWorkspace, recordRecentNode, type RecentNodesByWorkspace } from "./navigation-history.ts";
-import { viewAccountFor } from "./node-view-helpers.ts";
+import { readOutlineRowState } from "./outline-row-reads.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 
 const tEn = createTranslator("en");
@@ -141,6 +141,8 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
   const w = Workspace.create(1n);
   try {
     const { home, library } = w.system;
+    const al = w.execute(create, library)!;
+    w.execute(editText, al, [{ insert: "Al" }]);
     const alice = w.execute(create, library)!;
     w.execute(editText, alice, [{ insert: "Alice" }]);
 
@@ -177,8 +179,7 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
       strictEqual(
         handleMentionKeyDown(keyEvent("Enter", mods), {
           items,
-          activeId: alice,
-          defaultActiveId: alice,
+          selectedId: null,
           loading: false,
           onAcceptChoice: (choice, forceInline) => accepted.push({ choice, forceInline }),
           onAcceptFreshDefault: () => {
@@ -197,15 +198,14 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
       { choice: { kind: "create", name: "Ali" }, forceInline: true },
     ]);
 
-    // In-flight Enter on default highlight (even if items only had Create while debouncing) resolves synchronously to existing Alice.
+    // Untouched in-flight Enter (`selectedId === null`, e.g. quick confirm after typing or backspace) resolves fresh local match.
     let freshDefaultForceInline: boolean | undefined;
     const onlyCreate = buildMentionOptions(w, host, home, "Ali", undefined, [], tEn);
     strictEqual(onlyCreate.defaultActiveId, MENTION_CREATE_ID);
     strictEqual(
       handleMentionKeyDown(keyEvent("Enter"), {
         items: onlyCreate.items,
-        activeId: MENTION_CREATE_ID,
-        defaultActiveId: MENTION_CREATE_ID,
+        selectedId: null,
         loading: true,
         onAcceptChoice: () => undefined,
         onAcceptFreshDefault: (forceInline) => {
@@ -218,15 +218,43 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
     );
     strictEqual(freshDefaultForceInline, false);
     deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "Ali"), { kind: "existing", node: alice });
+    deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "Al"), { kind: "existing", node: al });
     deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "BrandNew"), { kind: "create", name: "BrandNew" });
 
-    // Explicitly arrowing up to Create while retained matches exist still forwards to controller (creates Ali).
-    let forwarded = 0;
+    // Backspace `pick @Ali` -> `pick @Al`, ArrowUp to Create then ArrowDown back to Alice (`selectedId === alice` == `defaultActiveId`):
+    // Enter and Tab while loading MUST honor Cairn's explicit `selectedId` (Alice) instead of substituting `Al`.
+    const retainedAfterBackspace = buildMentionOptions(w, host, home, "Al", undefined, [], tEn, undefined, [
+      { node: alice, name: "Alice", tags: [], isSupertag: false },
+    ]);
+    strictEqual(retainedAfterBackspace.defaultActiveId, alice);
+    let forwardedExplicit = 0;
+    for (const key of ["Enter", "Tab"]) {
+      strictEqual(
+        handleMentionKeyDown(keyEvent(key), {
+          items: retainedAfterBackspace.items,
+          selectedId: alice,
+          loading: true,
+          onAcceptChoice: () => undefined,
+          onAcceptFreshDefault: () => {
+            throw new Error("must not override explicit Alice selection with fresh Al");
+          },
+          onDismiss: () => undefined,
+          forwardToController: () => {
+            forwardedExplicit += 1;
+            return true;
+          },
+        }),
+        true,
+      );
+    }
+    strictEqual(forwardedExplicit, 2);
+
+    // Explicitly arrowing up to Create (`selectedId === MENTION_CREATE_ID`) while loading still forwards to controller.
+    let forwardedCreate = 0;
     strictEqual(
       handleMentionKeyDown(keyEvent("Enter"), {
         items,
-        activeId: MENTION_CREATE_ID,
-        defaultActiveId: alice,
+        selectedId: MENTION_CREATE_ID,
         loading: true,
         onAcceptChoice: () => undefined,
         onAcceptFreshDefault: () => {
@@ -234,13 +262,13 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
         },
         onDismiss: () => undefined,
         forwardToController: () => {
-          forwarded += 1;
+          forwardedCreate += 1;
           return true;
         },
       }),
       true,
     );
-    strictEqual(forwarded, 1);
+    strictEqual(forwardedCreate, 1);
 
     // Empty list (`@` with no recents) passes Enter and Tab back to the editor while Escape dismisses.
     let dismissed = 0;
@@ -248,8 +276,7 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
       strictEqual(
         handleMentionKeyDown(keyEvent(key), {
           items: [],
-          activeId: null,
-          defaultActiveId: null,
+          selectedId: null,
           loading: false,
           onAcceptChoice: () => undefined,
           onAcceptFreshDefault: () => undefined,
@@ -265,8 +292,7 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
     strictEqual(
       handleMentionKeyDown(keyEvent("Escape"), {
         items: [],
-        activeId: null,
-        defaultActiveId: null,
+        selectedId: null,
         loading: false,
         onAcceptChoice: () => undefined,
         onAcceptFreshDefault: () => undefined,
@@ -304,15 +330,15 @@ test("ordinary typing in one outline row does not invalidate sibling row subscri
       return node;
     });
     const outlineRows = w.readOutline(home).rows;
-    const account = viewAccountFor(w);
     const invalidations = new Map<NodeId, number>();
     const unsubscribes = outlineRows.map((line) => {
-      const tracked = w.trackRead(() => ({
-        journalDate: line.kind === "journalPart" ? w.readJournalDate(line.node) : undefined,
-        canInlineTag: !line.hasAlias && line.kind !== "tuple" && w.canTagFromText(line.node),
-        doneState: w.readDoneState(line.node),
-        hasCustomChildView: w.readNodeView(line.node, account).config.viewType !== "outline",
-      }));
+      const tracked = w.trackRead(() =>
+        readOutlineRowState(
+          w,
+          { line, expanded: false, nodeView: undefined },
+          { fieldDefForIcon: undefined, closing: false, isTrashRoot: false },
+        ),
+      );
       tracked.read();
       return tracked.subscribe(() => {
         const id = storedNode(line.node);
