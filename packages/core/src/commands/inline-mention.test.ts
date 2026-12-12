@@ -7,10 +7,13 @@ import {
   create,
   createAndApplyTag,
   createTuple,
+  deleteOccurrence,
   deleteText,
   editText,
   insertReference,
   isProjected,
+  move,
+  setAlias,
   setShowCheckbox,
   setViewType,
   unlink,
@@ -571,5 +574,237 @@ test("two replicas converge on concurrent Library creates and stale expectedText
   } finally {
     a.close();
     b.close();
+  }
+});
+
+test("stale completion refuses without writes when the row was remotely deleted, moved, or its ancestor folder was trashed", () => {
+  const a = Workspace.create(1n);
+  const { home, library } = a.system;
+  const deletedRow = named(a, home, "@Alice");
+  const movedRow = named(a, home, "@Bob");
+  const dest = named(a, home, "Other");
+  const folder = named(a, home, "Folder");
+  const nestedRow = named(a, folder, "@Carol");
+  const standalone = named(a, home, "Title @Dave");
+  const baseVersion = a.version();
+  const b = Workspace.open(a.snapshot(), 2n);
+  try {
+    ok(b.execute(deleteOccurrence, { parent: home, node: deletedRow }));
+    ok(b.execute(move, { parent: home, node: movedRow }, dest));
+    ok(b.execute(deleteOccurrence, { parent: home, node: folder }));
+    ok(b.execute(deleteOccurrence, { parent: home, node: standalone }));
+    a.importUpdates(b.exportUpdates(baseVersion));
+
+    // Seed redo availability to verify rejected completions never clear Redo or push Undo.
+    const scratch = named(a, home, "Temp");
+    ok(a.undo());
+    equal(a.canRedo(), true);
+    const beforeVersion = a.version();
+
+    equal(a.canMentionFromText(deletedRow, undefined, home), false);
+    equal(a.canMentionFromText(movedRow, undefined, home), false);
+    equal(a.canMentionFromText(nestedRow, undefined, folder), false);
+    equal(a.canMentionFromText(standalone), false);
+
+    equal(
+      a.execute(
+        completeInlineMention,
+        { host: deletedRow, parent: home, start: 0, end: 6, expectedText: "@Alice" },
+        { kind: "create", name: "Alice" },
+        { query: "Alice" },
+      ),
+      undefined,
+    );
+    equal(
+      a.execute(
+        completeInlineMention,
+        { host: movedRow, parent: home, start: 0, end: 4, expectedText: "@Bob" },
+        { kind: "create", name: "Bob" },
+        { query: "Bob" },
+      ),
+      undefined,
+    );
+    equal(
+      a.execute(
+        completeInlineMention,
+        { host: nestedRow, parent: folder, start: 0, end: 6, expectedText: "@Carol" },
+        { kind: "create", name: "Carol" },
+        { query: "Carol" },
+      ),
+      undefined,
+    );
+    equal(
+      a.execute(
+        completeInlineMention,
+        { host: standalone, start: 6, end: 11, expectedText: "@Dave" },
+        { kind: "create", name: "Dave" },
+      ),
+      undefined,
+    );
+
+    deepStrictEqual(a.version(), beforeVersion);
+    deepStrictEqual(a.readOutline(library).rows, []);
+    deepStrictEqual(a.readNodeHeader(deletedRow).name, [{ text: "@Alice" }]);
+    deepStrictEqual(a.readNodeHeader(movedRow).name, [{ text: "@Bob" }]);
+    deepStrictEqual(a.readNodeHeader(nestedRow).name, [{ text: "@Carol" }]);
+    deepStrictEqual(a.readNodeHeader(standalone).name, [{ text: "Title @Dave" }]);
+    equal(a.canRedo(), true);
+    ok(a.redo());
+    ok(a.readOutline(home).rows.some((row) => row.node === scratch));
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test("alias row under a parent is refused for inline mention completion", () => {
+  const w = Workspace.create(1n);
+  try {
+    const { home, library } = w.system;
+    const item = named(w, library, "Original");
+    const target = named(w, library, "Alice");
+    ok(w.execute(insertReference, { workspace: w.id, node: item }, { kind: "insert", parent: home }));
+    ok(w.execute(setAlias, home, item, "@Al"));
+    equal(w.canMentionFromText(item, target, home), false);
+    const before = w.version();
+    equal(
+      w.execute(
+        completeInlineMention,
+        { host: item, parent: home, start: 0, end: 3 },
+        { kind: "existing", node: target },
+      ),
+      undefined,
+    );
+    deepStrictEqual(w.version(), before);
+  } finally {
+    w.close();
+  }
+});
+
+test("concurrent whole-line Create on the same host converges on a single name copy across sync and unilateral Undo/Redo", () => {
+  for (const rawText of ["@Topic", "@  Topic  "] as const) {
+    const a = Workspace.create(1n);
+    const { home, library } = a.system;
+    const host = named(a, home, rawText);
+    const baseVersion = a.version();
+    const b = Workspace.open(a.snapshot(), 2n);
+    try {
+      const resA = a.execute(
+        completeInlineMention,
+        { host, parent: home, start: 0, end: rawText.length, expectedText: rawText },
+        { kind: "create", name: "Topic" },
+        { query: rawText.slice(1) },
+      );
+      const resB = b.execute(
+        completeInlineMention,
+        { host, parent: home, start: 0, end: rawText.length, expectedText: rawText },
+        { kind: "create", name: "Topic" },
+        { query: rawText.slice(1) },
+      );
+      deepStrictEqual(resA, { kind: "plainRef", parent: home, node: host, reused: true });
+      deepStrictEqual(resB, { kind: "plainRef", parent: home, node: host, reused: true });
+
+      const aUp = a.exportUpdates(baseVersion);
+      const bUp = b.exportUpdates(baseVersion);
+      a.importUpdates(bUp);
+      b.importUpdates(aUp);
+
+      deepStrictEqual(a.readNodeHeader(host).name, [{ text: "Topic" }]);
+      deepStrictEqual(b.readNodeHeader(host).name, [{ text: "Topic" }]);
+      deepStrictEqual(
+        a.readOutline(library).rows.map((r) => r.node),
+        [host],
+      );
+      deepStrictEqual(
+        b.readOutline(library).rows.map((r) => r.node),
+        [host],
+      );
+
+      // Unilateral Undo on A + sync restores the trigger without duplicating "Topic".
+      const syncedVersion = a.version();
+      ok(a.undo());
+      b.importUpdates(a.exportUpdates(syncedVersion));
+      deepStrictEqual(a.readNodeHeader(host).name, [{ text: rawText }]);
+      deepStrictEqual(b.readNodeHeader(host).name, [{ text: rawText }]);
+
+      const undoneVersion = a.version();
+      ok(a.redo());
+      b.importUpdates(a.exportUpdates(undoneVersion));
+      deepStrictEqual(a.readNodeHeader(host).name, [{ text: "Topic" }]);
+      deepStrictEqual(b.readNodeHeader(host).name, [{ text: "Topic" }]);
+    } finally {
+      a.close();
+      b.close();
+    }
+  }
+});
+
+test("whole-line Create when Library already references host allocates a new Library node and replaces host in place with a plain reference", () => {
+  const w = Workspace.create(1n);
+  try {
+    const { home, library, trash } = w.system;
+    const host = named(w, home, "@Shared");
+    ok(w.execute(insertReference, { workspace: w.id, node: host }, { kind: "insert", parent: library }));
+
+    const result = w.execute(
+      completeInlineMention,
+      { host, parent: home, start: 0, end: 7, expectedText: "@Shared" },
+      { kind: "create", name: "Shared" },
+      { query: "Shared" },
+    );
+    ok(result?.kind === "plainRef" && result.reused === false && result.parent === home && result.node !== host);
+    const created = result.node;
+    deepStrictEqual(
+      w.readOutline(home).rows.map((row) => [row.node, row.link]),
+      [[created, "reference"]],
+    );
+    deepStrictEqual(
+      w.readOutline(library).rows.map((row) => [row.node, row.link]),
+      [
+        [host, "reference"],
+        [created, "original"],
+      ],
+    );
+    deepStrictEqual(w.readNodeHeader(created).name, [{ text: "Shared" }]);
+    equal(w.readOutline(trash).rows[0]?.node, host);
+
+    ok(w.undo());
+    deepStrictEqual(
+      w.readOutline(home).rows.map((row) => [row.node, row.link]),
+      [[host, "original"]],
+    );
+    deepStrictEqual(
+      w.readOutline(library).rows.map((row) => row.node),
+      [host],
+    );
+  } finally {
+    w.close();
+  }
+});
+
+test("cutting a UTF-16 surrogate pair refuses before allocation, leaving Library, Trash, and Redo untouched", () => {
+  const w = Workspace.create(1n);
+  try {
+    const { home, library, trash } = w.system;
+    const host = named(w, home, "😃@Al");
+    named(w, home, "Temp");
+    ok(w.undo());
+    equal(w.canRedo(), true);
+
+    const before = w.version();
+    equal(
+      w.execute(completeInlineMention, { host, parent: home, start: 1, end: 2 }, { kind: "create", name: "Al" }),
+      undefined,
+    );
+    equal(
+      w.execute(completeInlineMention, { host, parent: home, start: 0, end: 1 }, { kind: "create", name: "Al" }),
+      undefined,
+    );
+    deepStrictEqual(w.version(), before);
+    deepStrictEqual(w.readOutline(library).rows, []);
+    deepStrictEqual(w.readOutline(trash).rows, []);
+    equal(w.canRedo(), true);
+  } finally {
+    w.close();
   }
 });

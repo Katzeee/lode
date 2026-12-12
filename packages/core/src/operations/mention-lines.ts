@@ -7,9 +7,10 @@ import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { canNavigateTo } from "../graph/navigation.ts";
 import { entryIndexForInsert, listedNodes, lists } from "../graph/occurrences.ts";
-import { descriptionRead, isPresent, ownerOf } from "../graph/presence.ts";
+import { descriptionRead, isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
+import { lineTextTarget } from "../projection/line-text.ts";
 import { mergedList } from "../projection/merged.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
 import { kindAt, sourceAt } from "../projection/readers.ts";
@@ -20,30 +21,51 @@ import { inlineMentions, nameLength, sliceName, writeMention } from "../store/te
 import { activeTags } from "../tags/templates.ts";
 import { allPersonalViewsRead, sharedViewRead } from "../views/reads.ts";
 import { setAssociatedDataFor } from "./associations.ts";
-import { endOf } from "./command-guards.ts";
+import { canEditLineText, endOf, shownUnder } from "./command-guards.ts";
 import { deleteMe } from "./delete.ts";
 import { canChangeOwner, canDelete, canEditName } from "./guards.ts";
 import { addChild, removeChild, unlistFrom } from "./listing.ts";
 import { moveChildTo, moveToTrash, setOwner } from "./owner.ts";
 import type { Writer } from "./writer.ts";
 
+function isInTrashAt(graph: Graph, address: NodeAddress): boolean {
+  let current = resolveAddress(graph, address);
+  while (isProjected(current)) {
+    current = resolveAddress(graph, current.instance);
+  }
+  return current === graph.system.trash || isInTrash(graph, current);
+}
+
 /**
- * Whether inline `@` mention completion is allowed inside `host`'s name: a present/visible editable
- * node that is neither a tuple, chat, nor internal metadata/association container.
+ * Whether inline `@` mention completion is allowed on `host` (within `parent`'s outline occurrence
+ * when `parent` is provided, or standalone when omitted): live, outside Trash, editable as its own
+ * name (not an alias, tuple label, chat, or internal metadata container), and still shown under
+ * `parent` when an occurrence parent is given.
  */
-export function canCompleteInlineMention(graph: Graph, host: NodeAddress): boolean {
-  const resolved = resolveAddress(graph, host);
-  const visible = isProjected(resolved) ? showsProjectedRow(graph, resolved) : isPresent(graph, resolved);
-  const kind = kindAt(graph, resolved);
-  return (
-    visible &&
-    canEditName(graph, endOf(resolved)) &&
-    kind !== "tuple" &&
-    kind !== "chat" &&
-    kind !== "associatedData" &&
-    kind !== "metanode" &&
-    kind !== "viewDef"
-  );
+export function canCompleteInlineMention(graph: Graph, host: NodeAddress, parent?: NodeAddress): boolean {
+  const resolvedHost = resolveAddress(graph, host);
+  const kind = kindAt(graph, resolvedHost);
+  if (
+    kind === "tuple" ||
+    kind === "chat" ||
+    kind === "associatedData" ||
+    kind === "metanode" ||
+    kind === "viewDef" ||
+    isInTrashAt(graph, resolvedHost)
+  ) {
+    return false;
+  }
+  if (parent !== undefined) {
+    const resolvedParent = resolveAddress(graph, parent);
+    return (
+      !isInTrashAt(graph, resolvedParent) &&
+      shownUnder(graph, resolvedParent, resolvedHost) &&
+      lineTextTarget(graph, resolvedParent, resolvedHost).kind === "name" &&
+      canEditLineText(graph, resolvedParent, resolvedHost)
+    );
+  }
+  const visible = isProjected(resolvedHost) ? showsProjectedRow(graph, resolvedHost) : isPresent(graph, resolvedHost);
+  return visible && canEditName(graph, endOf(resolvedHost));
 }
 
 /**
@@ -67,8 +89,9 @@ export function isInlineMentionTarget(graph: Graph, host: NodeAddress, target: N
  *
  * Intentional difference from the reference system: reference `We` uses `isSimpleTextLine` without
  * checking `showDoneStateWithCheckbox` (even though `wS` checks it), which would silently discard a
- * row's checkbox when replacing `@query` with a plain reference or moving the row to Library. Lode
- * treats explicit checkbox/done state as non-simple so user task state is never silently dropped.
+ * row's checkbox when replacing `@query` with an existing reference or carry the local task checkbox
+ * onto a newly reused Library node. Lode treats explicit checkbox/done state as non-simple so local
+ * task state stays on the row as an inline mention.
  */
 export function isSimpleTextLine(graph: Graph, node: NodeId): boolean {
   const shared = sharedViewRead(graph, node);

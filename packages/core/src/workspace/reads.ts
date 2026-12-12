@@ -304,12 +304,12 @@ export abstract class WorkspaceReads {
     return tag === undefined ? offersTextTagging(graph, host) : offersTypedTag(graph, host, tag);
   }
 
-  /** Whether inline `@` mention completion is allowed on `host`, or can target `target`. */
-  canMentionFromText(host: NodeAddress, target?: NodeId): boolean {
+  /** Whether inline `@` mention completion is allowed on `host` (within optional `parent`), or can target `target`. */
+  canMentionFromText(host: NodeAddress, target?: NodeId, parent?: NodeAddress): boolean {
     const graph = this.committedGraph();
     return target === undefined
-      ? canCompleteInlineMention(graph, host)
-      : canCompleteInlineMention(graph, host) && isInlineMentionTarget(graph, host, target);
+      ? canCompleteInlineMention(graph, host, parent)
+      : canCompleteInlineMention(graph, host, parent) && isInlineMentionTarget(graph, host, target);
   }
 
   /** Filters indexed candidates against one committed outline view before limiting the result. */

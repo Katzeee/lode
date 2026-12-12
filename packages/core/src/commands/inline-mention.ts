@@ -26,14 +26,14 @@ import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
-import { ANCHOR, inlineMentions, mentionInsert, nameLength, sliceName } from "../store/text.ts";
+import { ANCHOR, inlineMentions, mentionInsert, sliceName } from "../store/text.ts";
 import { nodeForWrite } from "./address.ts";
 import { applied } from "./text.ts";
 
 export type InlineMentionTarget = Readonly<{
   /** The node whose name holds the typed trigger/query range (or selected text). */
   host: NodeAddress;
-  /** The outline parent listing `host`, when invoked from an outline row (enables whole-line plain-ref conversion/reuse). */
+  /** The outline parent showing `host`, when invoked from an outline row (validated via `shownUnder` and enables whole-line plain-ref conversion/reuse). */
   parent?: NodeAddress;
   /** UTF-16 start offset in `host`'s name (inclusive). */
   start: number;
@@ -61,23 +61,25 @@ export type InlineMentionResult =
 
 /**
  * Completes an inline `@` / `[[` mention over `[target.start, target.end)` of `target.host` as one
- * atomic command (one Undo step), matching the reference system's `S9e` / `x9e` / `Ue` / `We` /
- * `Ke` / `Vat` flows:
+ * atomic command (one Undo step), matching the reference system's unified `x9e` -> `Ue` / `S9e`
+ * pipeline:
  *
- * - **Whole-line existing target (`Ue` / `We`)**: when `host` is a simple owned line under `parent`,
- *   its whole name matches the query after stripping `@` or `[[`, `forceInline` is not set, and
- *   `parent` does not already list `target`, replaces `host` in place with a plain reference to
- *   `target` (sending `host` to Trash and preserving `target`'s owner).
- * - **Whole-line create (`Ke` / `Vat`)**: when `host` is a simple owned line under `parent` eligible
- *   for reuse, keeps the same node ID, lists it at the end of `Library`, moves its owner to
- *   `Library`, renames it to the created name, and leaves the original slot under `parent` as a
- *   reference.
- * - **Inline path (`S9e` / `x9e(createInStash: true)`)**: creates a new node at the end of `Library`
- *   when `choice.kind === "create"`, replaces `[start, end)` with an inline mention anchor (running
- *   removed-mention cleanup if the replaced range held mentions), and sets `aliasText` when given.
+ * 1. **Whole-line create reuse (`Ke` / `Vat`)**: when `choice.kind === "create"` and `host` is a
+ *    simple owned line under `parent` eligible for reuse in `Library`, keeps the same node ID,
+ *    lists it at the end of `Library`, moves its owner to `Library`, trims its name via a minimal
+ *    CRDT delta (so concurrent whole-line Creates converge on one copy of the text), and leaves the
+ *    original slot under `parent` as a reference.
+ * 2. **Resolve or create target (`x9e(createInStash: true)`)**: uses `choice.node` for an existing
+ *    target, or allocates a new node at the end of `Library` for `create`.
+ * 3. **Place target (`Ue` / `S9e`)**: when `host` is a simple owned line under `parent` whose whole
+ *    name matches the query (`We`), `forceInline` is not set, and `parent` does not already list the
+ *    target (covering both existing targets and newly created Library nodes when `Vat` could not
+ *    reuse `host`), replaces `host` in place with a plain reference; otherwise replaces `[start, end)`
+ *    with an inline mention anchor (running removed-mention cleanup if needed) and sets `aliasText`.
  *
- * Refuses with zero writes (and zero materialization or orphan creation) when the host/target is
- * invalid, the range is out of bounds, or `expectedText` no longer matches the host's live name.
+ * Refuses with zero writes, zero materialization, and zero orphan allocation when the occurrence is
+ * stale (deleted/moved), the host/target is invalid, the range is out of bounds or cuts a UTF-16
+ * surrogate pair, or `expectedText` no longer matches the live name.
  *
  * Intentional difference from the reference system: whole-line plain-ref replacement (`Ue`) requires
  * `ownerOf(host) === parent` (matching `Vat` and `unwrapInlineRef`), because editing a reference row
@@ -92,17 +94,21 @@ export function completeInlineMention(
 ): InlineMentionResult | undefined {
   const { graph } = writer;
   const resolvedHost = resolveAddress(graph, target.host);
-  if (!canCompleteInlineMention(graph, resolvedHost)) {
+  const resolvedParent = target.parent === undefined ? undefined : resolveAddress(graph, target.parent);
+  if (!canCompleteInlineMention(graph, resolvedHost, resolvedParent)) {
     return undefined;
   }
   const currentName = nameOf(graph, storedNode(resolvedHost));
-  const fullLength = nameLength(currentName);
+  const fullText = plainUtf16(currentName);
+  const fullLength = fullText.length;
   if (
     !Number.isSafeInteger(target.start) ||
     !Number.isSafeInteger(target.end) ||
     target.start < 0 ||
     target.start > target.end ||
-    target.end > fullLength
+    target.end > fullLength ||
+    cutsSurrogatePair(fullText, target.start) ||
+    cutsSurrogatePair(fullText, target.end)
   ) {
     return undefined;
   }
@@ -123,41 +129,41 @@ export function completeInlineMention(
     }
   }
 
-  const resolvedParent = target.parent === undefined ? undefined : resolveAddress(graph, target.parent);
+  const storedParent = resolvedParent !== undefined && !isProjected(resolvedParent) ? resolvedParent : undefined;
+  const storedHostForWholeLine = !isProjected(resolvedHost) ? resolvedHost : undefined;
   const wantsWholeLine =
-    resolvedParent !== undefined &&
-    !isProjected(resolvedParent) &&
-    !isProjected(resolvedHost) &&
+    storedParent !== undefined &&
+    storedHostForWholeLine !== undefined &&
     options?.forceInline !== true &&
     options?.aliasText === undefined &&
-    matchesWholeLine(currentName, target.start, target.end, options?.query);
+    matchesWholeLine(fullText, target.start, target.end, options?.query);
 
-  if (wantsWholeLine) {
-    if (choice.kind === "existing" && canReplaceWithPlainRef(graph, resolvedParent, resolvedHost, choice.node)) {
-      replaceChildWith(writer, resolvedParent, resolvedHost, choice.node);
-      if (isTupleType(graph, resolvedParent) || isTupleType(graph, choice.node)) {
-        syncDoneState(writer, resolvedParent);
-      }
-      return { kind: "plainRef", parent: resolvedParent, node: choice.node, reused: false };
+  // 1. Whole-line Create reuse (Ke / Vat): keep the same ID in Library with a minimal CRDT name delta.
+  if (
+    wantsWholeLine &&
+    choice.kind === "create" &&
+    canReuseHostInLibrary(graph, storedParent, storedHostForWholeLine)
+  ) {
+    const { library } = graph.system;
+    listUnder(writer, storedHostForWholeLine, library);
+    setOwner(writer, storedHostForWholeLine, library);
+    const renameDelta = minimalNameDelta(fullText, createName);
+    if (renameDelta.length > 0) {
+      writer.touch(storedHostForWholeLine);
+      writableName(graph, storedHostForWholeLine).applyDelta(renameDelta);
     }
-    if (choice.kind === "create" && canReuseHostInLibrary(graph, resolvedParent, resolvedHost)) {
-      const { library } = graph.system;
-      listUnder(writer, resolvedHost, library);
-      setOwner(writer, resolvedHost, library);
-      writer.touch(resolvedHost);
-      const name = writableName(graph, resolvedHost);
-      name.applyDelta(fullLength === 0 ? [{ insert: createName }] : [{ delete: fullLength }, { insert: createName }]);
-      if (isTupleType(graph, resolvedParent)) {
-        syncDoneState(writer, resolvedParent);
-      }
-      return { kind: "plainRef", parent: resolvedParent, node: resolvedHost, reused: true };
+    if (isTupleType(graph, storedParent)) {
+      syncDoneState(writer, storedParent);
     }
+    return { kind: "plainRef", parent: storedParent, node: storedHostForWholeLine, reused: true };
   }
 
+  // 2. Resolve existing target or allocate a new Library node.
   const storedHost = nodeForWrite(writer, target.host);
   if (storedHost === undefined) {
     return undefined;
   }
+
   let targetId: NodeId;
   if (choice.kind === "existing") {
     if (choice.node === storedHost) {
@@ -168,6 +174,19 @@ export function completeInlineMention(
     targetId = newNodeId();
     writer.create([{ id: targetId, parent: graph.system.library, listed: true }]);
     writableName(graph, targetId).insert(0, createName);
+  }
+
+  // 3. Place target: whole-line plainRef (Ue) when eligible, otherwise inline mention (S9e).
+  if (
+    wantsWholeLine &&
+    storedHost === storedHostForWholeLine &&
+    canReplaceWithPlainRef(graph, storedParent, storedHost, targetId)
+  ) {
+    replaceChildWith(writer, storedParent, storedHost, targetId);
+    if (isTupleType(graph, storedParent) || isTupleType(graph, targetId)) {
+      syncDoneState(writer, storedParent);
+    }
+    return { kind: "plainRef", parent: storedParent, node: targetId, reused: false };
   }
 
   const edit: Delta<string>[] = [
@@ -197,22 +216,73 @@ function plainUtf16(deltas: readonly Delta<string>[]): string {
   return deltas.map((delta) => (typeof delta.insert === "string" ? delta.insert : "")).join("");
 }
 
+function cutsSurrogatePair(text: string, index: number): boolean {
+  if (index <= 0 || index >= text.length) {
+    return false;
+  }
+  const prev = text.charCodeAt(index - 1);
+  const next = text.charCodeAt(index);
+  return prev >= 0xd800 && prev <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+}
+
 function sanitizeCreateName(raw: string): string {
   return raw.replace(/[\t\r\n]+/g, " ").trim();
 }
 
-function matchesWholeLine(
-  fullName: readonly Delta<string>[],
-  start: number,
-  end: number,
-  query: string | undefined,
-): boolean {
-  const length = nameLength(fullName);
-  if (start !== 0 || end !== length || length === 0) {
-    return false;
+/**
+ * Computes a minimal CRDT-friendly text delta transforming `raw` into `next` while preserving
+ * existing character identities so concurrent identical whole-line Creates converge on one copy.
+ */
+function minimalNameDelta(raw: string, next: string): Delta<string>[] {
+  if (raw === next) {
+    return [];
   }
-  const raw = plainUtf16(fullName);
-  if (raw.includes(ANCHOR)) {
+  const bodyStart = raw.startsWith("[[") ? 2 : raw.startsWith("@") ? 1 : 0;
+  const intactAt = next.length > 0 ? raw.indexOf(next, bodyStart) : -1;
+  if (intactAt >= 0 && !cutsSurrogatePair(raw, intactAt) && !cutsSurrogatePair(raw, intactAt + next.length)) {
+    const delta: Delta<string>[] = [];
+    if (intactAt > 0) {
+      delta.push({ delete: intactAt });
+    }
+    const trailing = raw.length - (intactAt + next.length);
+    if (trailing > 0) {
+      delta.push({ retain: next.length }, { delete: trailing });
+    }
+    return delta;
+  }
+  let prefix = 0;
+  const maxPrefix = Math.min(raw.length, next.length);
+  while (prefix < maxPrefix && raw.charCodeAt(prefix) === next.charCodeAt(prefix)) {
+    prefix++;
+  }
+  if (cutsSurrogatePair(raw, prefix) || cutsSurrogatePair(next, prefix)) {
+    prefix--;
+  }
+  let suffix = 0;
+  const maxSuffix = Math.min(raw.length - prefix, next.length - prefix);
+  while (suffix < maxSuffix && raw.charCodeAt(raw.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)) {
+    suffix++;
+  }
+  if (cutsSurrogatePair(raw, raw.length - suffix) || cutsSurrogatePair(next, next.length - suffix)) {
+    suffix--;
+  }
+  const deleteCount = raw.length - prefix - suffix;
+  const insertText = next.slice(prefix, next.length - suffix);
+  const delta: Delta<string>[] = [];
+  if (prefix > 0) {
+    delta.push({ retain: prefix });
+  }
+  if (deleteCount > 0) {
+    delta.push({ delete: deleteCount });
+  }
+  if (insertText.length > 0) {
+    delta.push({ insert: insertText });
+  }
+  return delta;
+}
+
+function matchesWholeLine(raw: string, start: number, end: number, query: string | undefined): boolean {
+  if (start !== 0 || end !== raw.length || raw.length === 0 || raw.includes(ANCHOR)) {
     return false;
   }
   if (query === undefined) {
@@ -225,10 +295,10 @@ function matchesWholeLine(
 function canReplaceWithPlainRef(graph: Graph, parent: NodeId, host: NodeId, target: NodeId): boolean {
   return (
     parent !== target &&
+    !lists(graph, parent, target) &&
     ownerOf(graph, host) === parent &&
     lists(graph, parent, host) &&
     !isInTrash(graph, host) &&
-    !lists(graph, parent, target) &&
     canList(graph, parent) &&
     canRemoveChild(graph, parent, host) &&
     canDelete(graph, host, parent) &&
