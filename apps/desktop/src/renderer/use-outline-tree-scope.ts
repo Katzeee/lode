@@ -1,6 +1,6 @@
 // Purpose: Registers an Outline or Table view as a FocusScope on CommandHost's FocusScopeRegistry and handles bubbled child spatial navigation.
 
-import { useEffect, type RefObject } from "react";
+import { useCallback, useEffect, type RefObject } from "react";
 import type { NodeAddress, NodeId, Workspace } from "@lode/core";
 import type { CommandHostApi } from "./command-host-types.ts";
 import type { OutlineRowsTarget } from "./commands/types.ts";
@@ -98,7 +98,7 @@ export type OutlineTreeLiveState = Readonly<{
   buildRowsTarget: () => OutlineRowsTarget;
   copyRows: (event: ClipboardEvent, focused?: TreeRow) => boolean;
   stepSelection: (direction: "up" | "down") => boolean;
-  stepSelectionForRow: (row: TreeRow, direction: "up" | "down") => void;
+  expandSelectionFromRow: (row: TreeRow, direction: "up" | "down") => boolean;
   clearSelection: () => void;
   focusEdge: (edge: "first" | "last", range?: LineRange) => boolean;
   moveFromSelection: (direction: "up" | "down") => boolean;
@@ -124,8 +124,56 @@ export function useOutlineTreeScope({
   isNestedInRow,
   rootRef,
   liveRef,
-}: Options): void {
+}: Options) {
   const { moveFocusVerticalPath, paneScopeId } = pane;
+
+  const onBoundaryNavigate = useCallback(
+    (direction: "up" | "down", range: LineRange): boolean => {
+      pane.captureVerticalGoal(range);
+      const origin =
+        parentScope?.hostRowPathKey === undefined
+          ? undefined
+          : { itemKey: parentScope.hostRowPathKey, slot: parentScope.slot };
+      return host.scopeRegistry.dispatchChildNavigate(surfaceId, direction, origin);
+    },
+    [host.scopeRegistry, pane, parentScope?.hostRowPathKey, parentScope?.slot, surfaceId],
+  );
+
+  const onEnterChildView = useCallback(
+    (rowPathKey: string, edge: "first" | "last", range: LineRange): boolean => {
+      const children = host.scopeRegistry
+        .getChildren(surfaceId)
+        .filter((scope) => scope.data?.hostRowPathKey === rowPathKey && scope.data?.slot === "child-view");
+      if (children.length === 0) {
+        return false;
+      }
+      pane.captureVerticalGoal(range);
+      const ordered = edge === "first" ? children : [...children].reverse();
+      return ordered.some((child) => child.data?.focusEdge?.(edge, range) === true);
+    },
+    [host.scopeRegistry, pane, surfaceId],
+  );
+
+  const bubbleExpandSelection = useCallback(
+    (direction: "up" | "down"): boolean => {
+      if (parentScope?.hostRowPathKey === undefined) {
+        return false;
+      }
+      liveRef.current.clearSelection();
+      return host.scopeRegistry.dispatchChildExpandSelection(surfaceId, direction, {
+        itemKey: parentScope.hostRowPathKey,
+        slot: parentScope.slot,
+      });
+    },
+    [host.scopeRegistry, liveRef, parentScope?.hostRowPathKey, parentScope?.slot, surfaceId],
+  );
+
+  const clearActivePathSelections = useCallback(() => {
+    liveRef.current.clearSelection();
+    for (const scope of host.scopeRegistry.getActivePath()) {
+      scope.data?.clearSelection?.();
+    }
+  }, [host.scopeRegistry, liveRef]);
 
   useEffect(() => {
     const parentId = parentScope?.scopeId ?? paneScopeId;
@@ -135,7 +183,19 @@ export function useOutlineTreeScope({
       onKeyDown: (event) =>
         dispatchSelectedRowsKeyDown(event, {
           hasSelection: liveRef.current.hasSelection,
-          stepSelection: (direction) => liveRef.current.stepSelection(direction),
+          stepSelection: (direction) => {
+            if (liveRef.current.stepSelection(direction)) {
+              return true;
+            }
+            if (parentScope?.hostRowPathKey !== undefined) {
+              liveRef.current.clearSelection();
+              return host.scopeRegistry.dispatchChildExpandSelection(surfaceId, direction, {
+                itemKey: parentScope.hostRowPathKey,
+                slot: parentScope.slot,
+              });
+            }
+            return true;
+          },
           moveFromSelection: (direction) => liveRef.current.moveFromSelection(direction),
           executeSelectedCommand: (id) => host.executeCommand(id, liveRef.current.buildRowsTarget(), replica),
         }),
@@ -155,6 +215,25 @@ export function useOutlineTreeScope({
           );
           return nextCell === undefined ? false : moveFocusVerticalPath(nextCell.pathKey, direction, range);
         }
+        // An expanded child view sits directly below its host row: cross sibling child views (e.g. own-fields -> table)
+        // first, then exit upward onto the host row itself or downward to the next sibling row.
+        if (origin.slot === "child-view") {
+          const siblings = host.scopeRegistry
+            .getChildren(surfaceId)
+            .filter((scope) => scope.data?.hostRowPathKey === origin.itemKey && scope.data?.slot === "child-view");
+          const currentIdx = siblings.findIndex((scope) => scope.id === _childScopeId);
+          if (currentIdx >= 0) {
+            const step = direction === "down" ? 1 : -1;
+            for (let i = currentIdx + step; i >= 0 && i < siblings.length; i += step) {
+              if (siblings[i]!.data?.focusEdge?.(direction === "down" ? "first" : "last", range) === true) {
+                return true;
+              }
+            }
+          }
+          if (direction === "up") {
+            return moveFocusVerticalPath(origin.itemKey, "up", range);
+          }
+        }
         const nextRow = resolveOutlineVerticalTarget(liveRef.current.visible, origin.itemKey, direction);
         if (nextRow !== undefined) {
           const entry = resolveRowVerticalEntry(replica, nextRow, origin.slot === "value");
@@ -162,10 +241,20 @@ export function useOutlineTreeScope({
         }
         return false;
       },
+      onChildExpandSelection: (direction, _childScopeId, origin) => {
+        if (origin?.itemKey === undefined) {
+          return false;
+        }
+        const hostRow = liveRef.current.visible.find((row) => row.pathKey === origin.itemKey);
+        return hostRow === undefined ? false : liveRef.current.expandSelectionFromRow(hostRow, direction);
+      },
       onDeactivate: () => {
         liveRef.current.clearSelection();
       },
       data: {
+        hostRowPathKey: parentScope?.hostRowPathKey,
+        slot: parentScope?.slot,
+        hasSelection: () => liveRef.current.hasSelection,
         getTarget: () => {
           const target = liveRef.current.buildRowsTarget();
           return target.focusedRow === undefined && target.selectedRows.length === 0 ? undefined : target;
@@ -173,17 +262,19 @@ export function useOutlineTreeScope({
         copySelectedRows: (event) => liveRef.current.copyRows(event),
         clearSelection: () => liveRef.current.clearSelection(),
         focusEdge: (edge, range) => liveRef.current.focusEdge(edge, range),
-        stepSelectionForPath: (pathKey, direction) => {
-          const targetRow = liveRef.current.visible.find((row) => row.pathKey === pathKey);
-          if (targetRow === undefined) {
-            return false;
-          }
-          liveRef.current.stepSelectionForRow(targetRow, direction);
-          return true;
-        },
       },
     });
-  }, [host, liveRef, moveFocusVerticalPath, paneScopeId, parentScope?.scopeId, replica, surfaceId]);
+  }, [
+    host,
+    liveRef,
+    moveFocusVerticalPath,
+    paneScopeId,
+    parentScope?.hostRowPathKey,
+    parentScope?.scopeId,
+    parentScope?.slot,
+    replica,
+    surfaceId,
+  ]);
 
   useEffect(() => {
     if (isNestedInRow) {
@@ -195,4 +286,6 @@ export function useOutlineTreeScope({
       focusEdge: (edge) => liveRef.current.focusEdge(edge, { start: 0, end: 0 }),
     });
   }, [isNestedInRow, liveRef, pane, rootRef, surfaceId]);
+
+  return { onBoundaryNavigate, onEnterChildView, bubbleExpandSelection, clearActivePathSelections };
 }

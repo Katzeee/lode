@@ -188,9 +188,7 @@ export function handleLineTextInput(
     }
     return true;
   }
-  if (props.hasRowSelection === true) {
-    props.onClearSelection?.();
-  }
+  props.onClearSelection?.();
   return false;
 }
 

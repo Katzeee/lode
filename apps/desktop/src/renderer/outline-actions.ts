@@ -166,6 +166,7 @@ export type ActionContext = Readonly<{
   selectedTopLevel: readonly TreeRow[];
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
   moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
+  onEnterChildView?: (rowPathKey: string, edge: "first" | "last", range: LineRange) => boolean;
   onBoundaryNavigate?: (direction: "up" | "down", range: LineRange) => boolean;
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
@@ -183,6 +184,7 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     selectedTopLevel,
     directFocus,
     moveFocusVertical,
+    onEnterChildView,
     onBoundaryNavigate,
     resetGoal,
     executeCommand,
@@ -256,6 +258,9 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       }
       const previous = resolveOutlineVerticalTarget(visible, pathKey, "up");
       if (previous !== undefined) {
+        if (onEnterChildView?.(previous.pathKey, "last", range) === true) {
+          break;
+        }
         moveFocusVertical(previous.line.node, "up", range, previous.pathKey);
         break;
       }
@@ -265,6 +270,9 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     case "outline.moveDown": {
       if (hasMulti) {
         onClearSelection?.();
+      }
+      if (onEnterChildView?.(pathKey, "first", range) === true) {
+        break;
       }
       const next = resolveOutlineVerticalTarget(visible, pathKey, "down");
       if (next !== undefined) {

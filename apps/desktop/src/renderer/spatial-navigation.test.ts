@@ -314,3 +314,108 @@ test("whole-row manual field selection deletes the field and restores it with or
     workspace.close();
   }
 });
+
+test("expanded child view participates symmetrically in vertical navigation (Before <-> Grid <-> T1..T3 <-> After)", () => {
+  const workspace = Workspace.create(1n, { name: "EmbeddedChildViewNav" });
+  try {
+    const { home } = workspace.system;
+    const before = workspace.execute(create, home)!;
+    workspace.execute(editText, before, [{ insert: "Before" }]);
+    const grid = workspace.execute(create, home)!;
+    workspace.execute(editText, grid, [{ insert: "Grid" }]);
+    const t1 = workspace.execute(create, grid)!;
+    workspace.execute(editText, t1, [{ insert: "T1" }]);
+    const t2 = workspace.execute(create, grid)!;
+    workspace.execute(editText, t2, [{ insert: "T2" }]);
+    const after = workspace.execute(create, home)!;
+    workspace.execute(editText, after, [{ insert: "After" }]);
+
+    const outer = buildOutlineTree(workspace, home, new Map()).visible;
+    const inner = buildOutlineTree(workspace, grid, new Map(), { rootPath: [home, grid] }).visible;
+    const [, gridRow, afterRow] = outer;
+    const [t1Row, t2Row] = inner;
+
+    const landed: string[] = [];
+    const registry = new FocusScopeRegistry<{
+      hostRowPathKey?: string;
+      slot?: string;
+      focusEdge?: (edge: "first" | "last") => boolean;
+    }>();
+    registry.register({
+      id: "outer",
+      onChildNavigate: (direction, _childId, origin) => {
+        if ((direction !== "up" && direction !== "down") || origin?.itemKey === undefined) {
+          return false;
+        }
+        if (origin.slot === "child-view" && direction === "up") {
+          landed.push(origin.itemKey);
+          return true;
+        }
+        const next = resolveOutlineVerticalTarget(outer, origin.itemKey, direction);
+        if (next === undefined) {
+          return false;
+        }
+        landed.push(next.pathKey);
+        return true;
+      },
+    });
+    registry.register({
+      id: "child-table",
+      parentId: "outer",
+      data: {
+        hostRowPathKey: gridRow!.pathKey,
+        slot: "child-view",
+        focusEdge: (edge) => {
+          const target = edge === "first" ? inner[0] : inner.at(-1);
+          if (target === undefined) {
+            return false;
+          }
+          landed.push(target.pathKey);
+          return true;
+        },
+      },
+    });
+
+    const outerCtx: ActionContext = {
+      replica: workspace,
+      visible: outer,
+      visibleIndex: new Map(outer.map((r, i) => [r.pathKey, i])),
+      selectedTopLevel: [],
+      directFocus: () => {},
+      moveFocusVertical: (_n, _d, _r, p) => {
+        if (p !== undefined) {
+          landed.push(p);
+        }
+      },
+      onEnterChildView: (rowPathKey, edge) => {
+        const child = registry
+          .getChildren("outer")
+          .find((scope) => scope.data?.hostRowPathKey === rowPathKey && scope.data?.slot === "child-view");
+        return child?.data?.focusEdge?.(edge) === true;
+      },
+      resetGoal: () => {},
+      setExpanded: () => {},
+      executeCommand: () => false,
+    };
+
+    // Grid + Down enters child view at T1; After + Up enters child view at T2.
+    runOutlineAction("outline.moveDown", gridRow!, { start: 0, end: 0 }, outerCtx);
+    strictEqual(landed.at(-1), t1Row!.pathKey);
+    runOutlineAction("outline.moveUp", afterRow!, { start: 0, end: 0 }, outerCtx);
+    strictEqual(landed.at(-1), t2Row!.pathKey);
+
+    // T1 + Up exits to Grid itself (not Before); T2 + Down exits to After.
+    strictEqual(
+      registry.dispatchChildNavigate("child-table", "up", { itemKey: gridRow!.pathKey, slot: "child-view" }),
+      true,
+    );
+    strictEqual(landed.at(-1), gridRow!.pathKey);
+    strictEqual(
+      registry.dispatchChildNavigate("child-table", "down", { itemKey: gridRow!.pathKey, slot: "child-view" }),
+      true,
+    );
+    strictEqual(landed.at(-1), afterRow!.pathKey);
+  } finally {
+    workspace.close();
+  }
+});

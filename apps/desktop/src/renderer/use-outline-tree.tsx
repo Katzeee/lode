@@ -128,7 +128,7 @@ export function useOutlineTree({
     },
     copyRows: () => false,
     stepSelection: sel.stepSelectionFromActive,
-    stepSelectionForRow: sel.stepSelection,
+    expandSelectionFromRow: sel.expandSelectionFromRow,
     clearSelection: sel.clearSelection,
     focusEdge: () => false,
     moveFromSelection: () => false,
@@ -140,31 +140,25 @@ export function useOutlineTree({
     [host, replica],
   );
 
-  const onBoundaryNavigate = useCallback(
-    (direction: "up" | "down", range: LineRange): boolean => {
-      pane.captureVerticalGoal(range);
-      const origin =
-        parentScope?.hostRowPathKey === undefined
-          ? undefined
-          : { itemKey: parentScope.hostRowPathKey, slot: parentScope.slot };
-      return host.scopeRegistry.dispatchChildNavigate(surfaceId, direction, origin);
-    },
-    [host.scopeRegistry, pane, parentScope?.hostRowPathKey, parentScope?.slot, surfaceId],
-  );
+  const scopeOps = useOutlineTreeScope({
+    host,
+    pane,
+    replica,
+    surfaceId,
+    parentScope,
+    isNestedInRow,
+    rootRef,
+    liveRef,
+  });
+  const { onBoundaryNavigate, onEnterChildView, bubbleExpandSelection, clearActivePathSelections } = scopeOps;
 
   const onStepRowSelection = useCallback(
     (row: TreeRow, direction: "up" | "down") => {
-      // Matches reference `By(r, a)`: Shift+Arrow inside a horizontal field value selects the enclosing field tuple row.
-      if (inFieldValue && parentScope?.hostRowPathKey !== undefined) {
-        const parentScopeEntry = host.scopeRegistry.get(parentScope.scopeId);
-        if (parentScopeEntry?.data?.stepSelectionForPath?.(parentScope.hostRowPathKey, direction) === true) {
-          host.scopeRegistry.activate(parentScope.scopeId);
-          return;
-        }
+      if (!sel.stepSelection(row, direction)) {
+        bubbleExpandSelection(direction);
       }
-      sel.stepSelection(row, direction);
     },
-    [host.scopeRegistry, inFieldValue, parentScope?.hostRowPathKey, parentScope?.scopeId, sel],
+    [bubbleExpandSelection, sel],
   );
 
   const actionContext: ActionContext = useMemo(
@@ -176,16 +170,17 @@ export function useOutlineTree({
       selectedTopLevel: sel.selectedTopLevel,
       directFocus,
       moveFocusVertical,
+      onEnterChildView,
       onBoundaryNavigate,
       resetGoal,
       setExpanded,
       executeCommand: executeRowCommand,
       onStepSelection: onStepRowSelection,
-      onClearSelection: sel.clearSelection,
+      onClearSelection: clearActivePathSelections,
       onRetainSelectionPaths: sel.retainSelectionPaths,
     }),
     // prettier-ignore
-    [directFocus, executeRowCommand, moveFocusVertical, onBoundaryNavigate, onStepRowSelection, replica, resetGoal, sel.clearSelection, sel.retainSelectionPaths, sel.selection, sel.selectedTopLevel, setExpanded, visible, visibleIndex],
+    [clearActivePathSelections, directFocus, executeRowCommand, moveFocusVertical, onBoundaryNavigate, onEnterChildView, onStepRowSelection, replica, resetGoal, sel.retainSelectionPaths, sel.selection, sel.selectedTopLevel, setExpanded, visible, visibleIndex],
   );
 
   const buildRowsTarget: BuildRowsTarget = (overrideFocused, overrideSelected, caretRange, overrideSelectedTopLevel) =>
@@ -223,7 +218,7 @@ export function useOutlineTree({
     },
     copyRows: (event, focused) => writeCopiedRows(event, replica, sel.selectedTopLevel, focused),
     stepSelection: sel.stepSelectionFromActive,
-    stepSelectionForRow: sel.stepSelection,
+    expandSelectionFromRow: sel.expandSelectionFromRow,
     clearSelection: sel.clearSelection,
     focusEdge: (edge, range = { start: 0, end: 0 }) => {
       const target = edge === "first" ? visible[0] : visible.at(-1);
@@ -251,23 +246,26 @@ export function useOutlineTree({
     },
   };
 
-  useOutlineTreeScope({ host, pane, replica, surfaceId, parentScope, isNestedInRow, rootRef, liveRef });
-
   const rowInteractions: RowInteractionHandlers = useMemo(
     () => ({
       treeScopeId: surfaceId,
-      onKeyIntercept: (event) => host.inlineKeyHandlerRef.current?.(event) ?? false,
+      // Single-entry dispatch: overlays (#/@ completion) and any selection-owning scope on activePath
+      // handle keys before the focused LineEditor runs caret-local actions.
+      onKeyIntercept: (event) => host.scopeRegistry.dispatchKeyDown(event),
       onInlineTrigger: pane.handleInlineTrigger,
-      onCopyRows: (event, focused) => liveRef.current.copyRows(event, focused),
+      onCopyRows: (event, focused) =>
+        host.scopeRegistry.findInActivePath((scope) =>
+          scope.data?.hasSelection?.() === true && scope.data.copySelectedRows?.(event) === true ? true : undefined,
+        ) ?? liveRef.current.copyRows(event, focused),
       onPasteRow: pane.pasteAtRow,
       onRowFocus: sel.onRowFocus,
       onRowMouseDown: sel.onRowMouseDown,
-      onClearSelection: sel.clearSelection,
+      onClearSelection: clearActivePathSelections,
       onContextMenuOpenChange: sel.onContextMenuOpenChange,
       buildMenuTarget: (row) => liveRef.current.buildMenuTarget(row),
     }),
     // prettier-ignore
-    [host.inlineKeyHandlerRef, pane.handleInlineTrigger, pane.pasteAtRow, sel.clearSelection, sel.onContextMenuOpenChange, sel.onRowFocus, sel.onRowMouseDown, surfaceId],
+    [clearActivePathSelections, host.scopeRegistry, pane.handleInlineTrigger, pane.pasteAtRow, sel.onContextMenuOpenChange, sel.onRowFocus, sel.onRowMouseDown, surfaceId],
   );
 
   const actionContextRef = useRef<ActionContext>(actionContext);

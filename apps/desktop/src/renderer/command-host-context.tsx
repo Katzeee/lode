@@ -6,7 +6,13 @@ import { FocusScopeRegistry } from "@cairn/input";
 import { toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { writeReferenceClipboard } from "./clipboard.ts";
-import type { CommandHostApi, CommandHostProviderProps, HostEnv, SurfaceScopeData } from "./command-host-types.ts";
+import {
+  resolveScopeCommandTarget,
+  type CommandHostApi,
+  type CommandHostProviderProps,
+  type HostEnv,
+  type SurfaceScopeData,
+} from "./command-host-types.ts";
 import { CommandLineDialog } from "./command-line-dialog.tsx";
 import { executeRegistryCommand } from "./commands/registry.ts";
 import { runWorkspaceHistory } from "./outline-actions.ts";
@@ -197,22 +203,10 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     setCommandLineOpen(open);
   }, []);
 
-  const resolveActiveCommandTarget = useCallback((): Readonly<{
-    target: CommandTarget;
-    view?: CommandViewContext;
-  }> => {
-    const resolved = scopeRegistry.findInActivePath((scope) => {
-      const target = scope.data?.getTarget?.();
-      return target === undefined ? undefined : { target, view: scope.data?.getView?.() };
-    });
-    if (resolved !== undefined) {
-      return resolved;
-    }
-    return {
-      target: pageHeaderRef.current ?? { kind: "global" },
-      view: pageViewRef.current,
-    };
-  }, [scopeRegistry]);
+  const resolveActiveCommandTarget = useCallback(
+    () => resolveScopeCommandTarget(scopeRegistry, pageHeaderRef.current, pageViewRef.current),
+    [scopeRegistry],
+  );
 
   useGlobalShortcuts({
     sessions,

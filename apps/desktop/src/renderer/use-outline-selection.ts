@@ -159,26 +159,37 @@ export function useOutlineSelection({
     });
   }, []);
 
-  const stepSelection = useCallback((row: TreeRow, direction: "up" | "down") => {
+  const stepSelection = useCallback((row: TreeRow, direction: "up" | "down"): boolean => {
     const rows = visibleRef.current;
-    setRawSelection((current) => {
-      const next = stepShiftSelection(pruneSelection(current, rows), rows, row.pathKey, direction);
-      if (next.selection.kind === "items" && next.selection.focusKey !== undefined) {
-        focusedPathKeyRef.current = next.selection.focusKey;
-      }
-      return next;
-    });
+    const before = pruneSelection(selectionRef.current, rows);
+    const next = stepShiftSelection(before, rows, row.pathKey, direction);
+    if (next === before) {
+      return false;
+    }
+    setRawSelection(next);
+    if (next.selection.kind === "items" && next.selection.focusKey !== undefined) {
+      focusedPathKeyRef.current = next.selection.focusKey;
+    }
     window.getSelection()?.removeAllRanges();
+    return true;
+  }, []);
+
+  const expandSelectionFromRow = useCallback((row: TreeRow, direction: "up" | "down"): boolean => {
+    const rows = visibleRef.current;
+    const next = stepShiftSelection(selectSinglePath(row.pathKey, selectionRef.current), rows, row.pathKey, direction);
+    setRawSelection(next);
+    if (next.selection.kind === "items" && next.selection.focusKey !== undefined) {
+      focusedPathKeyRef.current = next.selection.focusKey;
+    }
+    window.getSelection()?.removeAllRanges();
+    return true;
   }, []);
 
   const stepSelectionFromActive = useCallback(
-    (direction: "up" | "down"): boolean => {
-      if (!hasSelection(selectionRef.current) || selectedTopLevel.length === 0) {
-        return false;
-      }
-      stepSelection(selectedTopLevel[0]!, direction);
-      return true;
-    },
+    (direction: "up" | "down"): boolean =>
+      hasSelection(selectionRef.current) && selectedTopLevel.length > 0
+        ? stepSelection(selectedTopLevel[0]!, direction)
+        : false,
     [selectedTopLevel, stepSelection],
   );
 
@@ -265,6 +276,7 @@ export function useOutlineSelection({
     retainSelectionPaths,
     onContextMenuOpenChange,
     stepSelection,
+    expandSelectionFromRow,
     stepSelectionFromActive,
     selectAll,
     onRowFocus,

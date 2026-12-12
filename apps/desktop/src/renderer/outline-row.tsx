@@ -228,7 +228,9 @@ export const OutlineRow = memo(function OutlineRowImpl({
   ) : undefined;
   const childTemplateOrConfig = isTemplateOrConfig || insideSearch || line.isSupertag;
   const childContent = isHorizontalTuple ? undefined : (
-    <FocusScopeParentProvider value={{ scopeId: interactions.treeScopeId, hostRowPathKey: pathKey, slot: "primary" }}>
+    <FocusScopeParentProvider
+      value={{ scopeId: interactions.treeScopeId, hostRowPathKey: pathKey, slot: "child-view" }}
+    >
       <OutlineRowChildren
         availableOptional={availableOptional}
         childTemplateOrConfig={childTemplateOrConfig}

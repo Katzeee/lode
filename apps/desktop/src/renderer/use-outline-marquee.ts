@@ -64,10 +64,19 @@ export function useOutlineMarquee({
       if (container === null || (startedOutsideRoot && container.contains(target))) {
         return;
       }
+      const findOwnRowKey = (el: HTMLElement | null): string | undefined => {
+        let current = el?.closest<HTMLElement>("[data-outline-row]") ?? null;
+        while (current !== null && container.contains(current)) {
+          const key = current.dataset.outlineRow;
+          if (key !== undefined && visibleIndexRef.current.has(key)) {
+            return key;
+          }
+          current = current.parentElement?.closest<HTMLElement>("[data-outline-row]") ?? null;
+        }
+        return undefined;
+      };
       const startedInTextbox = !startedOutsideRoot && target?.closest('[role="textbox"]') !== null;
-      const startRowKey = startedOutsideRoot
-        ? undefined
-        : target?.closest<HTMLElement>("[data-outline-row]")?.dataset.outlineRow;
+      const startRowKey = startedOutsideRoot ? undefined : findOwnRowKey(target);
       const startY = nativeEvent.clientY;
       let dragActive = false;
 
@@ -102,7 +111,9 @@ export function useOutlineMarquee({
           dismissTextCaret();
           onActivateSurface();
         }
-        if (hits.length > 0) {
+        if (hits.length === 0) {
+          setRawSelection((existing) => clearSelection(existing));
+        } else {
           const direction = moveEvent.clientY >= startY ? "forward" : "backward";
           setRawSelection((existing) =>
             setItemSelection(
@@ -113,8 +124,8 @@ export function useOutlineMarquee({
               direction === "forward" ? hits.at(-1) : hits[0],
             ),
           );
-          window.getSelection()?.removeAllRanges();
         }
+        window.getSelection()?.removeAllRanges();
       };
 
       const onMouseUp = () => {

@@ -21,12 +21,14 @@ import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type SurfaceScopeData = Readonly<{
+  hostRowPathKey?: string;
+  slot?: string;
+  hasSelection?: () => boolean;
   getTarget?: () => CommandTarget | undefined;
   getView?: () => CommandViewContext | undefined;
   copySelectedRows?: (event: ClipboardEvent) => boolean;
   clearSelection?: () => void;
   focusEdge?: (edge: "first" | "last", range?: LineRange) => boolean;
-  stepSelectionForPath?: (pathKey: string, direction: "up" | "down") => boolean;
 }>;
 
 export type CommandHostApi = Readonly<{
@@ -82,3 +84,26 @@ export type ShellCallbacks = Readonly<{
 
 export type CommandHostProviderProps = ShellCallbacks & Readonly<{ children: ReactNode }>;
 export type HostEnv = ShellCallbacks & Readonly<{ toolbar: ViewToolbarController; t: Translator }>;
+
+/** Resolves the active CommandTarget from FocusScopeRegistry, prioritizing any selection-owning scope on the active path. */
+export function resolveScopeCommandTarget(
+  scopeRegistry: FocusScopeRegistry<SurfaceScopeData>,
+  pageHeader: PageHeaderTarget | undefined,
+  pageView: CommandViewContext | undefined,
+): Readonly<{ target: CommandTarget; view?: CommandViewContext }> {
+  const fromSelection = scopeRegistry.findInActivePath((scope) => {
+    if (scope.data?.hasSelection?.() !== true) {
+      return undefined;
+    }
+    const target = scope.data.getTarget?.();
+    return target === undefined ? undefined : { target, view: scope.data.getView?.() };
+  });
+  if (fromSelection !== undefined) {
+    return fromSelection;
+  }
+  const fromActive = scopeRegistry.findInActivePath((scope) => {
+    const target = scope.data?.getTarget?.();
+    return target === undefined ? undefined : { target, view: scope.data?.getView?.() };
+  });
+  return fromActive ?? { target: pageHeader ?? { kind: "global" }, view: pageView };
+}
