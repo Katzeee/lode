@@ -1,4 +1,4 @@
-// Purpose: Guards the owner and listing guards: the root stays unowned, Trash and Schema stay under the root, nothing ordinary moves under a definition or is listed there, and a system tuple's listing is never changed, all refused without writes, while a reference to a definition elsewhere still moves.
+// Purpose: Guards the owner and listing guards: the root stays unowned, Trash, Schema and Library stay under the root, nothing ordinary moves under a definition or is listed there, and a system tuple's listing is never changed, all refused without writes, while a reference to a definition elsewhere still moves.
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
@@ -20,22 +20,34 @@ const home = id("home");
 const root = id("root");
 const supertag = id("supertag");
 
-test("the root, Trash and Schema keep their owners, and the root keeps listing Trash and Schema", () => {
+test("the root, Trash, Schema and Library keep their owners, and the root keeps listing them", () => {
   const [r] = workspace([{ name: "H", parent: "home" }]);
   const version = r!.store.doc.oplogVersion().toJSON();
   const outcomes = run(r!, (writer) => [
     setOwner(writer, root, H),
     setOwner(writer, id("trash"), H),
     setOwner(writer, id("schema"), undefined),
+    setOwner(writer, id("library"), H),
     moveChildTo(writer, id("schema"), root, H),
     moveChildTo(writer, id("trash"), root, H),
+    moveChildTo(writer, id("library"), root, H),
   ]);
-  run(r!, (writer) => removeChild(writer, root, id("schema")));
-  deepStrictEqual(outcomes, [false, false, false, false, false]);
+  run(r!, (writer) => {
+    removeChild(writer, root, id("schema"));
+    removeChild(writer, root, id("library"));
+  });
+  deepStrictEqual(outcomes, [false, false, false, false, false, false, false]);
   deepStrictEqual(r!.store.doc.oplogVersion().toJSON(), version);
   deepStrictEqual(
-    [ownerOf(r!, id("trash")), ownerOf(r!, id("schema")), lists(r!, root, id("trash")), lists(r!, root, id("schema"))],
-    [root, root, true, true],
+    [
+      ownerOf(r!, id("trash")),
+      ownerOf(r!, id("schema")),
+      ownerOf(r!, id("library")),
+      lists(r!, root, id("trash")),
+      lists(r!, root, id("schema")),
+      lists(r!, root, id("library")),
+    ],
+    [root, root, root, true, true, true],
   );
 });
 

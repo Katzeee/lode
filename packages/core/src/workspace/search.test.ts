@@ -10,9 +10,11 @@ import {
   deleteOccurrence,
   editText,
   findOrCreateJournalPart,
+  insertReference,
   isProjected,
   publish,
   removeTag,
+  setAlias,
   tagFromText,
   Workspace,
 } from "../index.ts";
@@ -142,6 +144,38 @@ test("a remote removal of a template projection invalidates tag candidates and c
     deepStrictEqual(workspace.readOutline(instance).rows, []);
   } finally {
     remote.close();
+    workspace.close();
+  }
+});
+
+test("Library is navigable with indexed children, while Library itself and associatedData alias holders stay out of search index", () => {
+  const workspace = Workspace.create(1n);
+  try {
+    const { home, library } = workspace.system;
+    equal(workspace.canNavigateTo(library), true);
+    equal(workspace.readNodeHeader(library).canEditName, false);
+    equal(workspace.readSearchIndexRecord(library).entry, undefined);
+
+    const item = workspace.execute(create, library)!;
+    workspace.execute(editText, item, [{ insert: "Library Concept" }]);
+    equal(workspace.canNavigateTo(item), true);
+    deepStrictEqual(workspace.readSearchIndexRecord(item).entry, {
+      node: item,
+      name: "Library Concept",
+      tags: [],
+      isSupertag: false,
+    });
+
+    const host = workspace.execute(create, home)!;
+    workspace.execute(insertReference, { workspace: workspace.id, node: item }, { kind: "insert", parent: host });
+    ok(workspace.execute(setAlias, host, item, "Custom Alias"));
+    const holders = [...workspace.searchIndexNodes()].filter(
+      (id) => workspace.readNodeHeader(id).kind === "associatedData",
+    );
+    equal(holders.length, 1);
+    equal(workspace.canNavigateTo(holders[0]!), false);
+    equal(workspace.readSearchIndexRecord(holders[0]!).entry, undefined);
+  } finally {
     workspace.close();
   }
 });

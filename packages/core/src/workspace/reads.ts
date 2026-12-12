@@ -27,6 +27,7 @@ import { optionalFieldsContainerOf, type OptionalFieldEntry } from "../graph/opt
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { canEditTableColumnName } from "../operations/command-guards.ts";
+import { canCompleteInlineMention, isInlineMentionTarget } from "../operations/mention-lines.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import {
@@ -301,6 +302,14 @@ export abstract class WorkspaceReads {
   canTagFromText(host: NodeAddress, tag?: NodeId): boolean {
     const graph = this.committedGraph();
     return tag === undefined ? offersTextTagging(graph, host) : offersTypedTag(graph, host, tag);
+  }
+
+  /** Whether inline `@` mention completion is allowed on `host`, or can target `target`. */
+  canMentionFromText(host: NodeAddress, target?: NodeId): boolean {
+    const graph = this.committedGraph();
+    return target === undefined
+      ? canCompleteInlineMention(graph, host)
+      : canCompleteInlineMention(graph, host) && isInlineMentionTarget(graph, host, target);
   }
 
   /** Filters indexed candidates against one committed outline view before limiting the result. */

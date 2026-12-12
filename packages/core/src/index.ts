@@ -1,6 +1,12 @@
 // Purpose: Exposes the workspace and editor commands through the core package entry point.
 
 export type { InlineRange, OccurrenceAddress } from "./commands/address.ts";
+export type {
+  CompleteInlineMentionOptions,
+  InlineMentionChoice,
+  InlineMentionResult,
+  InlineMentionTarget,
+} from "./commands/inline-mention.ts";
 export type { BecomeTupleField } from "./commands/tuples.ts";
 export type { AddSupertagSearchTabOptions } from "./commands/homepage.ts";
 export type { CreatedOptionalField } from "./commands/optional-fields.ts";

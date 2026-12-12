@@ -62,6 +62,7 @@ export function readSearchIndexRecord(graph: Graph, node: NodeId): SearchIndexRe
   const { value, dependencies } = graph.store.reads.capture(() => {
     return isSystemNode(graph.system, node) ||
       node === graph.system.schema ||
+      node === graph.system.library ||
       isInsideSearchExpression(graph, node) ||
       !canNavigateTo(graph, node)
       ? undefined

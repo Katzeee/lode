@@ -1,10 +1,9 @@
 // Purpose: Writes field values and selected options with atomic ownership, Trash, and done-state updates.
 
-import { ownDoneRecord, ownShowCheckbox } from "../done/reads.ts";
 import { syncDoneState } from "../done/sync.ts";
 import { hasName } from "../graph/content.ts";
 import { lists, listedNodes } from "../graph/occurrences.ts";
-import { descriptionRead, isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { liveAssocRecords } from "../graph/relations.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import { isSearchValueSentinel, isSelectableSystemValue, isSystemNode } from "../graph/system-nodes.ts";
@@ -12,11 +11,11 @@ import { isProjected, sameAddress, type NodeAddress } from "../projection/addres
 import { childrenOf, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { activeTags } from "../tags/templates.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { createFieldTuple } from "../operations/fields.ts";
 import { canChangeOwner, canList } from "../operations/guards.ts";
 import { addChild, removeChild, unlistFrom } from "../operations/listing.ts";
+import { isSimpleTextLine } from "../operations/mention-lines.ts";
 import { moveChildTo, moveToTrash, setOwner } from "../operations/owner.ts";
 import { canEnterReference, type ReferenceEntry } from "../operations/tag-guards.ts";
 import { replaceValue } from "../operations/tags.ts";
@@ -193,16 +192,7 @@ function appendValue(writer: Writer, tuple: NodeId, target: NodeId): boolean {
 }
 
 function isBlankPlaceholderNode(graph: Writer["graph"], node: NodeId): boolean {
-  return (
-    kindAt(graph, node) === undefined &&
-    !hasName(graph, node) &&
-    listedNodes(graph, node).length === 0 &&
-    activeTags(graph, node).length === 0 &&
-    liveAssocRecords(graph, node).length === 0 &&
-    descriptionRead(graph, node) === undefined &&
-    ownShowCheckbox(graph, node) !== true &&
-    !ownDoneRecord(graph, node).done
-  );
+  return isSimpleTextLine(graph, node) && !hasName(graph, node) && liveAssocRecords(graph, node).length === 0;
 }
 
 function restoreFromTrash(writer: Writer, target: NodeId, tuple: NodeId): void {

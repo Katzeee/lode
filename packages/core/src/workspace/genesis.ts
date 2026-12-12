@@ -26,7 +26,7 @@ type SystemSpec = {
 };
 
 /**
- * Fixed order and fixed ids. The root lists Home, Trash and Schema. It owns the navigation containers
+ * Fixed order and fixed ids. The root lists Home, Trash, Schema and Library. It owns the navigation containers
  * and definition roles without listing them in the outline. Kinds and tags follow the
  * reference system's own system nodes: the supertag and field-definition markers are supertags (the
  * supertag marker tags itself), so is the metanode template, and the options and tags fields are
@@ -37,6 +37,7 @@ const SPECS: readonly SystemSpec[] = [
   { role: "home", parent: "root", listed: true, kind: "home" },
   { role: "trash", parent: "root", listed: true, name: "Trash" },
   { role: "schema", parent: "root", listed: true, name: "Schema" },
+  { role: "library", parent: "root", listed: true, name: "Library" },
   { role: "pins", parent: "root" },
   { role: "pinned", parent: "pins", listed: true, name: "Pinned" },
   { role: "sidebarAreas", parent: "root" },

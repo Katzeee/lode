@@ -468,13 +468,18 @@ test("Backspace below a recursive template terminates: the line above is accepte
   deepStrictEqual(untouched(r!), before);
 });
 
-test("Delete at the end of Home does not absorb Trash or Schema: the root never removes its special nodes", () => {
+test("Delete at the end of Home does not absorb Trash, Schema or Library: the root never removes its special nodes", () => {
   const [r] = outline([{ name: "X", parent: "home" }]);
   const before = untouched(r!);
   strictEqual(exec(r!, mergeForward, { parent: id("root"), node: home }, trash, false), false);
   strictEqual(exec(r!, mergeBackward, { parent: id("root"), node: trash }, home), false);
+  strictEqual(exec(r!, mergeForward, { parent: id("root"), node: id("schema") }, id("library"), false), false);
+  strictEqual(exec(r!, mergeBackward, { parent: id("root"), node: id("library") }, id("schema")), false);
   deepStrictEqual(untouched(r!), before);
-  deepStrictEqual([named(r!, home), listedNodes(r!, id("root"))], ["Workspace", [home, trash, id("schema")]]);
+  deepStrictEqual(
+    [named(r!, home), listedNodes(r!, id("root"))],
+    ["Workspace", [home, trash, id("schema"), id("library")]],
+  );
 });
 
 test("Backspace onto an empty field line a template slot shows but the parent does not list writes nothing, not even a copy", () => {

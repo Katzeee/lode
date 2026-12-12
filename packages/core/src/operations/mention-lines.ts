@@ -1,17 +1,174 @@
-// Purpose: Converts between a line whose whole name is one mention and a reference occurrence of its target, as split and merge leave or need them.
+// Purpose: Provides simple-line checks and conversions between inline-mention lines and plain reference occurrences.
 
+import { ownDoneRecord, ownShowCheckbox } from "../done/reads.ts";
 import { effectiveHolder } from "../graph/associations.ts";
-import { writableName } from "../graph/content.ts";
-import { entryIndexForInsert, listedNodes } from "../graph/occurrences.ts";
-import { ownerOf } from "../graph/presence.ts";
+import { nameOf, writableName } from "../graph/content.ts";
+import { kindRead } from "../graph/document-type.ts";
+import type { Graph } from "../graph/graph.ts";
+import { canNavigateTo } from "../graph/navigation.ts";
+import { entryIndexForInsert, listedNodes, lists } from "../graph/occurrences.ts";
+import { descriptionRead, isPresent, ownerOf } from "../graph/presence.ts";
+import { isSystemNode } from "../graph/system-nodes.ts";
+import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
+import { mergedList } from "../projection/merged.ts";
+import { showsProjectedRow } from "../projection/outline.ts";
+import { kindAt, sourceAt } from "../projection/readers.ts";
+import { resolveAddress } from "../projection/resolve.ts";
+import { deleteListings } from "../store/listings.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
-import { writeMention } from "../store/text.ts";
+import { inlineMentions, nameLength, sliceName, writeMention } from "../store/text.ts";
+import { activeTags } from "../tags/templates.ts";
+import { allPersonalViewsRead, sharedViewRead } from "../views/reads.ts";
 import { setAssociatedDataFor } from "./associations.ts";
+import { endOf } from "./command-guards.ts";
 import { deleteMe } from "./delete.ts";
-import { addChild, removeChild } from "./listing.ts";
-import { moveChildTo, setOwner } from "./owner.ts";
-import { singleMentionTarget } from "./split-guards.ts";
+import { canChangeOwner, canDelete, canEditName } from "./guards.ts";
+import { addChild, removeChild, unlistFrom } from "./listing.ts";
+import { moveChildTo, moveToTrash, setOwner } from "./owner.ts";
 import type { Writer } from "./writer.ts";
+
+/**
+ * Whether inline `@` mention completion is allowed inside `host`'s name: a present/visible editable
+ * node that is neither a tuple, chat, nor internal metadata/association container.
+ */
+export function canCompleteInlineMention(graph: Graph, host: NodeAddress): boolean {
+  const resolved = resolveAddress(graph, host);
+  const visible = isProjected(resolved) ? showsProjectedRow(graph, resolved) : isPresent(graph, resolved);
+  const kind = kindAt(graph, resolved);
+  return (
+    visible &&
+    canEditName(graph, endOf(resolved)) &&
+    kind !== "tuple" &&
+    kind !== "chat" &&
+    kind !== "associatedData" &&
+    kind !== "metanode" &&
+    kind !== "viewDef"
+  );
+}
+
+/**
+ * Whether `target` is a valid existing node to mention from `host`: stored, navigable, non-system,
+ * and distinct from `host` itself (matching reference `S9e` self-reference rejection).
+ */
+export function isInlineMentionTarget(graph: Graph, host: NodeAddress, target: NodeId): boolean {
+  const resolvedHost = resolveAddress(graph, host);
+  return (
+    graph.store.has(target) &&
+    canNavigateTo(graph, target) &&
+    !isSystemNode(graph.system, target) &&
+    !sameAddress(resolvedHost, target)
+  );
+}
+
+/**
+ * Whether `node` is a plain text line with no kind, description, children, tags, custom view, or
+ * explicit checkbox/done state — matching the reference system's `isSimpleTextLine` plus its `wS`
+ * checkbox gate.
+ *
+ * Intentional difference from the reference system: reference `We` uses `isSimpleTextLine` without
+ * checking `showDoneStateWithCheckbox` (even though `wS` checks it), which would silently discard a
+ * row's checkbox when replacing `@query` with a plain reference or moving the row to Library. Lode
+ * treats explicit checkbox/done state as non-simple so user task state is never silently dropped.
+ */
+export function isSimpleTextLine(graph: Graph, node: NodeId): boolean {
+  const shared = sharedViewRead(graph, node);
+  return (
+    kindRead(graph, node) === undefined &&
+    descriptionRead(graph, node) === undefined &&
+    listedNodes(graph, node).length === 0 &&
+    activeTags(graph, node).length === 0 &&
+    ownShowCheckbox(graph, node) !== true &&
+    !ownDoneRecord(graph, node).done &&
+    (shared === undefined || shared.viewType === "outline") &&
+    allPersonalViewsRead(graph, node).every((view) => view.viewType === "outline")
+  );
+}
+
+/**
+ * Whether `node` is a copy filling one of `parent`'s template slots: its source is the slot's
+ * template child, so replacing or moving the copy off the slot would let the template line reappear.
+ */
+export function fillsTemplateSlot(graph: Graph, parent: NodeId, node: NodeId): boolean {
+  const source = sourceAt(graph, node);
+  return (
+    source !== undefined &&
+    mergedList(graph, parent, { kind: "outline" }).some(
+      (entry) => entry.filledBy === "local" && sameAddress(entry.node, node) && sameAddress(entry.template, source),
+    )
+  );
+}
+
+/**
+ * The target a single-mention line is replaced by, or undefined when it stays: the line is owned and
+ * listed by `parent`, has no kind and no children, and its name is one mention once surrounding
+ * whitespace is trimmed. Refused when the parent already lists the target or is the target, when
+ * both the line and the parent hold a holder for it, when the line's holder cannot become the
+ * parent's, and where the stored deletion rule refuses taking the line off.
+ *
+ * Intentional difference from the reference system: a line that fills one of the parent's template
+ * slots stays. It is the copy of that template line, so replacing it by a reference and sending it to
+ * Trash would let the template line show again and its text read twice — the defect rule 15's backward
+ * merge corrects. The reference system replaces the copy and duplicates the text (source only, no
+ * capture).
+ */
+export function singleMentionTarget(graph: Graph, parent: NodeId, half: NodeId): NodeId | undefined {
+  if (
+    !lists(graph, parent, half) ||
+    ownerOf(graph, half) !== parent ||
+    kindRead(graph, half) !== undefined ||
+    listedNodes(graph, half).length > 0 ||
+    fillsTemplateSlot(graph, parent, half) ||
+    !canDelete(graph, half, parent)
+  ) {
+    return undefined;
+  }
+  const name = nameOf(graph, half);
+  const mentions = inlineMentions(name);
+  const target = mentions[0]?.target;
+  if (
+    mentions.length !== 1 ||
+    target === undefined ||
+    !isBlank([
+      ...sliceName(name, 0, mentions[0]!.index),
+      ...sliceName(name, mentions[0]!.index + 1, nameLength(name)),
+    ]) ||
+    !graph.store.has(target) ||
+    target === parent ||
+    lists(graph, parent, target)
+  ) {
+    return undefined;
+  }
+  const holder = effectiveHolder(graph, half, target);
+  return holder !== undefined &&
+    (effectiveHolder(graph, parent, target) !== undefined || !canChangeOwner(graph, holder, parent))
+    ? undefined
+    : target;
+}
+
+function isBlank(text: readonly { insert?: unknown }[]): boolean {
+  return (
+    text
+      .map((delta) => (typeof delta.insert === "string" ? delta.insert : ""))
+      .join("")
+      .trim() === ""
+  );
+}
+
+/**
+ * Replaces `existing` in `parent`'s listing with `replacement` at the same visible position, keeping
+ * `replacement`'s existing owner (or adopting if ownerless). When `parent` owns `existing`, it moves
+ * to the top of Trash and leaves `pinned`, matching reference `replaceChildWith`.
+ */
+export function replaceChildWith(writer: Writer, parent: NodeId, existing: NodeId, replacement: NodeId): void {
+  const { graph } = writer;
+  const visiblePosition = listedNodes(graph, parent).indexOf(existing);
+  writer.touch(parent);
+  if (ownerOf(graph, existing) === parent && moveToTrash(writer, existing)) {
+    deleteListings(graph.store, graph.system.pinned, existing);
+  }
+  unlistFrom(writer, existing, parent);
+  addChild(writer, parent, replacement, visiblePosition);
+}
 
 /**
  * Replaces `half`, a line of `parent` whose name is one mention (`singleMentionTarget`), by a reference to
@@ -54,7 +211,7 @@ export function wrapReference(writer: Writer, parent: NodeId, node: NodeId): Nod
   writeMention(writableName(graph, wrapper), 0, node);
   if (holder !== undefined) {
     setAssociatedDataFor(writer, wrapper, node, holder);
-    for (const child of listedNodes(graph, holder)) {
+    for (const child of [...listedNodes(graph, holder)]) {
       moveChildTo(writer, child, holder, wrapper);
     }
   }

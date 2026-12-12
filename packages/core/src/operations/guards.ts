@@ -26,9 +26,9 @@ export function stored(end: End | undefined, test: (id: NodeId) => boolean): boo
   return end !== undefined && end !== COPY && test(end);
 }
 
-/** Trash and Schema: the root's special nodes, which stay under the root and listed by it. */
+/** Trash, Schema and Library: the root's special nodes, which stay under the root and listed by it. */
 export function isSpecialRootNode(graph: Graph, id: NodeId): boolean {
-  return id === graph.system.trash || id === graph.system.schema;
+  return id === graph.system.trash || id === graph.system.schema || id === graph.system.library;
 }
 
 /** Whether an address accepts writes to its name, independent of its child listing. */
@@ -62,7 +62,7 @@ export function canEditName(graph: Graph, node: End): boolean {
  * System nodes are the definition roles and what genesis derives from them; the containers are not
  * system nodes and keep rules of their own. Refused: the root, which stays unowned; a system node,
  * which the reference system keeps in a read-only file of its own; an owner that is a system node, so
- * nothing ordinary moves under one; Trash or Schema leaving the root; and a change the tree refuses,
+ * nothing ordinary moves under one; Trash, Schema or Library leaving the root; and a change the tree refuses,
  * a cycle found by walking NodeIds up from the new owner with a visited set, or a cyclic move of the
  * canonical incarnation. An owner the node already has passes.
  */
@@ -71,8 +71,8 @@ export function canChangeOwner(graph: Graph, node: NodeId, owner: NodeId | undef
 }
 
 /**
- * The identity half of the owner guard: the root, a system node, a system owner, and Trash or Schema
- * leaving the root. Each end is read as known, so a stored end keeps its protection when the other end
+ * The identity half of the owner guard: the root, a system node, a system owner, and Trash, Schema or
+ * Library leaving the root. Each end is read as known, so a stored end keeps its protection when the other end
  * is a copy still to be made. The tree half (`Ownership.canMoveOwner`) is a storage constraint and stays
  * out of it.
  */

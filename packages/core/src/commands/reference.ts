@@ -7,17 +7,17 @@ import { hasName } from "../graph/content.ts";
 import { listedNodes, lists } from "../graph/occurrences.ts";
 import { liveAssocRecords } from "../graph/relations.ts";
 import { isTupleType } from "../graph/tuples.ts";
-import { activeTags } from "../tags/templates.ts";
 import { canOwn, endOf, shownUnder } from "../operations/command-guards.ts";
 import { createFieldTuple } from "../operations/fields.ts";
 import { canList, canRemoveChild } from "../operations/guards.ts";
 import { addChild, removeChild, unlistFrom } from "../operations/listing.ts";
+import { isSimpleTextLine } from "../operations/mention-lines.ts";
 import { setOwner } from "../operations/owner.ts";
 import { replaceValue } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
-import { outlineLines, showsProjectedRow } from "../projection/outline.ts";
+import { showsProjectedRow } from "../projection/outline.ts";
 import { childrenOf, definitionAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { isRetiredProjection, resolveAddress } from "../projection/resolve.ts";
 import { readDocId, type DocId } from "../store/doc-id.ts";
@@ -231,11 +231,8 @@ function replaceable(graph: Graph, parent: NodeAddress, row: NodeReference["node
   return (
     ownerOf(graph, row) === parent &&
     canRemoveChild(graph, endOf(parent), row) &&
-    kindAt(graph, row) === undefined &&
+    isSimpleTextLine(graph, row) &&
     !hasName(graph, row) &&
-    outlineLines(graph, row).length === 0 &&
-    liveAssocRecords(graph, row).length === 0 &&
-    activeTags(graph, row).length === 0 &&
-    descriptionRead(graph, row) === undefined
+    liveAssocRecords(graph, row).length === 0
   );
 }

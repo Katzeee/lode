@@ -1,21 +1,15 @@
-// Purpose: Decides, from reads at addresses, what Enter does at a line and which splits are refused, before a command materializes anything, and which split halves become references.
+// Purpose: Decides, from reads at addresses, what Enter does at a line and which splits are refused, before a command materializes anything.
 
-import { effectiveHolder } from "../graph/associations.ts";
 import { nameOf } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
-import { listedNodes, lists } from "../graph/occurrences.ts";
-import { kindRead } from "../graph/document-type.ts";
-import { ownerOf } from "../graph/presence.ts";
-import type { NodeId } from "../store/node-id.ts";
-import { inlineMentions, nameLength, sliceName } from "../store/text.ts";
+import { nameLength, sliceName } from "../store/text.ts";
 import { sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
-import { mergedList } from "../projection/merged.ts";
 import { outlineLines, type OutlineLine } from "../projection/outline.ts";
-import { childrenOf, definitionAt, kindAt, ownerAt, sourceAt } from "../projection/readers.ts";
+import { childrenOf, definitionAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt } from "../projection/tag-reads.ts";
 import { endOf, lineAt } from "./command-guards.ts";
-import { canChangeOwner, canDelete, canEditName, canList } from "./guards.ts";
+import { canEditName, canList } from "./guards.ts";
 
 /** A range of a line's name, in UTF-16 code units of that name, `end` exclusive. */
 export type NameRange = { readonly start: number; readonly end: number };
@@ -140,66 +134,5 @@ export function canSplit(graph: Graph, line: OutlineLine, expanded: boolean): bo
     canEditName(graph, endOf(node)) &&
     kindAt(graph, node) !== "tuple" &&
     canList(graph, endOf(expanded ? node : parent))
-  );
-}
-
-/**
- * The target a split half is replaced by, or undefined when it stays: the half is owned and listed by
- * `parent`, has no kind and no children, and its name is one mention once surrounding whitespace is
- * trimmed. Refused when the parent already lists the target or is the target, when both the half and the
- * parent hold a holder for it, when the half's holder cannot become the parent's, and where the stored
- * deletion rule refuses taking the half off. Read on stored nodes, after the split's writes.
- *
- * Intentional difference from the reference system: a half that fills one of the parent's template
- * slots stays. It is the copy of that template line, so replacing it by a reference and sending it to
- * Trash would let the template line show again and its text read twice — the defect rule 15's backward
- * merge corrects. The reference system replaces the copy and duplicates the text (source only, no
- * capture).
- */
-export function singleMentionTarget(graph: Graph, parent: NodeId, half: NodeId): NodeId | undefined {
-  if (
-    !lists(graph, parent, half) ||
-    ownerOf(graph, half) !== parent ||
-    kindRead(graph, half) !== undefined ||
-    listedNodes(graph, half).length > 0 ||
-    fillsTemplateSlot(graph, parent, half) ||
-    !canDelete(graph, half, parent)
-  ) {
-    return undefined;
-  }
-  const name = nameOf(graph, half);
-  const mentions = inlineMentions(name);
-  const target = mentions[0]?.target;
-  if (
-    mentions.length !== 1 ||
-    target === undefined ||
-    !isBlank([
-      ...sliceName(name, 0, mentions[0]!.index),
-      ...sliceName(name, mentions[0]!.index + 1, nameLength(name)),
-    ]) ||
-    !graph.store.has(target) ||
-    target === parent ||
-    lists(graph, parent, target)
-  ) {
-    return undefined;
-  }
-  const holder = effectiveHolder(graph, half, target);
-  return holder !== undefined &&
-    (effectiveHolder(graph, parent, target) !== undefined || !canChangeOwner(graph, holder, parent))
-    ? undefined
-    : target;
-}
-
-/**
- * Whether `half` is a copy filling one of the parent's template slots: its source is the slot's template
- * child, so taking the copy off would let the template line show in its place.
- */
-function fillsTemplateSlot(graph: Graph, parent: NodeId, half: NodeId): boolean {
-  const source = sourceAt(graph, half);
-  return (
-    source !== undefined &&
-    mergedList(graph, parent, { kind: "outline" }).some(
-      (entry) => entry.filledBy === "local" && sameAddress(entry.node, half) && sameAddress(entry.template, source),
-    )
   );
 }
