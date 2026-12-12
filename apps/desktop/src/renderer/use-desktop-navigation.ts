@@ -169,6 +169,7 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
       setHistoryState((current) =>
         replaceCurrentHistory(current, { workspaceId: sessions.space.root.id, node: fallbackHome }),
       );
+      setRecentNodes((current) => recordRecentNode(current, sessions.space.root.id, fallbackHome));
       return;
     }
     if (isProjected(view.node) || sameAddress(view.node, view.workspace.system.trash)) {
@@ -191,11 +192,13 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
       : view.workspace.system.home;
     setView({ workspace: view.workspace, node: fallback });
     setHistoryState((current) => replaceCurrentHistory(current, { workspaceId: view.workspace.id, node: fallback }));
+    setRecentNodes((current) => recordRecentNode(current, view.workspace.id, fallback));
   }, [sessions, view, viewValidity]);
 
   const recentNodesFor = useCallback(
-    (workspaceId: DocId): readonly NodeId[] => recentNodesForWorkspace(recentNodes, workspaceId),
-    [recentNodes],
+    (workspaceId: DocId): readonly NodeId[] =>
+      recentNodesForWorkspace(recentNodes, workspaceId, view?.workspace.id === workspaceId ? view.node : undefined),
+    [recentNodes, view],
   );
 
   return {

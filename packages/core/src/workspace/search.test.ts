@@ -18,6 +18,7 @@ import {
   removeTag,
   setAlias,
   setDateValue,
+  storedNode,
   tagFromText,
   Workspace,
 } from "../index.ts";
@@ -229,11 +230,15 @@ test("inline mention suggestions filter self, calendar parts, pure date refs, tu
       false,
     );
 
-    // Recents keep MRU order, deduplicate, exclude ineligible nodes, and report canCreate=false.
+    // Field definitions remain searchable by keyword, but are excluded from empty-@ recents before limit.
+    const ownerField = storedNode(w.readNodeHeader(tuple).definition!);
+    ok(w.readLocalInlineMentionSuggestions(host, "Owner", 10, home).entries.some((entry) => entry.node === ownerField));
+
+    // Recents keep MRU order, deduplicate, exclude ineligible nodes & field definitions before limit, and report canCreate=false.
     const recents = w.readRecentInlineMentionSuggestions(
       host,
-      [host, day, pureDate, tuple, trashed, schema, library, prefix, exact, prefix],
-      10,
+      [host, ownerField, day, pureDate, tuple, trashed, schema, library, prefix, exact, prefix],
+      2,
       home,
     );
     equal(recents.canCreate, false);
@@ -241,6 +246,10 @@ test("inline mention suggestions filter self, calendar parts, pure date refs, tu
       recents.entries.map((entry) => entry.node),
       [prefix, exact],
     );
+
+    // Blank queries produce no suggestions and canCreate=false on both local and indexed entry points.
+    deepStrictEqual(w.readLocalInlineMentionSuggestions(host, "   ", 10, home), { entries: [], canCreate: false });
+    deepStrictEqual(w.readInlineMentionSuggestions(host, "   ", [], 10, home), { entries: [], canCreate: false });
 
     // Moving host away invalidates the stale (host, home) occurrence for both search and recents.
     const other = w.execute(create, home)!;

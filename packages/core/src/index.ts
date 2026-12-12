@@ -81,7 +81,12 @@ export { NodeSpace } from "./workspace/node-space.ts";
 export type { PeerHistories, PeerHistory } from "./workspace/peer-history.ts";
 export type { PeerLease, PeerLeaseAuthority, PeerRecord } from "./workspace/peers.ts";
 export type { NodeReference } from "./store/reference.ts";
-export type { InlineMentionSuggestions, SearchEntry, SearchIndexRecord } from "./workspace/search.ts";
+export {
+  foldSearchText,
+  type InlineMentionSuggestions,
+  type SearchEntry,
+  type SearchIndexRecord,
+} from "./workspace/search.ts";
 export type { ContainerRole, NodeHeader, Outline, OutlineChildSummary, OutlineRow } from "./workspace/outline.ts";
 export {
   coversVersion,

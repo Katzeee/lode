@@ -2,7 +2,17 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { addressKey, type DocId, type NodeId, type Projected } from "@lode/core";
+import {
+  Workspace,
+  addressKey,
+  create,
+  createTuple,
+  editText,
+  storedNode,
+  type DocId,
+  type NodeId,
+  type Projected,
+} from "@lode/core";
 import {
   findBackIndex,
   findForwardIndex,
@@ -111,6 +121,38 @@ test("per-workspace MRU recents isolate workspaces, deduplicate revisits, skip p
   strictEqual(afterProjected, recents);
 
   deepStrictEqual(recentNodesForWorkspace(recents, ws), ["n1", "n2", "home"]);
-  deepStrictEqual(recentNodesForWorkspace(recents, ws2), ["other"]);
+  deepStrictEqual(recentNodesForWorkspace(recents, ws, "n1" as NodeId), ["n2", "home"]);
+  deepStrictEqual(recentNodesForWorkspace(recents, ws, projected), ["n1", "n2", "home"]);
+  deepStrictEqual(recentNodesForWorkspace(recents, ws2, "n1" as NodeId), ["other"]);
   deepStrictEqual(recentNodesForWorkspace(recents, "missing" as DocId), []);
+});
+
+test("empty-@ recents exclude the currently open page and field definitions before applying limit", () => {
+  const w = Workspace.create(1n);
+  try {
+    const { home } = w.system;
+    const host = w.execute(create, home)!;
+    const ownerTuple = w.execute(createTuple, home, { name: "Owner" }, "Alice")!;
+    const ownerField = storedNode(w.readNodeHeader(ownerTuple).definition!);
+    const nodeA = w.execute(create, home)!;
+    w.execute(editText, nodeA, [{ insert: "Note A" }]);
+    const nodeB = w.execute(create, home)!;
+    w.execute(editText, nodeB, [{ insert: "Note B" }]);
+
+    let recents: RecentNodesByWorkspace = {};
+    recents = recordRecentNode(recents, w.id, nodeB);
+    recents = recordRecentNode(recents, w.id, nodeA);
+    recents = recordRecentNode(recents, w.id, ownerField);
+    recents = recordRecentNode(recents, w.id, home);
+
+    const candidates = recentNodesForWorkspace(recents, w.id, home);
+    const result = w.readRecentInlineMentionSuggestions(host, candidates, 2, home);
+    strictEqual(result.canCreate, false);
+    deepStrictEqual(
+      result.entries.map((entry) => entry.node),
+      [nodeA, nodeB],
+    );
+  } finally {
+    w.close();
+  }
 });

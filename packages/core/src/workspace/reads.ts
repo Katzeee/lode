@@ -320,9 +320,15 @@ export abstract class WorkspaceReads {
     return readTextTagSuggestions(this.committedGraph(), host, matches, limit);
   }
 
-  /** Filters indexed mention candidates against one committed outline view before limiting the result. */
-  readInlineMentionSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number, parent?: NodeAddress) {
-    return readInlineMentionSuggestions(this.committedGraph(), host, matches, limit, parent);
+  /** Ranks and filters indexed mention candidates against one committed outline view before limiting the result. */
+  readInlineMentionSuggestions(
+    host: NodeAddress,
+    query: string,
+    matches: Iterable<SearchEntry>,
+    limit: number,
+    parent?: NodeAddress,
+  ) {
+    return readInlineMentionSuggestions(this.committedGraph(), host, query, matches, limit, parent);
   }
 
   /** Scans local workspace nodes when the daemon search index is unavailable. */

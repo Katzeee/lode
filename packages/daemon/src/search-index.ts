@@ -3,7 +3,14 @@
 import { rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { deserialize, serialize } from "node:v8";
-import type { NodeChanges, NodeId, SearchEntry, Workspace, WorkspaceVersion } from "@lode/core";
+import {
+  foldSearchText,
+  type NodeChanges,
+  type NodeId,
+  type SearchEntry,
+  type Workspace,
+  type WorkspaceVersion,
+} from "@lode/core";
 import type { SearchRequest } from "./protocol.ts";
 
 const schemaVersion = 3;
@@ -136,6 +143,7 @@ export class SearchIndex {
       () =>
         workspace.readInlineMentionSuggestions(
           request.host,
+          request.query,
           this.#matches(request),
           request.limit ?? 30,
           request.parent,
@@ -145,33 +153,25 @@ export class SearchIndex {
   }
 
   *#matches(request: SearchRequest): IterableIterator<SearchEntry> {
-    const term = fold(request.query.trim());
-    if (term === "" && (request.type === "searchNodes" || request.type === "searchMentions")) {
+    const term = foldSearchText(request.query.trim());
+    if (term === "" && request.type !== "searchTags") {
       return;
     }
     const matched = term === "" ? "" : "JOIN terms ON terms.rowid = nodes.id WHERE terms MATCH ?";
     const tagTable = request.type === "searchTags" ? "JOIN tags ON tags.id = nodes.id" : "";
-    const orderBy =
-      request.type === "searchMentions"
-        ? "ORDER BY CASE WHEN lower(nodes.name) = ? THEN 0 WHEN lower(nodes.name) LIKE ? ESCAPE '\\' THEN 1 WHEN instr(lower(nodes.name), ?) > 0 THEN 2 ELSE 3 END, length(nodes.name), nodes.id"
-        : "ORDER BY nodes.id";
+    const orderBy = request.type === "searchMentions" ? "" : "ORDER BY nodes.id";
     const query = this.#db.prepare(
       `SELECT node, name, labels, is_supertag FROM nodes ${tagTable} ${matched} ${orderBy}`,
     );
     const grams = [...new Set(tokens(term, Array.from(term).length > 1))];
-    const rows =
-      term === ""
-        ? query.iterate()
-        : request.type === "searchMentions"
-          ? query.iterate(grams.join(" AND "), term, `${escapeLike(term)}%`, term)
-          : query.iterate(grams.join(" AND "));
+    const rows = term === "" ? query.iterate() : query.iterate(grams.join(" AND "));
     for (const row of rows) {
       const node = row.node as NodeId;
       const name = row.name as string;
       const tags = JSON.parse(row.labels as string) as string[];
       if (
-        !fold(name).includes(term) &&
-        (request.type === "searchTags" || !tags.some((tag) => fold(tag).includes(term)))
+        !foldSearchText(name).includes(term) &&
+        (request.type === "searchTags" || !tags.some((tag) => foldSearchText(tag).includes(term)))
       ) {
         continue;
       }
@@ -272,17 +272,9 @@ function open(path: string): { db: DatabaseSync; cursor: unknown } {
   }
 }
 
-function fold(text: string): string {
-  return text.normalize("NFC").toLowerCase();
-}
-
-function escapeLike(text: string): string {
-  return text.replace(/[\\%_]/g, "\\$&");
-}
-
 /** ASCII tokens encode Unicode code points so FTS can match CJK bigrams as well as Latin substrings. */
 function tokens(text: string, onlyBigrams = false): string[] {
-  const points = Array.from(fold(text), (character) => character.codePointAt(0)!.toString(16));
+  const points = Array.from(foldSearchText(text), (character) => character.codePointAt(0)!.toString(16));
   const bigrams = points.slice(1).map((point, index) => `b${points[index]}x${point}`);
   return onlyBigrams ? bigrams : [...points.map((point) => `u${point}`), ...bigrams];
 }

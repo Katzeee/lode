@@ -37,9 +37,14 @@ export function recordRecentNode(
   return { ...recents, [workspaceId]: next };
 }
 
-/** Returns a workspace's most-recently-visited stored node IDs in MRU order. */
-export function recentNodesForWorkspace(recents: RecentNodesByWorkspace, workspaceId: DocId): readonly NodeId[] {
-  return recents[workspaceId] ?? [];
+/** Returns a workspace's most-recently-visited stored node IDs in MRU order, excluding any currently open page. */
+export function recentNodesForWorkspace(
+  recents: RecentNodesByWorkspace,
+  workspaceId: DocId,
+  exclude?: NodeAddress,
+): readonly NodeId[] {
+  const list = recents[workspaceId] ?? [];
+  return exclude === undefined || isProjected(exclude) ? list : list.filter((id) => id !== exclude);
 }
 
 export function sameHistoryEntry(a: HistoryEntry, b: HistoryEntry): boolean {

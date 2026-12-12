@@ -72,13 +72,7 @@ function search(model: Workspace, index: SearchIndex, version: WorkspaceVersion,
   }
   if (request.type === "searchMentions") {
     const { entries, canCreate } = index.suggestMentions(model, request);
-    return {
-      status: "ready",
-      kind: "mentions",
-      version,
-      entries,
-      canCreate: canCreate && request.query.trim() !== "",
-    };
+    return { status: "ready", kind: "mentions", version, entries, canCreate };
   }
   const { entries, canCreate } = index.suggestTags(model, request);
   return {

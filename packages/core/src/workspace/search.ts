@@ -81,43 +81,42 @@ export function isInlineMentionSuggestionCandidate(graph: Graph, resolvedHost: N
   return kind !== "journal" && kind !== "journalPart" && kind !== "tuple" && !isPureDateRef(graph, node);
 }
 
+/** Normalizes and case-folds text identically across the local fallback and daemon FTS index. */
+export function foldSearchText(text: string): string {
+  return text.normalize("NFC").toLowerCase();
+}
+
 /**
- * Filters lazy candidate entries against the committed graph for an inline `@` mention completion
- * on `host` (within optional `parent` occurrence), deduplicating by node ID before applying `limit`.
+ * Ranks and filters candidate entries against the committed graph for a non-empty inline `@`
+ * mention query on `host` (within optional `parent` occurrence), sorting by match tier, NFC code-point
+ * length, and deterministic node ID before deduplicating and applying `limit`.
  */
 export function readInlineMentionSuggestions(
   graph: Graph,
   host: NodeAddress,
+  query: string,
   matches: Iterable<SearchEntry>,
   limit: number,
   parent?: NodeAddress,
 ): InlineMentionSuggestions {
   const resolvedHost = resolveAddress(graph, host);
-  if (!canCompleteInlineMention(graph, resolvedHost, parent)) {
+  const term = foldSearchText(query.trim());
+  if (!canCompleteInlineMention(graph, resolvedHost, parent) || term === "") {
     return { entries: [], canCreate: false };
   }
-  const entries: SearchEntry[] = [];
   if (limit <= 0) {
-    return { entries, canCreate: true };
+    return { entries: [], canCreate: true };
   }
-  const seen = new Set<NodeId>();
-  for (const entry of matches) {
-    if (seen.has(entry.node) || !isInlineMentionSuggestionCandidate(graph, resolvedHost, entry.node)) {
-      continue;
-    }
-    seen.add(entry.node);
-    entries.push(entry);
-    if (entries.length >= limit) {
-      break;
-    }
-  }
-  return { entries, canCreate: true };
+  return {
+    entries: rankInlineMentionMatches(graph, resolvedHost, term, matches, limit, false),
+    canCreate: true,
+  };
 }
 
 /**
  * Local in-memory fallback for `@` mention search when the daemon FTS index is unavailable: scans
- * live nodes in the current workspace, ranks exact/prefix/substring/tag matches deterministically,
- * and filters through `readInlineMentionSuggestions`.
+ * eligible nodes in the current workspace and ranks them through the exact same pipeline as
+ * `readInlineMentionSuggestions`.
  */
 export function readLocalInlineMentionSuggestions(
   graph: Graph,
@@ -127,42 +126,30 @@ export function readLocalInlineMentionSuggestions(
   parent?: NodeAddress,
 ): InlineMentionSuggestions {
   const resolvedHost = resolveAddress(graph, host);
-  if (!canCompleteInlineMention(graph, resolvedHost, parent)) {
-    return { entries: [], canCreate: false };
-  }
   const term = foldSearchText(query.trim());
-  if (term === "") {
+  if (!canCompleteInlineMention(graph, resolvedHost, parent) || term === "") {
     return { entries: [], canCreate: false };
   }
   if (limit <= 0) {
     return { entries: [], canCreate: true };
   }
-  const ranked: { bucket: number; entry: SearchEntry }[] = [];
-  for (const node of graph.store.ownership.ids()) {
-    if (!isInlineMentionSuggestionCandidate(graph, resolvedHost, node)) {
-      continue;
-    }
-    const entry = readEntry(graph, node);
-    const bucket = matchRank(entry, term);
-    if (bucket !== undefined) {
-      ranked.push({ bucket, entry });
+  function* localCandidates(): IterableIterator<SearchEntry> {
+    for (const node of graph.store.ownership.ids()) {
+      if (isInlineMentionSuggestionCandidate(graph, resolvedHost, node)) {
+        yield readEntry(graph, node);
+      }
     }
   }
-  ranked.sort(
-    (left, right) =>
-      left.bucket - right.bucket ||
-      left.entry.name.length - right.entry.name.length ||
-      left.entry.node.localeCompare(right.entry.node),
-  );
   return {
-    entries: ranked.slice(0, limit).map(({ entry }) => entry),
+    entries: rankInlineMentionMatches(graph, resolvedHost, term, localCandidates(), limit, true),
     canCreate: true,
   };
 }
 
 /**
  * Filters a per-workspace MRU list of visited node IDs into valid `@` mention suggestions for an
- * empty query, preserving recency order and deduplicating before `limit`.
+ * empty query, preserving recency order and excluding field definitions (matching the reference
+ * system's recent-panel filter while keeping field definitions searchable by keyword) before `limit`.
  */
 export function readRecentInlineMentionSuggestions(
   graph: Graph,
@@ -171,15 +158,27 @@ export function readRecentInlineMentionSuggestions(
   limit: number,
   parent?: NodeAddress,
 ): InlineMentionSuggestions {
-  function* recentEntries(): IterableIterator<SearchEntry> {
-    for (const node of recentNodes) {
-      if (graph.store.has(node)) {
-        yield readEntry(graph, node);
-      }
+  const resolvedHost = resolveAddress(graph, host);
+  if (!canCompleteInlineMention(graph, resolvedHost, parent) || limit <= 0) {
+    return { entries: [], canCreate: false };
+  }
+  const entries: SearchEntry[] = [];
+  const seen = new Set<NodeId>();
+  for (const node of recentNodes) {
+    if (
+      seen.has(node) ||
+      !isInlineMentionSuggestionCandidate(graph, resolvedHost, node) ||
+      isFieldDefinition(graph, node)
+    ) {
+      continue;
+    }
+    seen.add(node);
+    entries.push(readEntry(graph, node));
+    if (entries.length >= limit) {
+      break;
     }
   }
-  const result = readInlineMentionSuggestions(graph, host, recentEntries(), limit, parent);
-  return { entries: result.entries, canCreate: false };
+  return { entries, canCreate: false };
 }
 
 export function readSearchIndexRecord(graph: Graph, node: NodeId): SearchIndexRecord {
@@ -217,20 +216,60 @@ function isPureDateRef(graph: Graph, node: NodeId): boolean {
   return stripped === "";
 }
 
-function foldSearchText(text: string): string {
-  return text.normalize("NFC").toLowerCase();
+function rankInlineMentionMatches(
+  graph: Graph,
+  resolvedHost: NodeAddress,
+  term: string,
+  matches: Iterable<SearchEntry>,
+  limit: number,
+  preFiltered: boolean,
+): SearchEntry[] {
+  const ranked: { bucket: number; foldedLength: number; entry: SearchEntry }[] = [];
+  for (const entry of matches) {
+    const rank = mentionMatchRank(entry, term);
+    if (rank !== undefined) {
+      ranked.push({ ...rank, entry });
+    }
+  }
+  ranked.sort(
+    (left, right) =>
+      left.bucket - right.bucket ||
+      left.foldedLength - right.foldedLength ||
+      compareNodeId(left.entry.node, right.entry.node),
+  );
+  const entries: SearchEntry[] = [];
+  const seen = new Set<NodeId>();
+  for (const { entry } of ranked) {
+    if (seen.has(entry.node)) {
+      continue;
+    }
+    if (!preFiltered && !isInlineMentionSuggestionCandidate(graph, resolvedHost, entry.node)) {
+      continue;
+    }
+    seen.add(entry.node);
+    entries.push(entry);
+    if (entries.length >= limit) {
+      break;
+    }
+  }
+  return entries;
 }
 
-function matchRank(entry: SearchEntry, term: string): number | undefined {
-  const name = foldSearchText(entry.name);
-  if (name === term) {
-    return 0;
+function compareNodeId(left: NodeId, right: NodeId): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function mentionMatchRank(entry: SearchEntry, term: string): { bucket: number; foldedLength: number } | undefined {
+  const folded = foldSearchText(entry.name);
+  const foldedLength = Array.from(folded).length;
+  if (folded === term) {
+    return { bucket: 0, foldedLength };
   }
-  if (name.startsWith(term)) {
-    return 1;
+  if (folded.startsWith(term)) {
+    return { bucket: 1, foldedLength };
   }
-  if (name.includes(term)) {
-    return 2;
+  if (folded.includes(term)) {
+    return { bucket: 2, foldedLength };
   }
-  return entry.tags.some((tag) => foldSearchText(tag).includes(term)) ? 3 : undefined;
+  return entry.tags.some((tag) => foldSearchText(tag).includes(term)) ? { bucket: 3, foldedLength } : undefined;
 }
