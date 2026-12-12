@@ -11,30 +11,28 @@ import {
   isRowEffectivelySelected,
   pruneSelection,
   resolveTopLevelRows,
-  selectAllVisibleRows,
   selectionPaths,
   selectSinglePath,
   setContextAnchor,
   setCursor,
   type OutlineSelection,
 } from "./outline-selection.ts";
-import {
-  buildPaneNavigationModel,
-  resolvePaneVerticalTarget,
-  stepPaneSelection,
-  type PaneNavigationModel,
-} from "./pane-navigation.ts";
+import { buildPaneNavigationModel, resolvePaneVerticalTarget, type PaneNavigationModel } from "./pane-navigation.ts";
 import {
   buildPaneRowsTarget,
   compareDomOrder,
   createPaneFocusScope,
   dismissTextCaret,
-  reconcilePaneSelection,
-  resolveRowClickSelection,
   shouldClearPaneSelectionOnFocus,
   type PaneSelectionOptions,
   type RegisteredPaneView,
 } from "./pane-rows-target.ts";
+import {
+  reconcilePaneSelection,
+  resolveRowClickSelection,
+  selectAllInPane,
+  stepPaneSelection,
+} from "./pane-selection-range.ts";
 import { useOutlineMarquee } from "./use-outline-marquee.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
 
@@ -154,12 +152,8 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   const selectAll = useCallback(
     (row?: TreeRow) => {
       const model = getModel();
-      const currentKey = row?.pathKey ?? focusedPathKeyRef.current;
-      const entry = currentKey === undefined ? undefined : model.byPathKey.get(currentKey);
-      const rows =
-        (entry === undefined ? undefined : model.slicesById.get(entry.viewId)?.visible) ??
-        model.spine.map((e) => e.row);
-      setSelection((cur) => selectAllVisibleRows(pruneSelection(cur, rows), rows, currentKey));
+      const key = row?.pathKey ?? focusedPathKeyRef.current;
+      setSelection((cur) => selectAllInPane(cur, model, key));
       window.getSelection()?.removeAllRanges();
     },
     [getModel],
@@ -247,16 +241,20 @@ export function usePaneSelection(options: PaneSelectionOptions) {
         event.stopPropagation();
         dismissTextCaret();
       }
-      const next = resolveRowClickSelection(getModel(), selectionRef.current, focusedPathKeyRef.current, row.pathKey, {
-        shift,
-        toggle,
-      });
+      const next = resolveRowClickSelection(
+        replica,
+        getModel(),
+        selectionRef.current,
+        focusedPathKeyRef.current,
+        row.pathKey,
+        { shift, toggle },
+      );
       if (next !== undefined) {
         setSelection(next);
       }
       focusedPathKeyRef.current = row.pathKey;
     },
-    [activatePane, focusController, getModel],
+    [activatePane, focusController, getModel, replica],
   );
 
   const { onViewRootMouseDown } = useOutlineMarquee({

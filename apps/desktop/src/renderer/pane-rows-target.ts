@@ -2,7 +2,7 @@
 
 import type { RefObject } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
-import { setItemSelection, type FocusScope } from "@cairn/input";
+import type { FocusScope } from "@cairn/input";
 import type { CommandHostApi, SurfaceScopeData } from "./command-host-types.ts";
 import type { HiddenFieldCommands, OutlineRowsTarget, RegistryCommandId } from "./commands/types.ts";
 import type { FocusController } from "./focus-controller.ts";
@@ -10,16 +10,14 @@ import type { LineRange } from "./line-editor.tsx";
 import { dispatchSelectedRowsKeyDown, type ActionContext } from "./outline-actions.ts";
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
 import {
-  clearSelection,
   hasSelection,
   pruneSelection,
   resolveSelectedRows,
   resolveTopLevelRows,
   shouldClearSelectionOnFocusTarget,
-  toggleSelectedPath,
   type OutlineSelection,
 } from "./outline-selection.ts";
-import { isSideSlot, selectPaneRange, type PaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
+import { isSideSlot, type PaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
 import type { NodePath, TreeRow } from "./workspace-helpers.ts";
 
 export type RegisteredPaneView = PaneViewSlice &
@@ -118,47 +116,6 @@ export function shouldClearPaneSelectionOnFocus(
     isOwnRowTextbox,
     rowPathKey: isOwnRowTextbox ? rowEl.dataset.outlineRow : undefined,
   });
-}
-
-export function resolveRowClickSelection(
-  model: PaneNavigationModel,
-  current: OutlineSelection,
-  focusedPathKey: string | undefined,
-  rowPathKey: string,
-  modifiers: Readonly<{ shift: boolean; toggle: boolean }>,
-): OutlineSelection | undefined {
-  if (modifiers.shift) {
-    const anchor = (current.selection.kind === "items" ? current.selection.anchorKey : undefined) ?? focusedPathKey;
-    return selectPaneRange(model, anchor ?? rowPathKey, rowPathKey, current);
-  }
-  if (modifiers.toggle) {
-    return toggleSelectedPath(
-      pruneSelection(
-        current,
-        model.all.map((entry) => entry.row),
-      ),
-      rowPathKey,
-    );
-  }
-  return hasSelection(current) ? clearSelection(current) : undefined;
-}
-
-export function reconcilePaneSelection(
-  current: OutlineSelection,
-  allRows: readonly TreeRow[],
-  retainedPaths?: readonly string[],
-): Readonly<{ selection: OutlineSelection; focusKey?: string }> {
-  if (retainedPaths !== undefined) {
-    const retainedSet = new Set(retainedPaths);
-    const paths = allRows.filter((row) => retainedSet.has(row.pathKey)).map((row) => row.pathKey);
-    if (paths.length > 0) {
-      return {
-        selection: setItemSelection(current, paths, "forward", paths[0], paths.at(-1)),
-        focusKey: paths.at(-1),
-      };
-    }
-  }
-  return { selection: pruneSelection(current, allRows) };
 }
 
 export function createPaneFocusScope(
