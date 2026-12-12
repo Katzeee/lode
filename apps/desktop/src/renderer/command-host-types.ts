@@ -15,20 +15,16 @@ import type {
   RegistryCommandId,
 } from "./commands/types.ts";
 import type { InlineTrigger } from "./inline-trigger.ts";
-import type { LineRange } from "./line-editor-events.ts";
 import type { InlineAnchorRect, InlineCompletionAccepted } from "./use-inline-completion-host.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type SurfaceScopeData = Readonly<{
-  hostRowPathKey?: string;
-  slot?: string;
   hasSelection?: () => boolean;
   getTarget?: () => CommandTarget | undefined;
   getView?: () => CommandViewContext | undefined;
   copySelectedRows?: (event: ClipboardEvent) => boolean;
   clearSelection?: () => void;
-  focusEdge?: (edge: "first" | "last", range?: LineRange) => boolean;
 }>;
 
 export type CommandHostApi = Readonly<{

@@ -17,13 +17,23 @@ import type { ActionContext } from "./outline-actions.ts";
 import { parentPathPrefix, remapMovedSelectionPaths } from "./outline-selection.ts";
 import { runsTextLength, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
 
-export function nextNonDescendant(visible: readonly TreeRow[], index: number, depth: number): TreeRow | undefined {
+export function nextNonDescendant(
+  visible: readonly TreeRow[],
+  index: number,
+  depth: number,
+  ancestorPathKey?: string,
+): TreeRow | undefined {
   if (index < 0) {
     return undefined;
   }
+  const prefix = ancestorPathKey === undefined ? undefined : `${ancestorPathKey}/`;
   for (let i = index + 1; i < visible.length; i++) {
     const candidate = visible[i];
-    if (candidate !== undefined && candidate.depth <= depth) {
+    if (
+      candidate !== undefined &&
+      candidate.depth <= depth &&
+      (prefix === undefined || !candidate.pathKey.startsWith(prefix))
+    ) {
       return candidate;
     }
   }
@@ -131,7 +141,7 @@ export function runBatchDelete(rows: readonly TreeRow[], context: ActionContext)
   const firstIndex = visibleIndex.get(first.pathKey) ?? visibleIndex.get(first.key) ?? -1;
   const lastIndex = visibleIndex.get(last.pathKey) ?? visibleIndex.get(last.key) ?? -1;
   const previous = firstIndex > 0 ? visible[firstIndex - 1] : undefined;
-  const next = nextNonDescendant(visible, lastIndex, last.depth);
+  const next = nextNonDescendant(visible, lastIndex, last.depth, last.pathKey);
   const target = previous ?? next;
   const caret = previous === undefined ? 0 : runsTextLength(previous.line.name);
   const changed = replica.execute(

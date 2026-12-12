@@ -18,7 +18,7 @@ import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { OutlineRowsTarget } from "./commands/types.ts";
 import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
-import { FocusScopeParentProvider } from "./focus-scope.tsx";
+import { PaneViewParentProvider } from "./focus-scope.tsx";
 import type { InlineTrigger } from "./inline-trigger.ts";
 import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
 import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
@@ -41,7 +41,6 @@ import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RowInteractionHandlers = Readonly<{
-  treeScopeId: string;
   onKeyIntercept: (event: KeyboardEvent) => boolean;
   onInlineTrigger: (
     editorId: symbol,
@@ -197,7 +196,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
   ) : undefined;
   const rowContent = isHorizontalTuple ? (
     <Outline.Property label={editor} trailing={validationBadge}>
-      <FocusScopeParentProvider value={{ scopeId: interactions.treeScopeId, hostRowPathKey: pathKey, slot: "value" }}>
+      <PaneViewParentProvider value={{ hostRowPathKey: pathKey, slot: "value" }}>
         <FieldValueControl
           closing={closing}
           context={insideSearch ? "search" : isTemplateOrConfig ? "template" : "outline"}
@@ -205,7 +204,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
           tupleAddress={line.node}
           tuplePath={path}
         />
-      </FocusScopeParentProvider>
+      </PaneViewParentProvider>
     </Outline.Property>
   ) : (
     editor
@@ -228,9 +227,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
   ) : undefined;
   const childTemplateOrConfig = isTemplateOrConfig || insideSearch || line.isSupertag;
   const childContent = isHorizontalTuple ? undefined : (
-    <FocusScopeParentProvider
-      value={{ scopeId: interactions.treeScopeId, hostRowPathKey: pathKey, slot: "child-view" }}
-    >
+    <PaneViewParentProvider value={{ hostRowPathKey: pathKey, slot: "child-view" }}>
       <OutlineRowChildren
         availableOptional={availableOptional}
         childTemplateOrConfig={childTemplateOrConfig}
@@ -254,7 +251,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
         renderPlaceholder={renderPlaceholder}
         row={row}
       />
-    </FocusScopeParentProvider>
+    </PaneViewParentProvider>
   );
 
   return (

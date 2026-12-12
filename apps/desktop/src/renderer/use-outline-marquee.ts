@@ -1,4 +1,4 @@
-// Purpose: Runs unified inside-outline and blank-page-margin marquee drag selection for an outline or table surface.
+// Purpose: Runs unified Pane-wide marquee drag selection across spine rows, supporting inside-row and blank-page starts with strict text/item mutual exclusion.
 
 import { useCallback, useEffect, type MouseEvent as ReactMouseEvent, type RefObject } from "react";
 import { setItemSelection } from "@cairn/input";
@@ -27,26 +27,24 @@ const MARQUEE_BLOCKED_SELECTOR = [
 ].join(", ");
 
 type Options = Readonly<{
-  rootRef: RefObject<HTMLDivElement | null>;
-  visibleIndexRef: RefObject<ReadonlyMap<string, number>>;
+  paneRef: RefObject<HTMLDivElement | null>;
+  getSpineKeys: () => ReadonlySet<string>;
   selectionRef: RefObject<OutlineSelection>;
-  allowPageMarquee: boolean;
-  onActivateSurface: () => void;
+  onActivatePane: () => void;
   dismissTextCaret: () => void;
   setRawSelection: (updater: (current: OutlineSelection) => OutlineSelection) => void;
 }>;
 
 export function useOutlineMarquee({
-  rootRef,
-  visibleIndexRef,
+  paneRef,
+  getSpineKeys,
   selectionRef,
-  allowPageMarquee,
-  onActivateSurface,
+  onActivatePane,
   dismissTextCaret,
   setRawSelection,
 }: Options) {
   const beginMarqueeDrag = useCallback(
-    (nativeEvent: MouseEvent, startedOutsideRoot: boolean) => {
+    (nativeEvent: MouseEvent, startedOutsideRows: boolean) => {
       if (
         nativeEvent.button !== 0 ||
         nativeEvent.shiftKey ||
@@ -60,31 +58,36 @@ export function useOutlineMarquee({
       if (target?.closest(MARQUEE_BLOCKED_SELECTOR) !== null) {
         return;
       }
-      const container = rootRef.current;
-      if (container === null || (startedOutsideRoot && container.contains(target))) {
+      const container = paneRef.current;
+      if (container === null) {
         return;
       }
-      const findOwnRowKey = (el: HTMLElement | null): string | undefined => {
+      const spineKeys = getSpineKeys();
+      if (spineKeys.size === 0) {
+        return;
+      }
+      const findEnclosingSpineRowKey = (el: HTMLElement | null): string | undefined => {
         let current = el?.closest<HTMLElement>("[data-outline-row]") ?? null;
         while (current !== null && container.contains(current)) {
           const key = current.dataset.outlineRow;
-          if (key !== undefined && visibleIndexRef.current.has(key)) {
+          if (key !== undefined && spineKeys.has(key)) {
             return key;
           }
           current = current.parentElement?.closest<HTMLElement>("[data-outline-row]") ?? null;
         }
         return undefined;
       };
-      const startedInTextbox = !startedOutsideRoot && target?.closest('[role="textbox"]') !== null;
-      const startRowKey = startedOutsideRoot ? undefined : findOwnRowKey(target);
+      const startedInTextbox = !startedOutsideRows && target?.closest('[role="textbox"]') !== null;
+      const startRowKey = startedOutsideRows ? undefined : findEnclosingSpineRowKey(target);
       const startY = nativeEvent.clientY;
       let dragActive = false;
 
-      const collectRowBounds = (): RowVerticalBounds[] => {
+      const collectSpineBounds = (): RowVerticalBounds[] => {
+        const liveSpine = getSpineKeys();
         const bounds: RowVerticalBounds[] = [];
         for (const el of container.querySelectorAll<HTMLElement>("[data-outline-row]")) {
           const pathKey = el.dataset.outlineRow;
-          if (pathKey !== undefined && visibleIndexRef.current.has(pathKey)) {
+          if (pathKey !== undefined && liveSpine.has(pathKey)) {
             const rect = el.getBoundingClientRect();
             bounds.push({ pathKey, top: rect.top, bottom: rect.bottom });
           }
@@ -97,7 +100,7 @@ export function useOutlineMarquee({
           return;
         }
         const hits = intersectingRowPathKeys(
-          collectRowBounds(),
+          collectSpineBounds(),
           Math.min(startY, moveEvent.clientY),
           Math.max(startY, moveEvent.clientY),
         );
@@ -109,7 +112,7 @@ export function useOutlineMarquee({
           }
           dragActive = true;
           dismissTextCaret();
-          onActivateSurface();
+          onActivatePane();
         }
         if (hits.length === 0) {
           setRawSelection((existing) => clearSelection(existing));
@@ -129,7 +132,7 @@ export function useOutlineMarquee({
       };
 
       const onMouseUp = () => {
-        if (startedOutsideRoot && !dragActive && hasSelection(selectionRef.current)) {
+        if (startedOutsideRows && !dragActive && hasSelection(selectionRef.current)) {
           setRawSelection((existing) => clearSelection(existing));
         }
         cleanup();
@@ -152,10 +155,10 @@ export function useOutlineMarquee({
       document.addEventListener("mouseup", onMouseUp);
       document.addEventListener("keydown", onDragKeyDown, true);
     },
-    [dismissTextCaret, onActivateSurface, rootRef, selectionRef, setRawSelection, visibleIndexRef],
+    [dismissTextCaret, getSpineKeys, onActivatePane, paneRef, selectionRef, setRawSelection],
   );
 
-  const onRootMouseDown = useCallback(
+  const onViewRootMouseDown = useCallback(
     (event: ReactMouseEvent<HTMLDivElement>) => {
       event.stopPropagation();
       beginMarqueeDrag(event.nativeEvent, false);
@@ -163,25 +166,25 @@ export function useOutlineMarquee({
     [beginMarqueeDrag],
   );
 
-  // Starting a pointer drag in blank page margin/whitespace outside Outline.Root shares the exact same marquee pipeline.
+  // Starting a drag in blank <main> whitespace outside any outline row shares the exact same marquee pipeline.
   useEffect(() => {
-    if (!allowPageMarquee) {
-      return;
-    }
-    const pageHost = rootRef.current?.closest<HTMLElement>("main");
+    const pageHost = paneRef.current?.closest<HTMLElement>("main");
     if (pageHost == null) {
       return;
     }
-    const onPageMouseDown = (event: MouseEvent) => {
+    const onMainMouseDown = (event: MouseEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null;
-      if (target !== null && target.closest("[data-outline-row]") !== null) {
+      if (
+        target !== null &&
+        (paneRef.current?.contains(target) === true || target.closest("[data-outline-row]") !== null)
+      ) {
         return;
       }
       beginMarqueeDrag(event, true);
     };
-    pageHost.addEventListener("mousedown", onPageMouseDown);
-    return () => pageHost.removeEventListener("mousedown", onPageMouseDown);
-  }, [allowPageMarquee, beginMarqueeDrag, rootRef]);
+    pageHost.addEventListener("mousedown", onMainMouseDown);
+    return () => pageHost.removeEventListener("mousedown", onMainMouseDown);
+  }, [beginMarqueeDrag, paneRef]);
 
-  return { onRootMouseDown };
+  return { onViewRootMouseDown };
 }

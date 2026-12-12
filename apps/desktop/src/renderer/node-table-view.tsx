@@ -14,7 +14,7 @@ import {
 } from "@lode/core";
 import { Outline, Table, Text } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
-import { FocusScopeParentProvider } from "./focus-scope.tsx";
+import { PaneViewParentProvider } from "./focus-scope.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { TableFieldColumnHead, TableTitleHead } from "./node-table-header.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
@@ -111,16 +111,14 @@ const NodeTableRow = memo(function NodeTableRowImpl({
       </Table.Cell>
       {cells.map((cell) => (
         <Table.Cell key={cell.fieldId} minWidth="sm">
-          <FocusScopeParentProvider
-            value={{ scopeId: interactions.treeScopeId, hostRowPathKey: row.pathKey, slot: `cell:${cell.fieldId}` }}
-          >
+          <PaneViewParentProvider value={{ hostRowPathKey: row.pathKey, slot: `cell:${cell.fieldId}` }}>
             <TableFieldCell
               fieldId={cell.fieldId}
               rowPath={row.path}
               tupleAddress={cell.address}
               tupleDefinition={cell.definition}
             />
-          </FocusScopeParentProvider>
+          </PaneViewParentProvider>
         </Table.Cell>
       ))}
       <Table.Cell />

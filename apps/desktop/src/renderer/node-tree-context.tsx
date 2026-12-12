@@ -1,4 +1,4 @@
-// Purpose: Provides pane-scoped node UI state (path-keyed expansion, FocusController, Pane FocusScope for cross-view navigation, drafts, and reference paste).
+// Purpose: Provides pane-scoped node UI state (path-keyed expansion, FocusController, unified Pane selection & vertical navigation, drafts, and reference paste).
 
 import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
 import { isProjected, type NodeAddress, type PasteOutlineOptions, type Workspace } from "@lode/core";
@@ -6,7 +6,6 @@ import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { FocusController } from "./focus-controller.ts";
-import { FocusScopeParentProvider, usePaneScope, type PaneChildViewEntry } from "./focus-scope.tsx";
 import type { InlineSession, InlineTrigger } from "./inline-trigger.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
 import { runWorkspaceHistory } from "./outline-actions.ts";
@@ -14,6 +13,7 @@ import { pasteClipboardRow } from "./reference-dialogs.tsx";
 import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
 import { useNodeTreeFocus } from "./use-node-tree-focus.ts";
 import { usePaneEphemeralState, type PaneEphemeralState } from "./use-pane-ephemeral-state.ts";
+import { usePaneSelection, type PaneSelectionController } from "./use-pane-selection.ts";
 import {
   extendPath,
   pathKeyOf,
@@ -26,16 +26,15 @@ import {
 export { draftFocusKey } from "./focus-controller.ts";
 
 export type NodeTreePane = PaneEphemeralState &
+  PaneSelectionController &
   Readonly<{
     replica: Workspace;
     paneRoot: NodeAddress;
-    paneScopeId: string;
     closing: boolean;
     isTrashRoot: boolean;
     isSchemaRoot: boolean;
     focusController: FocusController;
     draftPathKey: string | undefined;
-    registerPaneView: (entry: PaneChildViewEntry) => () => void;
     directFocus: (
       node: NodeAddress,
       offset: number,
@@ -112,7 +111,7 @@ export function NodeTreeProvider({
 }: NodeTreeProviderProps) {
   const { t } = useI18n();
   const host = useCommandHost();
-  const { paneScopeId, registerPaneView } = usePaneScope(host.scopeRegistry);
+  const paneRef = useRef<HTMLDivElement>(null);
   const markPendingRef = useRef<() => void>(() => undefined);
   const ephemeral = usePaneEphemeralState(replica, paneRoot, initialExpanded, () => markPendingRef.current());
   const focus = useNodeTreeFocus({
@@ -226,20 +225,36 @@ export function NodeTreeProvider({
     [focus, host, replica],
   );
 
-  const paneScopeParent = useMemo(() => ({ scopeId: paneScopeId }), [paneScopeId]);
+  const paneSel = usePaneSelection({
+    host,
+    replica,
+    paneRoot,
+    paneRef,
+    isTrashRoot,
+    focusController: focus.focusController,
+    hiddenFieldCommands: ephemeral.hiddenFieldCommands,
+    directFocus: focus.directFocus,
+    moveFocusVerticalPath: focus.moveFocusVerticalPath,
+    resetGoal: focus.resetGoal,
+    setExpanded: ephemeral.setExpanded,
+    setQueryEditorOpen: ephemeral.setQueryEditorOpen,
+    toggleQueryEditor: ephemeral.toggleQueryEditor,
+    pasteAtRow,
+    onZoomOut: stableZoomOut,
+    onRestoreFromTrash: stableRestoreFromTrash,
+  });
 
   const value: NodeTreePane = useMemo(
     () => ({
       replica,
       paneRoot,
-      paneScopeId,
       closing,
       isTrashRoot,
       isSchemaRoot,
       ...ephemeral,
+      ...paneSel,
       focusController: focus.focusController,
       draftPathKey: focus.draftPathKey,
-      registerPaneView,
       directFocus: focus.directFocus,
       focusPath: focus.focusPath,
       moveFocusVertical: focus.moveFocusVertical,
@@ -259,14 +274,14 @@ export function NodeTreeProvider({
       history,
     }),
     // prettier-ignore
-    [closing, ephemeral, focus, handleInlineTrigger, history, isSchemaRoot, isTrashRoot, paneRoot, paneScopeId, pasteAtRow, pasteInParent, registerPaneView, replica, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
+    [closing, ephemeral, focus, handleInlineTrigger, history, isSchemaRoot, isTrashRoot, paneRoot, paneSel, pasteAtRow, pasteInParent, replica, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
   );
 
   return (
     <NodeTreePaneContext.Provider value={value}>
-      <FocusScopeParentProvider value={paneScopeParent}>
-        <div className="lode-pane-root">{children}</div>
-      </FocusScopeParentProvider>
+      <div className="lode-pane-root" ref={paneRef}>
+        {children}
+      </div>
     </NodeTreePaneContext.Provider>
   );
 }

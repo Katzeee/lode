@@ -12,10 +12,9 @@ import {
 import type { KeyEventLike } from "@cairn/input";
 import { isRegistryCommandId } from "./commands/registry.ts";
 import type { RegistryCommandId } from "./commands/types.ts";
-import { resolveOutlineVerticalTarget } from "./spatial-navigation.ts";
 import { matchCommand } from "./keybindings.ts";
 import type { LineAction, LineRange } from "./line-editor.tsx";
-import type { OutlineSelection } from "./outline-selection.ts";
+import { hasSelection, type OutlineSelection } from "./outline-selection.ts";
 import {
   extendPath,
   pathKeyOf,
@@ -165,9 +164,8 @@ export type ActionContext = Readonly<{
   selection?: OutlineSelection;
   selectedTopLevel: readonly TreeRow[];
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
-  moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
-  onEnterChildView?: (rowPathKey: string, edge: "first" | "last", range: LineRange) => boolean;
-  onBoundaryNavigate?: (direction: "up" | "down", range: LineRange) => boolean;
+  moveFocusVertical?: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
+  navigateVertical?: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   executeCommand: (id: RegistryCommandId, row: TreeRow, range: LineRange) => boolean;
@@ -184,8 +182,7 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     selectedTopLevel,
     directFocus,
     moveFocusVertical,
-    onEnterChildView,
-    onBoundaryNavigate,
+    navigateVertical,
     resetGoal,
     executeCommand,
     onStepSelection,
@@ -194,7 +191,7 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
   const { line, path, key, pathKey, expanded } = row;
   const parentPath = path.slice(0, -1);
   const index = visibleIndex.get(pathKey) ?? visibleIndex.get(key) ?? -1;
-  const hasMulti = selectedTopLevel.length > 0;
+  const hasMulti = context.selection !== undefined ? hasSelection(context.selection) : selectedTopLevel.length > 0;
 
   if (action !== "outline.moveUp" && action !== "outline.moveDown") {
     resetGoal();
@@ -256,30 +253,28 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       if (hasMulti) {
         onClearSelection?.();
       }
-      const previous = resolveOutlineVerticalTarget(visible, pathKey, "up");
-      if (previous !== undefined) {
-        if (onEnterChildView?.(previous.pathKey, "last", range) === true) {
-          break;
-        }
-        moveFocusVertical(previous.line.node, "up", range, previous.pathKey);
+      if (navigateVertical !== undefined) {
+        navigateVertical(pathKey, "up", range);
         break;
       }
-      onBoundaryNavigate?.("up", range);
+      const previous = index > 0 ? visible[index - 1] : undefined;
+      if (previous !== undefined) {
+        moveFocusVertical?.(previous.line.node, "up", range, previous.pathKey);
+      }
       break;
     }
     case "outline.moveDown": {
       if (hasMulti) {
         onClearSelection?.();
       }
-      if (onEnterChildView?.(pathKey, "first", range) === true) {
+      if (navigateVertical !== undefined) {
+        navigateVertical(pathKey, "down", range);
         break;
       }
-      const next = resolveOutlineVerticalTarget(visible, pathKey, "down");
+      const next = index >= 0 ? visible[index + 1] : undefined;
       if (next !== undefined) {
-        moveFocusVertical(next.line.node, "down", range, next.pathKey);
-        break;
+        moveFocusVertical?.(next.line.node, "down", range, next.pathKey);
       }
-      onBoundaryNavigate?.("down", range);
       break;
     }
     case "outline.selectUp":

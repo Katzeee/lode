@@ -4,7 +4,6 @@ import { useCallback, useEffect, useId, useRef } from "react";
 import type { NodeAddress } from "@lode/core";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { CommandViewContext, PageHeaderTarget } from "./commands/types.ts";
-import { useParentScope } from "./focus-scope.tsx";
 
 export function usePageCommandContext(
   active: boolean,
@@ -40,7 +39,6 @@ export function usePageCommandContext(
  */
 export function useHeaderCommandSurface(target: PageHeaderTarget, view?: CommandViewContext): () => void {
   const { scopeRegistry } = useCommandHost();
-  const parentScope = useParentScope();
   const surfaceId = useId();
   const latestRef = useRef({ target, view });
   latestRef.current = { target, view };
@@ -49,13 +47,12 @@ export function useHeaderCommandSurface(target: PageHeaderTarget, view?: Command
     () =>
       scopeRegistry.register({
         id: surfaceId,
-        parentId: parentScope?.scopeId,
         data: {
           getTarget: () => latestRef.current.target,
           getView: () => latestRef.current.view,
         },
       }),
-    [parentScope?.scopeId, scopeRegistry, surfaceId],
+    [scopeRegistry, surfaceId],
   );
 
   return useCallback(() => {
