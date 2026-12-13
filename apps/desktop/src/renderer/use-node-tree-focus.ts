@@ -131,7 +131,7 @@ export function useNodeTreeFocus({
       direction: "up" | "down",
       range: LineRange,
       fallbackPathKey?: string,
-      options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
+      options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
     ): boolean => {
       const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
       if (options?.ignoreTargetX === true) {
@@ -145,6 +145,7 @@ export function useNodeTreeFocus({
         offset,
         targetX,
         fromDirection: direction,
+        verticalMode: options?.verticalMode,
         clampNormal: options?.clampNormal,
         sequence: ++focusSequence.current,
       });
@@ -158,6 +159,7 @@ export function useNodeTreeFocus({
           offset,
           targetX,
           fromDirection: direction,
+          verticalMode: options?.verticalMode,
           clampNormal: options?.clampNormal,
           sequence: ++focusSequence.current,
         });
@@ -168,8 +170,10 @@ export function useNodeTreeFocus({
   );
 
   const activateDraft = useCallback(
-    (parentPathKey: string) => {
-      goalColumn.current = undefined;
+    (parentPathKey: string, options?: Readonly<{ preserveGoal?: boolean }>) => {
+      if (options?.preserveGoal !== true) {
+        goalColumn.current = undefined;
+      }
       const key = draftFocusKey(parentPathKey);
       pendingCommitRef.current = true;
       setDraftPathKey(parentPathKey);

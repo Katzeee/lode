@@ -55,12 +55,12 @@ export type NodeTreePane = PaneEphemeralState &
       direction: "up" | "down",
       range: LineRange,
       fallbackPathKey?: string,
-      options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
+      options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
     ) => boolean;
     needsCaretX: () => boolean;
     resetGoal: () => void;
     captureVerticalGoal: (range: LineRange) => void;
-    activateDraft: (parentPathKey: string) => void;
+    activateDraft: (parentPathKey: string, options?: Readonly<{ preserveGoal?: boolean }>) => void;
     clearDraft: () => void;
     pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
     pasteAtRow: (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => void;
@@ -243,6 +243,7 @@ export function NodeTreeProvider({
     directFocus: focus.directFocus,
     focusPath: focus.focusPath,
     moveFocusVerticalPath: focus.moveFocusVerticalPath,
+    captureVerticalGoal: focus.captureVerticalGoal,
     resetGoal: focus.resetGoal,
     setGoalStickyEnd: focus.setGoalStickyEnd,
     setExpanded: ephemeral.setExpanded,

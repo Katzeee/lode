@@ -7,6 +7,7 @@ import {
   type PaneNavigationModel,
   type PaneNavSite,
   type PaneRowEntry,
+  type PaneSideSlot,
   type PaneViewSlice,
 } from "./pane-navigation-types.ts";
 
@@ -61,6 +62,13 @@ function collectOrderedSideSlots(
       ordered.push(slot);
     }
   };
+  const hasTrigger = (base: PaneSideSlot): boolean => hostSideAux.some((aux) => aux.slot === `${base}:trigger`);
+  const addWithTrigger = (base: PaneSideSlot) => {
+    add(base);
+    if (hasTrigger(base)) {
+      add(`${base}:trigger`);
+    }
+  };
   for (const aux of hostSideAux) {
     if (aux.slot !== undefined && aux.slot.startsWith("tag:")) {
       add(aux.slot);
@@ -68,12 +76,12 @@ function collectOrderedSideSlots(
   }
   if (hostSlice.inTable && hostSlice.tableColumns !== undefined) {
     for (const fieldId of hostSlice.tableColumns) {
-      add(`cell:${fieldId}`);
+      addWithTrigger(`cell:${fieldId}`);
     }
   }
   for (const s of sideSlices) {
     if (isSideSlot(s.slot)) {
-      add(s.slot);
+      addWithTrigger(s.slot);
     }
   }
   for (const aux of hostSideAux) {

@@ -127,22 +127,21 @@ export function useOutlineDraft({
       const parentPathKey = pathKeyOf(parentPath);
       const key = draftFocusKey(parentPathKey);
       const isActive = pane.draftPathKey === parentPathKey;
-      const activateNow = () => {
+      const activateNow = (preserveGoal = false) => {
         if (closing) {
           return;
         }
         handlersRef.current.activateDraftSurface(key);
-        pane.activateDraft(parentPathKey);
+        pane.activateDraft(parentPathKey, preserveGoal ? { preserveGoal: true } : undefined);
       };
       return (
         <PaneSiteHost
           closing={closing}
           delegatesFocus={isActive}
-          onActivate={activateNow}
-          onEnterInsert={activateNow}
+          onEnterInsert={() => activateNow(false)}
           onFocusSite={(focusDefault) => {
             if (!closing && (!host.vimHost.enabled || host.vimHost.getMode() === "insert")) {
-              activateNow();
+              activateNow(true);
             } else {
               focusDefault();
             }

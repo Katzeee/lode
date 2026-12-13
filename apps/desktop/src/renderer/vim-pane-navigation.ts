@@ -16,13 +16,13 @@ import {
   type PaneNavLane,
 } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
-import { capturePaneFocusAnchor, resolvePaneFocusRecovery } from "./vim-pane-track.ts";
 import { lastGraphemeStartBefore, type VimTextSurface } from "./vim-surface.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 export type PaneNavMemory = Readonly<{
   readLane: () => PaneNavLane | undefined;
   writeLane: (lane: PaneNavLane | undefined) => void;
+  captureGoal: (caretOffset: number | undefined) => void;
   resetGoal: () => void;
   setStickyEnd: () => void;
   verticalGoalCol: (caretOffset: number | undefined) => number;
@@ -37,6 +37,13 @@ export function createPaneNavMemory(env: PaneVimAdapterEnv): PaneNavMemory {
       localLane = lane;
       env.setNavLane?.(lane);
     },
+    captureGoal: (caretOffset) => {
+      if (caretOffset === undefined) {
+        return;
+      }
+      env.captureVerticalGoal?.({ start: caretOffset, end: caretOffset });
+      localGoal ??= { column: caretOffset };
+    },
     resetGoal: () => {
       localGoal = undefined;
       env.resetGoal?.();
@@ -46,41 +53,15 @@ export function createPaneNavMemory(env: PaneVimAdapterEnv): PaneNavMemory {
       env.setGoalStickyEnd?.();
     },
     verticalGoalCol: (caretOffset) => {
-      if (env.resetGoal !== undefined) {
+      if (env.captureVerticalGoal !== undefined) {
         return caretOffset ?? 0;
       }
-      localGoal ??= { column: caretOffset ?? 0 };
-      return localGoal.stickyEnd ? Number.MAX_SAFE_INTEGER : localGoal.column;
+      if (caretOffset !== undefined) {
+        localGoal ??= { column: caretOffset };
+      }
+      return localGoal === undefined ? 0 : localGoal.stickyEnd ? Number.MAX_SAFE_INTEGER : localGoal.column;
     },
   };
-}
-
-export function runPaneHistorySteps(
-  env: PaneVimAdapterEnv,
-  liveCaretKey: string | undefined,
-  kind: "undo" | "redo",
-  count: number,
-): boolean {
-  const beforeModel = env.getModel();
-  const anchor = capturePaneFocusAnchor(env.replica, beforeModel, liveCaretKey);
-  let any = false;
-  for (let i = 0; i < Math.max(1, count); i++) {
-    if (!env.history(kind)) {
-      break;
-    }
-    any = true;
-  }
-  if (any && anchor !== undefined) {
-    const afterModel = env.getModel();
-    if (!afterModel.byPathKey.has(anchor.key)) {
-      const recovered = resolvePaneFocusRecovery(env.replica, afterModel, anchor);
-      if (recovered !== undefined) {
-        env.setFocusedPathKey(recovered);
-        env.focusPath(recovered, 0);
-      }
-    }
-  }
-  return any;
 }
 
 export type PaneVimNavCallbacks = Readonly<{
@@ -98,6 +79,7 @@ export type PaneVimNavCallbacks = Readonly<{
     fallbackKey: string | undefined,
     direction: "up" | "down",
     caretOffset: number | undefined,
+    verticalMode?: "logical" | "display",
   ) => boolean;
   extendVisualToKey: (model: PaneNavigationModel, targetKey: string) => boolean;
 }>;
@@ -146,6 +128,7 @@ export function runPaneVerticalStepMove(
   direction: "up" | "down",
   steps: number,
   caretOffset: number | undefined,
+  verticalMode: "logical" | "display" = "logical",
 ): boolean {
   const live = cb.liveSiteKey(model);
   if (live === undefined) {
@@ -154,7 +137,7 @@ export function runPaneVerticalStepMove(
       return false;
     }
     cb.writeLane(laneOfPaneSite(model, entry));
-    return cb.focusSiteVertical(model, entry, undefined, direction, 0);
+    return cb.focusSiteVertical(model, entry, undefined, direction, 0, verticalMode);
   }
   const activeLane = cb.readLane() ?? laneOfPaneSite(model, live) ?? { kind: "spine" };
   cb.writeLane(activeLane);
@@ -176,7 +159,36 @@ export function runPaneVerticalStepMove(
     cursor = resolvedKey;
     fallbackKey = target.fallbackPathKey;
   }
-  return cursor === live ? false : cb.focusSiteVertical(model, cursor, fallbackKey, direction, caretOffset);
+  return cursor === live
+    ? false
+    : cb.focusSiteVertical(model, cursor, fallbackKey, direction, caretOffset, verticalMode);
+}
+
+/** Steps `gj` / `gk` across adjacent Pane sites, consuming remaining counts inside newly entered wrapped editors. */
+export function runPaneDisplayVerticalMove(
+  cb: PaneVimNavCallbacks,
+  model: PaneNavigationModel,
+  direction: "up" | "down",
+  steps: number,
+  caretOffset: number | undefined,
+): boolean {
+  let moved = false;
+  let currentOffset = caretOffset;
+  for (let step = 0; step < steps; step++) {
+    if (step > 0) {
+      const curKey = cb.liveSiteKey(model);
+      if (curKey !== undefined && cb.env.stepWrappedVertical?.(curKey, direction) === true) {
+        moved = true;
+        continue;
+      }
+    }
+    if (!runPaneVerticalStepMove(cb, model, direction, 1, currentOffset, "display")) {
+      break;
+    }
+    currentOffset = undefined;
+    moved = true;
+  }
+  return moved;
 }
 
 export function runPaneWordMove(

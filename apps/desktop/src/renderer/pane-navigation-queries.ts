@@ -4,6 +4,7 @@ import type { NodeId, Workspace } from "@lode/core";
 import {
   laneOfPaneSite,
   paneSlotSiteKey,
+  tableFieldIdOfSlot,
   type PaneNavigationModel,
   type PaneNavLane,
   type PaneRowEntry,
@@ -65,7 +66,7 @@ function resolveSpineEntryForLane(
   if (lane.kind === "field-value" && targetSpine.row.isHorizontalTuple) {
     const mounted = findMountedSlotSite(model, targetSpine.pathKey, "value", direction);
     if (mounted !== undefined) {
-      return { ...mounted, crossedLane: fromSlot !== "value" };
+      return { ...mounted, crossedLane: fromSlot !== "value" && fromSlot !== "value:trigger" };
     }
     const values = replica.readOutline(targetSpine.row.line.node).rows;
     const picked = direction === "down" ? values[0]?.node : values.at(-1)?.node;
@@ -73,7 +74,7 @@ function resolveSpineEntryForLane(
       return {
         pathKey: pathKeyOf(extendPath(targetSpine.row.path, stableAddressKey(replica, picked))),
         fallbackPathKey: targetSpine.pathKey,
-        crossedLane: fromSlot !== "value",
+        crossedLane: fromSlot !== "value" && fromSlot !== "value:trigger",
       };
     }
   }
@@ -83,10 +84,14 @@ function resolveSpineEntryForLane(
       findMountedSlotSite(model, targetSpine.pathKey, slot, direction) ??
       resolveTableCellFallback(replica, targetSpine.row, lane.fieldId, direction, true);
     if (target !== undefined) {
-      return { ...target, crossedLane: fromSlot !== slot };
+      return { ...target, crossedLane: tableFieldIdOfSlot(fromSlot) !== lane.fieldId };
     }
   }
-  return { pathKey: targetSpine.pathKey, crossedLane: fromSlot === "value" || fromSlot.startsWith("cell:") };
+  return {
+    pathKey: targetSpine.pathKey,
+    crossedLane:
+      lane.kind !== "spine" || fromSlot === "value" || fromSlot === "value:trigger" || fromSlot.startsWith("cell:"),
+  };
 }
 
 function resolveTableCellNeighbor(
@@ -166,8 +171,8 @@ export function resolvePaneVerticalTarget(
     }
   }
 
-  if (site.slot.startsWith("cell:")) {
-    const fieldId = site.slot.slice("cell:".length) as NodeId;
+  const cellFieldId = tableFieldIdOfSlot(site.slot);
+  if (cellFieldId !== undefined) {
     const hostEntry = model.byPathKey.get(site.hostRowPathKey);
     const tableSlice = hostEntry === undefined ? undefined : model.slicesById.get(hostEntry.viewId);
     return tableSlice === undefined
@@ -177,7 +182,7 @@ export function resolvePaneVerticalTarget(
           model,
           tableSlice,
           site.hostRowPathKey,
-          fieldId,
+          cellFieldId,
           direction,
           options?.exitTable === true,
           options?.includeAuxSpine === true,

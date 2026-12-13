@@ -1,15 +1,13 @@
 // Purpose: Builds the pure, DOM-free VimOuterSurface adapter for any Pane (shared identically by Outline and Table) for navigation, Visual-Line selection, folding, and CRDT mutations.
 
-import type { NodeAddress, Workspace } from "@lode/core";
 import type { NavDirection } from "@cairn/input";
 import type { VimFoldAction } from "@cairn/input/vim";
-import type { LineRange } from "./line-editor.tsx";
-import { clearSelection, hasSelection, selectSinglePath, type OutlineSelection } from "./outline-selection.ts";
-import { laneOfPaneSite, type PaneNavigationModel, type PaneNavLane } from "./pane-navigation.ts";
+import { clearSelection, hasSelection, selectSinglePath } from "./outline-selection.ts";
+import { laneOfPaneSite, type PaneNavigationModel } from "./pane-navigation.ts";
 import { runPaneItemOperator, runPaneOpenRow, runPanePasteItems } from "./vim-pane-mutations.ts";
 import {
   createPaneNavMemory,
-  runPaneHistorySteps,
+  runPaneDisplayVerticalMove,
   runPaneHorizontalSlotMove,
   runPaneTreeMove,
   runPaneVerticalStepMove,
@@ -21,47 +19,14 @@ import {
   resolveSpatialTrackTargetIndex,
   resolveVisualOrNavTrack,
   swapPaneVisualAnchor,
+  type PaneVimAdapterEnv,
   type VisualLineSession,
 } from "./vim-pane-visual.ts";
-import { runPaneActivate, runPaneFold, runPaneJoinRows } from "./vim-pane-shift.ts";
+import { runPaneActivate, runPaneFold, runPaneHistorySteps, runPaneJoinRows } from "./vim-pane-shift.ts";
 import { clampTrackIndex, type PaneTrack } from "./vim-pane-track.ts";
 import type { VimOuterSurface } from "./vim-surface.ts";
 
-export type PaneVimAdapterEnv = Readonly<{
-  replica: Workspace;
-  paneRoot: NodeAddress;
-  isTrashRoot: boolean;
-  closing: () => boolean;
-  getModel: () => PaneNavigationModel;
-  getSelection: () => OutlineSelection;
-  setSelection: (next: OutlineSelection) => void;
-  /** Returns the currently live focused siteKey (row pathKey or control siteKey; undefined when unfocused). */
-  getFocusedPathKey: () => string | undefined;
-  /** Optional remembered siteKey used only when entering an unfocused Pane via non-extending navigation (j/k/gg/G/nG). */
-  getRememberedPathKey?: () => string | undefined;
-  setFocusedPathKey: (pathKey: string) => void;
-  getNavLane?: () => PaneNavLane | undefined;
-  setNavLane?: (lane: PaneNavLane | undefined) => void;
-  resetGoal?: () => void;
-  setGoalStickyEnd?: () => void;
-  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
-  moveFocusVerticalPath: (
-    pathKey: string,
-    direction: "up" | "down",
-    range: LineRange,
-    fallbackPathKey?: string,
-    options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
-  ) => boolean;
-  focusPath: (
-    pathKey: string,
-    offset: number,
-    end?: number,
-    options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
-  ) => void;
-  setExpanded: (pathKey: string, open: boolean) => void;
-  activateSite?: (siteKey: string) => boolean;
-  history: (action: "undo" | "redo") => boolean;
-}>;
+export type { PaneVimAdapterEnv } from "./vim-pane-visual.ts";
 
 /** Creates a VimOuterSurface bound to one Pane (serving Outline and Table uniformly). */
 export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
@@ -95,7 +60,6 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       ? sel.selection.focusKey
       : liveCaretKey(model);
   };
-
   const resolveTrack = (model: PaneNavigationModel, extend: boolean, useStickyLane: boolean) => {
     const owned = hasOwnedVisualSelection(model);
     if (extend && !owned) {
@@ -110,7 +74,6 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       stickyLane: useStickyLane ? nav.readLane() : undefined,
     });
   };
-
   const extendVisualToRow = (model: PaneNavigationModel, track: PaneTrack, targetKey: string): boolean => {
     if (!hasOwnedVisualSelection(model) || visualSession === undefined || !model.byPathKey.has(targetKey)) {
       visualSession = undefined;
@@ -121,17 +84,22 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     return true;
   };
 
+  const clearIfSelected = () => {
+    visualSession = undefined;
+    if (hasSelection(env.getSelection())) {
+      env.setSelection(clearSelection(env.getSelection()));
+    }
+  };
   const focusSiteVertical = (
     model: PaneNavigationModel,
     targetKey: string,
     fallbackKey: string | undefined,
     direction: "up" | "down",
     caretOffset: number | undefined,
+    verticalMode: "logical" | "display" = "logical",
   ): boolean => {
-    visualSession = undefined;
-    if (hasSelection(env.getSelection())) {
-      env.setSelection(clearSelection(env.getSelection()));
-    }
+    clearIfSelected();
+    nav.captureGoal(caretOffset);
     const col = nav.verticalGoalCol(caretOffset);
     env.setFocusedPathKey(targetKey);
     if (model.sitesByKey.get(targetKey)?.kind === "aux") {
@@ -139,13 +107,15 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       return true;
     }
     if (
-      !env.moveFocusVerticalPath(targetKey, direction, { start: col, end: col }, fallbackKey, { clampNormal: true })
+      !env.moveFocusVerticalPath(targetKey, direction, { start: col, end: col }, fallbackKey, {
+        clampNormal: true,
+        verticalMode,
+      })
     ) {
       env.focusPath(targetKey, col, undefined, { clampNormal: true, preserveGoal: true });
     }
     return true;
   };
-
   const moveToTrackIndex = (
     model: PaneNavigationModel,
     track: PaneTrack,
@@ -159,10 +129,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     if (extend) {
       return extendVisualToRow(model, track, targetRow.pathKey);
     }
-    visualSession = undefined;
-    if (hasSelection(env.getSelection())) {
-      env.setSelection(clearSelection(env.getSelection()));
-    }
+    clearIfSelected();
     nav.resetGoal();
     env.setFocusedPathKey(targetRow.pathKey);
     env.focusPath(targetRow.pathKey, 0, undefined, { clampNormal: true });
@@ -197,12 +164,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       return isReadOnly();
     },
     hasSelection: () => hasSelection(env.getSelection()),
-    clearSelection: () => {
-      visualSession = undefined;
-      if (hasSelection(env.getSelection())) {
-        env.setSelection(clearSelection(env.getSelection()));
-      }
-    },
+    clearSelection: clearIfSelected,
     onHorizontalTextMove: (kind) => {
       const model = env.getModel();
       const live = liveSiteKey(model);
@@ -231,6 +193,8 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       const targetIndex = resolveSpatialTrackTargetIndex(resolved.track, resolved.currentIndex, direction, steps);
       return targetIndex !== undefined && moveToTrackIndex(model, resolved.track, targetIndex, extend);
     },
+    moveDisplayVertical: (direction, count, caretOffset) =>
+      runPaneDisplayVerticalMove(navCallbacks, env.getModel(), direction, Math.max(1, count), caretOffset),
     moveWord: (motion, count, text) => runPaneWordMove(navCallbacks, motion, count, text),
     moveTree: (motion, count, extend, caretOffset) => runPaneTreeMove(navCallbacks, motion, count, extend, caretOffset),
     gotoLine: (line: number, extend: boolean): boolean => {
@@ -256,12 +220,12 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     },
     swapVisualAnchor: (): boolean => {
       const model = env.getModel();
-      if (!hasOwnedVisualSelection(model) || visualSession === undefined) {
-        visualSession = undefined;
-        return false;
-      }
-      const swapped = swapPaneVisualAnchor(env.getSelection(), visualSession);
+      const swapped =
+        hasOwnedVisualSelection(model) && visualSession !== undefined
+          ? swapPaneVisualAnchor(env.getSelection(), visualSession)
+          : undefined;
       if (swapped === undefined) {
+        visualSession = undefined;
         return false;
       }
       visualSession = swapped;

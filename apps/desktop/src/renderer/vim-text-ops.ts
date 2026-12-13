@@ -30,6 +30,34 @@ export function readVimCaretOffset(text: VimTextSurface | undefined): number | u
   return clampNormalOffset(snap.text, snap.head);
 }
 
+/** Executes `gj` / `gk` by stepping soft-wrapped visual lines one by one before crossing to adjacent Pane sites. */
+export function dispatchVimDisplayVerticalMove(
+  action: Extract<VimAction, { type: "display-vertical-move" }>,
+  text: VimTextSurface | undefined,
+  outer: VimOuterSurface | undefined,
+): VimExecutionOutcome {
+  if (action.extend) {
+    return {
+      applied: outer?.moveSpatial(action.direction, action.count, true, readVimCaretOffset(text)) ?? false,
+    };
+  }
+  const initialOffset = readVimCaretOffset(text);
+  let remaining = Math.max(1, action.count);
+  let moved = false;
+  while (remaining > 0 && text?.moveWrappedVertical?.(action.direction, false) === true) {
+    remaining--;
+    moved = true;
+  }
+  if (remaining > 0) {
+    const crossed =
+      outer?.moveDisplayVertical !== undefined
+        ? outer.moveDisplayVertical(action.direction, remaining, initialOffset)
+        : (outer?.moveSpatial(action.direction, remaining, false, initialOffset) ?? false);
+    moved = crossed || moved;
+  }
+  return { applied: moved };
+}
+
 /** Routes a Normal-mode `text-motion` across outer Pane word/slot navigation when applicable, else runs single-line motion and updates horizontal goal memory. */
 export function dispatchVimTextMotion(
   action: Extract<VimAction, { type: "text-motion" }>,

@@ -19,7 +19,7 @@ import {
 import { mountLineEditorView } from "./line-editor-view.ts";
 import { reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
-import { VIM_CURSOR_PLUGIN_KEY, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
+import { stepProseMirrorWrappedVertical, VIM_CURSOR_PLUGIN_KEY, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
 export type { Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
@@ -142,12 +142,25 @@ export function LineEditor(props: LineEditorProps) {
     if (controller === undefined || pathKey === undefined) {
       return;
     }
-    return controller.register(pathKey, props.focusNodeKey, (request) => {
-      const view = editor.current;
-      if (view !== null) {
-        applyEditorFocus(view, request);
-      }
-    });
+    return controller.register(
+      pathKey,
+      props.focusNodeKey,
+      (request) => {
+        const view = editor.current;
+        if (view !== null) {
+          applyEditorFocus(view, request);
+        }
+      },
+      (direction) => {
+        const view = editor.current;
+        if (view === null) {
+          return false;
+        }
+        const activeVim = current.current.vim;
+        const clampNormal = activeVim?.vimHost.enabled === true && activeVim.vimHost.getMode() !== "insert";
+        return stepProseMirrorWrappedVertical(view, direction, clampNormal);
+      },
+    );
   }, [props.focusController, props.focusPathKey, props.focusNodeKey]);
 
   useLayoutEffect(() => {

@@ -1973,6 +1973,218 @@ test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped displa
     strictEqual(focusedSiteKey, draftKey);
     press(" ");
     deepStrictEqual(activatedSites, [tagKey, draftKey]);
+
+    // `gg` and `G` from a standalone spine `draft` aux site jump cleanly to the first and last data rows.
+    press("g");
+    press("g");
+    strictEqual(focusedSiteKey, taskKey);
+    focusedSiteKey = draftKey;
+    press("G");
+    strictEqual(focusedSiteKey, plainKey);
+  } finally {
+    replica.close();
+  }
+});
+
+test("Vertical goal column survives crossing non-text controls on jj/↓↓, and counted gj/gk step display lines with reverse bottom-line entry", () => {
+  const replica = Workspace.create(1n);
+  try {
+    const home = replica.system.home;
+    const ownerTuple = replica.execute(createTuple, home, { name: "Owner" }, "Alice")!;
+    const alice = replica.readOutline(ownerTuple).rows[0]!.node;
+    const doneTuple = replica.execute(createTuple, home, { name: "Done" }, "")!;
+    const roleTuple = replica.execute(createTuple, home, { name: "Role" }, "Manager")!;
+    const manager = replica.readOutline(roleTuple).rows[0]!.node;
+    const wrapped = replica.execute(createWithText, home, [{ insert: "Line1_____Line2_____Line3_____" }])!;
+    const after = replica.execute(createWithText, home, [{ insert: "After" }])!;
+
+    const rootPath = [stableAddressKey(replica, home)];
+    const rootKey = pathKeyOf(rootPath);
+    const ownerPath = extendPath(rootPath, stableAddressKey(replica, ownerTuple));
+    const ownerKey = pathKeyOf(ownerPath);
+    const aliceKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, alice)));
+    const doneKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, doneTuple)));
+    const doneControlKey = paneSlotSiteKey(doneKey, "value");
+    const rolePath = extendPath(rootPath, stableAddressKey(replica, roleTuple));
+    const roleKey = pathKeyOf(rolePath);
+    const managerKey = pathKeyOf(extendPath(rolePath, stableAddressKey(replica, manager)));
+    const wrappedKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, wrapped)));
+    const afterKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, after)));
+
+    let focusedSiteKey: string | undefined = aliceKey;
+    let caretHead = 2; // 'i' in Alice
+    let selection: OutlineSelection = EMPTY_SELECTION;
+    let sharedGoal: { column: number; stickyEnd?: boolean } | undefined;
+    let wrapLine = 0; // 0, 1, 2 for the 3-line `wrapped` node
+
+    const getModel = () =>
+      buildPaneNavigationModel(
+        [
+          {
+            viewId: "root",
+            rootPathKey: rootKey,
+            slot: "root",
+            inTable: false,
+            visible: buildOutlineTree(replica, home, new Map(), { rootPath }).visible,
+            order: 0,
+          },
+          {
+            viewId: "val:owner",
+            hostRowPathKey: ownerKey,
+            slot: "value",
+            inTable: false,
+            visible: buildOutlineTree(replica, ownerTuple, new Map(), { rootPath: ownerPath }).visible,
+            order: 1,
+          },
+          {
+            viewId: "val:role",
+            hostRowPathKey: roleKey,
+            slot: "value",
+            inTable: false,
+            visible: buildOutlineTree(replica, roleTuple, new Map(), { rootPath: rolePath }).visible,
+            order: 2,
+          },
+        ],
+        [
+          {
+            siteKey: doneControlKey,
+            anchorPathKey: doneKey,
+            placement: "side-slot",
+            slot: "value",
+            kind: "checkbox",
+            order: 3,
+          },
+        ],
+      );
+
+    const stepWrappedOnKey = (siteKey: string, dir: "up" | "down"): boolean => {
+      if (siteKey !== wrappedKey) {
+        return false;
+      }
+      if (dir === "down" && wrapLine < 2) {
+        wrapLine++;
+        caretHead = wrapLine * 10 + (caretHead % 10);
+        return true;
+      }
+      if (dir === "up" && wrapLine > 0) {
+        wrapLine--;
+        caretHead = wrapLine * 10 + (caretHead % 10);
+        return true;
+      }
+      return false;
+    };
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedSiteKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedSiteKey = pathKey;
+      },
+      captureVerticalGoal: (range) => {
+        sharedGoal ??= { column: range.start };
+      },
+      resetGoal: () => {
+        sharedGoal = undefined;
+      },
+      setGoalStickyEnd: () => {
+        sharedGoal = { column: Number.MAX_SAFE_INTEGER, stickyEnd: true };
+      },
+      directFocus: (_node, offset, _end, pathKey) => {
+        sharedGoal = undefined;
+        if (pathKey !== undefined) {
+          focusedSiteKey = pathKey;
+        }
+        caretHead = offset;
+      },
+      moveFocusVerticalPath: (pathKey, dir, range, _fallback, options) => {
+        const goal = (sharedGoal ??= { column: range.start });
+        focusedSiteKey = pathKey;
+        if (pathKey === wrappedKey && options?.verticalMode === "display" && dir === "up") {
+          wrapLine = 2;
+          caretHead = 20 + Math.min(9, goal.column);
+        } else {
+          wrapLine = 0;
+          caretHead = goal.column;
+        }
+        return true;
+      },
+      stepWrappedVertical: stepWrappedOnKey,
+      focusPath: (pathKey, offset, _end, options) => {
+        if (options?.preserveGoal !== true) {
+          sharedGoal = undefined;
+        }
+        focusedSiteKey = pathKey;
+        caretHead = offset;
+      },
+      setExpanded: () => undefined,
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const activeText = (): VimTextSurface | undefined => {
+      const entry = focusedSiteKey === undefined ? undefined : getModel().byPathKey.get(focusedSiteKey);
+      if (entry === undefined) {
+        return undefined;
+      }
+      return {
+        id: focusedSiteKey!,
+        writable: true,
+        read: () => ({ text: plainText(entry.row.line.name), anchor: caretHead, head: caretHead }),
+        setSelection: (_a, head) => {
+          caretHead = head;
+        },
+        replaceRange: () => false,
+        moveWrappedVertical: (dir) => stepWrappedOnKey(focusedSiteKey!, dir),
+      };
+    };
+
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (seq: string) => {
+      for (const ch of seq) {
+        host.handleKeyDown(key(ch), { text: activeText(), outer });
+      }
+    };
+
+    // 1. `jj` across Checkbox control preserves goal column 2 (matching `2j`).
+    press("j");
+    strictEqual(focusedSiteKey, doneControlKey);
+    press("j");
+    strictEqual(focusedSiteKey, managerKey);
+    strictEqual(caretHead, 2);
+
+    // 2. `0 l gk` from `After` enters the 3-line wrapped node on visual line 3 col 1 (NOT line 1), and `2gk` reaches line 2.
+    focusedSiteKey = afterKey;
+    caretHead = 0;
+    sharedGoal = undefined;
+    press("0lgk");
+    strictEqual(focusedSiteKey, wrappedKey);
+    strictEqual(wrapLine, 2);
+    strictEqual(caretHead, 21);
+
+    focusedSiteKey = afterKey;
+    caretHead = 0;
+    sharedGoal = undefined;
+    press("0l2gk");
+    strictEqual(focusedSiteKey, wrappedKey);
+    strictEqual(wrapLine, 1);
+    strictEqual(caretHead, 11);
+
+    // 3. `2gj` from line 1 of the 3-line wrapped node moves to line 3 (same node), identical to pressing `gj` twice.
+    focusedSiteKey = wrappedKey;
+    wrapLine = 0;
+    caretHead = 1;
+    sharedGoal = undefined;
+    press("2gj");
+    strictEqual(focusedSiteKey, wrappedKey);
+    strictEqual(wrapLine, 2);
+    strictEqual(caretHead, 21);
   } finally {
     replica.close();
   }

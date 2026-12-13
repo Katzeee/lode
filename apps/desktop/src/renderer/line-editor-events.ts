@@ -20,7 +20,7 @@ import {
 import { inlineAnchorEdit, lineDelta, type AnchorEdit, type LineDelta } from "./line-document.ts";
 import type { LineAction } from "./line-shortcuts.ts";
 import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
-import type { LineEditorVimRuntime } from "./vim-prosemirror.ts";
+import { resolveVerticalFocusPos, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
 
 export type LineRange = { start: number; end: number; caretX?: number };
 export type FocusFallback = Readonly<{
@@ -36,6 +36,8 @@ export type Focus = {
   end?: number;
   targetX?: number;
   fromDirection?: "up" | "down";
+  /** "display" aligns reverse entry (`gk` / non-Vim `↑`) onto the bottom soft-wrapped line; "logical" uses node offset directly. */
+  verticalMode?: "logical" | "display";
   /** When true, clamps the collapsed caret to a valid Vim Normal grapheme start (never past the last grapheme). */
   clampNormal?: boolean;
   /** Optional target used on post-commit flush when the primary value target is not mounted. */
@@ -128,17 +130,10 @@ export function applyEditorFocus(view: EditorView, request: Focus): void {
   const maxPos = Math.max(1, view.state.doc.content.size - 1);
   let anchorPos = Math.min(Math.max(1, request.offset + 1), maxPos);
   let headPos = request.end === undefined ? anchorPos : Math.min(Math.max(1, request.end + 1), maxPos);
-  if (request.targetX !== undefined && maxPos > 1) {
-    try {
-      const edgeCoords = view.coordsAtPos(request.fromDirection === "up" ? maxPos : 1);
-      const resolved = view.posAtCoords({ left: request.targetX, top: (edgeCoords.top + edgeCoords.bottom) / 2 });
-      if (resolved !== null) {
-        anchorPos = Math.min(Math.max(1, resolved.pos), maxPos);
-        headPos = anchorPos;
-      }
-    } catch {
-      // Fall back to character offset when coordinates are unavailable.
-    }
+  const verticalPos = resolveVerticalFocusPos(view, request);
+  if (verticalPos !== undefined) {
+    anchorPos = verticalPos;
+    headPos = verticalPos;
   }
   if (request.clampNormal === true && request.end === undefined && maxPos > 1) {
     const text = view.state.doc.textBetween(1, maxPos, "", "\uFFFC");

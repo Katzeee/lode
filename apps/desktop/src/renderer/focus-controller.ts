@@ -3,11 +3,13 @@
 import type { Focus } from "./line-editor-events.ts";
 
 export type FocusHandler = (request: Focus) => void;
+export type WrappedVerticalStepper = (direction: "up" | "down") => boolean;
 
 type Registration = Readonly<{
   pathKey: string;
   nodeKey: string | undefined;
   apply: FocusHandler;
+  stepWrapped?: WrappedVerticalStepper;
 }>;
 
 function matchesTarget(request: Focus, pathKey: string, nodeKey: string | undefined): boolean {
@@ -32,8 +34,13 @@ export class FocusController {
   #pending: Focus | undefined;
   #applying = false;
 
-  register(pathKey: string, nodeKey: string | undefined, apply: FocusHandler): () => void {
-    const entry: Registration = { pathKey, nodeKey, apply };
+  register(
+    pathKey: string,
+    nodeKey: string | undefined,
+    apply: FocusHandler,
+    stepWrapped?: WrappedVerticalStepper,
+  ): () => void {
+    const entry: Registration = { pathKey, nodeKey, apply, stepWrapped };
     const previous = this.#byPathKey.get(pathKey);
     if (previous !== undefined) {
       this.#unlinkNodeKey(previous);
@@ -108,6 +115,11 @@ export class FocusController {
       }
     }
     return false;
+  }
+
+  /** Steps one soft-wrapped visual line inside a mounted editor at `pathKey`; returns false at the wrap boundary. */
+  stepWrappedVertical(pathKey: string, direction: "up" | "down"): boolean {
+    return this.#byPathKey.get(pathKey)?.stepWrapped?.(direction) ?? false;
   }
 
   /** Cancels a queued focus request when the user manually moves focus elsewhere. */

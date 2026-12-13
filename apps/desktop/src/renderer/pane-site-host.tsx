@@ -1,13 +1,19 @@
-// Purpose: Registers any non-row Pane auxiliary site (field controls, virtual drafts, hidden-field strips, optional-field menus, and supertag chips) with stable focus, activation, and unified Vim/normal keyboard routing.
+// Purpose: Registers any non-row Pane auxiliary site (field controls, virtual drafts, hidden-field strips, optional-field menus, and supertag chips) with stable focus, single primary-action activation, and unified Vim/normal keyboard routing.
 
 import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { useCommandHost } from "./command-host-context.tsx";
 import { usePaneViewParent } from "./focus-scope.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { isSideSlot, paneSlotSiteKey, type PaneAuxSite, type PaneAuxSiteKind } from "./pane-navigation.ts";
+import {
+  isSideSlot,
+  paneSlotSiteKey,
+  type PaneAuxSite,
+  type PaneAuxSiteKind,
+  type PaneAuxSlot,
+} from "./pane-navigation.ts";
 
 const FOCUSABLE_CONTROL_SELECTOR =
-  'button:not(:disabled), [role="checkbox"]:not([aria-disabled="true"]), [tabindex="0"]';
+  'button:not(:disabled):not([tabindex="-1"]), [role="checkbox"]:not([aria-disabled="true"]):not([tabindex="-1"]), [tabindex="0"]';
 
 export type PaneSiteHostProps = Readonly<{
   site: Omit<PaneAuxSite, "order"> & { order?: number };
@@ -17,9 +23,9 @@ export type PaneSiteHostProps = Readonly<{
   delegatesFocus?: boolean;
   /** Optional custom focus handler (e.g. virtual draft auto-activating its LineEditor outside Vim Normal mode). */
   onFocusSite?: (focusDefault: () => void) => void;
-  /** Activates this site (`Space` in Vim Normal or `Enter` on non-button elements). */
+  /** Activates this site (`Space` in Vim Normal or native button `Enter`). */
   onActivate?: () => boolean | void;
-  /** Enters inline text insertion (`i`/`a`/`I`/`A`/`Enter` in Vim Normal on draft or field placeholder). */
+  /** Enters inline text insertion (`i`/`a`/`I`/`A`/`Enter`/`Space` in Vim Normal on draft or field placeholder). */
   onEnterInsert?: () => void;
   /** Removes this item (`x` in Vim Normal, `Backspace`/`Delete` in non-Vim mode). */
   onRemove?: () => void;
@@ -56,6 +62,18 @@ export function PaneSiteHost({
 
   syncAuxSite(site);
 
+  const triggerEnterInsert = (): boolean => {
+    const cb = callbacksRef.current;
+    if (cb.closing || cb.onEnterInsert === undefined) {
+      return false;
+    }
+    cb.onEnterInsert();
+    if (host.vimHost.enabled) {
+      host.vimHost.controller.forceMode("insert");
+    }
+    return true;
+  };
+
   useLayoutEffect(() => {
     if (delegatesFocus) {
       return;
@@ -75,11 +93,19 @@ export function PaneSiteHost({
   useLayoutEffect(
     () =>
       registerSiteActivator(siteKey, () => {
-        if (callbacksRef.current.closing) {
+        const cb = callbacksRef.current;
+        if (cb.closing) {
           return false;
         }
-        if (callbacksRef.current.onActivate !== undefined) {
-          return callbacksRef.current.onActivate() !== false;
+        if (cb.onEnterInsert !== undefined) {
+          cb.onEnterInsert();
+          if (host.vimHost.enabled) {
+            host.vimHost.controller.forceMode("insert");
+          }
+          return true;
+        }
+        if (cb.onActivate !== undefined) {
+          return cb.onActivate() !== false;
         }
         const target = wrapperRef.current?.querySelector<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR);
         if (target === null || target === undefined) {
@@ -88,7 +114,7 @@ export function PaneSiteHost({
         target.click();
         return true;
       }),
-    [registerSiteActivator, siteKey],
+    [host.vimHost, registerSiteActivator, siteKey],
   );
 
   useLayoutEffect(
@@ -131,8 +157,7 @@ export function PaneSiteHost({
         ) {
           event.preventDefault();
           event.stopPropagation();
-          cb.onEnterInsert();
-          host.vimHost.controller.forceMode("insert");
+          triggerEnterInsert();
           return;
         }
         if (cb.onRemove !== undefined && event.key === "x") {
@@ -198,26 +223,29 @@ export function PaneSiteHost({
 export type PaneSideSlotHostProps = Readonly<{
   kind: Extract<PaneAuxSiteKind, "placeholder" | "checkbox" | "picker" | "date">;
   closing: boolean;
+  /** Optional secondary slot beside mounted value text (e.g. Option/Date trigger button next to value editor). */
+  subSlot?: "trigger";
   onEnterInsert?: () => void;
   children: ReactNode;
 }>;
 
-/** Convenience wrapper registering a field's side-slot control (`value` or `cell:*`) from the enclosing PaneViewParent context. */
-export function PaneSideSlotHost({ kind, closing, onEnterInsert, children }: PaneSideSlotHostProps) {
+/** Convenience wrapper registering a field's side-slot control (`value`, `cell:*`, or `:trigger`) from PaneViewParent context. */
+export function PaneSideSlotHost({ kind, closing, subSlot, onEnterInsert, children }: PaneSideSlotHostProps) {
   const parentInfo = usePaneViewParent();
   const slot = parentInfo !== undefined && isSideSlot(parentInfo.slot) ? parentInfo.slot : undefined;
   if (parentInfo === undefined || slot === undefined) {
     return <>{children}</>;
   }
+  const auxSlot: PaneAuxSlot = subSlot === undefined ? slot : `${slot}:${subSlot}`;
   return (
     <PaneSiteHost
       closing={closing}
       onEnterInsert={onEnterInsert}
       site={{
-        siteKey: paneSlotSiteKey(parentInfo.hostRowPathKey, slot),
+        siteKey: paneSlotSiteKey(parentInfo.hostRowPathKey, auxSlot),
         anchorPathKey: parentInfo.hostRowPathKey,
         placement: "side-slot",
-        slot,
+        slot: auxSlot,
         kind,
       }}
     >

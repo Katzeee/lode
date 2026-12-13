@@ -5,7 +5,7 @@ import type { TreeRow } from "./workspace-helpers.ts";
 
 export type PaneViewSlot = "root" | "child-view" | "value" | `cell:${NodeId}`;
 export type PaneSideSlot = Exclude<PaneViewSlot, "root" | "child-view">;
-export type PaneAuxSlot = PaneSideSlot | `tag:${string}`;
+export type PaneAuxSlot = PaneSideSlot | `${PaneSideSlot}:trigger` | `tag:${string}`;
 
 export type PaneAuxSiteKind =
   "placeholder" | "checkbox" | "picker" | "date" | "draft" | "hidden-field" | "optional-field" | "tag";
@@ -65,7 +65,7 @@ export type PaneNavSite =
       siteKey: string;
       aux: PaneAuxSite;
       hostRowPathKey: string;
-      slot: PaneViewSlot | `tag:${string}`;
+      slot: PaneViewSlot | PaneAuxSlot;
       inTable: boolean;
       spineSiteIndex?: number;
     }>;
@@ -112,6 +112,14 @@ export type PaneTabResolution =
 
 export const isSideSlot = (slot: PaneViewSlot): slot is PaneSideSlot => slot === "value" || slot.startsWith("cell:");
 
+export function tableFieldIdOfSlot(slot: string): NodeId | undefined {
+  if (!slot.startsWith("cell:")) {
+    return undefined;
+  }
+  const raw = slot.slice("cell:".length);
+  return (raw.endsWith(":trigger") ? raw.slice(0, -":trigger".length) : raw) as NodeId;
+}
+
 export const spinePosOf = (model: PaneNavigationModel, entry: PaneRowEntry): number | undefined =>
   entry.spineIndex ??
   (entry.hostRowPathKey === undefined ? undefined : model.byPathKey.get(entry.hostRowPathKey)?.spineIndex);
@@ -124,16 +132,17 @@ export function laneOfPaneSite(model: PaneNavigationModel, siteKey: string | und
   if (site === undefined) {
     return undefined;
   }
-  if (site.slot === "value") {
+  if (site.slot === "value" || site.slot === "value:trigger") {
     return { kind: "field-value" };
   }
-  if (site.slot.startsWith("cell:")) {
+  const fieldId = tableFieldIdOfSlot(site.slot);
+  if (fieldId !== undefined) {
     const hostEntry = model.byPathKey.get(site.hostRowPathKey);
     if (hostEntry !== undefined) {
       return {
         kind: "table-col",
         tableViewId: hostEntry.viewId,
-        fieldId: site.slot.slice("cell:".length) as NodeId,
+        fieldId,
       };
     }
   }

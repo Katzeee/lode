@@ -832,5 +832,52 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       },
     ]);
     assert.deepEqual(resolvePaneTabTarget(modelWithoutAux, emptyCheckboxKey, "next"), { kind: "consume" });
+
+    // Mounted field value + adjacent Option/Date trigger (`value:trigger`) is reachable via l/Tab/Shift+Tab and keeps field-value lane.
+    const ownerTriggerKey = paneSlotSiteKey(ownerKey, "value:trigger");
+    const modelWithTrigger = buildPaneNavigationModel(
+      [
+        {
+          viewId: "root",
+          rootPathKey: rootKey,
+          slot: "root",
+          inTable: false,
+          visible: buildRows(replica, home, rootPath),
+          order: 0,
+        },
+        viewSlice("owner-val", buildRows(replica, owner.tuple, ownerPath), {
+          hostRowPathKey: ownerKey,
+          slot: "value",
+          order: 1,
+        }),
+      ],
+      [
+        {
+          siteKey: ownerTriggerKey,
+          anchorPathKey: ownerKey,
+          placement: "side-slot",
+          slot: "value:trigger",
+          kind: "picker",
+          order: 2,
+        },
+      ],
+    );
+    assert.equal(resolvePaneHorizontalSlot(modelWithTrigger, ownerKey, "right")?.siteKey, aliceKey);
+    assert.equal(resolvePaneHorizontalSlot(modelWithTrigger, aliceKey, "right")?.siteKey, ownerTriggerKey);
+    assert.equal(resolvePaneHorizontalSlot(modelWithTrigger, ownerTriggerKey, "left")?.siteKey, aliceKey);
+    assert.deepEqual(resolvePaneTabTarget(modelWithTrigger, ownerKey, "next"), {
+      kind: "site",
+      site: modelWithTrigger.sitesByKey.get(aliceKey)!,
+    });
+    assert.deepEqual(resolvePaneTabTarget(modelWithTrigger, aliceKey, "next"), {
+      kind: "site",
+      site: modelWithTrigger.sitesByKey.get(ownerTriggerKey)!,
+    });
+    assert.deepEqual(resolvePaneTabTarget(modelWithTrigger, ownerTriggerKey, "prev"), {
+      kind: "site",
+      site: modelWithTrigger.sitesByKey.get(aliceKey)!,
+    });
+    assert.deepEqual(resolvePaneTabTarget(modelWithTrigger, ownerTriggerKey, "next"), { kind: "consume" });
+    assert.deepEqual(laneOfPaneSite(modelWithTrigger, ownerTriggerKey), { kind: "field-value" });
   });
 });

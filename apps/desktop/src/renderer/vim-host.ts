@@ -27,7 +27,12 @@ import type {
   VimOuterSurface,
   VimTextSurface,
 } from "./vim-surface.ts";
-import { dispatchVimTextMotion, executeVimTextAction, readVimCaretOffset } from "./vim-text-ops.ts";
+import {
+  dispatchVimDisplayVerticalMove,
+  dispatchVimTextMotion,
+  executeVimTextAction,
+  readVimCaretOffset,
+} from "./vim-text-ops.ts";
 
 export type DesktopVimHostOptions = Readonly<{
   enabled?: boolean;
@@ -257,12 +262,7 @@ export class DesktopVimHost {
         this.#settleInsertSession();
         return this.#runText(action, text);
       case "display-vertical-move":
-        return !action.extend && action.count === 1 && (text?.moveWrappedVertical?.(action.direction, false) ?? false)
-          ? { applied: true }
-          : {
-              applied:
-                outer?.moveSpatial(action.direction, action.count, action.extend, readVimCaretOffset(text)) ?? false,
-            };
+        return dispatchVimDisplayVerticalMove(action, text, outer);
       case "spatial-move":
         return {
           applied: outer?.moveSpatial(action.direction, action.count, action.extend, readVimCaretOffset(text)) ?? false,

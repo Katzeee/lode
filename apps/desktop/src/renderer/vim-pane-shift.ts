@@ -17,7 +17,7 @@ import type { VimExecutionOutcome, VimFoldAction } from "@cairn/input/vim";
 import { clearSelection, hasSelection, parentPathPrefix } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
-import { resolvePaneTrack } from "./vim-pane-track.ts";
+import { capturePaneFocusAnchor, resolvePaneFocusRecovery, resolvePaneTrack } from "./vim-pane-track.ts";
 import { pathKeyOf, plainText, runsTextLength, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
 
 function ancestorChainForRow(model: PaneNavigationModel, paneRoot: NodeAddress, row: TreeRow): NodeAddress[] {
@@ -253,4 +253,32 @@ export function runPaneActivate(
   }
   env.replica.execute(toggleDone, entry.row.line.node);
   return true;
+}
+
+export function runPaneHistorySteps(
+  env: PaneVimAdapterEnv,
+  liveCaretKey: string | undefined,
+  kind: "undo" | "redo",
+  count: number,
+): boolean {
+  const beforeModel = env.getModel();
+  const anchor = capturePaneFocusAnchor(env.replica, beforeModel, liveCaretKey);
+  let any = false;
+  for (let i = 0; i < Math.max(1, count); i++) {
+    if (!env.history(kind)) {
+      break;
+    }
+    any = true;
+  }
+  if (any && anchor !== undefined) {
+    const afterModel = env.getModel();
+    if (!afterModel.byPathKey.has(anchor.key)) {
+      const recovered = resolvePaneFocusRecovery(env.replica, afterModel, anchor);
+      if (recovered !== undefined) {
+        env.setFocusedPathKey(recovered);
+        env.focusPath(recovered, 0);
+      }
+    }
+  }
+  return any;
 }

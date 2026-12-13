@@ -43,6 +43,7 @@ export function buildPaneNavRuntime(
     setNavLane: args.setNavLane,
     setFocusedPathKey: args.setFocusedPathKey,
     clearSelection: args.clearSelection,
+    captureVerticalGoal: options.captureVerticalGoal,
     resetGoal: options.resetGoal,
     directFocus: options.directFocus,
     focusPath: options.focusPath,
@@ -156,6 +157,7 @@ export type PaneNavigationRuntime = Readonly<{
   setNavLane: (lane: PaneNavLane | undefined) => void;
   setFocusedPathKey: (pathKey: string) => void;
   clearSelection: () => void;
+  captureVerticalGoal: (range: LineRange) => void;
   resetGoal: () => void;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
   focusPath: (
@@ -169,7 +171,7 @@ export type PaneNavigationRuntime = Readonly<{
     direction: "up" | "down",
     range: LineRange,
     fallbackPathKey?: string,
-    options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
+    options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
   ) => boolean;
 }>;
 
@@ -179,6 +181,9 @@ export function runPaneVerticalNavigation(
   direction: "up" | "down",
   range: LineRange,
 ): boolean {
+  if (!rt.model.auxByKey.has(fromPathKey)) {
+    rt.captureVerticalGoal(range);
+  }
   const lane = rt.getNavLane() ?? laneOfPaneSite(rt.model, fromPathKey) ?? { kind: "spine" };
   rt.setNavLane(lane);
   const target = resolvePaneVerticalTarget(rt.replica, rt.model, fromPathKey, direction, {
@@ -197,6 +202,7 @@ export function runPaneVerticalNavigation(
   return rt.moveFocusVerticalPath(target.pathKey, direction, range, target.fallbackPathKey, {
     clampNormal: rt.isVimNormal,
     ignoreTargetX: target.crossedLane === true,
+    verticalMode: rt.isVimNormal ? "logical" : "display",
   });
 }
 

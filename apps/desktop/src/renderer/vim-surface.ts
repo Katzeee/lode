@@ -68,6 +68,7 @@ export type VimOuterSurface = Readonly<{
   hasSelection: () => boolean;
   clearSelection: () => void;
   moveSpatial: (direction: NavDirection, count: number, extend: boolean, caretOffset?: number) => boolean;
+  moveDisplayVertical?: (direction: "up" | "down", count: number, caretOffset?: number) => boolean;
   moveWord?: (motion: VimWordMotion, count: number, text: VimTextSurface) => boolean;
   moveTree?: (motion: VimTreeMotion, count: number, extend: boolean, caretOffset?: number) => boolean;
   onHorizontalTextMove?: (kind: "reset" | "sticky-end") => void;

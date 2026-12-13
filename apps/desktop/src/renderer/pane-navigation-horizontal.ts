@@ -80,21 +80,25 @@ export function resolvePaneTabTarget(
     return target === undefined ? { kind: "consume" } : { kind: "site", site: target };
   }
 
-  if (site.slot === "value") {
-    if (direction === "prev") {
-      const labelSite = model.sitesByKey.get(hostEntry.pathKey);
-      return labelSite === undefined ? { kind: "consume" } : { kind: "site", site: labelSite };
+  if (hostEntry.row.isHorizontalTuple) {
+    const isLabel = site.kind === "row" && site.siteKey === hostEntry.pathKey;
+    if (isLabel && direction === "prev") {
+      return undefined;
     }
-    return { kind: "consume" };
-  }
-  if (site.kind === "row" && site.entry.row.isHorizontalTuple && direction === "next") {
-    const rightSlot = resolvePaneHorizontalSlot(model, fromSiteKey, "right");
-    if (rightSlot === undefined) {
+    const tupleSlots = (model.horizontalSlotsByHost.get(hostEntry.pathKey) ?? []).filter(
+      (s) => !s.slot.startsWith("tag:"),
+    );
+    let idx = tupleSlots.findIndex((candidate) => candidate.siteKey === site.siteKey);
+    if (idx < 0) {
+      idx = tupleSlots.findIndex((candidate, i) => i > 0 && candidate.slot === site.slot);
+    }
+    const target = idx < 0 ? undefined : tupleSlots[idx + (direction === "next" ? 1 : -1)];
+    if (target === undefined) {
       return { kind: "consume" };
     }
-    return rightSlot.kind === "aux" && rightSlot.aux.kind === "placeholder"
-      ? { kind: "create-field-value", hostRow: site.entry.row }
-      : { kind: "site", site: rightSlot };
+    return isLabel && direction === "next" && target.kind === "aux" && target.aux.kind === "placeholder"
+      ? { kind: "create-field-value", hostRow: hostEntry.row }
+      : { kind: "site", site: target };
   }
 
   return undefined;

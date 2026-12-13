@@ -1,12 +1,51 @@
 // Purpose: Manages Vim Visual-Line session ownership, range extension, anchor swapping, and track resolution for Pane surfaces.
 
+import type { NodeAddress, Workspace } from "@lode/core";
 import type { NavDirection } from "@cairn/input";
 import { setItemSelection } from "@cairn/input";
+import type { LineRange } from "./line-editor.tsx";
 import type { OutlineSelection } from "./outline-selection.ts";
 import type { PaneNavigationModel, PaneNavLane } from "./pane-navigation.ts";
 import { selectPaneRange } from "./pane-selection-range.ts";
-import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
 import { clampTrackIndex, resolvePaneTrack, type PaneTrack } from "./vim-pane-track.ts";
+
+export type PaneVimAdapterEnv = Readonly<{
+  replica: Workspace;
+  paneRoot: NodeAddress;
+  isTrashRoot: boolean;
+  closing: () => boolean;
+  getModel: () => PaneNavigationModel;
+  getSelection: () => OutlineSelection;
+  setSelection: (next: OutlineSelection) => void;
+  /** Returns the currently live focused siteKey (row pathKey or aux siteKey; undefined when unfocused). */
+  getFocusedPathKey: () => string | undefined;
+  /** Optional remembered siteKey used only when entering an unfocused Pane via non-extending navigation (j/k/gg/G/nG). */
+  getRememberedPathKey?: () => string | undefined;
+  setFocusedPathKey: (pathKey: string) => void;
+  getNavLane?: () => PaneNavLane | undefined;
+  setNavLane?: (lane: PaneNavLane | undefined) => void;
+  captureVerticalGoal?: (range: LineRange) => void;
+  resetGoal?: () => void;
+  setGoalStickyEnd?: () => void;
+  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
+  moveFocusVerticalPath: (
+    pathKey: string,
+    direction: "up" | "down",
+    range: LineRange,
+    fallbackPathKey?: string,
+    options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
+  ) => boolean;
+  stepWrappedVertical?: (pathKey: string, direction: "up" | "down") => boolean;
+  focusPath: (
+    pathKey: string,
+    offset: number,
+    end?: number,
+    options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
+  ) => void;
+  setExpanded: (pathKey: string, open: boolean) => void;
+  activateSite?: (siteKey: string) => boolean;
+  history: (action: "undo" | "redo") => boolean;
+}>;
 
 export type VisualLineSession = Readonly<{
   originKey: string;
@@ -28,12 +67,17 @@ export function resolveVisualOrNavTrack(
 ): Readonly<{ track: PaneTrack; currentIndex: number }> | undefined {
   if (!extend) {
     const anchorKey = args.liveCaretKey ?? args.entryKey;
-    const anchorRowKey =
-      anchorKey === undefined
-        ? undefined
-        : model.byPathKey.has(anchorKey)
-          ? anchorKey
-          : model.sitesByKey.get(anchorKey)?.hostRowPathKey;
+    const site = anchorKey === undefined ? undefined : model.sitesByKey.get(anchorKey);
+    let anchorRowKey: string | undefined;
+    if (anchorKey !== undefined && model.byPathKey.has(anchorKey)) {
+      anchorRowKey = anchorKey;
+    } else if (site !== undefined && model.byPathKey.has(site.hostRowPathKey)) {
+      anchorRowKey = site.hostRowPathKey;
+    } else if (site?.kind === "aux" && model.byPathKey.has(site.aux.anchorPathKey)) {
+      anchorRowKey = site.aux.anchorPathKey;
+    } else if (site !== undefined) {
+      anchorRowKey = model.spine[0]?.pathKey;
+    }
     const track = resolvePaneTrack(env.replica, model, anchorRowKey, args.stickyLane);
     return track === undefined ? undefined : { track, currentIndex: track.currentIndex };
   }

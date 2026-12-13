@@ -66,6 +66,99 @@ export function vimCursorPlugin(getMode: () => VimMode | undefined): Plugin {
   });
 }
 
+/** Resolves the ProseMirror document position for a vertical focus landing (pixel `targetX` or display-mode bottom-line entry). */
+export function resolveVerticalFocusPos(
+  view: EditorView,
+  request: Readonly<{
+    offset: number;
+    targetX?: number;
+    fromDirection?: "up" | "down";
+    verticalMode?: "logical" | "display";
+  }>,
+): number | undefined {
+  const maxPos = Math.max(1, view.state.doc.content.size - 1);
+  if (maxPos <= 1) {
+    return undefined;
+  }
+  if (request.targetX !== undefined) {
+    try {
+      const edgeCoords = view.coordsAtPos(request.fromDirection === "up" ? maxPos : 1);
+      const resolved = view.posAtCoords({ left: request.targetX, top: (edgeCoords.top + edgeCoords.bottom) / 2 });
+      if (resolved !== null) {
+        return Math.min(Math.max(1, resolved.pos), maxPos);
+      }
+    } catch {
+      return undefined;
+    }
+    return undefined;
+  }
+  return request.verticalMode === "display" && request.fromDirection === "up"
+    ? resolveBottomDisplayLinePos(view, request.offset)
+    : undefined;
+}
+
+/** Resolves a character column onto the last soft-wrapped visual line of `view` when entering from below (`gk` / display `up`). */
+export function resolveBottomDisplayLinePos(view: EditorView, column: number): number | undefined {
+  const maxPos = Math.max(1, view.state.doc.content.size - 1);
+  if (maxPos <= 1) {
+    return undefined;
+  }
+  try {
+    const first = view.coordsAtPos(1);
+    const last = view.coordsAtPos(maxPos);
+    if (last.top <= first.bottom - 2) {
+      return undefined;
+    }
+    const midY = (last.top + last.bottom) / 2;
+    let lineStart = view.posAtCoords({ left: first.left, top: midY })?.pos ?? maxPos;
+    lineStart = Math.min(maxPos, Math.max(1, lineStart));
+    while (lineStart < maxPos && view.coordsAtPos(lineStart).top < last.top - 2) {
+      lineStart++;
+    }
+    while (lineStart > 1 && view.coordsAtPos(lineStart - 1).top >= last.top - 2) {
+      lineStart--;
+    }
+    return Math.min(maxPos, lineStart + Math.max(0, column));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Moves one soft-wrapped visual line inside `view`; returns false when already at the top/bottom wrap boundary. */
+export function stepProseMirrorWrappedVertical(
+  view: EditorView,
+  direction: "up" | "down",
+  clampNormal = true,
+): boolean {
+  if (view.endOfTextblock(direction)) {
+    return false;
+  }
+  try {
+    const maxPos = Math.max(1, view.state.doc.content.size - 1);
+    const coords = view.coordsAtPos(view.state.selection.head);
+    const lineHeight = Math.max(12, coords.bottom - coords.top);
+    const probeY = direction === "down" ? coords.bottom + lineHeight * 0.5 : coords.top - lineHeight * 0.5;
+    const resolved = view.posAtCoords({ left: coords.left, top: probeY });
+    if (resolved === null) {
+      return false;
+    }
+    let nextPos = Math.min(maxPos, Math.max(1, resolved.pos));
+    if (clampNormal && maxPos > 1) {
+      const text = view.state.doc.textBetween(1, maxPos, "", "\uFFFC");
+      nextPos = Math.min(maxPos, clampNormalOffset(text, Math.max(0, nextPos - 1)) + 1);
+    }
+    if (nextPos !== view.state.selection.head) {
+      view.dispatch(
+        view.state.tr.setSelection(TextSelection.create(view.state.doc, nextPos, nextPos)).scrollIntoView(),
+      );
+      return true;
+    }
+  } catch {
+    // Fall through to outer pane spatial move if DOM coordinates are unavailable.
+  }
+  return false;
+}
+
 /** Wraps a live ProseMirror EditorView as a VimTextSurface for single-layer hybrid Normal execution. */
 export function createProseMirrorVimTextSurface(
   view: EditorView,
@@ -106,28 +199,7 @@ export function createProseMirrorVimTextSurface(
       view.dispatch(tr.setSelection(TextSelection.create(tr.doc, nextCaret, nextCaret)).scrollIntoView());
       return true;
     },
-    moveWrappedVertical: (direction: "up" | "down") => {
-      if (view.endOfTextblock(direction)) {
-        return false;
-      }
-      try {
-        const coords = view.coordsAtPos(view.state.selection.head);
-        const lineHeight = Math.max(12, coords.bottom - coords.top);
-        const probeY = direction === "down" ? coords.bottom + lineHeight * 0.5 : coords.top - lineHeight * 0.5;
-        const resolved = view.posAtCoords({ left: coords.left, top: probeY });
-        if (resolved !== null && resolved.pos !== view.state.selection.head) {
-          const limit = maxPos();
-          const clamped = Math.min(limit, Math.max(1, resolved.pos));
-          view.dispatch(
-            view.state.tr.setSelection(TextSelection.create(view.state.doc, clamped, clamped)).scrollIntoView(),
-          );
-          return true;
-        }
-      } catch {
-        // Fall through to outer pane spatial move if DOM coordinates are unavailable.
-      }
-      return false;
-    },
+    moveWrappedVertical: (direction: "up" | "down") => stepProseMirrorWrappedVertical(view, direction, true),
     hasActivePopup: popup.hasActivePopup,
     dismissPopup: popup.dismissPopup,
   };

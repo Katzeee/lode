@@ -146,7 +146,9 @@ export function FieldValueControl({
     return hasValues ? (
       <Flex align="start" gap="1">
         {inlineValueList}
-        {picker}
+        <PaneSideSlotHost closing={closing} kind="picker" subSlot="trigger">
+          {picker}
+        </PaneSideSlotHost>
       </Flex>
     ) : (
       <PaneSideSlotHost closing={closing} kind="picker">
@@ -168,7 +170,9 @@ export function FieldValueControl({
     return hasValues ? (
       <Flex align="start" gap="1">
         {inlineValueList}
-        {datePopover}
+        <PaneSideSlotHost closing={closing} kind="date" subSlot="trigger">
+          {datePopover}
+        </PaneSideSlotHost>
       </Flex>
     ) : (
       <PaneSideSlotHost closing={closing} kind="date">
