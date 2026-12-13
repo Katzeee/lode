@@ -1,4 +1,4 @@
-// Purpose: Coordinates @cairn/input/vim VimController across Lode TextEditable, Pane (Outline/Table), Sidebar, and region focus with Insert-text capture for `.` repeat.
+// Purpose: Coordinates @cairn/input/vim VimController across Lode TextEditable, Pane (Outline/Table), Sidebar, and region focus with Insert-session undo grouping and `.` repeat capture.
 
 import type { KeyEventLike } from "@cairn/input";
 import {
@@ -43,6 +43,15 @@ function computeInsertedText(baseline: InsertSessionBaseline, currentText: strin
     : "";
 }
 
+function isInsertEnteringAction(action: VimAction): boolean {
+  if (action.type === "enter-insert") {
+    return action.replayText === undefined;
+  }
+  return action.type === "text-operator" || action.type === "item-operator" || action.type === "visual-operator"
+    ? action.operator === "change" && action.replayText === undefined
+    : false;
+}
+
 /**
  * Single desktop coordinator bridging `@cairn/input/vim` to any active TextEditable + Outer surface.
  * Zero DOM dependencies — runs identically in browser and cross-view Node contract tests.
@@ -52,6 +61,7 @@ export class DesktopVimHost {
   readonly #onFocusRegion: (direction: VimRegionDirection) => boolean;
   #charVisual: VimCharVisualRange | undefined;
   #insertBaseline: InsertSessionBaseline | undefined;
+  #closeUndoGroup: (() => void) | undefined;
 
   constructor(options: DesktopVimHostOptions) {
     this.controller = new VimController<VimItemRegisterPayload>({
@@ -68,6 +78,7 @@ export class DesktopVimHost {
   setEnabled(enabled: boolean): void {
     this.#charVisual = undefined;
     this.#insertBaseline = undefined;
+    this.#endUndoGroup();
     this.controller.setEnabled(enabled);
   }
 
@@ -86,22 +97,26 @@ export class DesktopVimHost {
   onRegionChange(): void {
     this.#charVisual = undefined;
     this.#insertBaseline = undefined;
+    this.#endUndoGroup();
     this.controller.onRegionChange();
   }
 
   onOverlayOpen(): void {
+    this.#endUndoGroup();
     this.controller.onOverlayOpen();
   }
 
   onBlur(): void {
+    this.#endUndoGroup();
     this.controller.onBlur();
   }
 
-  /** Resets Visual / Operator-Pending state when a plain pointer click clears selection without exiting Insert mode. */
+  /** Resets Visual / Operator-Pending state and ends any open Insert undo group on plain pointer focus. */
   onPointerFocus(): void {
     if (!this.enabled) {
       return;
     }
+    this.#endUndoGroup();
     const mode = this.getMode();
     if (mode === "visual" || mode === "visual-line" || mode === "operator-pending") {
       this.#charVisual = undefined;
@@ -119,11 +134,15 @@ export class DesktopVimHost {
     if (!this.enabled) {
       return false;
     }
-    const { text, outer } = target;
+    const { outer } = target;
+    // A read-only container (e.g. Trash or closing workspace) dominates both structural and text writes.
+    const outerReadOnly = outer?.readOnly === true;
+    const text =
+      target.text === undefined ? undefined : outerReadOnly ? { ...target.text, writable: false } : target.text;
     const textRead = text?.read();
     const context: VimInputContext = {
       hasTextEditable: text !== undefined,
-      readOnly: text !== undefined ? !text.writable && (outer?.readOnly ?? true) : (outer?.readOnly ?? false),
+      readOnly: outerReadOnly || (text !== undefined && !text.writable && outer === undefined),
       hasActivePopup: text?.hasActivePopup?.() ?? false,
       hasSelection: this.#charVisual !== undefined || (outer?.hasSelection() ?? false),
       textBoundary:
@@ -140,6 +159,10 @@ export class DesktopVimHost {
     let freshLineInsert = false;
     const wasInsert = this.getMode() === "insert";
     const result = this.controller.handleKeyDown(event, context, (action) => {
+      if (!wasInsert && isInsertEnteringAction(action) && !outerReadOnly && outer?.beginUndoGroup !== undefined) {
+        this.#endUndoGroup();
+        this.#closeUndoGroup = outer.beginUndoGroup();
+      }
       if (
         (action.type === "enter-insert" && (action.placement === "open-below" || action.placement === "open-above")) ||
         ((action.type === "item-operator" || (action.type === "visual-operator" && action.linewise)) &&
@@ -147,7 +170,7 @@ export class DesktopVimHost {
       ) {
         freshLineInsert = true;
       }
-      return this.#executeAction(action, target);
+      return this.#executeAction(action, text, outer);
     });
     const isInsert = this.getMode() === "insert";
 
@@ -158,12 +181,13 @@ export class DesktopVimHost {
         const after = text.read();
         this.#insertBaseline = { text: after.text, caretStart: after.head };
       }
-    } else if (wasInsert && !isInsert) {
-      if (this.#insertBaseline !== undefined && text !== undefined) {
+    } else if (!isInsert) {
+      if (wasInsert && this.#insertBaseline !== undefined && text !== undefined) {
         const current = text.read();
         this.controller.commitInsertText(computeInsertedText(this.#insertBaseline, current.text, current.head));
       }
       this.#insertBaseline = undefined;
+      this.#endUndoGroup();
     }
 
     if (this.getMode() !== "visual") {
@@ -172,106 +196,131 @@ export class DesktopVimHost {
     return result.handled;
   }
 
-  #executeAction(action: VimAction, target: VimDispatchTarget): VimExecutionOutcome {
-    const { text, outer } = target;
+  #endUndoGroup(): void {
+    const close = this.#closeUndoGroup;
+    this.#closeUndoGroup = undefined;
+    close?.();
+  }
 
-    if (action.type === "region-focus") {
-      const focused = this.#onFocusRegion(action.direction);
-      if (focused) {
-        this.onRegionChange();
-      }
-      return { applied: focused };
-    }
-
-    if (action.type === "exit-insert" && this.#insertBaseline !== undefined && text !== undefined) {
-      const current = text.read();
-      this.controller.commitInsertText(computeInsertedText(this.#insertBaseline, current.text, current.head));
-      this.#insertBaseline = undefined;
-    }
-
-    if (action.type === "hybrid-vertical-move") {
-      if (text !== undefined && !action.extend && action.count === 1 && text.moveWrappedVertical !== undefined) {
-        if (text.moveWrappedVertical(action.direction, false)) {
-          return { applied: true };
-        }
-      }
-      if (outer !== undefined) {
-        this.#charVisual = undefined;
-        return { applied: outer.moveSpatial(action.direction, action.count, action.extend) };
-      }
+  #runText(action: VimAction, text: VimTextSurface | undefined): VimExecutionOutcome {
+    if (text === undefined) {
       return { applied: false };
     }
-
-    if (action.type === "spatial-move") {
-      this.#charVisual = undefined;
-      return { applied: outer?.moveSpatial(action.direction, action.count, action.extend) ?? false };
-    }
-
-    if (action.type === "goto-line") {
-      this.#charVisual = undefined;
-      return { applied: outer?.gotoLine(action.line, action.extend) ?? false };
-    }
-
-    if (action.type === "enter-visual" && action.linewise) {
-      this.#charVisual = undefined;
-      return { applied: outer?.enterVisualLine() ?? false };
-    }
-
-    if (action.type === "visual-swap-anchor" && this.#charVisual === undefined) {
-      return { applied: outer?.swapVisualAnchor() ?? false };
-    }
-
-    if (action.type === "enter-insert" && (action.placement === "open-below" || action.placement === "open-above")) {
-      this.#charVisual = undefined;
-      return outer?.openRow?.(action.placement, action.count, action.replayText) ?? { applied: false };
-    }
-
-    if (action.type === "join-lines") {
-      this.#charVisual = undefined;
-      return outer?.joinRows?.(action.count) ?? { applied: false };
-    }
-
-    if (action.type === "fold") {
-      return { applied: outer?.fold?.(action.action) ?? false };
-    }
-
-    if (action.type === "undo" || action.type === "redo") {
-      return { applied: outer?.history?.(action.type, action.count) ?? false };
-    }
-
-    if (action.type === "item-operator") {
-      this.#charVisual = undefined;
-      return outer?.runItemOperator(action, this.controller) ?? { applied: false };
-    }
-
-    if (text !== undefined) {
-      const textOutcome = executeVimTextAction(action, {
+    return (
+      executeVimTextAction(action, {
         surface: text,
         controller: this.controller,
         getCharVisual: () => this.#charVisual,
         setCharVisual: (next) => {
           this.#charVisual = next;
         },
-      });
-      if (textOutcome !== undefined) {
-        return textOutcome;
+      }) ?? { applied: false }
+    );
+  }
+
+  #executeAction(
+    action: VimAction,
+    text: VimTextSurface | undefined,
+    outer: VimOuterSurface | undefined,
+  ): VimExecutionOutcome {
+    switch (action.type) {
+      case "region-focus": {
+        const focused = this.#onFocusRegion(action.direction);
+        if (focused) {
+          this.onRegionChange();
+        }
+        return { applied: focused };
       }
+      case "exit-insert": {
+        if (this.#insertBaseline !== undefined && text !== undefined) {
+          const current = text.read();
+          this.controller.commitInsertText(computeInsertedText(this.#insertBaseline, current.text, current.head));
+          this.#insertBaseline = undefined;
+        }
+        this.#endUndoGroup();
+        return this.#runText(action, text);
+      }
+      case "hybrid-vertical-move": {
+        if (action.extend) {
+          // Single-selection invariant: characterwise Visual never activates outer row selection.
+          return this.getMode() === "visual" || this.#charVisual !== undefined
+            ? { applied: false }
+            : { applied: outer?.moveSpatial(action.direction, action.count, true) ?? false };
+        }
+        if (action.count === 1 && (text?.moveWrappedVertical?.(action.direction, false) ?? false)) {
+          return { applied: true };
+        }
+        this.#charVisual = undefined;
+        return { applied: outer?.moveSpatial(action.direction, action.count, false) ?? false };
+      }
+      case "spatial-move":
+        this.#charVisual = undefined;
+        return { applied: outer?.moveSpatial(action.direction, action.count, action.extend) ?? false };
+      case "goto-line":
+        this.#charVisual = undefined;
+        return { applied: outer?.gotoLine(action.line, action.extend) ?? false };
+      case "enter-visual":
+        if (action.linewise) {
+          this.#charVisual = undefined;
+          return { applied: outer?.enterVisualLine() ?? false };
+        }
+        return this.#runText(action, text);
+      case "visual-swap-anchor":
+        return this.#charVisual !== undefined
+          ? this.#runText(action, text)
+          : { applied: outer?.swapVisualAnchor() ?? false };
+      case "enter-insert":
+        if (action.placement === "open-below" || action.placement === "open-above") {
+          this.#charVisual = undefined;
+          return outer?.openRow?.(action.placement, action.count, action.replayText) ?? { applied: false };
+        }
+        return this.#runText(action, text);
+      case "join-lines":
+        this.#charVisual = undefined;
+        return outer?.joinRows?.(action.count) ?? { applied: false };
+      case "fold":
+        return { applied: outer?.fold?.(action.action) ?? false };
+      case "undo":
+      case "redo":
+        return { applied: outer?.history?.(action.type, action.count) ?? false };
+      case "item-operator":
+        this.#charVisual = undefined;
+        return outer?.runItemOperator(action, this.controller) ?? { applied: false };
+      case "visual-operator":
+        if (action.linewise) {
+          this.#charVisual = undefined;
+          return outer?.runItemOperator({ ...action, linewise: true }, this.controller) ?? { applied: false };
+        }
+        // Strictly text-layer: characterwise visual edits never fall through to outer node deletion.
+        return this.#runText(action, text);
+      case "visual-paste":
+        if (action.linewise) {
+          this.#charVisual = undefined;
+          return outer?.pasteItems?.({ ...action, linewise: true }, this.controller) ?? { applied: false };
+        }
+        return this.#runText(action, text);
+      case "paste": {
+        const entry = this.controller.readRegister(action.register);
+        if (entry === undefined) {
+          return { applied: false };
+        }
+        return entry.kind === "items"
+          ? (outer?.pasteItems?.(action, this.controller) ?? { applied: false })
+          : this.#runText(action, text);
+      }
+      case "text-motion":
+      case "select-text-object":
+      case "text-operator":
+      case "replace-char":
+      case "toggle-case":
+      case "dismiss-popup":
+        return this.#runText(action, text);
+      case "clear-selection":
+        if (this.#charVisual !== undefined) {
+          return this.#runText(action, text);
+        }
+        outer?.clearSelection();
+        return { applied: true };
     }
-
-    if (action.type === "visual-operator") {
-      return outer?.runItemOperator(action, this.controller) ?? { applied: false };
-    }
-
-    if (action.type === "paste" || action.type === "visual-paste") {
-      return outer?.pasteItems?.(action, this.controller) ?? { applied: false };
-    }
-
-    if (action.type === "clear-selection") {
-      this.#charVisual = undefined;
-      outer?.clearSelection();
-      return { applied: true };
-    }
-
-    return { applied: false };
   }
 }

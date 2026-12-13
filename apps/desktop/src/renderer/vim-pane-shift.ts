@@ -1,4 +1,4 @@
-// Purpose: Resolves Pane Vim row ranges and executes atomic single-step CRDT indent/outdent shifts across Outline and Table.
+// Purpose: Executes atomic single-step CRDT indent/outdent shifts and Vim 9.1 row joins across Outline and Table.
 
 import {
   addressKey,
@@ -11,124 +11,13 @@ import {
   type NodeAddress,
   type OccurrenceAddress,
   type OutdentTarget,
-  type Workspace,
 } from "@lode/core";
-import type { VimAction, VimExecutionOutcome } from "@cairn/input/vim";
-import { nextNonDescendant } from "./outline-batch-actions.ts";
-import {
-  clearSelection,
-  parentPathPrefix,
-  pruneSelection,
-  resolveSelectedRows,
-  type OutlineSelection,
-} from "./outline-selection.ts";
+import type { VimExecutionOutcome } from "@cairn/input/vim";
+import { clearSelection, parentPathPrefix } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
-import type { VimItemRegisterPayload } from "./vim-surface.ts";
+import { walkPaneTrack } from "./vim-pane-track.ts";
 import { pathKeyOf, plainText, runsTextLength, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
-
-export function resolveFocusedSpineIndex(model: PaneNavigationModel, focusedKey: string | undefined): number {
-  if (focusedKey === undefined) {
-    return model.spine.length > 0 ? 0 : -1;
-  }
-  const entry = model.byPathKey.get(focusedKey);
-  if (entry?.spineIndex !== undefined) {
-    return entry.spineIndex;
-  }
-  return entry?.hostRowPathKey === undefined ? -1 : (model.byPathKey.get(entry.hostRowPathKey)?.spineIndex ?? -1);
-}
-
-export function toRegisterPayload(replica: Workspace, rows: readonly TreeRow[]): VimItemRegisterPayload {
-  return rows.map((row) => ({ workspaceId: replica.id, node: row.line.node, text: plainText(row.line.name) }));
-}
-
-export function topLevelRowsOf(rows: readonly TreeRow[]): readonly TreeRow[] {
-  if (rows.length <= 1) {
-    return rows;
-  }
-  const selectedKeys = new Set(rows.map((row) => row.pathKey));
-  return rows.filter((row) => {
-    for (let len = 1; len < row.path.length; len++) {
-      if (selectedKeys.has(pathKeyOf(row.path.slice(0, len)))) {
-        return false;
-      }
-    }
-    return true;
-  });
-}
-
-export function resolveRowsForItemOperator(
-  model: PaneNavigationModel,
-  focusedKey: string | undefined,
-  action: Extract<VimAction, { type: "item-operator" }>,
-): readonly TreeRow[] {
-  const { spine } = model;
-  const startIdx = resolveFocusedSpineIndex(model, focusedKey);
-  if (spine.length === 0 || startIdx < 0) {
-    return [];
-  }
-  if (action.scope === "current") {
-    return spine.slice(startIdx, Math.min(spine.length, startIdx + Math.max(1, action.count))).map((e) => e.row);
-  }
-  let targetIdx = startIdx;
-  switch (action.motion) {
-    case "down":
-      targetIdx = Math.min(spine.length - 1, startIdx + Math.max(1, action.count));
-      break;
-    case "up":
-      targetIdx = Math.max(0, startIdx - Math.max(1, action.count));
-      break;
-    case "first":
-      targetIdx = 0;
-      break;
-    case "last":
-      targetIdx = spine.length - 1;
-      break;
-    case "line":
-      targetIdx = Math.max(0, Math.min(spine.length - 1, (action.line ?? 1) - 1));
-      break;
-    case undefined:
-      break;
-  }
-  return spine.slice(Math.min(startIdx, targetIdx), Math.max(startIdx, targetIdx) + 1).map((e) => e.row);
-}
-
-export function resolveRowsForVisualAction(
-  model: PaneNavigationModel,
-  selection: OutlineSelection,
-  focusedKey: string | undefined,
-  replayLineCount: number | undefined,
-): Readonly<{ rows: readonly TreeRow[]; visualLineCount: number }> {
-  const allRows = model.all.map((entry) => entry.row);
-  const selected = resolveSelectedRows(pruneSelection(selection, allRows), allRows);
-  if (selected.length > 0) {
-    return { rows: selected, visualLineCount: selected.length };
-  }
-  const startIdx = resolveFocusedSpineIndex(model, focusedKey);
-  if (startIdx < 0 || model.spine.length === 0) {
-    return { rows: [], visualLineCount: 0 };
-  }
-  const rows = model.spine
-    .slice(startIdx, Math.min(model.spine.length, startIdx + Math.max(1, replayLineCount ?? 1)))
-    .map((e) => e.row);
-  return { rows, visualLineCount: rows.length };
-}
-
-export function resolvePostDeleteTarget(
-  model: PaneNavigationModel,
-  deletedTopLevel: readonly TreeRow[],
-): TreeRow | undefined {
-  const spineRows = model.spine.map((entry) => entry.row);
-  const indexByPath = new Map(spineRows.map((row, index) => [row.pathKey, index]));
-  const first = deletedTopLevel[0]!;
-  const last = deletedTopLevel.at(-1)!;
-  const firstIndex = indexByPath.get(first.pathKey) ?? -1;
-  const lastIndex = indexByPath.get(last.pathKey) ?? -1;
-  return (
-    nextNonDescendant(spineRows, lastIndex, last.depth, last.pathKey) ??
-    (firstIndex > 0 ? spineRows[firstIndex - 1] : undefined)
-  );
-}
 
 function ancestorChainForRow(model: PaneNavigationModel, paneRoot: NodeAddress, row: TreeRow): NodeAddress[] {
   const chain: NodeAddress[] = [paneRoot];
@@ -240,11 +129,17 @@ export function runPaneJoinRows(
   count: number,
 ): VimExecutionOutcome {
   const model = env.getModel();
-  const startIdx = resolveFocusedSpineIndex(model, focusedKey);
-  if (startIdx < 0 || startIdx + 1 >= model.spine.length) {
+  const startKey = focusedKey !== undefined && model.byPathKey.has(focusedKey) ? focusedKey : model.spine[0]?.pathKey;
+  if (startKey === undefined) {
     return { applied: false };
   }
-  const primary = model.spine[startIdx]!.row;
+  // Matches Vim 9.1 `:help J`: `J`, `1J`, and `2J` join 2 total lines (1 merge); `NJ` joins N lines (`N - 1` merges).
+  const merges = Math.max(1, count - 1);
+  const rows = walkPaneTrack(env.replica, model, startKey, "down", merges);
+  if (rows.length < 2) {
+    return { applied: false };
+  }
+  const primary = rows[0]!;
   if (!primary.line.canEditName) {
     return { applied: false };
   }
@@ -252,8 +147,7 @@ export function runPaneJoinRows(
     let didJoin = false;
     let currentNameLen = runsTextLength(primary.line.name);
     let firstJunction = currentNameLen;
-    for (let i = 1; i <= Math.max(1, count) && startIdx + i < model.spine.length; i++) {
-      const nextRow = model.spine[startIdx + i]!.row;
+    for (const nextRow of rows.slice(1)) {
       const nextText = plainText(nextRow.line.name);
       if (!mergeForward(scope, primary.line, nextRow.line.node, primary.expanded)) {
         break;

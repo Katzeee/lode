@@ -9,18 +9,23 @@ import {
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
-import { DEFAULT_VIM_REGISTER, type VimAction, type VimController, type VimExecutionOutcome } from "@cairn/input/vim";
+import { DEFAULT_VIM_REGISTER, type VimController, type VimExecutionOutcome } from "@cairn/input/vim";
 import { clearSelection, hasSelection } from "./outline-selection.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
+import { runPaneShift } from "./vim-pane-shift.ts";
 import {
   resolvePostDeleteTarget,
   resolveRowsForItemOperator,
   resolveRowsForVisualAction,
-  runPaneShift,
   topLevelRowsOf,
   toRegisterPayload,
-} from "./vim-pane-shift.ts";
-import { lastGraphemeStartBefore, type VimItemRegisterPayload } from "./vim-surface.ts";
+} from "./vim-pane-track.ts";
+import {
+  lastGraphemeStartBefore,
+  type VimItemRegisterPayload,
+  type VimOuterItemAction,
+  type VimOuterPasteAction,
+} from "./vim-surface.ts";
 import { extendPath, pathKeyOf, runsTextLength, stableAddressKey } from "./workspace-helpers.ts";
 
 function createTextLineInScope(
@@ -38,14 +43,14 @@ export function runPaneItemOperator(
   env: PaneVimAdapterEnv,
   focusedKey: string | undefined,
   readOnly: boolean,
-  action: Extract<VimAction, { type: "item-operator" | "visual-operator" }>,
+  action: VimOuterItemAction,
   controller: VimController<VimItemRegisterPayload>,
 ): VimExecutionOutcome {
   const model = env.getModel();
   const resolved =
     action.type === "item-operator"
-      ? { rows: resolveRowsForItemOperator(model, focusedKey, action), visualLineCount: undefined }
-      : resolveRowsForVisualAction(model, env.getSelection(), focusedKey, action.lineCount);
+      ? { rows: resolveRowsForItemOperator(env.replica, model, focusedKey, action), visualLineCount: undefined }
+      : resolveRowsForVisualAction(env.replica, model, env.getSelection(), focusedKey, action.lineCount);
   if (resolved.rows.length === 0) {
     return { applied: false };
   }
@@ -74,7 +79,7 @@ export function runPaneItemOperator(
       return { applied: false };
     }
     const payload = toRegisterPayload(env.replica, deletable);
-    const landing = resolvePostDeleteTarget(model, deletable);
+    const landing = resolvePostDeleteTarget(env.replica, model, deletable);
     if (
       !env.replica.execute(
         deleteOccurrences,
@@ -178,7 +183,7 @@ export function runPaneOpenRow(
 export function runPanePasteItems(
   env: PaneVimAdapterEnv,
   focusedKey: string | undefined,
-  action: Extract<VimAction, { type: "paste" | "visual-paste" }>,
+  action: VimOuterPasteAction,
   controller: VimController<VimItemRegisterPayload>,
 ): VimExecutionOutcome {
   const regEntry = controller.readRegister(action.register);
@@ -188,7 +193,7 @@ export function runPanePasteItems(
   const model = env.getModel();
   const isVisual = action.type === "visual-paste";
   const resolvedVisual = isVisual
-    ? resolveRowsForVisualAction(model, env.getSelection(), focusedKey, action.lineCount)
+    ? resolveRowsForVisualAction(env.replica, model, env.getSelection(), focusedKey, action.lineCount)
     : undefined;
   const replacedTopLevel = isVisual ? topLevelRowsOf(resolvedVisual!.rows).filter((r) => r.line.canDelete) : [];
   if (isVisual && replacedTopLevel.length === 0) {

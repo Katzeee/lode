@@ -8,7 +8,8 @@ import { clearSelection, hasSelection, selectSinglePath, type OutlineSelection }
 import { resolvePaneVerticalTarget, type PaneNavigationModel } from "./pane-navigation.ts";
 import { selectPaneRange } from "./pane-selection-range.ts";
 import { runPaneItemOperator, runPaneOpenRow, runPanePasteItems } from "./vim-pane-mutations.ts";
-import { resolveFocusedSpineIndex, runPaneJoinRows } from "./vim-pane-shift.ts";
+import { runPaneJoinRows } from "./vim-pane-shift.ts";
+import { resolveFocusedSpineIndex, walkPaneTrack } from "./vim-pane-track.ts";
 import type { VimOuterSurface } from "./vim-surface.ts";
 import { pathKeyOf, type TreeRow } from "./workspace-helpers.ts";
 
@@ -89,6 +90,21 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
         return false;
       }
       if (direction === "first" || direction === "last") {
+        const curKey = activeFocusKey();
+        const curEntry = curKey === undefined ? undefined : model.byPathKey.get(curKey);
+        if (curEntry !== undefined && curEntry.spineIndex === undefined) {
+          const track = walkPaneTrack(
+            env.replica,
+            model,
+            curEntry.pathKey,
+            direction === "first" ? "up" : "down",
+            Number.POSITIVE_INFINITY,
+          );
+          const targetRow = track.at(-1);
+          return targetRow === undefined
+            ? false
+            : moveToKey(targetRow.pathKey, extend, direction === "first" ? "up" : "down");
+        }
         const entry = direction === "first" ? model.spine[0] : model.spine.at(-1);
         return entry === undefined ? false : moveToKey(entry.pathKey, extend, direction === "first" ? "up" : "down");
       }
@@ -209,5 +225,6 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       }
       return any;
     },
+    beginUndoGroup: () => (isReadOnly() ? () => {} : env.replica.beginUndoGroup()),
   };
 }

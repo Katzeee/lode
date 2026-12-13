@@ -270,3 +270,28 @@ test("a command whose allocation is refused leaves no identity behind, and a ret
   history(r!).undo();
   deepStrictEqual([isPresent(r!, X), nameString(r!, H), history(r!).canUndo()], [false, "", false]);
 });
+
+test("beginUndoGroup coalesces multiple commands and created nodes into one undo/redo step", () => {
+  const [r] = replicas([{ name: "H" }]);
+  run(r!, edit(r!, H, "Delta"));
+  const endGroup = history(r!).beginUndoGroup();
+  run(r!, () => nameText(r!.store, H).delete(0, 5));
+  run(r!, edit(r!, H, "N"));
+  run(r!, edit(r!, H, "E"));
+  run(r!, edit(r!, H, "W"));
+  run(r!, (writer) => writer.create([child("X", "H")]));
+  endGroup();
+  deepStrictEqual([nameString(r!, H), isPresent(r!, X)], ["NEW", true]);
+  history(r!).undo();
+  deepStrictEqual([nameString(r!, H), isPresent(r!, X), listedNodes(r!, trash)], ["Delta", false, [X]]);
+  history(r!).redo();
+  deepStrictEqual([nameString(r!, H), isPresent(r!, X)], ["NEW", true]);
+  // A stale disposer from a closed group cannot close a newer group.
+  const endNext = history(r!).beginUndoGroup();
+  run(r!, edit(r!, H, "1"));
+  endGroup();
+  run(r!, edit(r!, H, "2"));
+  endNext();
+  history(r!).undo();
+  deepStrictEqual(nameString(r!, H), "NEW");
+});

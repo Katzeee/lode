@@ -43,6 +43,9 @@ export class History {
   #stale = 0;
   /** Whether Loro's limit is lowered for the running command's first push. */
   #lowered = false;
+  /** Active coalescing group token and its shared stack entry, if any. */
+  #groupToken: symbol | undefined;
+  #groupEntry: Entry | undefined;
 
   constructor(graph: Graph, manager: UndoManager, capacity = CAPACITY) {
     this.#graph = graph;
@@ -108,11 +111,36 @@ export class History {
       throw failure.error;
     }
     if (entry.undo > 0) {
-      this.#undoStack.push(entry);
+      if (
+        this.#groupToken !== undefined &&
+        this.#groupEntry !== undefined &&
+        this.#undoStack.at(-1) === this.#groupEntry
+      ) {
+        this.#groupEntry.undo += entry.undo;
+        this.#groupEntry.created.push(...entry.created);
+      } else {
+        this.#undoStack.push(entry);
+        if (this.#groupToken !== undefined) {
+          this.#groupEntry = entry;
+        }
+      }
       this.#redoStack.length = 0;
       this.#evict();
     }
     return result as T;
+  }
+
+  /** Coalesces subsequent commands into one undo/redo entry until the returned disposer runs or history moves. */
+  beginUndoGroup(): () => void {
+    const token = Symbol("undo-group");
+    this.#groupToken = token;
+    this.#groupEntry = undefined;
+    return () => {
+      if (this.#groupToken === token) {
+        this.#groupToken = undefined;
+        this.#groupEntry = undefined;
+      }
+    };
   }
 
   canUndo(): boolean {
@@ -126,6 +154,8 @@ export class History {
   /** Undoes the latest command whole; an entry whose inverse pushed nothing leaves no Redo. */
   undo(): boolean {
     return this.#exclusive(() => {
+      this.#groupToken = undefined;
+      this.#groupEntry = undefined;
       const entry = this.#undoStack.pop();
       if (entry === undefined) {
         return false;
@@ -140,6 +170,8 @@ export class History {
 
   redo(): boolean {
     return this.#exclusive(() => {
+      this.#groupToken = undefined;
+      this.#groupEntry = undefined;
       const entry = this.#redoStack.pop();
       if (entry === undefined) {
         return false;
@@ -227,6 +259,9 @@ export class History {
     let owned = this.#ownedItems();
     while (owned > this.#capacity) {
       const dropped = this.#undoStack.shift()!;
+      if (dropped === this.#groupEntry) {
+        this.#groupEntry = undefined;
+      }
       owned -= dropped.undo;
       this.#stale += dropped.undo;
     }

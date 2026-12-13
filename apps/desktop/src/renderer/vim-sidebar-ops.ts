@@ -2,7 +2,7 @@
 
 import type { Workspace } from "@lode/core";
 import type { NavDirection } from "@cairn/input";
-import type { VimAction, VimExecutionOutcome, VimFoldAction } from "@cairn/input/vim";
+import type { VimExecutionOutcome, VimFoldAction } from "@cairn/input/vim";
 import type { CommandHostApi } from "./command-host-types.ts";
 import { GLOBAL_COMMAND_TARGET } from "./commands/types.ts";
 import {
@@ -12,7 +12,7 @@ import {
   querySidebarItems,
 } from "./sidebar-navigation.ts";
 import type { SidebarFocusedEntry } from "./sidebar-tree.tsx";
-import type { VimOuterSurface } from "./vim-surface.ts";
+import type { VimOuterItemAction, VimOuterSurface } from "./vim-surface.ts";
 
 export type SidebarVimItemSnapshot = Readonly<{
   index: number;
@@ -67,9 +67,7 @@ export function createSidebarVimSurface(env: SidebarVimAdapterEnv): VimOuterSurf
     },
     enterVisualLine: () => false,
     swapVisualAnchor: () => false,
-    runItemOperator: (
-      action: Extract<VimAction, { type: "item-operator" | "visual-operator" }>,
-    ): VimExecutionOutcome => ({
+    runItemOperator: (action: VimOuterItemAction): VimExecutionOutcome => ({
       applied: action.operator === "delete" && env.readCurrent()?.canDelete === true && env.deleteCurrent(),
     }),
     fold: (foldAction: VimFoldAction): boolean => {

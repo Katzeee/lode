@@ -130,6 +130,12 @@ export class Workspace extends WorkspaceReads {
     );
   }
 
+  /** Coalesces subsequent commands into one undo/redo step until the returned disposer runs or history moves. */
+  beginUndoGroup(): () => void {
+    this.#requireOpen();
+    return this.#history.beginUndoGroup();
+  }
+
   canUndo(): boolean {
     this.#requireCommitted();
     return this.#history.canUndo();

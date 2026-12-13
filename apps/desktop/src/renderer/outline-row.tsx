@@ -187,7 +187,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       onSelectionTag={canInlineTag ? () => commandHost.ui.openAddTag([line.node]) : undefined}
       placeholder={tags === undefined ? placeholder : undefined}
       runs={rowRuns}
-      writable={!closing && line.canEditName && formattedDate === undefined}
+      writable={!closing && !isTrashRoot && line.canEditName && formattedDate === undefined}
     />
   );
 

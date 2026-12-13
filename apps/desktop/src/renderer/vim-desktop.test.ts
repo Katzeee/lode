@@ -2,21 +2,29 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { createWithText, editLineText, Workspace, type NodeAddress } from "@lode/core";
+import {
+  createTuple,
+  createWithText,
+  editLineText,
+  setViewType,
+  Workspace,
+  type NodeAddress,
+  type NodeId,
+} from "@lode/core";
 import { FocusScopeRegistry, type KeyEventLike } from "@cairn/input";
 import { createTranslator } from "../i18n/index.ts";
 import { focusScopeRegionByDirection, type SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
 import { GLOBAL_COMMAND_TARGET, type CommandContext } from "./commands/types.ts";
 import { EMPTY_SELECTION, type OutlineSelection } from "./outline-selection.ts";
-import { buildPaneNavigationModel } from "./pane-navigation.ts";
+import { buildPaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
 import { readUiPreferences, resetUiPreferences, setVimMode, toggleVimMode } from "./ui-preferences.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import { DesktopVimHost } from "./vim-host.ts";
 import { createPaneVimSurface } from "./vim-pane-ops.ts";
 import { createSidebarVimSurface } from "./vim-sidebar-ops.ts";
 import type { VimTextSurface } from "./vim-surface.ts";
-import { buildOutlineTree, plainText, type TreeRow } from "./workspace-helpers.ts";
+import { buildOutlineTree, extendPath, plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
 
 const key = (k: string, mods: Partial<KeyEventLike> = {}): KeyEventLike => ({
   key: k,
@@ -618,4 +626,305 @@ test("Sidebar spatial Vim navigation (j/k/h/l/gg/G/za/zc/dd/u) and Ctrl+W cross-
   host.handleKeyDown(key("w", { ctrlKey: true }), {});
   host.handleKeyDown(key("h"), {});
   strictEqual(activeRegion, "sidebar");
+});
+
+test("real Table cell column and horizontal tuple value slices keep Vjd, post-delete focus, and `.` repeat inside the value track", () => {
+  const replica = Workspace.create(2n);
+  const home = replica.system.home;
+  try {
+    let fieldId: NodeId | undefined;
+    const rowNodes: NodeAddress[] = [];
+    for (const [name, handler] of [
+      ["T1", "Ann"],
+      ["T2", "Bob"],
+      ["T3", "Chris"],
+      ["T4", "Diana"],
+      ["T5", "Eli"],
+    ] as const) {
+      const parent = replica.execute(createWithText, home, [{ insert: name }])!;
+      rowNodes.push(parent);
+      const tuple = replica.execute(
+        createTuple,
+        parent,
+        fieldId === undefined ? { name: "Handler" } : { id: fieldId },
+        handler,
+      )!;
+      fieldId = replica.readOutline(parent).rows.find((row) => row.node === tuple)!.definition as NodeId;
+    }
+    replica.execute(setViewType, home, "table");
+
+    const expanded = new Map<string, boolean>();
+    let selection: OutlineSelection = EMPTY_SELECTION;
+    let focusedPathKey: string | undefined;
+
+    const getModel = () => {
+      const rootBuilt = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      const slices: PaneViewSlice[] = [
+        { viewId: "table:root", slot: "root", inTable: true, visible: rootBuilt.visible, order: 0 },
+      ];
+      let order = 1;
+      for (const hostRow of rootBuilt.visible) {
+        const cellTuple = replica.readTableCellTuple(hostRow.line.node, fieldId!);
+        if (cellTuple === undefined) {
+          continue;
+        }
+        const tuplePath = extendPath(
+          extendPath(hostRow.path, `cell:${fieldId!}`),
+          stableAddressKey(replica, cellTuple.tuple),
+        );
+        const cellBuilt = buildOutlineTree(replica, cellTuple.tuple, expanded, { rootPath: tuplePath });
+        slices.push({
+          viewId: `cell:${hostRow.pathKey}:${fieldId!}`,
+          hostRowPathKey: hostRow.pathKey,
+          slot: `cell:${fieldId!}`,
+          inTable: true,
+          visible: cellBuilt.visible,
+          order: order++,
+        });
+      }
+      return buildPaneNavigationModel(slices);
+    };
+
+    const readHandlers = () =>
+      rowNodes.map((node) => {
+        const cellTuple = replica.readTableCellTuple(node, fieldId!);
+        return cellTuple === undefined
+          ? []
+          : replica.readOutline(cellTuple.tuple).rows.map((row) => plainText(row.name));
+      });
+    const readHostNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedPathKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      directFocus: (_node, _offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedPathKey = pathKey;
+        }
+      },
+      moveFocusVerticalPath: (pathKey) => {
+        focusedPathKey = pathKey;
+        return true;
+      },
+      focusPath: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      setExpanded: (pathKey, open) => {
+        expanded.set(pathKey, open);
+      },
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const annEntry = getModel().all.find((entry) => plainText(entry.row.line.name) === "Ann")!;
+    focusedPathKey = annEntry.pathKey;
+
+    // `Vjd` clears Ann and Bob (leaving empty field input slots), keeps T1..T5 intact, and lands focus on Chris in the same column!
+    for (const k of ["V", "j", "d"]) {
+      host.handleKeyDown(key(k), { outer });
+    }
+    deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
+    deepStrictEqual(readHandlers(), [[""], [""], ["Chris"], ["Diana"], ["Eli"]]);
+    strictEqual(plainText(getModel().byPathKey.get(focusedPathKey)!.row.line.name), "Chris");
+
+    // `.` on Chris clears Chris and Diana while keeping T3/T4 intact, and lands focus on Eli!
+    host.handleKeyDown(key("."), { outer });
+    deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
+    deepStrictEqual(readHandlers(), [[""], [""], [""], [""], ["Eli"]]);
+    strictEqual(plainText(getModel().byPathKey.get(focusedPathKey)!.row.line.name), "Eli");
+
+    // One `u` restores only Chris and Diana.
+    host.handleKeyDown(key("u"), { outer });
+    deepStrictEqual(readHandlers(), [[""], [""], ["Chris"], ["Diana"], ["Eli"]]);
+  } finally {
+    replica.close();
+  }
+});
+
+test("horizontal tuple value slice keeps Vd and `.` repeat on the value slot without deleting the field tuple", () => {
+  const replica = Workspace.create(3n);
+  const home = replica.system.home;
+  try {
+    const ownerTuple = replica.execute(createTuple, home, { name: "Owner" }, "Alice")!;
+    const roleTuple = replica.execute(createTuple, home, { name: "Role" }, "Manager")!;
+    const expanded = new Map<string, boolean>();
+    let selection: OutlineSelection = EMPTY_SELECTION;
+    let focusedPathKey: string | undefined;
+
+    const getModel = () => {
+      const rootBuilt = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      const slices: PaneViewSlice[] = [
+        { viewId: "outline:root", slot: "root", inTable: false, visible: rootBuilt.visible, order: 0 },
+      ];
+      let order = 1;
+      for (const row of rootBuilt.visible) {
+        if (!row.isHorizontalTuple) {
+          continue;
+        }
+        const valBuilt = buildOutlineTree(replica, row.line.node, expanded, { rootPath: row.path });
+        slices.push({
+          viewId: `value:${row.pathKey}`,
+          hostRowPathKey: row.pathKey,
+          slot: "value",
+          inTable: false,
+          visible: valBuilt.visible,
+          order: order++,
+        });
+      }
+      return buildPaneNavigationModel(slices);
+    };
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedPathKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      directFocus: (_node, _offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedPathKey = pathKey;
+        }
+      },
+      moveFocusVerticalPath: (pathKey) => {
+        focusedPathKey = pathKey;
+        return true;
+      },
+      focusPath: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      setExpanded: (pathKey, open) => {
+        expanded.set(pathKey, open);
+      },
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
+    host.handleKeyDown(key("V"), { outer });
+    host.handleKeyDown(key("d"), { outer });
+    deepStrictEqual(
+      replica.readOutline(ownerTuple).rows.map((row) => plainText(row.name)),
+      [""],
+    );
+    strictEqual(plainText(getModel().byPathKey.get(focusedPathKey)!.row.line.name), "Manager");
+
+    host.handleKeyDown(key("."), { outer });
+    deepStrictEqual(
+      replica.readOutline(roleTuple).rows.map((row) => plainText(row.name)),
+      [""],
+    );
+    strictEqual(replica.readOutline(home).rows.length, 2);
+  } finally {
+    replica.close();
+  }
+});
+
+test("characterwise text `.` repeat never deletes a Sidebar node, Trash container dominates writable text, cc+keystrokes undoes in 1 step, 2J joins 2 total lines, and vj never activates row selection", () => {
+  const h = createPaneHarness("outline", ["Charlie", "Delta", "Echo", "Foxtrot", "Golf"]);
+  try {
+    // 1. Characterwise `0vld` in Outline, then `.` in Sidebar (no text surface) must return applied: false without deleting Echo.
+    h.press("0vld");
+    strictEqual(h.rootTexts()[0], "arlie");
+    const sidebarDeleted: string[] = [];
+    const sidebar = createSidebarVimSurface({
+      readCurrent: () => ({
+        index: 0,
+        count: 1,
+        expandable: false,
+        expanded: false,
+        hasParent: false,
+        canDelete: true,
+      }),
+      focusIndex: () => true,
+      focusParent: () => false,
+      setExpanded: () => false,
+      deleteCurrent: () => {
+        sidebarDeleted.push("Echo");
+        return true;
+      },
+      history: () => false,
+    });
+    h.host.onRegionChange();
+    h.host.handleKeyDown(key("."), { outer: sidebar });
+    deepStrictEqual(sidebarDeleted, []);
+
+    // 2. Vim 9.1 `2J` joins 2 total lines (Echo + Foxtrot), leaving Golf intact; `3J` joins all 3!
+    h.host.onRegionChange();
+    h.press("3G02J");
+    strictEqual(h.rootTexts()[2], "Echo Foxtrot");
+    strictEqual(h.rootTexts()[3], "Golf");
+    h.press("u");
+    deepStrictEqual(h.rootTexts().slice(2), ["Echo", "Foxtrot", "Golf"]);
+    h.press("3J");
+    strictEqual(h.rootTexts()[2], "Echo Foxtrot Golf");
+    h.press("u");
+
+    // 3. `cc` + sequential per-keystroke commits (`N`, `E`, `W`) + `Esc` + single `u` restores `Delta` whole, and `Ctrl+R` restores `NEW`.
+    h.press("2G0cc");
+    strictEqual(h.host.getMode(), "insert");
+    for (const ch of ["N", "E", "W"]) {
+      h.typeInInsert(ch);
+    }
+    h.press([key("Escape")]);
+    strictEqual(h.rootTexts()[1], "NEW");
+    h.press("u");
+    strictEqual(h.rootTexts()[1], "Delta");
+    h.press([key("r", { ctrlKey: true })]);
+    strictEqual(h.rootTexts()[1], "NEW");
+
+    // 4. Lowercase `vj` stays in characterwise Visual without activating row selection, so `d` deletes 1 char and leaves zero row highlight.
+    h.press("1G0vj");
+    strictEqual(h.host.getMode(), "visual");
+    strictEqual(h.getSelection().selection.kind, "none");
+    h.press("d");
+    strictEqual(h.rootTexts()[0], "rlie");
+    strictEqual(h.getSelection().selection.kind, "none");
+
+    // 5. Read-only outer container dominates even if a text surface claims `writable: true`.
+    let textMutated = false;
+    const leakyText: VimTextSurface = {
+      writable: true,
+      read: () => ({ text: "TrashNote", anchor: 0, head: 0, atTopWrap: true, atBottomWrap: true }),
+      setSelection: () => undefined,
+      replaceRange: () => {
+        textMutated = true;
+        return true;
+      },
+    };
+    const readOnlyOuter = createSidebarVimSurface({
+      readCurrent: () => undefined,
+      focusIndex: () => false,
+      focusParent: () => false,
+      setExpanded: () => false,
+      deleteCurrent: () => false,
+      history: () => false,
+    });
+    const trashOuter = { ...readOnlyOuter, readOnly: true };
+    h.host.onRegionChange();
+    h.host.handleKeyDown(key("x"), { text: leakyText, outer: trashOuter });
+    h.host.handleKeyDown(key("i"), { text: leakyText, outer: trashOuter });
+    strictEqual(textMutated, false);
+    strictEqual(h.host.getMode(), "normal");
+  } finally {
+    h.cleanup();
+  }
 });

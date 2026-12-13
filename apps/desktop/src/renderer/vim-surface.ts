@@ -37,6 +37,13 @@ export type VimTextSurface = Readonly<{
   dismissPopup?: () => boolean;
 }>;
 
+export type VimOuterItemAction =
+  | Extract<VimAction, { type: "item-operator" }>
+  | (Extract<VimAction, { type: "visual-operator" }> & { linewise: true });
+
+export type VimOuterPasteAction =
+  Extract<VimAction, { type: "paste" }> | (Extract<VimAction, { type: "visual-paste" }> & { linewise: true });
+
 /** Item-level capability provided by any outer surface (Pane for Outline/Table, Sidebar, or future views). */
 export type VimOuterSurface = Readonly<{
   readOnly: boolean;
@@ -47,17 +54,15 @@ export type VimOuterSurface = Readonly<{
   enterVisualLine: () => boolean;
   swapVisualAnchor: () => boolean;
   runItemOperator: (
-    action: Extract<VimAction, { type: "item-operator" | "visual-operator" }>,
+    action: VimOuterItemAction,
     controller: VimController<VimItemRegisterPayload>,
   ) => VimExecutionOutcome;
   openRow?: (placement: "open-below" | "open-above", count: number, replayText?: string) => VimExecutionOutcome;
   joinRows?: (count: number) => VimExecutionOutcome;
-  pasteItems?: (
-    action: Extract<VimAction, { type: "paste" | "visual-paste" }>,
-    controller: VimController<VimItemRegisterPayload>,
-  ) => VimExecutionOutcome;
+  pasteItems?: (action: VimOuterPasteAction, controller: VimController<VimItemRegisterPayload>) => VimExecutionOutcome;
   fold?: (action: VimFoldAction) => boolean;
   history?: (action: "undo" | "redo", count: number) => boolean;
+  beginUndoGroup?: () => () => void;
 }>;
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
