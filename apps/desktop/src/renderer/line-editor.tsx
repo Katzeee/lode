@@ -151,14 +151,14 @@ export function LineEditor(props: LineEditorProps) {
           applyEditorFocus(view, request);
         }
       },
-      (direction, targetX) => {
+      (direction, target) => {
         const view = editor.current;
         if (view === null) {
           return false;
         }
         const activeVim = current.current.vim;
         const clampNormal = activeVim?.vimHost.enabled === true && activeVim.vimHost.getMode() !== "insert";
-        return stepProseMirrorWrappedVertical(view, direction, clampNormal, targetX);
+        return stepProseMirrorWrappedVertical(view, direction, clampNormal, target);
       },
     );
   }, [props.focusController, props.focusPathKey, props.focusNodeKey]);

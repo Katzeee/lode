@@ -143,7 +143,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     env,
     readLane: nav.readLane,
     writeLane: nav.writeLane,
-    getGoalX: nav.getGoalX,
+    getGoalTarget: nav.getGoalTarget,
     resetGoal: nav.resetGoal,
     clearVisual: () => void (visualSession = undefined),
     liveSiteKey,

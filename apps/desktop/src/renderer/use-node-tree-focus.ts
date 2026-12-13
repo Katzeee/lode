@@ -5,6 +5,7 @@ import type { NodeAddress, Workspace } from "@lode/core";
 import { draftFocusKey, FocusController, leafKeyOf } from "./focus-controller.ts";
 import type { InlineSession } from "./inline-trigger.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
+import type { VimVerticalTarget } from "./vim-surface.ts";
 import { stableAddressKey } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
@@ -57,9 +58,15 @@ export function useNodeTreeFocus({
   const captureVerticalGoal = useCallback((range: LineRange) => {
     goalColumn.current ??= { x: range.caretX, column: range.start };
   }, []);
-  const getVerticalGoalX = useCallback((): number | undefined => {
+  const getVerticalGoalTarget = useCallback((): VimVerticalTarget | undefined => {
     const goal = goalColumn.current;
-    return goal === undefined ? undefined : goal.stickyEnd ? 1e6 : goal.x;
+    if (goal === undefined) {
+      return undefined;
+    }
+    if (goal.stickyEnd) {
+      return { kind: "end" };
+    }
+    return goal.x === undefined ? undefined : { kind: "x", x: goal.x };
   }, []);
 
   const directFocus = useCallback(
@@ -205,7 +212,7 @@ export function useNodeTreeFocus({
     resetGoal,
     setGoalStickyEnd,
     captureVerticalGoal,
-    getVerticalGoalX,
+    getVerticalGoalTarget,
     activateDraft,
     clearDraft,
   };

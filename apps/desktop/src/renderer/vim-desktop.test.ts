@@ -15,10 +15,12 @@ import {
   type NodeId,
 } from "@lode/core";
 import { FocusScopeRegistry, type KeyEventLike } from "@cairn/input";
+import { EditorState, TextSelection } from "prosemirror-state";
 import { createTranslator } from "../i18n/index.ts";
 import { focusScopeRegionByDirection, type SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
 import { GLOBAL_COMMAND_TARGET, type CommandContext } from "./commands/types.ts";
+import { lineDocument } from "./line-document.ts";
 import { EMPTY_SELECTION, toggleSelectedPath, type OutlineSelection } from "./outline-selection.ts";
 import { buildPaneNavigationModel, paneSlotSiteKey, type PaneAuxSite, type PaneViewSlice } from "./pane-navigation.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
@@ -27,7 +29,8 @@ import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import { DesktopVimHost } from "./vim-host.ts";
 import { createPaneVimSurface } from "./vim-pane-ops.ts";
 import { createSidebarVimSurface } from "./vim-sidebar-ops.ts";
-import type { VimTextSurface } from "./vim-surface.ts";
+import { stepProseMirrorWrappedVertical } from "./vim-prosemirror.ts";
+import type { VimTextSurface, VimVerticalTarget } from "./vim-surface.ts";
 import {
   buildOutlineTree,
   extendPath,
@@ -2057,18 +2060,19 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
         ],
       );
 
-    const stepWrappedOnKey = (siteKey: string, dir: "up" | "down"): boolean => {
+    const stepWrappedOnKey = (siteKey: string, dir: "up" | "down", target?: VimVerticalTarget): boolean => {
       if (siteKey !== wrappedKey) {
         return false;
       }
+      const nextCol = target?.kind === "end" ? 9 : target?.kind === "x" ? Math.round(target.x / 10) : caretHead % 10;
       if (dir === "down" && wrapLine < 2) {
         wrapLine++;
-        caretHead = wrapLine * 10 + (caretHead % 10);
+        caretHead = wrapLine * 10 + Math.min(9, nextCol);
         return true;
       }
       if (dir === "up" && wrapLine > 0) {
         wrapLine--;
-        caretHead = wrapLine * 10 + (caretHead % 10);
+        caretHead = wrapLine * 10 + Math.min(9, nextCol);
         return true;
       }
       return false;
@@ -2091,7 +2095,12 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
       captureVerticalGoal: (range) => {
         sharedGoal ??= { column: range.start };
       },
-      getVerticalGoalX: () => (sharedGoal === undefined ? undefined : sharedGoal.column * 10),
+      getVerticalGoalTarget: (): VimVerticalTarget | undefined =>
+        sharedGoal === undefined
+          ? undefined
+          : sharedGoal.stickyEnd
+            ? { kind: "end" }
+            : { kind: "x", x: sharedGoal.column * 10 },
       resetGoal: () => {
         sharedGoal = undefined;
       },
@@ -2146,7 +2155,7 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
           const col = focusedSiteKey === wrappedKey ? caretHead % 10 : caretHead;
           return { column: col, caretX: col * 10 };
         },
-        moveWrappedVertical: (dir) => stepWrappedOnKey(focusedSiteKey!, dir),
+        moveWrappedVertical: (dir, _extend, target) => stepWrappedOnKey(focusedSiteKey!, dir, target),
       };
     };
 
@@ -2224,9 +2233,90 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
     press("0lgj2gk");
     strictEqual(focusedSiteKey, roleKey);
     strictEqual(caretHead, 1);
+
+    // 5. Sticky end (`$`) with `gk` and `2gk` stays inside the 3-line wrapped node (line 3 -> line 2 -> line 1)
+    //    and matches `$ h l gk` without skipping visible wrapped lines into the previous node.
+    focusedSiteKey = wrappedKey;
+    wrapLine = 2;
+    caretHead = 29;
+    sharedGoal = undefined;
+    press("$gk");
+    strictEqual(focusedSiteKey, wrappedKey);
+    strictEqual(wrapLine, 1);
+    strictEqual(caretHead, 19);
+
+    focusedSiteKey = wrappedKey;
+    wrapLine = 2;
+    caretHead = 29;
+    sharedGoal = undefined;
+    press("$2gk");
+    strictEqual(focusedSiteKey, wrappedKey);
+    strictEqual(wrapLine, 0);
+    strictEqual(caretHead, 9);
+
+    focusedSiteKey = wrappedKey;
+    wrapLine = 2;
+    caretHead = 29;
+    sharedGoal = undefined;
+    press("$hlgk");
+    strictEqual(focusedSiteKey, wrappedKey);
+    strictEqual(wrapLine, 1);
+    strictEqual(caretHead, 19);
   } finally {
     replica.close();
   }
+});
+
+test("stepProseMirrorWrappedVertical resolves sticky end and clamped coordinates strictly within adjacent visual lines", () => {
+  // Real ProseMirror EditorState with synthetic 3-line wrapped layout: 10 chars/line, total 30 chars (positions 1..31).
+  const text = "0123456789abcdefghijABCDEFGHIJ";
+  const doc = lineDocument([{ text }]);
+  let state = EditorState.create({ doc, selection: TextSelection.create(doc, 30, 30) });
+  const lineOfPos = (pos: number) => (pos <= 10 ? 0 : pos <= 20 ? 1 : 2);
+  const colOfPos = (pos: number) => (pos <= 10 ? pos - 1 : pos <= 20 ? pos - 11 : pos - 21);
+  const mockView = {
+    get state() {
+      return state;
+    },
+    dom: {
+      getBoundingClientRect: () => ({ left: 100, right: 200, top: 0, bottom: 60, width: 100, height: 60 }),
+    },
+    coordsAtPos: (pos: number) => {
+      const line = lineOfPos(Math.min(30, pos));
+      const col = pos >= 31 ? 10 : colOfPos(pos);
+      return { left: 100 + col * 10, right: 110 + col * 10, top: line * 20, bottom: (line + 1) * 20 };
+    },
+    // Intentionally returns null for any coordinate outside the editor rect [100, 200] (reproducing the 1e6 bug).
+    posAtCoords: ({ left, top }: { left: number; top: number }) => {
+      if (left < 100 || left > 200 || top < 0 || top > 60) {
+        return null;
+      }
+      const line = Math.min(2, Math.max(0, Math.floor(top / 20)));
+      const col = Math.min(9, Math.max(0, Math.floor((left - 100) / 10)));
+      return { pos: line * 10 + col + 1 };
+    },
+    dispatch: (tr: Parameters<EditorState["apply"]>[0]) => {
+      state = state.apply(tr);
+    },
+  } as unknown as Parameters<typeof stepProseMirrorWrappedVertical>[0];
+
+  // `$ gk`: line 3 end (pos 30) -> line 2 end (pos 20) -> line 1 end (pos 10) -> boundary returns false.
+  strictEqual(stepProseMirrorWrappedVertical(mockView, "up", true, { kind: "end" }), true);
+  strictEqual(state.selection.head, 20);
+  strictEqual(stepProseMirrorWrappedVertical(mockView, "up", true, { kind: "end" }), true);
+  strictEqual(state.selection.head, 10);
+  strictEqual(stepProseMirrorWrappedVertical(mockView, "up", true, { kind: "end" }), false);
+
+  // `$ gj`: line 1 end (pos 10) -> line 2 end (pos 20) -> line 3 end (pos 30) -> boundary returns false.
+  strictEqual(stepProseMirrorWrappedVertical(mockView, "down", true, { kind: "end" }), true);
+  strictEqual(state.selection.head, 20);
+  strictEqual(stepProseMirrorWrappedVertical(mockView, "down", true, { kind: "end" }), true);
+  strictEqual(state.selection.head, 30);
+  strictEqual(stepProseMirrorWrappedVertical(mockView, "down", true, { kind: "end" }), false);
+
+  // Out-of-bounds `{ kind: "x", x: 9999 }` is clamped inside editor rect and still moves to line 2 (never returns false).
+  strictEqual(stepProseMirrorWrappedVertical(mockView, "up", true, { kind: "x", x: 9999 }), true);
+  strictEqual(state.selection.head, 20);
 });
 
 test("G from a table virtual New row jumps to outer TailNote regardless of entry column while j/k preserves sticky column", () => {

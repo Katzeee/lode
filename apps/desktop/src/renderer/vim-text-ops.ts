@@ -43,10 +43,10 @@ export function dispatchVimDisplayVerticalMove(
   }
   const rawGoal =
     text?.readDisplayGoal?.() ?? (text === undefined ? undefined : { column: readVimCaretOffset(text) ?? 0 });
-  const targetX = outer?.captureDisplayGoal?.(rawGoal);
+  const target = outer?.captureDisplayGoal?.(rawGoal);
   let remaining = Math.max(1, action.count);
   let moved = false;
-  while (remaining > 0 && text?.moveWrappedVertical?.(action.direction, false, targetX) === true) {
+  while (remaining > 0 && text?.moveWrappedVertical?.(action.direction, false, target) === true) {
     remaining--;
     moved = true;
   }

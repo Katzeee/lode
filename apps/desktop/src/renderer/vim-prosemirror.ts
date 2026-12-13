@@ -6,7 +6,7 @@ import { Plugin, PluginKey, TextSelection, type EditorState } from "prosemirror-
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import type { SurfaceScopeData } from "./command-host-types.ts";
 import type { DesktopVimHost } from "./vim-host.ts";
-import { graphemeEndAt, type VimTextSurface } from "./vim-surface.ts";
+import { graphemeEndAt, type VimTextSurface, type VimVerticalTarget } from "./vim-surface.ts";
 
 export type LineEditorVimRuntime = Readonly<{
   vimHost: DesktopVimHost;
@@ -100,13 +100,22 @@ export function resolveVerticalFocusPos(
 function findDisplayLineStart(view: EditorView, pos: number, lineTop: number): number {
   const maxPos = Math.max(1, view.state.doc.content.size - 1);
   let lineStart = Math.min(maxPos, Math.max(1, pos));
-  while (lineStart < maxPos && view.coordsAtPos(lineStart).top < lineTop - 2) {
+  while (lineStart < maxPos && view.coordsAtPos(lineStart, 1).top < lineTop - 2) {
     lineStart++;
   }
-  while (lineStart > 1 && view.coordsAtPos(lineStart - 1).top >= lineTop - 2) {
+  while (lineStart > 1 && view.coordsAtPos(lineStart - 1, 1).top >= lineTop - 2) {
     lineStart--;
   }
   return lineStart;
+}
+
+function findDisplayLineEnd(view: EditorView, pos: number, lineTop: number): number {
+  const maxPos = Math.max(1, view.state.doc.content.size - 1);
+  let lineEnd = Math.min(maxPos, Math.max(1, pos));
+  while (lineEnd < maxPos && view.coordsAtPos(lineEnd + 1, 1).top <= lineTop + 2) {
+    lineEnd++;
+  }
+  return lineEnd;
 }
 
 /** Reads the active caret's visual-line column and screen X for `gj`/`gk` display-line goal sharing. */
@@ -143,27 +152,56 @@ export function resolveBottomDisplayLinePos(view: EditorView, column: number): n
   }
 }
 
-/** Moves one soft-wrapped visual line inside `view`; returns false when already at the top/bottom wrap boundary. */
+/** Moves one soft-wrapped visual line inside `view`; returns false only when no adjacent visual line exists. */
 export function stepProseMirrorWrappedVertical(
   view: EditorView,
   direction: "up" | "down",
   clampNormal = true,
-  targetX?: number,
+  target?: VimVerticalTarget,
 ): boolean {
-  if (view.endOfTextblock(direction)) {
-    return false;
-  }
   try {
     const maxPos = Math.max(1, view.state.doc.content.size - 1);
-    const coords = view.coordsAtPos(view.state.selection.head);
-    const lineHeight = Math.max(12, coords.bottom - coords.top);
-    const probeY = direction === "down" ? coords.bottom + lineHeight * 0.5 : coords.top - lineHeight * 0.5;
-    const resolved = view.posAtCoords({ left: targetX ?? coords.left, top: probeY });
-    if (resolved === null) {
+    if (maxPos <= 1) {
       return false;
     }
-    let nextPos = Math.min(maxPos, Math.max(1, resolved.pos));
-    if (clampNormal && maxPos > 1) {
+    const head = Math.min(maxPos, Math.max(1, view.state.selection.head));
+    const coords = view.coordsAtPos(head, 1);
+    const curStart = findDisplayLineStart(view, head, coords.top);
+    const curEnd = findDisplayLineEnd(view, head, coords.top);
+    let adjStart: number;
+    let adjEnd: number;
+    if (direction === "up") {
+      if (curStart <= 1) {
+        return false;
+      }
+      adjEnd = curStart - 1;
+      adjStart = findDisplayLineStart(view, adjEnd, view.coordsAtPos(adjEnd, 1).top);
+    } else {
+      if (curEnd >= maxPos) {
+        return false;
+      }
+      adjStart = curEnd + 1;
+      adjEnd = findDisplayLineEnd(view, adjStart, view.coordsAtPos(adjStart, 1).top);
+    }
+    let nextPos: number;
+    if (target?.kind === "end") {
+      nextPos = adjEnd;
+    } else {
+      const adjCoords = view.coordsAtPos(adjStart, 1);
+      const probeY = (adjCoords.top + adjCoords.bottom) / 2;
+      const rawX = target?.kind === "x" ? target.x : coords.left;
+      const rect = view.dom.getBoundingClientRect();
+      const clampedX = rect.width > 2 ? Math.max(rect.left + 1, Math.min(rect.right - 1, rawX)) : rawX;
+      const resolved =
+        view.posAtCoords({ left: clampedX, top: probeY }) ?? view.posAtCoords({ left: coords.left, top: probeY });
+      nextPos =
+        resolved !== null
+          ? Math.min(adjEnd, Math.max(adjStart, resolved.pos))
+          : rawX >= view.coordsAtPos(adjEnd, 1).left
+            ? adjEnd
+            : adjStart;
+    }
+    if (clampNormal && nextPos >= maxPos) {
       const text = view.state.doc.textBetween(1, maxPos, "", "\uFFFC");
       nextPos = Math.min(maxPos, clampNormalOffset(text, Math.max(0, nextPos - 1)) + 1);
     }
@@ -220,8 +258,7 @@ export function createProseMirrorVimTextSurface(
       return true;
     },
     readDisplayGoal: () => readProseMirrorDisplayGoal(view),
-    moveWrappedVertical: (direction, _extend, targetX) =>
-      stepProseMirrorWrappedVertical(view, direction, true, targetX),
+    moveWrappedVertical: (direction, _extend, target) => stepProseMirrorWrappedVertical(view, direction, true, target),
     hasActivePopup: popup.hasActivePopup,
     dismissPopup: popup.dismissPopup,
   };

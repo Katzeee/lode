@@ -1,9 +1,10 @@
 // Purpose: Imperatively routes focus and caret placement to mounted LineEditors and queues post-commit focus targets without React tree re-renders.
 
 import type { Focus } from "./line-editor-events.ts";
+import type { VimVerticalTarget } from "./vim-surface.ts";
 
 export type FocusHandler = (request: Focus) => void;
-export type WrappedVerticalStepper = (direction: "up" | "down", targetX?: number) => boolean;
+export type WrappedVerticalStepper = (direction: "up" | "down", target?: VimVerticalTarget) => boolean;
 
 type Registration = Readonly<{
   pathKey: string;
@@ -118,8 +119,8 @@ export class FocusController {
   }
 
   /** Steps one soft-wrapped visual line inside a mounted editor at `pathKey`; returns false at the wrap boundary. */
-  stepWrappedVertical(pathKey: string, direction: "up" | "down", targetX?: number): boolean {
-    return this.#byPathKey.get(pathKey)?.stepWrapped?.(direction, targetX) ?? false;
+  stepWrappedVertical(pathKey: string, direction: "up" | "down", target?: VimVerticalTarget): boolean {
+    return this.#byPathKey.get(pathKey)?.stepWrapped?.(direction, target) ?? false;
   }
 
   /** Cancels a queued focus request when the user manually moves focus elsewhere. */

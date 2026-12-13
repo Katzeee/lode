@@ -16,6 +16,7 @@ import {
   type OutlineSelection,
 } from "./outline-selection.ts";
 import { isSideSlot, type PaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
+import type { VimVerticalTarget } from "./vim-surface.ts";
 import { pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RegisteredPaneView = PaneViewSlice &
@@ -51,7 +52,7 @@ export type PaneSelectionOptions = Readonly<{
     options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
   ) => boolean;
   captureVerticalGoal: (range: LineRange) => void;
-  getVerticalGoalX: () => number | undefined;
+  getVerticalGoalTarget: () => VimVerticalTarget | undefined;
   resetGoal: () => void;
   setGoalStickyEnd: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;

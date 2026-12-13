@@ -8,6 +8,7 @@ import type { OutlineSelection } from "./outline-selection.ts";
 import type { PaneNavigationModel, PaneNavLane } from "./pane-navigation.ts";
 import { selectPaneRange } from "./pane-selection-range.ts";
 import { clampTrackIndex, resolvePaneTrack, type PaneTrack } from "./vim-pane-track.ts";
+import type { VimDisplayGoal, VimVerticalTarget } from "./vim-surface.ts";
 
 export type PaneVimAdapterEnv = Readonly<{
   replica: Workspace;
@@ -25,7 +26,7 @@ export type PaneVimAdapterEnv = Readonly<{
   getNavLane?: () => PaneNavLane | undefined;
   setNavLane?: (lane: PaneNavLane | undefined) => void;
   captureVerticalGoal?: (range: LineRange) => void;
-  getVerticalGoalX?: () => number | undefined;
+  getVerticalGoalTarget?: () => VimVerticalTarget | undefined;
   resetGoal?: () => void;
   setGoalStickyEnd?: () => void;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
@@ -36,7 +37,7 @@ export type PaneVimAdapterEnv = Readonly<{
     fallbackPathKey?: string,
     options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
   ) => boolean;
-  stepWrappedVertical?: (pathKey: string, direction: "up" | "down", targetX?: number) => boolean;
+  stepWrappedVertical?: (pathKey: string, direction: "up" | "down", target?: VimVerticalTarget) => boolean;
   focusPath: (
     pathKey: string,
     offset: number,
@@ -47,6 +48,73 @@ export type PaneVimAdapterEnv = Readonly<{
   activateSite?: (siteKey: string) => boolean;
   history: (action: "undo" | "redo") => boolean;
 }>;
+
+export type PaneNavMemory = Readonly<{
+  readLane: () => PaneNavLane | undefined;
+  writeLane: (lane: PaneNavLane | undefined) => void;
+  captureGoal: (caretOffset: number | undefined, caretX?: number) => void;
+  captureDisplayGoal: (goal: VimDisplayGoal | undefined) => VimVerticalTarget | undefined;
+  getGoalTarget: () => VimVerticalTarget | undefined;
+  resetGoal: () => void;
+  setStickyEnd: () => void;
+  verticalGoalCol: (caretOffset: number | undefined) => number;
+}>;
+
+export function createPaneNavMemory(env: PaneVimAdapterEnv): PaneNavMemory {
+  let localLane: PaneNavLane | undefined;
+  let localGoal: { column: number; x?: number; stickyEnd?: boolean } | undefined;
+  const getGoalTarget = (): VimVerticalTarget | undefined => {
+    if (env.getVerticalGoalTarget !== undefined) {
+      return env.getVerticalGoalTarget();
+    }
+    if (localGoal === undefined) {
+      return undefined;
+    }
+    if (localGoal.stickyEnd) {
+      return { kind: "end" };
+    }
+    return localGoal.x === undefined ? undefined : { kind: "x", x: localGoal.x };
+  };
+  const captureGoal = (caretOffset: number | undefined, caretX?: number) => {
+    if (caretOffset === undefined) {
+      return;
+    }
+    env.captureVerticalGoal?.({ start: caretOffset, end: caretOffset, caretX });
+    localGoal ??= { column: caretOffset, x: caretX };
+  };
+  return {
+    readLane: () => (env.getNavLane !== undefined ? env.getNavLane() : localLane),
+    writeLane: (lane) => {
+      localLane = lane;
+      env.setNavLane?.(lane);
+    },
+    captureGoal,
+    captureDisplayGoal: (goal) => {
+      if (goal !== undefined) {
+        captureGoal(goal.column, goal.caretX);
+      }
+      return getGoalTarget();
+    },
+    getGoalTarget,
+    resetGoal: () => {
+      localGoal = undefined;
+      env.resetGoal?.();
+    },
+    setStickyEnd: () => {
+      localGoal = { column: Number.MAX_SAFE_INTEGER, stickyEnd: true };
+      env.setGoalStickyEnd?.();
+    },
+    verticalGoalCol: (caretOffset) => {
+      if (env.captureVerticalGoal !== undefined) {
+        return caretOffset ?? 0;
+      }
+      if (caretOffset !== undefined) {
+        localGoal ??= { column: caretOffset };
+      }
+      return localGoal === undefined ? 0 : localGoal.stickyEnd ? Number.MAX_SAFE_INTEGER : localGoal.column;
+    },
+  };
+}
 
 export type VisualLineSession = Readonly<{
   originKey: string;
