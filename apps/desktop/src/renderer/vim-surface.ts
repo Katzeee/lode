@@ -2,7 +2,14 @@
 
 import type { DocId, NodeAddress } from "@lode/core";
 import type { NavDirection } from "@cairn/input";
-import type { VimAction, VimController, VimExecutionOutcome, VimFoldAction } from "@cairn/input/vim";
+import type {
+  VimAction,
+  VimController,
+  VimExecutionOutcome,
+  VimFoldAction,
+  VimTreeMotion,
+  VimWordMotion,
+} from "@cairn/input/vim";
 
 export type VimNodeRegisterItem = Readonly<{
   workspaceId: DocId;
@@ -62,7 +69,10 @@ export type VimOuterSurface = Readonly<{
   readOnly: boolean;
   hasSelection: () => boolean;
   clearSelection: () => void;
-  moveSpatial: (direction: NavDirection, count: number, extend: boolean) => boolean;
+  moveSpatial: (direction: NavDirection, count: number, extend: boolean, caretOffset?: number) => boolean;
+  moveWord?: (motion: VimWordMotion, count: number, text: VimTextSurface) => boolean;
+  moveTree?: (motion: VimTreeMotion, count: number, extend: boolean, caretOffset?: number) => boolean;
+  onHorizontalTextMove?: (kind: "reset" | "sticky-end") => void;
   gotoLine: (line: number, extend: boolean) => boolean;
   enterVisualLine: () => boolean;
   swapVisualAnchor: () => boolean;

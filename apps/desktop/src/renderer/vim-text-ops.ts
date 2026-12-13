@@ -2,6 +2,7 @@
 
 import {
   clampNormalOffset,
+  isVimWordMotion,
   resolveTextMotion,
   resolveTextObject,
   type VimAction,
@@ -14,11 +15,50 @@ import {
   lastGraphemeStartBefore,
   type VimCharVisualRange,
   type VimItemRegisterPayload,
+  type VimOuterSurface,
   type VimTextSurface,
 } from "./vim-surface.ts";
 import { executeTextEditOp, resolveVisualSliceRange, type VimTextExecutionEnv } from "./vim-text-edits.ts";
 
 export type { VimTextExecutionEnv } from "./vim-text-edits.ts";
+
+export function readVimCaretOffset(text: VimTextSurface | undefined): number | undefined {
+  if (text === undefined) {
+    return undefined;
+  }
+  const snap = text.read();
+  return clampNormalOffset(snap.text, snap.head);
+}
+
+/** Routes a Normal-mode `text-motion` across outer Pane word/slot navigation when applicable, else runs single-line motion and updates horizontal goal memory. */
+export function dispatchVimTextMotion(
+  action: Extract<VimAction, { type: "text-motion" }>,
+  text: VimTextSurface | undefined,
+  outer: VimOuterSurface | undefined,
+  runLocal: () => VimExecutionOutcome,
+): VimExecutionOutcome {
+  if (!action.extend && text !== undefined) {
+    const snap = text.read();
+    const normalHead = clampNormalOffset(snap.text, snap.head);
+    if (isVimWordMotion(action.motion) && outer?.moveWord !== undefined) {
+      return { applied: outer.moveWord(action.motion, action.count, text) };
+    }
+    if (action.motion === "left" || action.motion === "right") {
+      const atEdge =
+        action.motion === "left"
+          ? normalHead === 0
+          : snap.text.length === 0 || normalHead === lastGraphemeStartBefore(snap.text, snap.text.length);
+      if (atEdge && outer?.moveSpatial(action.motion, 1, false) === true) {
+        return { applied: true };
+      }
+    }
+  }
+  const outcome = runLocal();
+  if (!action.extend && outcome.applied) {
+    outer?.onHorizontalTextMove?.(action.motion === "line-end" ? "sticky-end" : "reset");
+  }
+  return outcome;
+}
 
 function applyInclusiveCharVisual(surface: VimTextSurface, text: string, visual: VimCharVisualRange): void {
   if (text.length === 0) {
@@ -188,6 +228,7 @@ export function executeVimTextAction(action: VimAction, env: VimTextExecutionEnv
     }
     case "hybrid-vertical-move":
     case "spatial-move":
+    case "tree-move":
     case "goto-line":
     case "item-operator":
     case "join-lines":

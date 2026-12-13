@@ -1,7 +1,7 @@
 // Purpose: Handles ProseMirror DOM events, IME composition flushing, clipboard reference copy/paste, and tag trigger emission.
 
 import { sameAddress, type OutlineNameRun, type PasteOutlineOptions } from "@lode/core";
-import type { VimMode } from "@cairn/input/vim";
+import { clampNormalOffset, type VimMode } from "@cairn/input/vim";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -36,6 +36,8 @@ export type Focus = {
   end?: number;
   targetX?: number;
   fromDirection?: "up" | "down";
+  /** When true, clamps the collapsed caret to a valid Vim Normal grapheme start (never past the last grapheme). */
+  clampNormal?: boolean;
   /** Optional target used on post-commit flush when the primary value target is not mounted. */
   fallback?: FocusFallback;
   /** Opens an inline completion session (`#`, `@`, `[[`) after focus lands (e.g. draft first keystroke). */
@@ -137,6 +139,12 @@ export function applyEditorFocus(view: EditorView, request: Focus): void {
     } catch {
       // Fall back to character offset when coordinates are unavailable.
     }
+  }
+  if (request.clampNormal === true && request.end === undefined && maxPos > 1) {
+    const text = view.state.doc.textBetween(1, maxPos, "", "\uFFFC");
+    const clamped = clampNormalOffset(text, Math.max(0, anchorPos - 1));
+    anchorPos = Math.min(maxPos, clamped + 1);
+    headPos = anchorPos;
   }
   let tr = view.state.tr.setSelection(TextSelection.create(view.state.doc, anchorPos, headPos)).scrollIntoView();
   if (request.openInlineTrigger !== undefined) {

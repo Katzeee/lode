@@ -130,7 +130,7 @@ export function buildVimInputContext(
   };
 }
 
-/** True when a characterwise Visual move attempts to cross out into outer row selection (`vj`, `vG`, `v1G`). */
+/** True when a characterwise Visual move attempts to cross out into outer row selection (`vj`, `vG`, `v1G`, `v}`, `vgp`). */
 export function isBlockedCrossNodeVisualMove(
   action: VimAction,
   prevMode: string,
@@ -138,7 +138,10 @@ export function isBlockedCrossNodeVisualMove(
 ): boolean {
   return (
     (prevMode === "visual" || charVisual !== undefined) &&
-    (action.type === "hybrid-vertical-move" || action.type === "spatial-move" || action.type === "goto-line") &&
+    (action.type === "hybrid-vertical-move" ||
+      action.type === "spatial-move" ||
+      action.type === "tree-move" ||
+      action.type === "goto-line") &&
     action.extend
   );
 }

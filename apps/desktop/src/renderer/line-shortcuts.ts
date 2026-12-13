@@ -19,6 +19,8 @@ export type LineAction = Extract<
   | "outline.deleteNode"
   | "outline.moveUp"
   | "outline.moveDown"
+  | "outline.moveLeft"
+  | "outline.moveRight"
   | "outline.moveRowUp"
   | "outline.moveRowDown"
   | "outline.selectUp"
@@ -72,6 +74,12 @@ export function lineAction(view: EditorView, event: KeyboardEvent, hasRowSelecti
     return undefined;
   }
   if (command === "outline.moveDown" && !hasRowSelection && !view.endOfTextblock("down")) {
+    return undefined;
+  }
+  if (command === "outline.moveLeft" && (hasRowSelection || !selection.empty || selection.from !== 1)) {
+    return undefined;
+  }
+  if (command === "outline.moveRight" && (hasRowSelection || !selection.empty || selection.to !== maxPos)) {
     return undefined;
   }
   if (command === "outline.selectUp" && !hasRowSelection && !view.endOfTextblock("up")) {

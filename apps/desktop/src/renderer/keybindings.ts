@@ -27,6 +27,8 @@ export type CommandId =
   | "outline.deleteNode"
   | "outline.moveUp"
   | "outline.moveDown"
+  | "outline.moveLeft"
+  | "outline.moveRight"
   | "outline.moveRowUp"
   | "outline.moveRowDown"
   | "outline.selectUp"
@@ -140,6 +142,8 @@ export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
   { command: "outline.expand", scope: "outline", all: [{ key: "ArrowDown", mod: true }] },
   { command: "outline.moveUp", scope: "outline", all: [{ key: "ArrowUp" }] },
   { command: "outline.moveDown", scope: "outline", all: [{ key: "ArrowDown" }] },
+  { command: "outline.moveLeft", scope: "outline", all: [{ key: "ArrowLeft" }] },
+  { command: "outline.moveRight", scope: "outline", all: [{ key: "ArrowRight" }] },
   { command: "outline.undo", scope: "outline", all: [{ key: "z", mod: true }] },
   {
     command: "outline.redo",

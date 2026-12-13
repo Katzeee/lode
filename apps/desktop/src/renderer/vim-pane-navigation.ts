@@ -1,0 +1,274 @@
+// Purpose: Executes Pane-scoped Vim navigation motions (horizontal slot h/l, lane-aware j/k, cross-unit w/b/e, and tree {/}/gp).
+
+import {
+  clampNormalOffset,
+  resolveMultiUnitWordMotion,
+  type VimTreeMotion,
+  type VimWordMotion,
+} from "@cairn/input/vim";
+import { clearSelection, hasSelection } from "./outline-selection.ts";
+import {
+  laneOfPaneSite,
+  resolvePaneHorizontalSlot,
+  resolvePaneTreeTarget,
+  resolvePaneVerticalTarget,
+  type PaneNavigationModel,
+  type PaneNavLane,
+} from "./pane-navigation.ts";
+import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
+import { capturePaneFocusAnchor, resolvePaneFocusRecovery } from "./vim-pane-track.ts";
+import { lastGraphemeStartBefore, type VimTextSurface } from "./vim-surface.ts";
+import { plainText } from "./workspace-helpers.ts";
+
+export type PaneNavMemory = Readonly<{
+  readLane: () => PaneNavLane | undefined;
+  writeLane: (lane: PaneNavLane | undefined) => void;
+  resetGoal: () => void;
+  setStickyEnd: () => void;
+  verticalGoalCol: (caretOffset: number | undefined) => number;
+}>;
+
+export function createPaneNavMemory(env: PaneVimAdapterEnv): PaneNavMemory {
+  let localLane: PaneNavLane | undefined;
+  let localGoal: { column: number; stickyEnd?: boolean } | undefined;
+  return {
+    readLane: () => (env.getNavLane !== undefined ? env.getNavLane() : localLane),
+    writeLane: (lane) => {
+      localLane = lane;
+      env.setNavLane?.(lane);
+    },
+    resetGoal: () => {
+      localGoal = undefined;
+      env.resetGoal?.();
+    },
+    setStickyEnd: () => {
+      localGoal = { column: Number.MAX_SAFE_INTEGER, stickyEnd: true };
+      env.setGoalStickyEnd?.();
+    },
+    verticalGoalCol: (caretOffset) => {
+      if (env.resetGoal !== undefined) {
+        return caretOffset ?? 0;
+      }
+      localGoal ??= { column: caretOffset ?? 0 };
+      return localGoal.stickyEnd ? Number.MAX_SAFE_INTEGER : localGoal.column;
+    },
+  };
+}
+
+export function runPaneHistorySteps(
+  env: PaneVimAdapterEnv,
+  liveCaretKey: string | undefined,
+  kind: "undo" | "redo",
+  count: number,
+): boolean {
+  const beforeModel = env.getModel();
+  const anchor = capturePaneFocusAnchor(env.replica, beforeModel, liveCaretKey);
+  let any = false;
+  for (let i = 0; i < Math.max(1, count); i++) {
+    if (!env.history(kind)) {
+      break;
+    }
+    any = true;
+  }
+  if (any && anchor !== undefined) {
+    const afterModel = env.getModel();
+    if (!afterModel.byPathKey.has(anchor.key)) {
+      const recovered = resolvePaneFocusRecovery(env.replica, afterModel, anchor);
+      if (recovered !== undefined) {
+        env.setFocusedPathKey(recovered);
+        env.focusPath(recovered, 0);
+      }
+    }
+  }
+  return any;
+}
+
+export type PaneVimNavCallbacks = Readonly<{
+  env: PaneVimAdapterEnv;
+  readLane: () => PaneNavLane | undefined;
+  writeLane: (lane: PaneNavLane | undefined) => void;
+  resetGoal: () => void;
+  clearVisual: () => void;
+  liveSiteKey: (model: PaneNavigationModel) => string | undefined;
+  navigationEntryKey: (model: PaneNavigationModel) => string | undefined;
+  visualHeadKey: (model: PaneNavigationModel) => string | undefined;
+  focusSiteVertical: (
+    model: PaneNavigationModel,
+    targetKey: string,
+    fallbackKey: string | undefined,
+    direction: "up" | "down",
+    caretOffset: number | undefined,
+  ) => boolean;
+  extendVisualToKey: (model: PaneNavigationModel, targetKey: string) => boolean;
+}>;
+
+export function runPaneHorizontalSlotMove(
+  cb: PaneVimNavCallbacks,
+  model: PaneNavigationModel,
+  direction: "left" | "right",
+  steps: number,
+): boolean {
+  const live = cb.liveSiteKey(model);
+  if (live === undefined) {
+    return false;
+  }
+  let cursor = live;
+  for (let step = 0; step < steps; step++) {
+    const next = resolvePaneHorizontalSlot(model, cursor, direction);
+    if (next === undefined) {
+      break;
+    }
+    cursor = next.siteKey;
+  }
+  if (cursor === live) {
+    return false;
+  }
+  cb.clearVisual();
+  if (hasSelection(cb.env.getSelection())) {
+    cb.env.setSelection(clearSelection(cb.env.getSelection()));
+  }
+  cb.resetGoal();
+  cb.writeLane(laneOfPaneSite(model, cursor));
+  const targetSite = model.sitesByKey.get(cursor);
+  let targetOffset = 0;
+  if (direction === "left" && targetSite?.kind === "row") {
+    const text = plainText(targetSite.entry.row.line.name);
+    targetOffset = text.length === 0 ? 0 : lastGraphemeStartBefore(text, text.length);
+  }
+  cb.env.setFocusedPathKey(cursor);
+  cb.env.focusPath(cursor, targetOffset, undefined, { clampNormal: true });
+  return true;
+}
+
+export function runPaneVerticalStepMove(
+  cb: PaneVimNavCallbacks,
+  model: PaneNavigationModel,
+  direction: "up" | "down",
+  steps: number,
+  caretOffset: number | undefined,
+): boolean {
+  const live = cb.liveSiteKey(model);
+  if (live === undefined) {
+    const entry = cb.navigationEntryKey(model);
+    if (entry === undefined) {
+      return false;
+    }
+    cb.writeLane(laneOfPaneSite(model, entry));
+    return cb.focusSiteVertical(model, entry, undefined, direction, 0);
+  }
+  const activeLane = cb.readLane() ?? laneOfPaneSite(model, live) ?? { kind: "spine" };
+  cb.writeLane(activeLane);
+  let cursor = live;
+  let fallbackKey: string | undefined;
+  for (let step = 0; step < steps; step++) {
+    const target = resolvePaneVerticalTarget(cb.env.replica, model, cursor, direction, {
+      lane: activeLane,
+      exitTable: true,
+    });
+    if (target === undefined) {
+      break;
+    }
+    const resolvedKey = model.sitesByKey.has(target.pathKey) ? target.pathKey : target.fallbackPathKey;
+    if (resolvedKey === undefined || resolvedKey === cursor) {
+      break;
+    }
+    cursor = resolvedKey;
+    fallbackKey = target.fallbackPathKey;
+  }
+  return cursor === live ? false : cb.focusSiteVertical(model, cursor, fallbackKey, direction, caretOffset);
+}
+
+export function runPaneWordMove(
+  cb: PaneVimNavCallbacks,
+  motion: VimWordMotion,
+  count: number,
+  text: VimTextSurface,
+): boolean {
+  const model = cb.env.getModel();
+  const live = cb.liveSiteKey(model);
+  const linear = model.linearOrder;
+  const currentIdx = live === undefined ? -1 : linear.findIndex((site) => site.siteKey === live);
+  const snap = text.read();
+  const normalHead = clampNormalOffset(snap.text, snap.head);
+
+  if (currentIdx < 0) {
+    const res = resolveMultiUnitWordMotion(
+      1,
+      () => ({ text: snap.text, stopIfEmpty: true }),
+      0,
+      normalHead,
+      motion,
+      count,
+    );
+    if (res === undefined) {
+      return false;
+    }
+    cb.resetGoal();
+    text.setSelection(res.offset, res.offset);
+    return true;
+  }
+
+  const res = resolveMultiUnitWordMotion(
+    linear.length,
+    (index) => {
+      if (index === currentIdx) {
+        return { text: snap.text, stopIfEmpty: true };
+      }
+      const site = linear[index];
+      if (site === undefined) {
+        return undefined;
+      }
+      return site.kind === "row"
+        ? { text: plainText(site.entry.row.line.name), stopIfEmpty: true }
+        : { text: "", stopIfEmpty: false };
+    },
+    currentIdx,
+    normalHead,
+    motion,
+    count,
+  );
+  if (res === undefined) {
+    return false;
+  }
+  cb.resetGoal();
+  if (res.unitIndex === currentIdx) {
+    cb.writeLane(laneOfPaneSite(model, live));
+    text.setSelection(res.offset, res.offset);
+    return true;
+  }
+  const targetSite = linear[res.unitIndex];
+  if (targetSite === undefined) {
+    return false;
+  }
+  cb.clearVisual();
+  if (hasSelection(cb.env.getSelection())) {
+    cb.env.setSelection(clearSelection(cb.env.getSelection()));
+  }
+  cb.writeLane(laneOfPaneSite(model, targetSite.siteKey));
+  cb.env.setFocusedPathKey(targetSite.siteKey);
+  cb.env.focusPath(targetSite.siteKey, res.offset, undefined, { clampNormal: true });
+  return true;
+}
+
+export function runPaneTreeMove(
+  cb: PaneVimNavCallbacks,
+  motion: VimTreeMotion,
+  count: number,
+  extend: boolean,
+  caretOffset: number | undefined,
+): boolean {
+  const model = cb.env.getModel();
+  const live = extend ? cb.visualHeadKey(model) : cb.liveSiteKey(model);
+  if (live === undefined) {
+    return false;
+  }
+  const target = resolvePaneTreeTarget(model, live, motion, count);
+  if (target === undefined) {
+    return false;
+  }
+  if (extend) {
+    return cb.extendVisualToKey(model, target.pathKey);
+  }
+  cb.writeLane(laneOfPaneSite(model, target.pathKey));
+  return cb.focusSiteVertical(model, target.pathKey, undefined, motion === "next-sibling" ? "down" : "up", caretOffset);
+}

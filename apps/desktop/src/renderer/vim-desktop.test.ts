@@ -3,8 +3,10 @@
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
+  create,
   createTuple,
   createWithText,
+  editText,
   editLineText,
   setViewType,
   Workspace,
@@ -17,7 +19,12 @@ import { focusScopeRegionByDirection, type SurfaceScopeData } from "./command-ho
 import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
 import { GLOBAL_COMMAND_TARGET, type CommandContext } from "./commands/types.ts";
 import { EMPTY_SELECTION, toggleSelectedPath, type OutlineSelection } from "./outline-selection.ts";
-import { buildPaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
+import {
+  buildPaneNavigationModel,
+  paneSlotSiteKey,
+  type PaneSlotControl,
+  type PaneViewSlice,
+} from "./pane-navigation.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
 import { readUiPreferences, resetUiPreferences, setVimMode, toggleVimMode } from "./ui-preferences.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
@@ -25,7 +32,14 @@ import { DesktopVimHost } from "./vim-host.ts";
 import { createPaneVimSurface } from "./vim-pane-ops.ts";
 import { createSidebarVimSurface } from "./vim-sidebar-ops.ts";
 import type { VimTextSurface } from "./vim-surface.ts";
-import { buildOutlineTree, extendPath, plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import {
+  buildOutlineTree,
+  extendPath,
+  pathKeyOf,
+  plainText,
+  stableAddressKey,
+  type TreeRow,
+} from "./workspace-helpers.ts";
 
 const key = (k: string, mods: Partial<KeyEventLike> = {}): KeyEventLike => ({
   key: k,
@@ -1486,6 +1500,300 @@ test("rejected Visual entry and VisualLineSession ownership block native-selecti
       false,
     );
     deepStrictEqual(sidebarDeleted, []);
+  } finally {
+    replica.close();
+  }
+});
+
+test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, same-row h/l slot switch, sticky lane & curswant/$ round-trip, and {/}/gp with native za fold", () => {
+  const replica = Workspace.create(2n);
+  const home = replica.system.home;
+  try {
+    const line1 = replica.execute(createWithText, home, [{ insert: "one two three" }])!;
+    const emptyRow = replica.execute(create, home)!;
+    const line2 = replica.execute(createWithText, home, [{ insert: "four five" }])!;
+    const ownerTuple = replica.execute(createTuple, home, { name: "Owner" }, "Alice")!;
+    const doneTuple = replica.execute(createTuple, home, { name: "Done" }, "")!;
+    const roleTuple = replica.execute(createTuple, home, { name: "Role" }, "Manager")!;
+    const parent = replica.execute(createWithText, home, [{ insert: "ParentNote" }])!;
+    const child = replica.execute(createWithText, parent, [{ insert: "ChildNote" }])!;
+    const last = replica.execute(createWithText, home, [{ insert: "LastNote" }])!;
+
+    const rootPath = [stableAddressKey(replica, home)];
+    const keyOf = (node: NodeAddress, base: readonly string[] = rootPath) =>
+      pathKeyOf(extendPath(base, stableAddressKey(replica, node)));
+    const line1Key = keyOf(line1);
+    const emptyKey = keyOf(emptyRow);
+    const line2Key = keyOf(line2);
+    const ownerPath = extendPath(rootPath, stableAddressKey(replica, ownerTuple));
+    const ownerKey = pathKeyOf(ownerPath);
+    const ownerValNode = replica.readOutline(ownerTuple).rows[0]!.node;
+    const aliceKey = keyOf(ownerValNode, ownerPath);
+    const doneKey = keyOf(doneTuple);
+    const doneControlKey = paneSlotSiteKey(doneKey, "value");
+    const rolePath = extendPath(rootPath, stableAddressKey(replica, roleTuple));
+    const roleKey = pathKeyOf(rolePath);
+    const roleValNode = replica.readOutline(roleTuple).rows[0]!.node;
+    const managerKey = keyOf(roleValNode, rolePath);
+    const parentPath = extendPath(rootPath, stableAddressKey(replica, parent));
+    const parentKey = pathKeyOf(parentPath);
+    const childKey = keyOf(child, parentPath);
+    const lastKey = keyOf(last);
+
+    const expanded = new Map<string, boolean>([[parentKey, false]]);
+    let selection: OutlineSelection = EMPTY_SELECTION;
+    let focusedSiteKey: string | undefined = line1Key;
+    let caretHead = 0;
+    let caretAnchor = 0;
+
+    const getModel = () => {
+      const rootBuilt = buildOutlineTree(replica, home, expanded, { rootPath });
+      const slices: PaneViewSlice[] = [
+        { viewId: "outline:root", slot: "root", inTable: false, visible: rootBuilt.visible, order: 0 },
+        {
+          viewId: "val:owner",
+          hostRowPathKey: ownerKey,
+          slot: "value",
+          inTable: false,
+          visible: buildOutlineTree(replica, ownerTuple, expanded, { rootPath: ownerPath }).visible,
+          order: 1,
+        },
+        {
+          viewId: "val:role",
+          hostRowPathKey: roleKey,
+          slot: "value",
+          inTable: false,
+          visible: buildOutlineTree(replica, roleTuple, expanded, { rootPath: rolePath }).visible,
+          order: 2,
+        },
+      ];
+      const controls: PaneSlotControl[] = [
+        { siteKey: doneControlKey, hostRowPathKey: doneKey, slot: "value", kind: "checkbox", order: 3 },
+      ];
+      return buildPaneNavigationModel(slices, controls);
+    };
+
+    const clampForRow = (siteKey: string, offset: number): number => {
+      const entry = getModel().byPathKey.get(siteKey);
+      if (entry === undefined) {
+        return 0;
+      }
+      const text = plainText(entry.row.line.name);
+      return text.length === 0 ? 0 : Math.min(offset, text.length - 1);
+    };
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedSiteKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedSiteKey = pathKey;
+      },
+      directFocus: (_node, offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedSiteKey = pathKey;
+        }
+        caretHead = offset;
+        caretAnchor = offset;
+      },
+      moveFocusVerticalPath: (pathKey, _dir, range, _fallback, options) => {
+        focusedSiteKey = pathKey;
+        const clamped = options?.clampNormal === true ? clampForRow(pathKey, range.start) : range.start;
+        caretHead = clamped;
+        caretAnchor = clamped;
+        return true;
+      },
+      focusPath: (pathKey, offset, _end, options) => {
+        focusedSiteKey = pathKey;
+        const clamped = options?.clampNormal === true ? clampForRow(pathKey, offset) : offset;
+        caretHead = clamped;
+        caretAnchor = clamped;
+      },
+      setExpanded: (pathKey, open) => {
+        expanded.set(pathKey, open);
+      },
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const activeText = (): VimTextSurface | undefined => {
+      if (focusedSiteKey === undefined) {
+        return undefined;
+      }
+      const entry = getModel().byPathKey.get(focusedSiteKey);
+      if (entry === undefined) {
+        return undefined;
+      }
+      return {
+        id: focusedSiteKey,
+        writable: true,
+        read: () => ({
+          text: plainText(entry.row.line.name),
+          anchor: caretAnchor,
+          head: caretHead,
+          atTopWrap: true,
+          atBottomWrap: true,
+        }),
+        setSelection: (anchor, head) => {
+          caretAnchor = anchor;
+          caretHead = head;
+        },
+        replaceRange: (from, to, insertText, caret) => {
+          const cur = plainText(entry.row.line.name);
+          const delta = [
+            ...(from > 0 ? [{ retain: from }] : []),
+            ...(to > from ? [{ delete: to - from }] : []),
+            ...(insertText.length > 0 ? [{ insert: insertText }] : []),
+          ];
+          if (delta.length > 0) {
+            replica.execute(editText, entry.row.line.node, delta);
+          }
+          caretAnchor = Math.min(caret, cur.length - (to - from) + insertText.length);
+          caretHead = caretAnchor;
+          return true;
+        },
+      };
+    };
+
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
+
+    // 1. Cross-node `w`/`b`/`e`: crosses from `one two three` -> empty row -> `four five` -> `Owner` -> `Alice` -> skips checkbox control -> `Role`.
+    press("w");
+    strictEqual(focusedSiteKey, line1Key);
+    strictEqual(caretHead, 4);
+    press("w");
+    strictEqual(caretHead, 8);
+    press("w");
+    strictEqual(focusedSiteKey, emptyKey);
+    strictEqual(caretHead, 0);
+    press("w");
+    strictEqual(focusedSiteKey, line2Key);
+    strictEqual(caretHead, 0);
+    press("b");
+    strictEqual(focusedSiteKey, emptyKey);
+    press("b");
+    strictEqual(focusedSiteKey, line1Key);
+    strictEqual(caretHead, 8);
+
+    // Jump into `Owner`, cross to `Alice`, cross across `Done` (skipping non-text checkbox) to `Role`, and skip collapsed `ChildNote`.
+    focusedSiteKey = ownerKey;
+    caretHead = 0;
+    press("w");
+    strictEqual(focusedSiteKey, aliceKey);
+    strictEqual(caretHead, 0);
+    press("b");
+    strictEqual(focusedSiteKey, ownerKey);
+    strictEqual(caretHead, 0);
+    press("w");
+    press("w");
+    strictEqual(focusedSiteKey, doneKey);
+    press("w");
+    strictEqual(focusedSiteKey, roleKey);
+    focusedSiteKey = parentKey;
+    caretHead = 0;
+    press("w");
+    strictEqual(focusedSiteKey, lastKey);
+    strictEqual(caretHead, 0);
+
+    // 2. Single-unit operator & char-Visual safety: `dw` and `vw` at end of `one two three` never touch `emptyRow` or `four five`.
+    focusedSiteKey = line1Key;
+    caretHead = 8;
+    press("v");
+    press("w");
+    press("w");
+    strictEqual(focusedSiteKey, line1Key);
+    press("Escape");
+    focusedSiteKey = line1Key;
+    caretHead = 8;
+    press("d");
+    press("w");
+    strictEqual(plainText(replica.readNodeHeader(line1).name), "one two ");
+    strictEqual(plainText(replica.readNodeHeader(line2).name), "four five");
+    press("u");
+    strictEqual(plainText(replica.readNodeHeader(line1).name), "one two three");
+
+    // 3. Same-row `h`/`l` switches `Owner <-> Alice` and `Done <-> Checkbox`, without wrapping to adjacent rows.
+    focusedSiteKey = ownerKey;
+    caretHead = 4; // 'r' (last char of Owner)
+    press("l");
+    strictEqual(focusedSiteKey, aliceKey);
+    strictEqual(caretHead, 0);
+    press("h");
+    strictEqual(focusedSiteKey, ownerKey);
+    strictEqual(caretHead, 4);
+    // At start of `Owner`, `h` stays inside `Owner` (does not wrap up to `four five`).
+    caretHead = 0;
+    press("h");
+    strictEqual(focusedSiteKey, ownerKey);
+    strictEqual(caretHead, 0);
+
+    // 4. Sticky lane + goal column + `$` sticky-end: Alice(col 3) -> j(Done checkbox) -> j(Manager col 3) -> j(ParentNote col 3) -> k(Manager col 3) -> k(Done checkbox) -> k(Alice col 3).
+    focusedSiteKey = ownerKey;
+    caretHead = 4;
+    press("l"); // Alice at 0, sets lane = field-value
+    press("l");
+    press("l");
+    press("l"); // Alice at 3 ('c')
+    strictEqual(caretHead, 3);
+    press("j");
+    strictEqual(focusedSiteKey, doneControlKey);
+    press("j");
+    strictEqual(focusedSiteKey, managerKey);
+    strictEqual(caretHead, 3);
+    press("j");
+    strictEqual(focusedSiteKey, parentKey);
+    strictEqual(caretHead, 3);
+    press("k");
+    strictEqual(focusedSiteKey, managerKey);
+    strictEqual(caretHead, 3);
+    press("k");
+    strictEqual(focusedSiteKey, doneControlKey);
+    press("k");
+    strictEqual(focusedSiteKey, aliceKey);
+    strictEqual(caretHead, 3);
+
+    // `$` sticky-end sticks to each row's last grapheme across short/long lines.
+    press("$");
+    strictEqual(caretHead, 4); // 'e' in Alice
+    press("j");
+    press("j");
+    strictEqual(focusedSiteKey, managerKey);
+    strictEqual(caretHead, 6); // 'r' in Manager
+    press("j");
+    strictEqual(focusedSiteKey, parentKey);
+    strictEqual(caretHead, 9); // 'e' in ParentNote
+    // Horizontal `h` inside ParentNote resets lane to `spine` so `k` lands on field label `Role`.
+    press("h");
+    strictEqual(caretHead, 8);
+    press("k");
+    strictEqual(focusedSiteKey, roleKey);
+
+    // 5. Native `za` expands `ParentNote`, `{`/`}` jump siblings skipping children, and `gp` climbs Child -> Parent and Alice -> Owner.
+    focusedSiteKey = parentKey;
+    caretHead = 0;
+    press("z");
+    press("a");
+    strictEqual(expanded.get(parentKey), true);
+    press("j");
+    strictEqual(focusedSiteKey, childKey);
+    press("g");
+    press("p");
+    strictEqual(focusedSiteKey, parentKey);
+    press("}");
+    strictEqual(focusedSiteKey, lastKey);
+    press("{");
+    strictEqual(focusedSiteKey, parentKey);
+    focusedSiteKey = aliceKey;
+    press("g");
+    press("p");
+    strictEqual(focusedSiteKey, ownerKey);
   } finally {
     replica.close();
   }

@@ -608,3 +608,59 @@ test("Enter on expanded tagged node follows stored-child rule and nested draft n
     workspace.close();
   }
 });
+
+test("outline.moveLeft/moveRight delegate to navigateHorizontal and Tab/Shift+Tab prefer navigateTab over indent/outdent only when handled", () => {
+  const workspace = Workspace.create(9n);
+  const home = workspace.system.home;
+  try {
+    const a = workspace.execute(create, home)!;
+    workspace.execute(editText, a, [{ insert: "Alpha" }]);
+    const b = workspace.execute(create, home)!;
+    workspace.execute(editText, b, [{ insert: "Beta" }]);
+    const { visible, context } = createContext(workspace, home);
+    const betaRow = visible.find((row) => row.line.node === b)!;
+    const events: string[] = [];
+    let handleTab = true;
+    const wiredContext = {
+      ...context,
+      navigateHorizontal: (fromPathKey: string, direction: "left" | "right") => {
+        events.push(`h:${direction}:${fromPathKey}`);
+        return true;
+      },
+      navigateTab: (fromPathKey: string, direction: "next" | "prev") => {
+        events.push(`tab:${direction}:${fromPathKey}`);
+        return handleTab;
+      },
+    };
+
+    strictEqual(runOutlineAction("outline.moveLeft", betaRow, { start: 0, end: 0 }, wiredContext), true);
+    strictEqual(runOutlineAction("outline.moveRight", betaRow, { start: 4, end: 4 }, wiredContext), true);
+    strictEqual(runOutlineAction("outline.indent", betaRow, { start: 0, end: 0 }, wiredContext), true);
+    strictEqual(runOutlineAction("outline.outdent", betaRow, { start: 0, end: 0 }, wiredContext), true);
+    // When navigateTab consumed Tab, Beta was NOT indented under Alpha.
+    deepStrictEqual(
+      workspace.readOutline(home).rows.map((r) => r.node),
+      [a, b],
+    );
+    deepStrictEqual(events, [
+      `h:left:${betaRow.pathKey}`,
+      `h:right:${betaRow.pathKey}`,
+      `tab:next:${betaRow.pathKey}`,
+      `tab:prev:${betaRow.pathKey}`,
+    ]);
+
+    // When navigateTab returns false (ordinary outline row), Tab falls through to indent Beta under Alpha.
+    handleTab = false;
+    strictEqual(runOutlineAction("outline.indent", betaRow, { start: 0, end: 0 }, wiredContext), true);
+    deepStrictEqual(
+      workspace.readOutline(home).rows.map((r) => r.node),
+      [a],
+    );
+    deepStrictEqual(
+      workspace.readOutline(a).rows.map((r) => r.node),
+      [b],
+    );
+  } finally {
+    workspace.close();
+  }
+});

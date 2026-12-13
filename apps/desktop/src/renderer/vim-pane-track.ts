@@ -3,7 +3,7 @@
 import type { Workspace } from "@lode/core";
 import type { VimAction } from "@cairn/input/vim";
 import { pruneSelection, resolveSelectedRows, type OutlineSelection } from "./outline-selection.ts";
-import { resolvePaneVerticalTarget, type PaneNavigationModel } from "./pane-navigation.ts";
+import { resolvePaneVerticalTarget, type PaneNavigationModel, type PaneNavLane } from "./pane-navigation.ts";
 import type { VimItemRegisterPayload } from "./vim-surface.ts";
 import { pathKeyOf, plainText, type TreeRow } from "./workspace-helpers.ts";
 
@@ -18,8 +18,15 @@ function resolveTrackStep(
   model: PaneNavigationModel,
   cursorKey: string,
   direction: "up" | "down",
+  lane?: PaneNavLane,
 ): string | undefined {
-  const next = resolvePaneVerticalTarget(replica, model, cursorKey, direction);
+  const next = resolvePaneVerticalTarget(
+    replica,
+    model,
+    cursorKey,
+    direction,
+    lane === undefined ? undefined : { lane },
+  );
   if (next === undefined) {
     return undefined;
   }
@@ -31,12 +38,13 @@ function walkDirection(
   model: PaneNavigationModel,
   startKey: string,
   direction: "up" | "down",
+  lane?: PaneNavLane,
 ): readonly TreeRow[] {
   const rows: TreeRow[] = [];
   const visited = new Set<string>([startKey]);
   let cursor = startKey;
   for (;;) {
-    const nextKey = resolveTrackStep(replica, model, cursor, direction);
+    const nextKey = resolveTrackStep(replica, model, cursor, direction, lane);
     if (nextKey === undefined || visited.has(nextKey)) {
       break;
     }
@@ -60,19 +68,20 @@ export function resolvePaneTrack(
   replica: Workspace,
   model: PaneNavigationModel,
   anchorKey: string | undefined,
+  lane?: PaneNavLane,
 ): PaneTrack | undefined {
   const startEntry = anchorKey === undefined ? undefined : model.byPathKey.get(anchorKey);
   if (startEntry === undefined) {
     return undefined;
   }
-  if (startEntry.spineIndex !== undefined) {
+  if (startEntry.spineIndex !== undefined && (lane === undefined || lane.kind === "spine")) {
     return {
       rows: model.spine.map((entry) => entry.row),
       currentIndex: startEntry.spineIndex,
     };
   }
-  const above = [...walkDirection(replica, model, startEntry.pathKey, "up")].reverse();
-  const below = walkDirection(replica, model, startEntry.pathKey, "down");
+  const above = [...walkDirection(replica, model, startEntry.pathKey, "up", lane)].reverse();
+  const below = walkDirection(replica, model, startEntry.pathKey, "down", lane);
   return {
     rows: [...above, startEntry.row, ...below],
     currentIndex: above.length,

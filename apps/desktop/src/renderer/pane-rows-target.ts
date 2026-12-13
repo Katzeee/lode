@@ -37,14 +37,21 @@ export type PaneSelectionOptions = Readonly<{
   focusController: FocusController;
   hiddenFieldCommands: HiddenFieldCommands;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
-  focusPath: (pathKey: string, offset: number, end?: number) => void;
+  focusPath: (
+    pathKey: string,
+    offset: number,
+    end?: number,
+    options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
+  ) => void;
   moveFocusVerticalPath: (
     pathKey: string,
     direction: "up" | "down",
     range: LineRange,
     fallbackPathKey?: string,
+    options?: Readonly<{ clampNormal?: boolean }>,
   ) => boolean;
   resetGoal: () => void;
+  setGoalStickyEnd: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   setQueryEditorOpen: (pathKey: string, open: boolean) => void;
   toggleQueryEditor: (pathKey: string) => void;
@@ -67,6 +74,8 @@ export type BuildPaneRowsTargetEnv = Readonly<{
   focusedPathKey: string | undefined;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
   navigateVertical: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
+  navigateHorizontal: (fromPathKey: string, direction: "left" | "right") => boolean;
+  navigateTab: (fromPathKey: string, direction: "next" | "prev") => boolean;
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   setQueryEditorOpen: (pathKey: string, open: boolean) => void;
@@ -118,6 +127,8 @@ export function buildPaneRowsTarget(
     selectedTopLevel,
     directFocus: env.directFocus,
     navigateVertical: env.navigateVertical,
+    navigateHorizontal: env.navigateHorizontal,
+    navigateTab: env.navigateTab,
     resetGoal: env.resetGoal,
     setExpanded: env.setExpanded,
     executeCommand: (id, row, range) =>

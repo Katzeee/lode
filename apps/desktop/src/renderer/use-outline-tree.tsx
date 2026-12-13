@@ -23,6 +23,7 @@ type Options = Readonly<{
   defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
   inTable?: boolean;
+  tableColumns?: readonly NodeId[];
   inTableCell?: boolean;
   inFieldValue?: boolean;
   inSearchExpression?: boolean;
@@ -38,6 +39,7 @@ export function useOutlineTree({
   defaultCollapseTopLevel,
   excludeFieldDefinitions,
   inTable = false,
+  tableColumns,
   inTableCell = false,
   inFieldValue = false,
   inSearchExpression = false,
@@ -84,6 +86,7 @@ export function useOutlineTree({
     hostRowPathKey: parentInfo?.hostRowPathKey,
     slot,
     inTable,
+    tableColumns,
     visible,
     root,
     rootPath: stableRootPath,
@@ -133,6 +136,8 @@ export function useOutlineTree({
       directFocus: pane.directFocus,
       moveFocusVertical: pane.moveFocusVertical,
       navigateVertical: pane.navigateVertical,
+      navigateHorizontal: pane.navigateHorizontal,
+      navigateTab: pane.navigateTab,
       resetGoal: pane.resetGoal,
       setExpanded: pane.setExpanded,
       executeCommand: executeRowCommand,

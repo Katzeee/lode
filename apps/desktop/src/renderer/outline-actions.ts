@@ -166,6 +166,8 @@ export type ActionContext = Readonly<{
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
   moveFocusVertical?: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
   navigateVertical?: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
+  navigateHorizontal?: (fromPathKey: string, direction: "left" | "right") => boolean;
+  navigateTab?: (fromPathKey: string, direction: "next" | "prev") => boolean;
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   executeCommand: (id: RegistryCommandId, row: TreeRow, range: LineRange) => boolean;
@@ -183,6 +185,8 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
     directFocus,
     moveFocusVertical,
     navigateVertical,
+    navigateHorizontal,
+    navigateTab,
     resetGoal,
     executeCommand,
     onStepSelection,
@@ -249,52 +253,44 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       }
       break;
     }
-    case "outline.moveUp": {
-      if (hasMulti) {
-        onClearSelection?.();
-      }
-      if (navigateVertical !== undefined) {
-        navigateVertical(pathKey, "up", range);
-        break;
-      }
-      const previous = index > 0 ? visible[index - 1] : undefined;
-      if (previous !== undefined) {
-        moveFocusVertical?.(previous.line.node, "up", range, previous.pathKey);
-      }
-      break;
-    }
+    case "outline.moveUp":
     case "outline.moveDown": {
       if (hasMulti) {
         onClearSelection?.();
       }
+      const dir = action === "outline.moveUp" ? "up" : "down";
       if (navigateVertical !== undefined) {
-        navigateVertical(pathKey, "down", range);
+        navigateVertical(pathKey, dir, range);
         break;
       }
-      const next = index >= 0 ? visible[index + 1] : undefined;
-      if (next !== undefined) {
-        moveFocusVertical?.(next.line.node, "down", range, next.pathKey);
+      const neighbor =
+        dir === "up" ? (index > 0 ? visible[index - 1] : undefined) : index >= 0 ? visible[index + 1] : undefined;
+      if (neighbor !== undefined) {
+        moveFocusVertical?.(neighbor.line.node, dir, range, neighbor.pathKey);
       }
       break;
     }
-    case "outline.selectUp":
-      if (onStepSelection === undefined) {
-        return false;
+    case "outline.moveLeft":
+    case "outline.moveRight":
+      return navigateHorizontal?.(pathKey, action === "outline.moveLeft" ? "left" : "right") ?? false;
+    case "outline.indent":
+    case "outline.outdent":
+      if (!hasMulti && navigateTab?.(pathKey, action === "outline.indent" ? "next" : "prev") === true) {
+        return true;
       }
-      onStepSelection(row, "up");
+      executeCommand(action, row, range);
       return true;
+    case "outline.selectUp":
     case "outline.selectDown":
       if (onStepSelection === undefined) {
         return false;
       }
-      onStepSelection(row, "down");
+      onStepSelection(row, action === "outline.selectUp" ? "up" : "down");
       return true;
     case "outline.cycleDone":
     case "outline.escape":
     case "outline.selectAll":
     case "tag.add":
-    case "outline.indent":
-    case "outline.outdent":
     case "outline.moveRowUp":
     case "outline.moveRowDown":
     case "outline.deleteNode":

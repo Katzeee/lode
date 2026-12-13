@@ -95,6 +95,9 @@ const NodeTableRow = memo(function NodeTableRowImpl({
       contextAnchored={rowContextAnchored}
       interactive
       onFocusCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest("[data-pane-site]") !== null) {
+          return;
+        }
         const innerRow =
           event.target instanceof Element ? event.target.closest<HTMLElement>("[data-outline-row]") : null;
         if (innerRow === null || innerRow.dataset.outlineRow === row.pathKey) {
@@ -182,6 +185,7 @@ export function NodeTableView({
     defaultCollapseTopLevel: true,
     excludeFieldDefinitions: columnSet,
     inTable: true,
+    tableColumns: columns,
     rootTupleMode: excludeOwnFields ? "exclude" : "all",
     createDraftNode:
       queryTag === undefined

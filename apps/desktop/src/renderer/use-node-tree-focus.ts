@@ -29,7 +29,7 @@ export function useNodeTreeFocus({
   const focusSequence = useRef(0);
   const draftPathKeyRef = useRef<string | undefined>(undefined);
   draftPathKeyRef.current = draftPathKey;
-  const goalColumn = useRef<{ x: number | undefined; column: number } | undefined>(undefined);
+  const goalColumn = useRef<{ x: number | undefined; column: number; stickyEnd?: boolean } | undefined>(undefined);
 
   const markPendingCommit = useCallback(() => {
     pendingCommitRef.current = true;
@@ -50,6 +50,10 @@ export function useNodeTreeFocus({
 
   const needsCaretX = useCallback(() => goalColumn.current === undefined, []);
   const resetGoal = useCallback(() => void (goalColumn.current = undefined), []);
+  const setGoalStickyEnd = useCallback(
+    () => void (goalColumn.current = { x: undefined, column: Number.MAX_SAFE_INTEGER, stickyEnd: true }),
+    [],
+  );
   const captureVerticalGoal = useCallback((range: LineRange) => {
     goalColumn.current ??= { x: range.caretX, column: range.start };
   }, []);
@@ -85,9 +89,23 @@ export function useNodeTreeFocus({
   );
 
   const focusPath = useCallback(
-    (pathKey: string, offset: number, end?: number) => {
-      goalColumn.current = undefined;
-      focusController.focusNow({ key: leafKeyOf(pathKey), pathKey, offset, end, sequence: ++focusSequence.current });
+    (
+      pathKey: string,
+      offset: number,
+      end?: number,
+      options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
+    ) => {
+      if (options?.preserveGoal !== true) {
+        goalColumn.current = undefined;
+      }
+      focusController.focusNow({
+        key: leafKeyOf(pathKey),
+        pathKey,
+        offset,
+        end,
+        clampNormal: options?.clampNormal,
+        sequence: ++focusSequence.current,
+      });
     },
     [focusController],
   );
@@ -98,8 +116,8 @@ export function useNodeTreeFocus({
       focusController.focusNow({
         key: stableAddressKey(replica, node),
         pathKey,
-        offset: goal.column,
-        targetX: goal.x,
+        offset: goal.stickyEnd ? Number.MAX_SAFE_INTEGER : goal.column,
+        targetX: goal.stickyEnd ? undefined : goal.x,
         fromDirection: direction,
         sequence: ++focusSequence.current,
       });
@@ -108,14 +126,23 @@ export function useNodeTreeFocus({
   );
 
   const moveFocusVerticalPath = useCallback(
-    (pathKey: string, direction: "up" | "down", range: LineRange, fallbackPathKey?: string): boolean => {
+    (
+      pathKey: string,
+      direction: "up" | "down",
+      range: LineRange,
+      fallbackPathKey?: string,
+      options?: Readonly<{ clampNormal?: boolean }>,
+    ): boolean => {
       const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
+      const offset = goal.stickyEnd ? Number.MAX_SAFE_INTEGER : goal.column;
+      const targetX = goal.stickyEnd ? undefined : goal.x;
       const focused = focusController.focusNow({
         key: leafKeyOf(pathKey),
         pathKey,
-        offset: goal.column,
-        targetX: goal.x,
+        offset,
+        targetX,
         fromDirection: direction,
+        clampNormal: options?.clampNormal,
         sequence: ++focusSequence.current,
       });
       if (focused) {
@@ -125,9 +152,10 @@ export function useNodeTreeFocus({
         return focusController.focusNow({
           key: leafKeyOf(fallbackPathKey),
           pathKey: fallbackPathKey,
-          offset: goal.column,
-          targetX: goal.x,
+          offset,
+          targetX,
           fromDirection: direction,
+          clampNormal: options?.clampNormal,
           sequence: ++focusSequence.current,
         });
       }
@@ -164,6 +192,7 @@ export function useNodeTreeFocus({
     moveFocusVerticalPath,
     needsCaretX,
     resetGoal,
+    setGoalStickyEnd,
     captureVerticalGoal,
     activateDraft,
     clearDraft,

@@ -1,14 +1,7 @@
 // Purpose: Provides modular row-level controls (optional field insert menu, search query toggle button, row focus matching, and tuple/field keyboard interception) for OutlineRow.
 
 import type { ReactNode } from "react";
-import {
-  becomeTuple,
-  create,
-  createTuple,
-  insertOptionalField,
-  type NodeAddress,
-  type OptionalFieldEntry,
-} from "@lode/core";
+import { becomeTuple, createTuple, insertOptionalField, type NodeAddress, type OptionalFieldEntry } from "@lode/core";
 import { Box, Button, DropdownMenu, Icon, IconButton, Tooltip } from "@cairn/ui";
 import { Plus, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -28,27 +21,6 @@ import {
   type NodePath,
   type TreeRow,
 } from "./workspace-helpers.ts";
-
-export function interceptRowShortcutKey(
-  event: KeyboardEvent,
-  row: TreeRow,
-  pane: NodeTreePane,
-  options: Readonly<{ isHorizontalTuple: boolean }>,
-): boolean {
-  const { replica, closing } = pane;
-  if (closing || event.ctrlKey || event.metaKey || event.altKey) {
-    return false;
-  }
-  if (options.isHorizontalTuple && !event.shiftKey && event.key === "Tab") {
-    const firstValue = replica.readOutline(row.line.node).rows[0]?.node ?? replica.execute(create, row.line.node);
-    if (firstValue !== undefined) {
-      const valuePath = pathKeyOf(extendPath(row.path, stableAddressKey(replica, firstValue)));
-      pane.directFocus(firstValue, 0, undefined, valuePath);
-      return true;
-    }
-  }
-  return false;
-}
 
 /** Handles first-key `>` field conversion on an empty ordinary row from text insertion (layout/modifier agnostic). */
 export function interceptRowTextInput(

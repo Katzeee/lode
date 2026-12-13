@@ -1,6 +1,5 @@
-// Purpose: Renders the unified field value control shared by Outline horizontal tuples, Table cells, templates, and Search expressions.
+// Purpose: Renders the unified field value control shared by Outline horizontal tuples, Table cells, templates, and Search expressions, registering non-text controls as Pane navigation sites.
 
-import { useLayoutEffect, useRef } from "react";
 import {
   addressKey,
   create,
@@ -23,6 +22,7 @@ import {
 import { FieldOptionPicker } from "./field-option-picker.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
+import { PaneSlotControlHost } from "./pane-slot-control.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
 
@@ -82,19 +82,6 @@ export function FieldValueControl({
   const placeholder = fieldPlaceholderText(config, context, t);
   const hasValues = valueNodes.length > 0;
   const isCheckboxControl = config.dataType === "checkbox" && context !== "search";
-  const checkboxRef = useRef<HTMLSpanElement>(null);
-  const firstValueKey = valueNodes[0] === undefined ? undefined : stableAddressKey(replica, valueNodes[0]);
-  const firstValuePathKey = firstValueKey === undefined ? undefined : pathKeyOf(extendPath(tuplePath, firstValueKey));
-
-  // Register horizontal Checkbox in layout phase (matching LineEditor) so FocusController sees it before post-commit flush.
-  useLayoutEffect(() => {
-    if (!isCheckboxControl || firstValuePathKey === undefined) {
-      return;
-    }
-    return pane.focusController.register(firstValuePathKey, firstValueKey, () => {
-      checkboxRef.current?.focus();
-    });
-  }, [firstValueKey, firstValuePathKey, isCheckboxControl, pane.focusController]);
 
   const addEmptyValue = () => {
     const created = replica.execute(create, tupleAddress);
@@ -108,16 +95,17 @@ export function FieldValueControl({
   // and falls back to the options picker (Yes / No / SET / NOT SET / DEFINED / NOT DEFINED) inside search queries.
   if (isCheckboxControl) {
     return (
-      <Flex align="center">
-        <Checkbox
-          aria-label={checkboxLabel}
-          checked={checkboxChecked}
-          disabled={closing}
-          onCheckedChange={() => void replica.execute(toggleCheckboxField, tupleAddress)}
-          ref={checkboxRef}
-          size="sm"
-        />
-      </Flex>
+      <PaneSlotControlHost closing={closing} kind="checkbox">
+        <Flex align="center">
+          <Checkbox
+            aria-label={checkboxLabel}
+            checked={checkboxChecked}
+            disabled={closing}
+            onCheckedChange={() => void replica.execute(toggleCheckboxField, tupleAddress)}
+            size="sm"
+          />
+        </Flex>
+      </PaneSlotControlHost>
     );
   }
 
@@ -161,7 +149,9 @@ export function FieldValueControl({
         {picker}
       </Flex>
     ) : (
-      picker
+      <PaneSlotControlHost closing={closing} kind="picker">
+        {picker}
+      </PaneSlotControlHost>
     );
   }
 
@@ -181,15 +171,19 @@ export function FieldValueControl({
         {datePopover}
       </Flex>
     ) : (
-      datePopover
+      <PaneSlotControlHost closing={closing} kind="date">
+        {datePopover}
+      </PaneSlotControlHost>
     );
   }
 
   if (!hasValues) {
     return (
-      <Outline.Root inset="inline">
-        <Outline.Placeholder disabled={closing} label={placeholder} onActivate={addEmptyValue} />
-      </Outline.Root>
+      <PaneSlotControlHost closing={closing} kind="placeholder" onActivatePlaceholder={addEmptyValue}>
+        <Outline.Root inset="inline">
+          <Outline.Placeholder disabled={closing} label={placeholder} onActivate={addEmptyValue} />
+        </Outline.Root>
+      </PaneSlotControlHost>
     );
   }
 

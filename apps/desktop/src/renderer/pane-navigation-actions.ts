@@ -1,0 +1,220 @@
+// Purpose: Executes Pane-scoped interactive vertical, horizontal, and Tab/Shift+Tab navigation against PaneNavigationModel while maintaining sticky lane and goal-column state.
+
+import { create, type NodeAddress, type Workspace } from "@lode/core";
+import { writeCopiedRows } from "./clipboard.ts";
+import type { LineRange } from "./line-editor.tsx";
+import { hasSelection, pruneSelection, resolveTopLevelRows, type OutlineSelection } from "./outline-selection.ts";
+import {
+  buildPaneNavigationModel,
+  laneOfPaneSite,
+  resolvePaneLinearNeighbor,
+  resolvePaneTabTarget,
+  resolvePaneVerticalTarget,
+  type PaneNavigationModel,
+  type PaneNavLane,
+  type PaneSlotControl,
+} from "./pane-navigation.ts";
+import { compareDomOrder } from "./pane-focus-scope.ts";
+import type { PaneSelectionOptions, RegisteredPaneView } from "./pane-rows-target.ts";
+import { selectAllInPane, stepPaneSelection } from "./pane-selection-range.ts";
+import { lastGraphemeStartBefore } from "./vim-surface.ts";
+import { extendPath, pathKeyOf, plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+
+export function buildPaneNavRuntime(
+  args: Readonly<{
+    options: PaneSelectionOptions;
+    model: PaneNavigationModel;
+    selection: OutlineSelection;
+    getNavLane: () => PaneNavLane | undefined;
+    setNavLane: (lane: PaneNavLane | undefined) => void;
+    setFocusedPathKey: (pathKey: string) => void;
+    clearSelection: () => void;
+  }>,
+): PaneNavigationRuntime {
+  const { options } = args;
+  return {
+    replica: options.replica,
+    closing: options.closing,
+    isTrashRoot: options.isTrashRoot,
+    isVimNormal: options.host.vimHost.enabled && options.host.vimHost.getMode() !== "insert",
+    model: args.model,
+    selection: args.selection,
+    getNavLane: args.getNavLane,
+    setNavLane: args.setNavLane,
+    setFocusedPathKey: args.setFocusedPathKey,
+    clearSelection: args.clearSelection,
+    resetGoal: options.resetGoal,
+    directFocus: options.directFocus,
+    focusPath: options.focusPath,
+    moveFocusVerticalPath: options.moveFocusVerticalPath,
+  };
+}
+
+export function stepPaneSelectionWithCaret(
+  replica: Workspace,
+  model: PaneNavigationModel,
+  currentSelection: OutlineSelection,
+  fallbackPathKey: string,
+  direction: "up" | "down",
+): Readonly<{ next?: OutlineSelection; focusKey?: string }> {
+  const before = pruneSelection(
+    currentSelection,
+    model.all.map((entry) => entry.row),
+  );
+  const next = stepPaneSelection(replica, before, model, fallbackPathKey, direction);
+  window.getSelection()?.removeAllRanges();
+  if (next === before) {
+    return {};
+  }
+  return {
+    next,
+    focusKey: next.selection.kind === "items" ? next.selection.focusKey : undefined,
+  };
+}
+
+export function selectAllRowsInPane(
+  current: OutlineSelection,
+  model: PaneNavigationModel,
+  key: string | undefined,
+): OutlineSelection {
+  window.getSelection()?.removeAllRanges();
+  return selectAllInPane(current, model, key);
+}
+
+export function buildOrderedPaneModel(
+  views: ReadonlyMap<string, RegisteredPaneView>,
+  controls: ReadonlyMap<string, PaneSlotControl>,
+): PaneNavigationModel {
+  const entries = [...views.values()];
+  entries.sort((a, b) => compareDomOrder(a.getElement(), b.getElement()) || a.order - b.order);
+  return buildPaneNavigationModel(
+    entries.map((entry, index) => ({ ...entry, order: index })),
+    [...controls.values()],
+  );
+}
+
+export function copySelectedPaneRows(
+  replica: Workspace,
+  model: PaneNavigationModel,
+  selection: OutlineSelection,
+  event: ClipboardEvent,
+  focused?: TreeRow,
+): boolean {
+  const allRows = model.all.map((entry) => entry.row);
+  return writeCopiedRows(event, replica, resolveTopLevelRows(pruneSelection(selection, allRows), allRows), focused);
+}
+
+export type PaneNavigationRuntime = Readonly<{
+  replica: Workspace;
+  closing: boolean;
+  isTrashRoot: boolean;
+  isVimNormal: boolean;
+  model: PaneNavigationModel;
+  selection: OutlineSelection;
+  getNavLane: () => PaneNavLane | undefined;
+  setNavLane: (lane: PaneNavLane | undefined) => void;
+  setFocusedPathKey: (pathKey: string) => void;
+  clearSelection: () => void;
+  resetGoal: () => void;
+  directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
+  focusPath: (
+    pathKey: string,
+    offset: number,
+    end?: number,
+    options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
+  ) => void;
+  moveFocusVerticalPath: (
+    pathKey: string,
+    direction: "up" | "down",
+    range: LineRange,
+    fallbackPathKey?: string,
+    options?: Readonly<{ clampNormal?: boolean }>,
+  ) => boolean;
+}>;
+
+export function runPaneVerticalNavigation(
+  rt: PaneNavigationRuntime,
+  fromPathKey: string,
+  direction: "up" | "down",
+  range: LineRange,
+): boolean {
+  const lane = rt.getNavLane() ?? laneOfPaneSite(rt.model, fromPathKey) ?? { kind: "spine" };
+  rt.setNavLane(lane);
+  const target = resolvePaneVerticalTarget(rt.replica, rt.model, fromPathKey, direction, { lane, exitTable: true });
+  if (target === undefined) {
+    return false;
+  }
+  if (target.isControl === true) {
+    rt.setFocusedPathKey(target.pathKey);
+    rt.focusPath(target.pathKey, 0, undefined, { preserveGoal: true });
+    return true;
+  }
+  return rt.moveFocusVerticalPath(
+    target.pathKey,
+    direction,
+    range,
+    target.fallbackPathKey,
+    rt.isVimNormal ? { clampNormal: true } : undefined,
+  );
+}
+
+export function runPaneHorizontalNavigation(
+  rt: PaneNavigationRuntime,
+  fromPathKey: string,
+  direction: "left" | "right",
+): boolean {
+  const target = resolvePaneLinearNeighbor(rt.model, fromPathKey, direction === "left" ? "prev" : "next");
+  if (target === undefined) {
+    return false;
+  }
+  if (hasSelection(rt.selection)) {
+    rt.clearSelection();
+  }
+  rt.resetGoal();
+  rt.setNavLane(laneOfPaneSite(rt.model, target.siteKey));
+  let offset = 0;
+  if (direction === "left" && target.kind === "row") {
+    const text = plainText(target.entry.row.line.name);
+    offset = rt.isVimNormal ? (text.length === 0 ? 0 : lastGraphemeStartBefore(text, text.length)) : text.length;
+  }
+  rt.setFocusedPathKey(target.siteKey);
+  rt.focusPath(target.siteKey, offset, undefined, rt.isVimNormal ? { clampNormal: true } : undefined);
+  return true;
+}
+
+export function runPaneTabNavigation(
+  rt: PaneNavigationRuntime,
+  fromPathKey: string,
+  direction: "next" | "prev",
+): boolean {
+  const resolution = resolvePaneTabTarget(rt.model, fromPathKey, direction);
+  if (resolution === undefined) {
+    return false;
+  }
+  if (resolution.kind === "consume") {
+    return true;
+  }
+  if (hasSelection(rt.selection)) {
+    rt.clearSelection();
+  }
+  rt.resetGoal();
+  if (resolution.kind === "site") {
+    rt.setNavLane(laneOfPaneSite(rt.model, resolution.site.siteKey));
+    rt.setFocusedPathKey(resolution.site.siteKey);
+    rt.focusPath(resolution.site.siteKey, 0, undefined, rt.isVimNormal ? { clampNormal: true } : undefined);
+    return true;
+  }
+  if (rt.closing || rt.isTrashRoot) {
+    return true;
+  }
+  const { hostRow } = resolution;
+  const firstValue =
+    rt.replica.readOutline(hostRow.line.node).rows[0]?.node ?? rt.replica.execute(create, hostRow.line.node);
+  if (firstValue !== undefined) {
+    const valuePath = pathKeyOf(extendPath(hostRow.path, stableAddressKey(rt.replica, firstValue)));
+    rt.setNavLane({ kind: "field-value" });
+    rt.setFocusedPathKey(valuePath);
+    rt.directFocus(firstValue, 0, undefined, valuePath);
+  }
+  return true;
+}

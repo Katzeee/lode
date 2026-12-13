@@ -65,6 +65,7 @@ export function createSidebarVimSurface(env: SidebarVimAdapterEnv): VimOuterSurf
       const state = env.readCurrent();
       return state !== undefined && state.count > 0 && env.focusIndex(Math.max(0, Math.min(state.count - 1, line - 1)));
     },
+    moveTree: (motion) => motion === "parent" && env.readCurrent()?.hasParent === true && env.focusParent(),
     enterVisualLine: () => false,
     swapVisualAnchor: () => false,
     runItemOperator: (

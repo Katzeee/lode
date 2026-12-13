@@ -27,7 +27,7 @@ import type {
   VimOuterSurface,
   VimTextSurface,
 } from "./vim-surface.ts";
-import { executeVimTextAction } from "./vim-text-ops.ts";
+import { dispatchVimTextMotion, executeVimTextAction, readVimCaretOffset } from "./vim-text-ops.ts";
 
 export type DesktopVimHostOptions = Readonly<{
   enabled?: boolean;
@@ -270,9 +270,18 @@ export class DesktopVimHost {
       case "hybrid-vertical-move":
         return !action.extend && action.count === 1 && (text?.moveWrappedVertical?.(action.direction, false) ?? false)
           ? { applied: true }
-          : { applied: outer?.moveSpatial(action.direction, action.count, action.extend) ?? false };
+          : {
+              applied:
+                outer?.moveSpatial(action.direction, action.count, action.extend, readVimCaretOffset(text)) ?? false,
+            };
       case "spatial-move":
-        return { applied: outer?.moveSpatial(action.direction, action.count, action.extend) ?? false };
+        return {
+          applied: outer?.moveSpatial(action.direction, action.count, action.extend, readVimCaretOffset(text)) ?? false,
+        };
+      case "tree-move":
+        return {
+          applied: outer?.moveTree?.(action.motion, action.count, action.extend, readVimCaretOffset(text)) ?? false,
+        };
       case "goto-line":
         return { applied: outer?.gotoLine(action.line, action.extend) ?? false };
       case "enter-visual":
@@ -311,6 +320,7 @@ export class DesktopVimHost {
             : this.#runText(action, text);
       }
       case "text-motion":
+        return dispatchVimTextMotion(action, text, outer, () => this.#runText(action, text));
       case "select-text-object":
       case "text-operator":
       case "replace-char":

@@ -43,13 +43,19 @@ export type NodeTreePane = PaneEphemeralState &
       fallback?: FocusFallback,
       openInlineTrigger?: InlineSession,
     ) => void;
-    focusPath: (pathKey: string, offset: number, end?: number) => void;
+    focusPath: (
+      pathKey: string,
+      offset: number,
+      end?: number,
+      options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
+    ) => void;
     moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
     moveFocusVerticalPath: (
       pathKey: string,
       direction: "up" | "down",
       range: LineRange,
       fallbackPathKey?: string,
+      options?: Readonly<{ clampNormal?: boolean }>,
     ) => boolean;
     needsCaretX: () => boolean;
     resetGoal: () => void;
@@ -238,6 +244,7 @@ export function NodeTreeProvider({
     focusPath: focus.focusPath,
     moveFocusVerticalPath: focus.moveFocusVerticalPath,
     resetGoal: focus.resetGoal,
+    setGoalStickyEnd: focus.setGoalStickyEnd,
     setExpanded: ephemeral.setExpanded,
     setQueryEditorOpen: ephemeral.setQueryEditorOpen,
     toggleQueryEditor: ephemeral.toggleQueryEditor,
@@ -264,7 +271,7 @@ export function NodeTreeProvider({
       moveFocusVertical: focus.moveFocusVertical,
       moveFocusVerticalPath: focus.moveFocusVerticalPath,
       needsCaretX: focus.needsCaretX,
-      resetGoal: focus.resetGoal,
+      resetGoal: paneSel.resetNavMemory,
       captureVerticalGoal: focus.captureVerticalGoal,
       activateDraft: focus.activateDraft,
       clearDraft: focus.clearDraft,

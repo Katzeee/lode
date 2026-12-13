@@ -1,9 +1,22 @@
-// Purpose: Builds the Pane's unified structural row spine and resolves symmetric vertical neighbors across outline rows, inline tables, and side-slots.
+// Purpose: Builds the Pane's unified navigation graph (vertical spine, horizontal slots, linear reading order, and non-text field controls) and re-exports all navigation resolvers.
 
-import type { NodeId, Workspace } from "@lode/core";
-import { extendPath, pathKeyOf, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import type { NodeId } from "@lode/core";
+import type { TreeRow } from "./workspace-helpers.ts";
+
+export {
+  resolvePaneHorizontalSlot,
+  resolvePaneLinearNeighbor,
+  resolvePaneTabTarget,
+  resolvePaneTreeTarget,
+  resolvePaneVerticalTarget,
+} from "./pane-navigation-queries.ts";
 
 export type PaneViewSlot = "root" | "child-view" | "value" | `cell:${NodeId}`;
+export type PaneSideSlot = Exclude<PaneViewSlot, "root" | "child-view">;
+export type PaneSlotControlKind = "placeholder" | "checkbox" | "picker" | "date";
+
+export const paneSlotSiteKey = (hostRowPathKey: string, slot: PaneSideSlot): string =>
+  `${hostRowPathKey}/__slot:${slot}__`;
 
 export type PaneViewSlice = Readonly<{
   viewId: string;
@@ -11,6 +24,16 @@ export type PaneViewSlice = Readonly<{
   slot: PaneViewSlot;
   inTable: boolean;
   visible: readonly TreeRow[];
+  /** Ordered field column ids when this slice renders a Table view. */
+  tableColumns?: readonly NodeId[];
+  order: number;
+}>;
+
+export type PaneSlotControl = Readonly<{
+  siteKey: string;
+  hostRowPathKey: string;
+  slot: PaneSideSlot;
+  kind: PaneSlotControlKind;
   order: number;
 }>;
 
@@ -25,28 +48,137 @@ export type PaneRowEntry = Readonly<{
   spineIndex?: number;
 }>;
 
+export type PaneNavSite =
+  | Readonly<{
+      kind: "row";
+      siteKey: string;
+      entry: PaneRowEntry;
+      hostRowPathKey: string;
+      slot: PaneViewSlot;
+      inTable: boolean;
+    }>
+  | Readonly<{
+      kind: "control";
+      siteKey: string;
+      control: PaneSlotControl;
+      hostRowPathKey: string;
+      slot: PaneSideSlot;
+      inTable: boolean;
+    }>;
+
+export type PaneNavLane =
+  | Readonly<{ kind: "spine" }>
+  | Readonly<{ kind: "field-value" }>
+  | Readonly<{ kind: "table-col"; tableViewId: string; fieldId: NodeId }>;
+
 export type PaneNavigationModel = Readonly<{
   all: readonly PaneRowEntry[];
   spine: readonly PaneRowEntry[];
   byPathKey: ReadonlyMap<string, PaneRowEntry>;
   slicesById: ReadonlyMap<string, PaneViewSlice>;
+  controlsByKey: ReadonlyMap<string, PaneSlotControl>;
+  sitesByKey: ReadonlyMap<string, PaneNavSite>;
+  linearOrder: readonly PaneNavSite[];
+  horizontalSlotsByHost: ReadonlyMap<string, readonly PaneNavSite[]>;
 }>;
 
 export type PaneVerticalTarget = Readonly<{
   pathKey: string;
   fallbackPathKey?: string;
+  isControl?: boolean;
 }>;
 
-export const isSideSlot = (slot: PaneViewSlot): boolean => slot === "value" || slot.startsWith("cell:");
+export type PaneVerticalOptions = Readonly<{
+  /** Sticky lane affinity preserved across vertical walks through ordinary rows. */
+  lane?: PaneNavLane;
+  /** When true, vertical movement past the first/last row of a table column exits onto the surrounding Pane spine. */
+  exitTable?: boolean;
+}>;
+
+export type PaneTabResolution =
+  | Readonly<{ kind: "site"; site: PaneNavSite }>
+  | Readonly<{ kind: "create-field-value"; hostRow: TreeRow }>
+  | Readonly<{ kind: "consume" }>;
+
+export const isSideSlot = (slot: PaneViewSlot): slot is PaneSideSlot => slot === "value" || slot.startsWith("cell:");
 
 export const spinePosOf = (model: PaneNavigationModel, entry: PaneRowEntry): number | undefined =>
   entry.spineIndex ??
   (entry.hostRowPathKey === undefined ? undefined : model.byPathKey.get(entry.hostRowPathKey)?.spineIndex);
 
-/** Recursively flattens all registered views in one Pane into a deterministic vertical spine plus side-slots. */
-export function buildPaneNavigationModel(slices: readonly PaneViewSlice[]): PaneNavigationModel {
+export function laneOfPaneSite(model: PaneNavigationModel, siteKey: string | undefined): PaneNavLane | undefined {
+  if (siteKey === undefined) {
+    return undefined;
+  }
+  const site = model.sitesByKey.get(siteKey);
+  if (site === undefined) {
+    return undefined;
+  }
+  if (site.slot === "value") {
+    return { kind: "field-value" };
+  }
+  if (site.slot.startsWith("cell:")) {
+    const hostEntry = model.byPathKey.get(site.hostRowPathKey);
+    if (hostEntry !== undefined) {
+      return {
+        kind: "table-col",
+        tableViewId: hostEntry.viewId,
+        fieldId: site.slot.slice("cell:".length) as NodeId,
+      };
+    }
+  }
+  return { kind: "spine" };
+}
+
+function collectOrderedSideSlots(
+  hostSlice: PaneViewSlice,
+  sideSlices: readonly PaneViewSlice[],
+  hostControls: readonly PaneSlotControl[],
+): readonly PaneSideSlot[] {
+  const ordered: PaneSideSlot[] = [];
+  const seen = new Set<PaneSideSlot>();
+  const add = (slot: PaneSideSlot) => {
+    if (!seen.has(slot)) {
+      seen.add(slot);
+      ordered.push(slot);
+    }
+  };
+  if (hostSlice.inTable && hostSlice.tableColumns !== undefined) {
+    for (const fieldId of hostSlice.tableColumns) {
+      add(`cell:${fieldId}`);
+    }
+  }
+  for (const s of sideSlices) {
+    if (isSideSlot(s.slot)) {
+      add(s.slot);
+    }
+  }
+  for (const c of hostControls) {
+    add(c.slot);
+  }
+  return ordered;
+}
+
+/** Recursively flattens all registered views and slot controls in one Pane into a vertical spine, horizontal slots, and linear reading order. */
+export function buildPaneNavigationModel(
+  slices: readonly PaneViewSlice[],
+  controls: readonly PaneSlotControl[] = [],
+): PaneNavigationModel {
   const sorted = [...slices].sort((a, b) => a.order - b.order);
+  const sortedControls = [...controls].sort((a, b) => a.order - b.order);
   const slicesById = new Map(sorted.map((slice) => [slice.viewId, slice]));
+  const controlsByKey = new Map<string, PaneSlotControl>();
+  const controlsByHost = new Map<string, PaneSlotControl[]>();
+  for (const control of sortedControls) {
+    controlsByKey.set(control.siteKey, control);
+    const list = controlsByHost.get(control.hostRowPathKey);
+    if (list === undefined) {
+      controlsByHost.set(control.hostRowPathKey, [control]);
+    } else {
+      list.push(control);
+    }
+  }
+
   const byHost = new Map<string, PaneViewSlice[]>();
   const roots: PaneViewSlice[] = [];
   for (const slice of sorted) {
@@ -65,9 +197,19 @@ export function buildPaneNavigationModel(slices: readonly PaneViewSlice[]): Pane
   const all: PaneRowEntry[] = [];
   const spine: PaneRowEntry[] = [];
   const byPathKey = new Map<string, PaneRowEntry>();
+  const sitesByKey = new Map<string, PaneNavSite>();
+  const linearOrder: PaneNavSite[] = [];
+  const horizontalSlotsByHost = new Map<string, readonly PaneNavSite[]>();
   const visited = new Set<string>();
 
-  const visitSlice = (slice: PaneViewSlice, insideSideSlot: boolean) => {
+  const registerSite = (site: PaneNavSite): void => {
+    if (!sitesByKey.has(site.siteKey)) {
+      sitesByKey.set(site.siteKey, site);
+      linearOrder.push(site);
+    }
+  };
+
+  const visitSlice = (slice: PaneViewSlice, insideSideSlot: boolean): void => {
     if (visited.has(slice.viewId)) {
       return;
     }
@@ -90,18 +232,62 @@ export function buildPaneNavigationModel(slices: readonly PaneViewSlice[]): Pane
       if (!byPathKey.has(row.pathKey)) {
         byPathKey.set(row.pathKey, entry);
       }
-      const hosted = byHost.get(row.pathKey);
-      if (hosted !== undefined) {
-        for (const child of hosted) {
-          if (isSideSlot(child.slot)) {
-            visitSlice(child, true);
+      const rowSite: PaneNavSite = {
+        kind: "row",
+        siteKey: entry.pathKey,
+        entry,
+        hostRowPathKey: side ? (entry.hostRowPathKey ?? entry.pathKey) : entry.pathKey,
+        slot: entry.slot,
+        inTable: entry.inTable,
+      };
+      registerSite(rowSite);
+
+      const hosted = byHost.get(row.pathKey) ?? [];
+      const hostControls = controlsByHost.get(row.pathKey) ?? [];
+      const sideSlices = hosted.filter((child) => isSideSlot(child.slot));
+      const childViewSlices = hosted.filter((child) => !isSideSlot(child.slot));
+
+      if (!side) {
+        const horizontalSlots: PaneNavSite[] = [rowSite];
+        const orderedSideSlots = collectOrderedSideSlots(slice, sideSlices, hostControls);
+        for (const sideSlot of orderedSideSlots) {
+          const matchingSlices = sideSlices.filter((s) => s.slot === sideSlot);
+          let firstSiteForSlot: PaneNavSite | undefined;
+          for (const childSlice of matchingSlices) {
+            const beforeLen = linearOrder.length;
+            visitSlice(childSlice, true);
+            if (firstSiteForSlot === undefined && linearOrder.length > beforeLen) {
+              firstSiteForSlot = linearOrder[beforeLen];
+            }
+          }
+          if (firstSiteForSlot === undefined) {
+            const control = hostControls.find((c) => c.slot === sideSlot);
+            if (control !== undefined) {
+              const controlSite: PaneNavSite = {
+                kind: "control",
+                siteKey: control.siteKey,
+                control,
+                hostRowPathKey: row.pathKey,
+                slot: control.slot,
+                inTable: slice.inTable,
+              };
+              registerSite(controlSite);
+              firstSiteForSlot = controlSite;
+            }
+          }
+          if (firstSiteForSlot !== undefined) {
+            horizontalSlots.push(firstSiteForSlot);
           }
         }
-        for (const child of hosted) {
-          if (!isSideSlot(child.slot)) {
-            visitSlice(child, side);
-          }
+        horizontalSlotsByHost.set(row.pathKey, horizontalSlots);
+      } else {
+        for (const childSlice of sideSlices) {
+          visitSlice(childSlice, true);
         }
+      }
+
+      for (const childSlice of childViewSlices) {
+        visitSlice(childSlice, side);
       }
     }
   };
@@ -109,94 +295,5 @@ export function buildPaneNavigationModel(slices: readonly PaneViewSlice[]): Pane
   for (const root of roots) {
     visitSlice(root, false);
   }
-  return { all, spine, byPathKey, slicesById };
-}
-
-function resolveRowVerticalEntry(
-  replica: Workspace,
-  row: TreeRow,
-  preferValueSlot: boolean,
-  direction: "up" | "down",
-): PaneVerticalTarget {
-  if (preferValueSlot && row.isHorizontalTuple) {
-    const values = replica.readOutline(row.line.node).rows;
-    const picked = direction === "down" ? values[0]?.node : values.at(-1)?.node;
-    if (picked !== undefined) {
-      return {
-        pathKey: pathKeyOf(extendPath(row.path, stableAddressKey(replica, picked))),
-        fallbackPathKey: row.pathKey,
-      };
-    }
-  }
-  return { pathKey: row.pathKey };
-}
-
-function resolveTableCellNeighbor(
-  replica: Workspace,
-  rows: readonly TreeRow[],
-  currentRowPathKey: string,
-  fieldId: NodeId,
-  direction: "up" | "down",
-): PaneVerticalTarget | undefined {
-  const startIndex = rows.findIndex((row) => row.pathKey === currentRowPathKey);
-  if (startIndex < 0) {
-    return undefined;
-  }
-  const step = direction === "down" ? 1 : -1;
-  for (let i = startIndex + step; i >= 0 && i < rows.length; i += step) {
-    const candidate = rows[i]!;
-    const cellTuple = replica.readTableCellTuple(candidate.line.node, fieldId);
-    const values = cellTuple === undefined ? undefined : replica.readOutline(cellTuple.tuple).rows;
-    const picked = values === undefined ? undefined : direction === "down" ? values[0]?.node : values.at(-1)?.node;
-    if (cellTuple === undefined || picked === undefined) {
-      continue;
-    }
-    const tuplePath = extendPath(
-      extendPath(candidate.path, `cell:${fieldId}`),
-      stableAddressKey(replica, cellTuple.tuple),
-    );
-    return { pathKey: pathKeyOf(extendPath(tuplePath, stableAddressKey(replica, picked))) };
-  }
-  return undefined;
-}
-
-/** Single vertical track resolver for the Pane, shared by caret navigation, selection-mode arrows, and Shift range walks. */
-export function resolvePaneVerticalTarget(
-  replica: Workspace,
-  model: PaneNavigationModel,
-  fromPathKey: string,
-  direction: "up" | "down",
-): PaneVerticalTarget | undefined {
-  const entry = model.byPathKey.get(fromPathKey);
-  if (entry === undefined) {
-    return undefined;
-  }
-  const step = direction === "down" ? 1 : -1;
-  if (entry.spineIndex !== undefined) {
-    const target = model.spine[entry.spineIndex + step];
-    return target === undefined ? undefined : { pathKey: target.pathKey };
-  }
-  const ownSlice = model.slicesById.get(entry.viewId);
-  if (ownSlice !== undefined) {
-    const localIndex = ownSlice.visible.findIndex((row) => row.pathKey === fromPathKey);
-    const localNext = localIndex >= 0 ? ownSlice.visible[localIndex + step] : undefined;
-    if (localNext !== undefined) {
-      return { pathKey: localNext.pathKey };
-    }
-  }
-  const hostKey = entry.hostRowPathKey;
-  if (hostKey === undefined) {
-    return undefined;
-  }
-  if (entry.slot.startsWith("cell:")) {
-    const fieldId = entry.slot.slice("cell:".length) as NodeId;
-    const hostEntry = model.byPathKey.get(hostKey);
-    const tableSlice = hostEntry === undefined ? undefined : model.slicesById.get(hostEntry.viewId);
-    return tableSlice === undefined
-      ? undefined
-      : resolveTableCellNeighbor(replica, tableSlice.visible, hostKey, fieldId, direction);
-  }
-  const hostSpineIndex = model.byPathKey.get(hostKey)?.spineIndex;
-  const nextSpine = hostSpineIndex === undefined ? undefined : model.spine[hostSpineIndex + step];
-  return nextSpine === undefined ? undefined : resolveRowVerticalEntry(replica, nextSpine.row, true, direction);
+  return { all, spine, byPathKey, slicesById, controlsByKey, sitesByKey, linearOrder, horizontalSlotsByHost };
 }

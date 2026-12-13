@@ -9,7 +9,7 @@ import type { FocusController } from "./focus-controller.ts";
 import type { LineRange } from "./line-editor.tsx";
 import { dispatchSelectedRowsKeyDown } from "./outline-actions.ts";
 import { hasSelection, shouldClearSelectionOnFocusTarget, type OutlineSelection } from "./outline-selection.ts";
-import type { PaneNavigationModel } from "./pane-navigation.ts";
+import type { PaneNavigationModel, PaneNavLane } from "./pane-navigation.ts";
 import type { PaneSelectionOptions } from "./pane-rows-target.ts";
 import { resolveRowClickSelection } from "./pane-selection-range.ts";
 import { createPaneVimSurface } from "./vim-pane-ops.ts";
@@ -57,12 +57,18 @@ export function shouldClearPaneSelectionOnFocus(
   });
 }
 
-/** Resolves the innermost `[data-outline-row]` path key owning current DOM focus inside a Pane container. */
+/** Resolves the innermost `[data-pane-site]` or `[data-outline-row]` site key owning current DOM focus inside a Pane container. */
 export function resolveInnermostFocusedRowPathKey(container: HTMLElement | null): string | undefined {
   const active = typeof document === "undefined" ? null : document.activeElement;
-  return container !== null && active instanceof HTMLElement && container.contains(active)
-    ? active.closest<HTMLElement>("[data-outline-row]")?.dataset.outlineRow
-    : undefined;
+  if (container === null || !(active instanceof HTMLElement) || !container.contains(active)) {
+    return undefined;
+  }
+  const siteEl = active.closest<HTMLElement>("[data-pane-site]");
+  if (siteEl !== null && container.contains(siteEl) && siteEl.dataset.paneSite !== undefined) {
+    return siteEl.dataset.paneSite;
+  }
+  const rowEl = active.closest<HTMLElement>("[data-outline-row]");
+  return rowEl !== null && container.contains(rowEl) ? rowEl.dataset.outlineRow : undefined;
 }
 
 /** Focuses the preferred row textbox, first visible spine row, or first focusable control inside a Pane container. */
@@ -192,6 +198,8 @@ export function createPaneFocusScope(
     getLiveFocusedPathKey: () => string | undefined;
     getRememberedFocusedPathKey: () => string | undefined;
     setFocusedPathKey: (pathKey: string) => void;
+    getNavLane: () => PaneNavLane | undefined;
+    setNavLane: (lane: PaneNavLane | undefined) => void;
     stepSelection: (fallbackPathKey: string, direction: "up" | "down") => boolean;
     navigateVertical: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
     clearSelection: () => void;
@@ -261,6 +269,8 @@ export function buildPaneVimSurfaceForHook(
     getLiveFocusedPathKey: () => string | undefined;
     getRememberedFocusedPathKey: () => string | undefined;
     setFocusedPathKey: (pathKey: string) => void;
+    getNavLane: () => PaneNavLane | undefined;
+    setNavLane: (lane: PaneNavLane | undefined) => void;
   }>,
 ): VimOuterSurface {
   const { optionsRef } = args;
@@ -275,10 +285,14 @@ export function buildPaneVimSurfaceForHook(
     getFocusedPathKey: args.getLiveFocusedPathKey,
     getRememberedPathKey: args.getRememberedFocusedPathKey,
     setFocusedPathKey: args.setFocusedPathKey,
+    getNavLane: args.getNavLane,
+    setNavLane: args.setNavLane,
+    resetGoal: () => optionsRef.current.resetGoal(),
+    setGoalStickyEnd: () => optionsRef.current.setGoalStickyEnd(),
     directFocus: (node, offset, end, pathKey) => optionsRef.current.directFocus(node, offset, end, pathKey),
-    moveFocusVerticalPath: (pathKey, direction, range, fallbackPathKey) =>
-      optionsRef.current.moveFocusVerticalPath(pathKey, direction, range, fallbackPathKey),
-    focusPath: (pathKey, offset, end) => optionsRef.current.focusPath(pathKey, offset, end),
+    moveFocusVerticalPath: (pathKey, direction, range, fallbackPathKey, options) =>
+      optionsRef.current.moveFocusVerticalPath(pathKey, direction, range, fallbackPathKey, options),
+    focusPath: (pathKey, offset, end, options) => optionsRef.current.focusPath(pathKey, offset, end, options),
     setExpanded: (pathKey, open) => optionsRef.current.setExpanded(pathKey, open),
     history: (action) => optionsRef.current.history(action),
   });

@@ -26,12 +26,7 @@ import { LineEditor } from "./line-editor.tsx";
 import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
-import {
-  interceptRowShortcutKey,
-  interceptRowTextInput,
-  OutlineRowChildren,
-  SearchRowQueryButton,
-} from "./outline-row-controls.tsx";
+import { interceptRowTextInput, OutlineRowChildren, SearchRowQueryButton } from "./outline-row-controls.tsx";
 import { canInlineMentionOutlineRow, readOutlineRowState } from "./outline-row-reads.ts";
 import { hasSelection, isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
@@ -178,9 +173,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
               interactions.onInlineTrigger(editorId, row, trigger, anchor, dismiss)
           : undefined
       }
-      onKeyIntercept={(event) =>
-        interactions.onKeyIntercept(event) || interceptRowShortcutKey(event, row, pane, { isHorizontalTuple })
-      }
+      onKeyIntercept={interactions.onKeyIntercept}
       onTextIntercept={(text) => interceptRowTextInput(text, row, pane, { inTable, inTableCell })}
       onPasteRow={closing || isTrashRoot ? undefined : (item, options) => interactions.onPasteRow(row, item, options)}
       onResetGoal={pane.resetGoal}
