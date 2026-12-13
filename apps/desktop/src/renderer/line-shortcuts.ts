@@ -95,7 +95,7 @@ export function handleLineKeyDown(
   event: KeyboardEvent,
   props: LineEditorProps,
   ime: CompositionState,
-  callbacks: Readonly<{ flushComposition: () => void; dismissSelectionToolbar: () => void }>,
+  callbacks: Readonly<{ editorId?: symbol; flushComposition: () => void; dismissSelectionToolbar: () => void }>,
   vim?: LineEditorVimRuntime,
 ): boolean {
   if (active.composing || event.isComposing || event.keyCode === 229) {
@@ -108,10 +108,15 @@ export function handleLineKeyDown(
     callbacks.dismissSelectionToolbar();
   }
   if (vim !== undefined && vim.vimHost.enabled) {
-    const textSurface = createProseMirrorVimTextSurface(active, props.writable, {
-      hasActivePopup: vim.hasActiveInlineCompletion,
-      dismissPopup: vim.dismissInlineCompletion,
-    });
+    const textSurface = createProseMirrorVimTextSurface(
+      active,
+      props.focusPathKey ?? props.focusNodeKey ?? callbacks.editorId ?? "line-editor",
+      props.writable,
+      {
+        hasActivePopup: vim.hasActiveInlineCompletion,
+        dismissPopup: vim.dismissInlineCompletion,
+      },
+    );
     const outerSurface = vim.scopeRegistry.findInActivePath((scope) => scope.data?.vimSurface);
     if (vim.vimHost.handleKeyDown(event, { text: textSurface, outer: outerSurface })) {
       event.preventDefault();

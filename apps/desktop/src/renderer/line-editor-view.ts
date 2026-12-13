@@ -30,7 +30,12 @@ import {
 } from "./line-shortcuts.ts";
 import { createPointerSelectionTracker, reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import type { SelectionToolbarController } from "./selection-toolbar-context.tsx";
-import { VIM_CURSOR_PLUGIN_KEY, vimCursorPlugin, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
+import {
+  createProseMirrorVimTextSurface,
+  VIM_CURSOR_PLUGIN_KEY,
+  vimCursorPlugin,
+  type LineEditorVimRuntime,
+} from "./vim-prosemirror.ts";
 
 export type LineEditorRuntimeRefs = Readonly<{
   editorId: symbol;
@@ -66,6 +71,7 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
     }, delayMs);
   };
   const keyCallbacks = (active: EditorView) => ({
+    editorId,
     flushComposition: () => flushLineComposition(active, editorId, ime, currentRef.current.props),
     dismissSelectionToolbar: () => toolbarRef.current?.dismiss(editorId),
   });
@@ -101,7 +107,16 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
         ),
       focus: (active) => {
         currentRef.current.props.onFocus?.();
-        if (currentRef.current.vim?.vimHost.enabled) {
+        const vim = currentRef.current.vim;
+        if (vim !== undefined && vim.vimHost.enabled) {
+          const textSurface = createProseMirrorVimTextSurface(
+            active,
+            currentRef.current.props.focusPathKey ?? currentRef.current.props.focusNodeKey ?? editorId,
+            currentRef.current.props.writable,
+            { hasActivePopup: vim.hasActiveInlineCompletion, dismissPopup: vim.dismissInlineCompletion },
+          );
+          const outerSurface = vim.scopeRegistry.findInActivePath((scope) => scope.data?.vimSurface);
+          vim.vimHost.onEditorFocus(textSurface, outerSurface);
           active.dispatch(active.state.tr.setMeta(VIM_CURSOR_PLUGIN_KEY, true));
         }
         return false;
@@ -114,7 +129,14 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
         }
         if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
           currentRef.current.props.onClearSelection?.();
-          currentRef.current.vim?.vimHost.onPointerFocus();
+          const vim = currentRef.current.vim;
+          if (vim !== undefined && vim.vimHost.enabled) {
+            const outerSurface = vim.scopeRegistry.findInActivePath((scope) => scope.data?.vimSurface);
+            vim.vimHost.onPointerFocus(
+              currentRef.current.props.focusPathKey ?? currentRef.current.props.focusNodeKey ?? editorId,
+              outerSurface,
+            );
+          }
         }
         const closeTr = closeInlineSessionTransaction(active.state);
         if (closeTr !== undefined) {
@@ -151,6 +173,9 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
         currentRef.current.props.onInlineTrigger?.(editorId, undefined);
         toolbarRef.current?.dismiss(editorId);
         if (currentRef.current.vim?.vimHost.enabled) {
+          currentRef.current.vim.vimHost.onEditorBlur(
+            currentRef.current.props.focusPathKey ?? currentRef.current.props.focusNodeKey ?? editorId,
+          );
           active.dispatch(active.state.tr.setMeta(VIM_CURSOR_PLUGIN_KEY, true));
         }
         currentRef.current.props.onBlur?.();

@@ -20,6 +20,8 @@ export type VimCharVisualRange = {
 
 /** Text-editing capability provided by a focused LineEditor (ProseMirror in browser or CRDT-backed in tests). */
 export type VimTextSurface = Readonly<{
+  /** Stable identity of the editor/row owning this text surface (occurrence pathKey or editor symbol). */
+  id: string | symbol;
   writable: boolean;
   read: () => Readonly<{
     text: string;
@@ -44,6 +46,12 @@ export type VimOuterItemAction =
 export type VimOuterPasteAction =
   Extract<VimAction, { type: "paste" }> | (Extract<VimAction, { type: "visual-paste" }> & { linewise: true });
 
+export type VimOuterExecutionOutcome = VimExecutionOutcome &
+  Readonly<{
+    /** Exact occurrence pathKey that receives focus when an outer command opens or replaces a row into Insert mode. */
+    targetEditorId?: string;
+  }>;
+
 /** Item-level capability provided by any outer surface (Pane for Outline/Table, Sidebar, or future views). */
 export type VimOuterSurface = Readonly<{
   readOnly: boolean;
@@ -56,8 +64,8 @@ export type VimOuterSurface = Readonly<{
   runItemOperator: (
     action: VimOuterItemAction,
     controller: VimController<VimItemRegisterPayload>,
-  ) => VimExecutionOutcome;
-  openRow?: (placement: "open-below" | "open-above", count: number, replayText?: string) => VimExecutionOutcome;
+  ) => VimOuterExecutionOutcome;
+  openRow?: (placement: "open-below" | "open-above", count: number, replayText?: string) => VimOuterExecutionOutcome;
   joinRows?: (count: number) => VimExecutionOutcome;
   pasteItems?: (action: VimOuterPasteAction, controller: VimController<VimItemRegisterPayload>) => VimExecutionOutcome;
   fold?: (action: VimFoldAction) => boolean;

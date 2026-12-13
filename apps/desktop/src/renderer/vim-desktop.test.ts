@@ -119,6 +119,9 @@ function createPaneHarness(
   });
 
   const textSurface: VimTextSurface = {
+    get id() {
+      return currentRow()?.pathKey ?? "pane-empty";
+    },
     get writable() {
       const row = currentRow();
       return options.isTrashRoot !== true && (row?.line.canEditName ?? false);
@@ -727,10 +730,50 @@ test("real Table cell column and horizontal tuple value slices keep Vjd, post-de
     });
 
     const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const chrisEntry = getModel().all.find((entry) => plainText(entry.row.line.name) === "Chris")!;
     const annEntry = getModel().all.find((entry) => plainText(entry.row.line.name) === "Ann")!;
-    focusedPathKey = annEntry.pathKey;
+
+    // Single PaneTrack parity: `gg` === `1G` === Ann, `V1G` === `Vgg`, and `V1Gd` === `d1G` (never deletes T1).
+    focusedPathKey = chrisEntry.pathKey;
+    host.handleKeyDown(key("g"), { outer });
+    host.handleKeyDown(key("g"), { outer });
+    const afterGg = focusedPathKey;
+    strictEqual(plainText(getModel().byPathKey.get(afterGg)!.row.line.name), "Ann");
+
+    focusedPathKey = chrisEntry.pathKey;
+    host.handleKeyDown(key("1"), { outer });
+    host.handleKeyDown(key("G"), { outer });
+    strictEqual(focusedPathKey, afterGg);
+
+    focusedPathKey = chrisEntry.pathKey;
+    for (const k of ["d", "1", "G"]) {
+      host.handleKeyDown(key(k), { outer });
+    }
+    const afterD1G = readHandlers();
+    deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
+    deepStrictEqual(afterD1G, [[""], [""], [""], ["Diana"], ["Eli"]]);
+    host.handleKeyDown(key("u"), { outer });
+
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Chris")!.pathKey;
+    for (const k of ["V", "g", "g"]) {
+      host.handleKeyDown(key(k), { outer });
+    }
+    const vggKeys = selection.selection.kind === "items" ? [...selection.selection.keys] : [];
+    host.handleKeyDown(key("Escape"), { outer });
+
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Chris")!.pathKey;
+    for (const k of ["V", "1", "G"]) {
+      host.handleKeyDown(key(k), { outer });
+    }
+    const v1gKeys = selection.selection.kind === "items" ? [...selection.selection.keys] : [];
+    deepStrictEqual(v1gKeys, vggKeys);
+    host.handleKeyDown(key("d"), { outer });
+    deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
+    deepStrictEqual(readHandlers(), afterD1G);
+    host.handleKeyDown(key("u"), { outer });
 
     // `Vjd` clears Ann and Bob (leaving empty field input slots), keeps T1..T5 intact, and lands focus on Chris in the same column!
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Ann")!.pathKey;
     for (const k of ["V", "j", "d"]) {
       host.handleKeyDown(key(k), { outer });
     }
@@ -744,9 +787,17 @@ test("real Table cell column and horizontal tuple value slices keep Vjd, post-de
     deepStrictEqual(readHandlers(), [[""], [""], [""], [""], ["Eli"]]);
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey)!.row.line.name), "Eli");
 
+    // `dd` on the last remaining value Eli keeps T5 and preserves focus on a valid cell/row (never undefined).
+    host.handleKeyDown(key("d"), { outer });
+    host.handleKeyDown(key("d"), { outer });
+    deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
+    strictEqual(getModel().byPathKey.has(focusedPathKey), true);
+    host.handleKeyDown(key("u"), { outer });
+
     // One `u` restores only Chris and Diana.
     host.handleKeyDown(key("u"), { outer });
     deepStrictEqual(readHandlers(), [[""], [""], ["Chris"], ["Diana"], ["Eli"]]);
+    strictEqual(annEntry.pathKey.length > 0, true);
   } finally {
     replica.close();
   }
@@ -902,6 +953,7 @@ test("characterwise text `.` repeat never deletes a Sidebar node, Trash containe
     // 5. Read-only outer container dominates even if a text surface claims `writable: true`.
     let textMutated = false;
     const leakyText: VimTextSurface = {
+      id: "trash-note",
       writable: true,
       read: () => ({ text: "TrashNote", anchor: 0, head: 0, atTopWrap: true, atBottomWrap: true }),
       setSelection: () => undefined,
@@ -924,6 +976,76 @@ test("characterwise text `.` repeat never deletes a Sidebar node, Trash containe
     h.host.handleKeyDown(key("i"), { text: leakyText, outer: trashOuter });
     strictEqual(textMutated, false);
     strictEqual(h.host.getMode(), "normal");
+  } finally {
+    h.cleanup();
+  }
+});
+
+test("mode-transition gate and editor-bound InsertSession invariants (Vjv -> Esc -> dd, vG, cross-editor Insert click + Esc + dot, and cross-editor Insert undo grouping)", () => {
+  const h = createPaneHarness("outline", ["Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet"]);
+  try {
+    const clickRow = (name: string) => {
+      const targetEntry = h.getModel().all.find((entry) => plainText(entry.row.line.name) === name)!;
+      const prevId = h.getFocusedPathKey()!;
+      h.host.onPointerFocus(targetEntry.pathKey, h.outer);
+      h.host.onEditorBlur(prevId);
+      h.outer.moveSpatial("first", 1, false);
+      // Focus the clicked row directly without going through Vim navigation.
+      const idx = h.getModel().spine.findIndex((entry) => entry.pathKey === targetEntry.pathKey);
+      h.outer.gotoLine(idx + 1, false);
+      h.host.onEditorFocus(h.textSurface, h.outer);
+    };
+
+    // 1. `cc` + `NEW` on Delta -> click Echo -> `Esc` without editing -> `.` on Foxtrot replays `NEW`, never `Echo`.
+    h.press("2G0cc");
+    for (const ch of ["N", "E", "W"]) {
+      h.typeInInsert(ch);
+    }
+    clickRow("Echo");
+    h.press([key("Escape")]);
+    strictEqual(h.host.getMode(), "normal");
+    h.press("4G0.");
+    strictEqual(h.rootTexts().filter((text) => text === "Echo").length, 1);
+    strictEqual(h.rootTexts()[3], "NEW");
+    h.press("u");
+    strictEqual(h.rootTexts()[3], "Foxtrot");
+
+    // 2. `vG` and `v1G` never activate outer row selection alongside characterwise Visual.
+    h.press("6G0vG");
+    strictEqual(h.host.getMode(), "visual");
+    strictEqual(h.getSelection().selection.kind, "none");
+    h.press("1G");
+    strictEqual(h.getSelection().selection.kind, "none");
+    h.press([key("Escape")]);
+
+    // 3. `Vjv` on India immediately clears Visual-Line selection; `Esc` leaves zero selection; `dd` deletes India (not Juliet).
+    h.press("7G0Vjv");
+    strictEqual(h.host.getMode(), "visual");
+    strictEqual(h.getSelection().selection.kind, "none");
+    h.press([key("Escape")]);
+    strictEqual(h.host.getMode(), "normal");
+    strictEqual(h.getSelection().selection.kind, "none");
+    h.press("dd");
+    strictEqual(h.rootTexts().includes("India"), false);
+    strictEqual(h.rootTexts().includes("Juliet"), true);
+    h.press("u");
+
+    // 4. `0iZ` on Charlie -> click Golf -> type `X`, `Y`, `Z` -> `Esc` -> single `u` reverts only Golf, keeping `ZCharlie`.
+    h.press("1G0i");
+    h.typeInInsert("Z");
+    clickRow("Golf");
+    h.textSurface.setSelection(4, 4);
+    for (const ch of ["X", "Y", "Z"]) {
+      h.typeInInsert(ch);
+    }
+    h.press([key("Escape")]);
+    strictEqual(h.rootTexts()[0], "ZCharlie");
+    strictEqual(h.rootTexts()[4], "GolfXYZ");
+    h.press("u");
+    strictEqual(h.rootTexts()[4], "Golf");
+    strictEqual(h.rootTexts()[0], "ZCharlie");
+    h.press("u");
+    strictEqual(h.rootTexts()[0], "Charlie");
   } finally {
     h.cleanup();
   }

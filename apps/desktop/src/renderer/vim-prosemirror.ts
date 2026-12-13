@@ -67,12 +67,14 @@ export function vimCursorPlugin(getMode: () => VimMode | undefined): Plugin {
 /** Wraps a live ProseMirror EditorView as a VimTextSurface for single-layer hybrid Normal execution. */
 export function createProseMirrorVimTextSurface(
   view: EditorView,
+  id: string | symbol,
   writable: boolean,
   popup: Readonly<{ hasActivePopup: () => boolean; dismissPopup: () => boolean }>,
 ): VimTextSurface {
   const maxPos = () => Math.max(1, view.state.doc.content.size - 1);
   const readText = () => view.state.doc.textBetween(1, maxPos(), "", "\uFFFC");
   return {
+    id,
     writable,
     read: () => {
       const text = readText();

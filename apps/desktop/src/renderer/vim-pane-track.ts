@@ -1,4 +1,4 @@
-// Purpose: Resolves Pane Vim row ranges and post-delete focus targets along the Pane's unified resolvePaneVerticalTarget track.
+// Purpose: Builds the Pane's single indexed PaneTrack over resolvePaneVerticalTarget and derives all Vim ranges, jumps, and post-delete focus targets from it.
 
 import type { Workspace } from "@lode/core";
 import type { VimAction } from "@cairn/input/vim";
@@ -6,6 +6,12 @@ import { pruneSelection, resolveSelectedRows, type OutlineSelection } from "./ou
 import { resolvePaneVerticalTarget, type PaneNavigationModel } from "./pane-navigation.ts";
 import type { VimItemRegisterPayload } from "./vim-surface.ts";
 import { pathKeyOf, plainText, type TreeRow } from "./workspace-helpers.ts";
+
+/** Ordered vertical track (spine, table column, or horizontal value slot) rooted at the currently focused row. */
+export type PaneTrack = Readonly<{
+  rows: readonly TreeRow[];
+  currentIndex: number;
+}>;
 
 function resolveTrackStep(
   replica: Workspace,
@@ -20,22 +26,16 @@ function resolveTrackStep(
   return model.byPathKey.has(next.pathKey) ? next.pathKey : next.fallbackPathKey;
 }
 
-/** Walks up to `maxSteps` neighbors from `startKey` along the Pane's unified vertical track (spine, table column, or value slot). */
-export function walkPaneTrack(
+function walkDirection(
   replica: Workspace,
   model: PaneNavigationModel,
   startKey: string,
   direction: "up" | "down",
-  maxSteps: number,
 ): readonly TreeRow[] {
-  const first = model.byPathKey.get(startKey);
-  if (first === undefined) {
-    return [];
-  }
-  const rows: TreeRow[] = [first.row];
+  const rows: TreeRow[] = [];
   const visited = new Set<string>([startKey]);
   let cursor = startKey;
-  for (let step = 0; step < maxSteps; step++) {
+  for (;;) {
     const nextKey = resolveTrackStep(replica, model, cursor, direction);
     if (nextKey === undefined || visited.has(nextKey)) {
       break;
@@ -51,15 +51,32 @@ export function walkPaneTrack(
   return rows;
 }
 
-export function resolveFocusedSpineIndex(model: PaneNavigationModel, focusedKey: string | undefined): number {
-  if (focusedKey === undefined) {
-    return model.spine.length > 0 ? 0 : -1;
+/** Single Pane track constructor shared by j/k, gg/G, nG, V-extensions, operators, `.` replay, J, and post-delete focus. */
+export function resolvePaneTrack(
+  replica: Workspace,
+  model: PaneNavigationModel,
+  anchorKey: string | undefined,
+): PaneTrack | undefined {
+  const startEntry = (anchorKey === undefined ? undefined : model.byPathKey.get(anchorKey)) ?? model.spine[0];
+  if (startEntry === undefined) {
+    return undefined;
   }
-  const entry = model.byPathKey.get(focusedKey);
-  if (entry?.spineIndex !== undefined) {
-    return entry.spineIndex;
+  if (startEntry.spineIndex !== undefined) {
+    return {
+      rows: model.spine.map((entry) => entry.row),
+      currentIndex: startEntry.spineIndex,
+    };
   }
-  return entry?.hostRowPathKey === undefined ? -1 : (model.byPathKey.get(entry.hostRowPathKey)?.spineIndex ?? -1);
+  const above = [...walkDirection(replica, model, startEntry.pathKey, "up")].reverse();
+  const below = walkDirection(replica, model, startEntry.pathKey, "down");
+  return {
+    rows: [...above, startEntry.row, ...below],
+    currentIndex: above.length,
+  };
+}
+
+export function clampTrackIndex(track: PaneTrack, index: number): number {
+  return Math.max(0, Math.min(track.rows.length - 1, index));
 }
 
 export function toRegisterPayload(replica: Workspace, rows: readonly TreeRow[]): VimItemRegisterPayload {
@@ -87,39 +104,35 @@ export function resolveRowsForItemOperator(
   focusedKey: string | undefined,
   action: Extract<VimAction, { type: "item-operator" }>,
 ): readonly TreeRow[] {
-  const startEntry = (focusedKey === undefined ? undefined : model.byPathKey.get(focusedKey)) ?? model.spine[0];
-  if (startEntry === undefined) {
+  const track = resolvePaneTrack(replica, model, focusedKey);
+  if (track === undefined || track.rows.length === 0) {
     return [];
   }
+  const { rows, currentIndex } = track;
   if (action.scope === "current") {
-    return walkPaneTrack(replica, model, startEntry.pathKey, "down", Math.max(1, action.count) - 1);
+    return rows.slice(currentIndex, Math.min(rows.length, currentIndex + Math.max(1, action.count)));
   }
+  let targetIndex = currentIndex;
   switch (action.motion) {
     case "down":
-      return walkPaneTrack(replica, model, startEntry.pathKey, "down", Math.max(1, action.count));
+      targetIndex = clampTrackIndex(track, currentIndex + Math.max(1, action.count));
+      break;
     case "up":
-      return [...walkPaneTrack(replica, model, startEntry.pathKey, "up", Math.max(1, action.count))].reverse();
-    case "last":
-      return walkPaneTrack(replica, model, startEntry.pathKey, "down", Number.POSITIVE_INFINITY);
+      targetIndex = clampTrackIndex(track, currentIndex - Math.max(1, action.count));
+      break;
     case "first":
-      return [...walkPaneTrack(replica, model, startEntry.pathKey, "up", Number.POSITIVE_INFINITY)].reverse();
-    case "line": {
-      if (startEntry.spineIndex !== undefined) {
-        const targetIdx = Math.max(0, Math.min(model.spine.length - 1, (action.line ?? 1) - 1));
-        return model.spine
-          .slice(Math.min(startEntry.spineIndex, targetIdx), Math.max(startEntry.spineIndex, targetIdx) + 1)
-          .map((e) => e.row);
-      }
-      const above = [...walkPaneTrack(replica, model, startEntry.pathKey, "up", Number.POSITIVE_INFINITY)].reverse();
-      const below = walkPaneTrack(replica, model, startEntry.pathKey, "down", Number.POSITIVE_INFINITY).slice(1);
-      const track = [...above, ...below];
-      const startIdx = above.length - 1;
-      const targetIdx = Math.max(0, Math.min(track.length - 1, (action.line ?? 1) - 1));
-      return track.slice(Math.min(startIdx, targetIdx), Math.max(startIdx, targetIdx) + 1);
-    }
+      targetIndex = 0;
+      break;
+    case "last":
+      targetIndex = rows.length - 1;
+      break;
+    case "line":
+      targetIndex = clampTrackIndex(track, (action.line ?? 1) - 1);
+      break;
     case undefined:
-      return [startEntry.row];
+      break;
   }
+  return rows.slice(Math.min(currentIndex, targetIndex), Math.max(currentIndex, targetIndex) + 1);
 }
 
 export function resolveRowsForVisualAction(
@@ -134,11 +147,12 @@ export function resolveRowsForVisualAction(
   if (selected.length > 0) {
     return { rows: selected, visualLineCount: selected.length };
   }
-  const startKey = focusedKey !== undefined && model.byPathKey.has(focusedKey) ? focusedKey : model.spine[0]?.pathKey;
-  if (startKey === undefined) {
+  const track = resolvePaneTrack(replica, model, focusedKey);
+  if (track === undefined || track.rows.length === 0) {
     return { rows: [], visualLineCount: 0 };
   }
-  const rows = walkPaneTrack(replica, model, startKey, "down", Math.max(1, replayLineCount ?? 1) - 1);
+  const count = Math.max(1, replayLineCount ?? 1);
+  const rows = track.rows.slice(track.currentIndex, Math.min(track.rows.length, track.currentIndex + count));
   return { rows, visualLineCount: rows.length };
 }
 
@@ -147,32 +161,30 @@ export function resolvePostDeleteTarget(
   model: PaneNavigationModel,
   deletedTopLevel: readonly TreeRow[],
 ): TreeRow | undefined {
+  const first = deletedTopLevel[0]!;
+  const last = deletedTopLevel.at(-1)!;
+  const track = resolvePaneTrack(replica, model, first.pathKey);
   const deletedPrefixes = deletedTopLevel.map((row) => row.pathKey);
   const isDeleted = (pathKey: string): boolean =>
     deletedPrefixes.some((prefix) => pathKey === prefix || pathKey.startsWith(`${prefix}/`));
-  const scan = (startKey: string, direction: "up" | "down"): TreeRow | undefined => {
-    const visited = new Set<string>([startKey]);
-    let cursor = startKey;
-    for (;;) {
-      const nextKey = resolveTrackStep(replica, model, cursor, direction);
-      if (nextKey === undefined || visited.has(nextKey)) {
-        return undefined;
+
+  if (track !== undefined) {
+    const indexByPath = new Map(track.rows.map((row, index) => [row.pathKey, index]));
+    const firstIndex = indexByPath.get(first.pathKey) ?? track.currentIndex;
+    const lastIndex = indexByPath.get(last.pathKey) ?? firstIndex;
+    for (let i = lastIndex + 1; i < track.rows.length; i++) {
+      if (!isDeleted(track.rows[i]!.pathKey)) {
+        return track.rows[i];
       }
-      visited.add(nextKey);
-      if (!isDeleted(nextKey)) {
-        return model.byPathKey.get(nextKey)?.row;
-      }
-      cursor = nextKey;
     }
-  };
-  const first = deletedTopLevel[0]!;
-  const last = deletedTopLevel.at(-1)!;
+    for (let i = firstIndex - 1; i >= 0; i--) {
+      if (!isDeleted(track.rows[i]!.pathKey)) {
+        return track.rows[i];
+      }
+    }
+  }
   const fallbackHostKey = model.byPathKey.get(first.pathKey)?.hostRowPathKey;
-  return (
-    scan(last.pathKey, "down") ??
-    scan(first.pathKey, "up") ??
-    (fallbackHostKey !== undefined && !isDeleted(fallbackHostKey)
-      ? model.byPathKey.get(fallbackHostKey)?.row
-      : undefined)
-  );
+  return fallbackHostKey !== undefined && !isDeleted(fallbackHostKey)
+    ? model.byPathKey.get(fallbackHostKey)?.row
+    : undefined;
 }

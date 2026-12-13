@@ -23,6 +23,7 @@ import {
 import {
   lastGraphemeStartBefore,
   type VimItemRegisterPayload,
+  type VimOuterExecutionOutcome,
   type VimOuterItemAction,
   type VimOuterPasteAction,
 } from "./vim-surface.ts";
@@ -45,7 +46,7 @@ export function runPaneItemOperator(
   readOnly: boolean,
   action: VimOuterItemAction,
   controller: VimController<VimItemRegisterPayload>,
-): VimExecutionOutcome {
+): VimOuterExecutionOutcome {
   const model = env.getModel();
   const resolved =
     action.type === "item-operator"
@@ -135,7 +136,7 @@ export function runPaneItemOperator(
         : 0;
     env.setFocusedPathKey(primary.pathKey);
     env.directFocus(primary.line.node, caret, undefined, primary.pathKey);
-    return finish();
+    return { ...finish(), targetEditorId: primary.pathKey };
   }
   const repeats = action.type === "visual-operator" ? Math.max(1, action.count) : 1;
   return runPaneShift(env, model, topLevel, action.operator, repeats, visualLineCount);
@@ -147,7 +148,7 @@ export function runPaneOpenRow(
   placement: "open-below" | "open-above",
   count: number,
   replayText?: string,
-): VimExecutionOutcome {
+): VimOuterExecutionOutcome {
   const entry = focusedKey === undefined ? undefined : env.getModel().byPathKey.get(focusedKey);
   if (entry === undefined) {
     return { applied: false };
@@ -177,7 +178,7 @@ export function runPaneOpenRow(
   env.setFocusedPathKey(targetPath);
   const caret = replayText !== undefined && text.length > 0 ? lastGraphemeStartBefore(text, text.length) : 0;
   env.directFocus(targetNode, caret, undefined, targetPath);
-  return { applied: true };
+  return { applied: true, targetEditorId: targetPath };
 }
 
 export function runPanePasteItems(

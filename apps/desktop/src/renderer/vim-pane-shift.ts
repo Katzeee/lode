@@ -16,7 +16,7 @@ import type { VimExecutionOutcome } from "@cairn/input/vim";
 import { clearSelection, parentPathPrefix } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
-import { walkPaneTrack } from "./vim-pane-track.ts";
+import { resolvePaneTrack } from "./vim-pane-track.ts";
 import { pathKeyOf, plainText, runsTextLength, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
 
 function ancestorChainForRow(model: PaneNavigationModel, paneRoot: NodeAddress, row: TreeRow): NodeAddress[] {
@@ -128,14 +128,13 @@ export function runPaneJoinRows(
   focusedKey: string | undefined,
   count: number,
 ): VimExecutionOutcome {
-  const model = env.getModel();
-  const startKey = focusedKey !== undefined && model.byPathKey.has(focusedKey) ? focusedKey : model.spine[0]?.pathKey;
-  if (startKey === undefined) {
+  const track = resolvePaneTrack(env.replica, env.getModel(), focusedKey);
+  if (track === undefined) {
     return { applied: false };
   }
   // Matches Vim 9.1 `:help J`: `J`, `1J`, and `2J` join 2 total lines (1 merge); `NJ` joins N lines (`N - 1` merges).
   const merges = Math.max(1, count - 1);
-  const rows = walkPaneTrack(env.replica, model, startKey, "down", merges);
+  const rows = track.rows.slice(track.currentIndex, track.currentIndex + 1 + merges);
   if (rows.length < 2) {
     return { applied: false };
   }
