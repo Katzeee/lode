@@ -1,16 +1,21 @@
 // Purpose: Provides Pane FocusScope creation, Pane DOM focus restoration, and focus-boundary helpers for usePaneSelection.
 
+import type { MouseEvent as ReactMouseEvent } from "react";
 import type { Workspace } from "@lode/core";
 import type { FocusScope } from "@cairn/input";
 import type { CommandHostApi, SurfaceScopeData } from "./command-host-types.ts";
 import type { CommandTarget, RegistryCommandId } from "./commands/types.ts";
+import type { FocusController } from "./focus-controller.ts";
 import type { LineRange } from "./line-editor.tsx";
 import { dispatchSelectedRowsKeyDown } from "./outline-actions.ts";
 import { hasSelection, shouldClearSelectionOnFocusTarget, type OutlineSelection } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneSelectionOptions } from "./pane-rows-target.ts";
+import { resolveRowClickSelection } from "./pane-selection-range.ts";
 import { createPaneVimSurface } from "./vim-pane-ops.ts";
+import { capturePaneFocusAnchor, resolvePaneFocusRecovery, type PaneFocusAnchor } from "./vim-pane-track.ts";
 import type { VimOuterSurface } from "./vim-surface.ts";
+import type { TreeRow } from "./workspace-helpers.ts";
 
 export function dismissTextCaret(): void {
   if (document.activeElement instanceof HTMLElement && document.activeElement.closest('[role="textbox"]') !== null) {
@@ -97,6 +102,84 @@ export function focusPaneContainer(
     : focusAndConfirm(container.querySelector<HTMLElement>('[role="textbox"], button:not(:disabled)'));
 }
 
+/** Reconciles the Pane's tracked focus anchor after rows update, recovering focus locally if the focused row unmounted. */
+export function reconcilePaneFocusAfterCommit(
+  args: Readonly<{
+    replica: Workspace;
+    model: PaneNavigationModel;
+    container: HTMLElement | null;
+    isPaneActive: boolean;
+    focusedPathKeyRef: { current: string | undefined };
+    lastFocusAnchorRef: { current: PaneFocusAnchor | undefined };
+    focusPath: (pathKey: string, offset: number, end?: number) => void;
+  }>,
+): void {
+  const { replica, model, container, isPaneActive, focusedPathKeyRef, lastFocusAnchorRef, focusPath } = args;
+  const liveDomKey = resolveInnermostFocusedRowPathKey(container);
+  if (liveDomKey !== undefined && model.byPathKey.has(liveDomKey)) {
+    focusedPathKeyRef.current = liveDomKey;
+    lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, liveDomKey);
+    return;
+  }
+  const trackedKey = focusedPathKeyRef.current;
+  if (trackedKey !== undefined && model.byPathKey.has(trackedKey)) {
+    lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, trackedKey);
+    return;
+  }
+  if (trackedKey === undefined) {
+    return;
+  }
+  const droppedToBody = typeof document !== "undefined" && document.activeElement === document.body;
+  const recovered =
+    droppedToBody && isPaneActive ? resolvePaneFocusRecovery(replica, model, lastFocusAnchorRef.current) : undefined;
+  focusedPathKeyRef.current = recovered;
+  lastFocusAnchorRef.current = recovered === undefined ? undefined : capturePaneFocusAnchor(replica, model, recovered);
+  if (recovered !== undefined) {
+    focusPath(recovered, 0);
+  }
+}
+
+/** Handles left-button row mousedown, applying Shift/Cmd selection modifiers and activating the Pane. */
+export function handlePaneRowMouseDown(
+  args: Readonly<{
+    replica: Workspace;
+    model: PaneNavigationModel;
+    row: TreeRow;
+    event: ReactMouseEvent<HTMLDivElement>;
+    focusController: FocusController;
+    selection: OutlineSelection;
+    focusedPathKeyRef: { current: string | undefined };
+    activatePane: () => void;
+    setSelection: (next: OutlineSelection) => void;
+  }>,
+): void {
+  const { replica, model, row, event, focusController, selection, focusedPathKeyRef, activatePane, setSelection } =
+    args;
+  if (event.button !== 0) {
+    return;
+  }
+  if (event.target instanceof Element && event.target.closest("[data-outline-row]") !== event.currentTarget) {
+    return;
+  }
+  focusController.abortPending();
+  activatePane();
+  const shift = event.shiftKey;
+  const toggle = !shift && (event.metaKey || event.ctrlKey);
+  if (shift || toggle) {
+    event.preventDefault();
+    event.stopPropagation();
+    dismissTextCaret();
+  }
+  const next = resolveRowClickSelection(replica, model, selection, focusedPathKeyRef.current, row.pathKey, {
+    shift,
+    toggle,
+  });
+  if (next !== undefined) {
+    setSelection(next);
+  }
+  focusedPathKeyRef.current = row.pathKey;
+}
+
 export function createPaneFocusScope(
   args: Readonly<{
     paneScopeId: string;
@@ -106,7 +189,8 @@ export function createPaneFocusScope(
     getModel: () => PaneNavigationModel;
     getSelection: () => OutlineSelection;
     setSelection: (next: OutlineSelection) => void;
-    getFocusedPathKey: () => string | undefined;
+    getLiveFocusedPathKey: () => string | undefined;
+    getRememberedFocusedPathKey: () => string | undefined;
     setFocusedPathKey: (pathKey: string) => void;
     stepSelection: (fallbackPathKey: string, direction: "up" | "down") => boolean;
     navigateVertical: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
@@ -119,7 +203,11 @@ export function createPaneFocusScope(
   const vimSurface = buildPaneVimSurfaceForHook(args);
   const focusKey = () => {
     const sel = args.getSelection();
-    return (sel.selection.kind === "items" ? sel.selection.focusKey : undefined) ?? args.getFocusedPathKey();
+    return (
+      (sel.selection.kind === "items" ? sel.selection.focusKey : undefined) ??
+      args.getLiveFocusedPathKey() ??
+      args.getRememberedFocusedPathKey()
+    );
   };
   return {
     id: args.paneScopeId,
@@ -170,7 +258,8 @@ export function buildPaneVimSurfaceForHook(
     getModel: () => PaneNavigationModel;
     getSelection: () => OutlineSelection;
     setSelection: (next: OutlineSelection) => void;
-    getFocusedPathKey: () => string | undefined;
+    getLiveFocusedPathKey: () => string | undefined;
+    getRememberedFocusedPathKey: () => string | undefined;
     setFocusedPathKey: (pathKey: string) => void;
   }>,
 ): VimOuterSurface {
@@ -183,7 +272,8 @@ export function buildPaneVimSurfaceForHook(
     getModel: args.getModel,
     getSelection: args.getSelection,
     setSelection: args.setSelection,
-    getFocusedPathKey: args.getFocusedPathKey,
+    getFocusedPathKey: args.getLiveFocusedPathKey,
+    getRememberedPathKey: args.getRememberedFocusedPathKey,
     setFocusedPathKey: args.setFocusedPathKey,
     directFocus: (node, offset, end, pathKey) => optionsRef.current.directFocus(node, offset, end, pathKey),
     moveFocusVerticalPath: (pathKey, direction, range, fallbackPathKey) =>

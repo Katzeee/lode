@@ -12,7 +12,7 @@ import {
   type OccurrenceAddress,
   type OutdentTarget,
 } from "@lode/core";
-import type { VimExecutionOutcome } from "@cairn/input/vim";
+import type { VimExecutionOutcome, VimFoldAction } from "@cairn/input/vim";
 import { clearSelection, hasSelection, parentPathPrefix } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
@@ -174,4 +174,55 @@ export function runPaneJoinRows(
   env.setFocusedPathKey(primary.pathKey);
   env.directFocus(primary.line.node, joinCaret, undefined, primary.pathKey);
   return { applied: true };
+}
+
+export function runPaneFold(
+  env: PaneVimAdapterEnv,
+  focusedKey: string | undefined,
+  foldAction: VimFoldAction,
+): boolean {
+  const model = env.getModel();
+  if (foldAction === "open-all" || foldAction === "close-all") {
+    const open = foldAction === "open-all";
+    let changed = false;
+    for (const entry of model.spine) {
+      if (entry.row.canExpand && entry.row.expanded !== open) {
+        env.setExpanded(entry.pathKey, open);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+  const entry = focusedKey === undefined ? undefined : model.byPathKey.get(focusedKey);
+  if (entry === undefined) {
+    return false;
+  }
+  const { row } = entry;
+  if (foldAction === "toggle") {
+    if (!row.canExpand) {
+      return false;
+    }
+    env.setExpanded(row.pathKey, !row.expanded);
+    return true;
+  }
+  if (foldAction === "open") {
+    if (!row.canExpand || row.expanded) {
+      return false;
+    }
+    env.setExpanded(row.pathKey, true);
+    return true;
+  }
+  if (row.canExpand && row.expanded) {
+    env.setExpanded(row.pathKey, false);
+    return true;
+  }
+  if (row.path.length > 2) {
+    const parentEntry = model.byPathKey.get(pathKeyOf(row.path.slice(0, -1)));
+    if (parentEntry !== undefined) {
+      env.setFocusedPathKey(parentEntry.row.pathKey);
+      env.focusPath(parentEntry.row.pathKey, 0);
+      return true;
+    }
+  }
+  return false;
 }

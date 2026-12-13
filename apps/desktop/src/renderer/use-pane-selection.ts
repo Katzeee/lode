@@ -20,6 +20,8 @@ import {
   createPaneFocusScope,
   dismissTextCaret,
   focusPaneContainer,
+  handlePaneRowMouseDown,
+  reconcilePaneFocusAfterCommit,
   resolveInnermostFocusedRowPathKey,
   shouldClearPaneSelectionOnFocus,
 } from "./pane-focus-scope.ts";
@@ -27,12 +29,12 @@ import { buildPaneRowsTarget, type PaneSelectionOptions, type RegisteredPaneView
 import {
   applyRowFocusSelection,
   reconcilePaneSelection,
-  resolveRowClickSelection,
   selectAllInPane,
   stepPaneSelection,
   updateContextMenuAnchor,
 } from "./pane-selection-range.ts";
 import { useOutlineMarquee } from "./use-outline-marquee.ts";
+import { capturePaneFocusAnchor, type PaneFocusAnchor } from "./vim-pane-track.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
 
 export type { RegisteredPaneView } from "./pane-rows-target.ts";
@@ -44,6 +46,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const focusedPathKeyRef = useRef<string | undefined>(undefined);
+  const lastFocusAnchorRef = useRef<PaneFocusAnchor | undefined>(undefined);
   const pendingRetainPaths = useRef<readonly string[] | undefined>(undefined);
   const viewsRef = useRef<Map<string, RegisteredPaneView>>(new Map());
   const nextOrderRef = useRef(0);
@@ -69,7 +72,8 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   const unregisterView = useCallback((viewId: string): void => void viewsRef.current.delete(viewId), []);
 
   const reconcileSelection = useCallback(() => {
-    const allRows = getAllRows();
+    const model = getModel();
+    const allRows = model.all.map((entry) => entry.row);
     const retained = pendingRetainPaths.current;
     pendingRetainPaths.current = undefined;
     setSelection((cur) => {
@@ -79,11 +83,21 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       }
       return next.selection;
     });
-  }, [getAllRows]);
+    reconcilePaneFocusAfterCommit({
+      replica,
+      model,
+      container: paneRef.current,
+      isPaneActive: host.scopeRegistry.getActivePath()[0]?.id === paneScopeId,
+      focusedPathKeyRef,
+      lastFocusAnchorRef,
+      focusPath: (pathKey, offset, end) => optionsRef.current.focusPath(pathKey, offset, end),
+    });
+  }, [getModel, host.scopeRegistry, paneRef, paneScopeId, replica]);
 
   useEffect(() => {
     setSelection(EMPTY_SELECTION);
     focusedPathKeyRef.current = undefined;
+    lastFocusAnchorRef.current = undefined;
   }, [replica, paneRoot]);
 
   const selectionActive = hasSelection(selection);
@@ -102,7 +116,10 @@ export function usePaneSelection(options: PaneSelectionOptions) {
 
   const activatePane = useCallback(() => host.scopeRegistry.activate(paneScopeId), [host.scopeRegistry, paneScopeId]);
   const clearRowSelection = useCallback(() => setSelection((cur) => clearSelection(cur)), []);
-  const clearFocus = useCallback(() => void (focusedPathKeyRef.current = undefined), []);
+  const clearFocus = useCallback(() => {
+    focusedPathKeyRef.current = undefined;
+    lastFocusAnchorRef.current = undefined;
+  }, []);
   const selectSingle = useCallback((pathKey: string) => {
     setSelection((cur) => selectSinglePath(pathKey, cur));
     focusedPathKeyRef.current = pathKey;
@@ -207,41 +224,25 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       focusController.abortPending();
       setSelection((cur) => applyRowFocusSelection(cur, row.pathKey));
       focusedPathKeyRef.current = row.pathKey;
+      lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, getModel(), row.pathKey);
       activatePane();
     },
-    [activatePane, focusController],
+    [activatePane, focusController, getModel, replica],
   );
 
   const onRowMouseDown = useCallback(
-    (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => {
-      if (event.button !== 0) {
-        return;
-      }
-      if (event.target instanceof Element && event.target.closest("[data-outline-row]") !== event.currentTarget) {
-        return;
-      }
-      focusController.abortPending();
-      activatePane();
-      const shift = event.shiftKey;
-      const toggle = !shift && (event.metaKey || event.ctrlKey);
-      if (shift || toggle) {
-        event.preventDefault();
-        event.stopPropagation();
-        dismissTextCaret();
-      }
-      const next = resolveRowClickSelection(
+    (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) =>
+      handlePaneRowMouseDown({
         replica,
-        getModel(),
-        selectionRef.current,
-        focusedPathKeyRef.current,
-        row.pathKey,
-        { shift, toggle },
-      );
-      if (next !== undefined) {
-        setSelection(next);
-      }
-      focusedPathKeyRef.current = row.pathKey;
-    },
+        model: getModel(),
+        row,
+        event,
+        focusController,
+        selection: selectionRef.current,
+        focusedPathKeyRef,
+        activatePane,
+        setSelection,
+      }),
     [activatePane, focusController, getModel, replica],
   );
 
@@ -261,10 +262,8 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   );
 
   const getSelection = useCallback(() => selectionRef.current, []);
-  const getFocusedPathKey = useCallback(
-    () => resolveInnermostFocusedRowPathKey(paneRef.current) ?? focusedPathKeyRef.current,
-    [paneRef],
-  );
+  const getLiveFocusedPathKey = useCallback(() => resolveInnermostFocusedRowPathKey(paneRef.current), [paneRef]);
+  const getRememberedFocusedPathKey = useCallback(() => focusedPathKeyRef.current, []);
 
   useEffect(
     () =>
@@ -280,7 +279,8 @@ export function usePaneSelection(options: PaneSelectionOptions) {
             selectionRef.current = next;
             setSelection(next);
           },
-          getFocusedPathKey,
+          getLiveFocusedPathKey,
+          getRememberedFocusedPathKey,
           setFocusedPathKey: (pathKey) => void (focusedPathKeyRef.current = pathKey),
           stepSelection,
           navigateVertical,
@@ -291,7 +291,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
         }),
       ),
     // prettier-ignore
-    [buildRowsTarget, clearRowSelection, copyRows, focusPane, getFocusedPathKey, getModel, getSelection, host, navigateVertical, options.isTrashRoot, paneRoot, paneScopeId, replica, stepSelection],
+    [buildRowsTarget, clearRowSelection, copyRows, focusPane, getLiveFocusedPathKey, getModel, getRememberedFocusedPathKey, getSelection, host, navigateVertical, options.isTrashRoot, paneRoot, paneScopeId, replica, stepSelection],
   );
 
   return useMemo(

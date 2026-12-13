@@ -1200,3 +1200,129 @@ test("Normal commands and `.` replay ignore native Shift+Arrow row selections an
     replica.close();
   }
 });
+
+test("Undo recovers local focus when the focused row vanishes, and missing/stale carets refuse destructive writes without defaulting to row 1", () => {
+  const replica = Workspace.create(5n);
+  const home = replica.system.home;
+  try {
+    const initial = ["A\u{1f600}B", "Delta", "Echo", "Hotel", "India", "Juliet"];
+    for (const name of initial) {
+      replica.execute(createWithText, home, [{ insert: name }]);
+    }
+    const expanded = new Map<string, boolean>();
+    let selection: OutlineSelection = EMPTY_SELECTION;
+    let focusedPathKey: string | undefined;
+
+    const getModel = () => {
+      const built = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      return buildPaneNavigationModel([
+        { viewId: "outline:root", slot: "root", inTable: false, visible: built.visible, order: 0 },
+      ]);
+    };
+    const rootNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
+    const focusName = (name: string) => {
+      focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === name)!.pathKey;
+    };
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedPathKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      directFocus: (_node, _offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedPathKey = pathKey;
+        }
+      },
+      moveFocusVerticalPath: (pathKey) => {
+        focusedPathKey = pathKey;
+        return true;
+      },
+      focusPath: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      setExpanded: (pathKey, open) => {
+        expanded.set(pathKey, open);
+      },
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (seq: string) => {
+      for (const ch of seq) {
+        host.handleKeyDown(key(ch), { outer });
+      }
+    };
+
+    // 1. `yyp` on Hotel then `u` recovers focus to Hotel (never stale / never row 1); subsequent `dd` deletes Hotel, keeping A😀B.
+    focusName("Hotel");
+    press("yyp");
+    strictEqual(rootNames().filter((n) => n === "Hotel").length, 2);
+    press("u");
+    deepStrictEqual(rootNames(), initial);
+    strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), "Hotel");
+    press("dd");
+    strictEqual(rootNames()[0], initial[0]);
+    strictEqual(rootNames().includes("Hotel"), false);
+    press("u");
+
+    // 2. `o` on Delta then `u` recovers focus to Delta; subsequent `dd` deletes Delta, keeping A😀B.
+    focusName("Delta");
+    press("o");
+    host.handleKeyDown(key("Escape"), { outer });
+    press("u");
+    deepStrictEqual(rootNames(), initial);
+    strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), "Delta");
+    press("dd");
+    strictEqual(rootNames()[0], initial[0]);
+    strictEqual(rootNames().includes("Delta"), false);
+    press("u");
+
+    // 3. `V"aP` replacing India with Hotel then `u` recovers focus to restored India; subsequent `dd` deletes India, keeping A😀B.
+    focusName("Hotel");
+    press('"ayy');
+    focusName("India");
+    press('V"aP');
+    strictEqual(rootNames().includes("India"), false);
+    press("u");
+    deepStrictEqual(rootNames(), initial);
+    strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), "India");
+    press("dd");
+    strictEqual(rootNames()[0], initial[0]);
+    strictEqual(rootNames().includes("India"), false);
+    press("u");
+
+    // 4. With no live caret (`undefined` or stale/vanished pathKey), target-dependent commands refuse to write and preserve registers/history.
+    const savedReg = host.controller.readRegister();
+    const savedLastChange = host.getState().lastChange;
+    for (const missingKey of [undefined, `${String(home)}/vanished-node-key`]) {
+      focusedPathKey = missingKey;
+      for (const cmd of ["dd", "yy", "cc", ">>", ".", "o", "J", "p", "V", "za"]) {
+        press(cmd);
+        host.handleKeyDown(key("Escape"), { outer });
+      }
+      deepStrictEqual(rootNames(), initial);
+      deepStrictEqual(host.controller.readRegister(), savedReg);
+      deepStrictEqual(host.getState().lastChange, savedLastChange);
+      strictEqual(host.getMode(), "normal");
+    }
+
+    // 5. Non-extending navigation (`j` / `G` / `2G`) from an unfocused Pane still enters onto a visible row and restores a live caret.
+    focusedPathKey = undefined;
+    press("j");
+    strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), initial[0]);
+    focusedPathKey = undefined;
+    press("G");
+    strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), initial.at(-1));
+  } finally {
+    replica.close();
+  }
+});

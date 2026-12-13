@@ -51,13 +51,17 @@ function walkDirection(
   return rows;
 }
 
-/** Single Pane track constructor shared by j/k, gg/G, nG, V-extensions, operators, `.` replay, J, and post-delete focus. */
+/**
+ * Single Pane track constructor shared by j/k, gg/G, nG, V-extensions, operators, `.` replay, J, and post-delete focus.
+ * Strictly requires a live `anchorKey` present in `model.byPathKey`; callers that explicitly allow entering an unfocused
+ * Pane (non-extending navigation) pass their own entry key.
+ */
 export function resolvePaneTrack(
   replica: Workspace,
   model: PaneNavigationModel,
   anchorKey: string | undefined,
 ): PaneTrack | undefined {
-  const startEntry = (anchorKey === undefined ? undefined : model.byPathKey.get(anchorKey)) ?? model.spine[0];
+  const startEntry = anchorKey === undefined ? undefined : model.byPathKey.get(anchorKey);
   if (startEntry === undefined) {
     return undefined;
   }
@@ -73,6 +77,66 @@ export function resolvePaneTrack(
     rows: [...above, startEntry.row, ...below],
     currentIndex: above.length,
   };
+}
+
+export type PaneFocusAnchor = Readonly<{
+  key: string;
+  prevKey?: string;
+  nextKey?: string;
+  hostRowPathKey?: string;
+}>;
+
+/** Captures track neighbors of a live focused row so focus recovers locally if the row unmounts (e.g. Undo/Redo). */
+export function capturePaneFocusAnchor(
+  replica: Workspace,
+  model: PaneNavigationModel,
+  focusedKey: string | undefined,
+): PaneFocusAnchor | undefined {
+  if (focusedKey === undefined) {
+    return undefined;
+  }
+  const entry = model.byPathKey.get(focusedKey);
+  if (entry === undefined) {
+    return undefined;
+  }
+  const track = resolvePaneTrack(replica, model, focusedKey);
+  return {
+    key: focusedKey,
+    prevKey: track !== undefined && track.currentIndex > 0 ? track.rows[track.currentIndex - 1]?.pathKey : undefined,
+    nextKey:
+      track !== undefined && track.currentIndex + 1 < track.rows.length
+        ? track.rows[track.currentIndex + 1]?.pathKey
+        : undefined,
+    hostRowPathKey: entry.hostRowPathKey,
+  };
+}
+
+/** Resolves the local recovery row after `anchor.key` vanished from `model` (restored slot, else prev/next/host). */
+export function resolvePaneFocusRecovery(
+  replica: Workspace,
+  model: PaneNavigationModel,
+  anchor: PaneFocusAnchor | undefined,
+): string | undefined {
+  if (anchor === undefined) {
+    return undefined;
+  }
+  if (model.byPathKey.has(anchor.key)) {
+    return anchor.key;
+  }
+  if (anchor.prevKey !== undefined && model.byPathKey.has(anchor.prevKey)) {
+    const afterPrev = resolveTrackStep(replica, model, anchor.prevKey, "down");
+    const nextIntact = anchor.nextKey === undefined || model.byPathKey.has(anchor.nextKey);
+    return nextIntact && afterPrev !== undefined && afterPrev !== anchor.nextKey && model.byPathKey.has(afterPrev)
+      ? afterPrev
+      : anchor.prevKey;
+  }
+  if (anchor.nextKey !== undefined && model.byPathKey.has(anchor.nextKey)) {
+    const beforeNext = resolveTrackStep(replica, model, anchor.nextKey, "up");
+    return beforeNext !== undefined && model.byPathKey.has(beforeNext) ? beforeNext : anchor.nextKey;
+  }
+  return anchor.hostRowPathKey !== undefined && model.byPathKey.has(anchor.hostRowPathKey)
+    ? anchor.hostRowPathKey
+    : undefined;
 }
 
 export function clampTrackIndex(track: PaneTrack, index: number): number {

@@ -8,10 +8,15 @@ import { clearSelection, hasSelection, selectSinglePath, type OutlineSelection }
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import { selectPaneRange } from "./pane-selection-range.ts";
 import { runPaneItemOperator, runPaneOpenRow, runPanePasteItems } from "./vim-pane-mutations.ts";
-import { runPaneJoinRows } from "./vim-pane-shift.ts";
-import { clampTrackIndex, resolvePaneTrack, type PaneTrack } from "./vim-pane-track.ts";
+import { runPaneFold, runPaneJoinRows } from "./vim-pane-shift.ts";
+import {
+  capturePaneFocusAnchor,
+  clampTrackIndex,
+  resolvePaneFocusRecovery,
+  resolvePaneTrack,
+  type PaneTrack,
+} from "./vim-pane-track.ts";
 import type { VimOuterSurface } from "./vim-surface.ts";
-import { pathKeyOf, type TreeRow } from "./workspace-helpers.ts";
 
 export type PaneVimAdapterEnv = Readonly<{
   replica: Workspace;
@@ -21,7 +26,10 @@ export type PaneVimAdapterEnv = Readonly<{
   getModel: () => PaneNavigationModel;
   getSelection: () => OutlineSelection;
   setSelection: (next: OutlineSelection) => void;
+  /** Returns the currently live focused row pathKey (undefined when no row holds live caret focus). */
   getFocusedPathKey: () => string | undefined;
+  /** Optional remembered pathKey used only when entering an unfocused Pane via non-extending navigation (j/k/gg/G/nG). */
+  getRememberedPathKey?: () => string | undefined;
   setFocusedPathKey: (pathKey: string) => void;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
   moveFocusVerticalPath: (
@@ -41,31 +49,44 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
   // Anchors the active Visual-Line session to the track chosen at `V` entry so extensions/contractions never switch tracks.
   let visualTrackOriginKey: string | undefined;
 
-  const caretFocusKey = (): string | undefined => env.getFocusedPathKey() ?? env.getModel().spine[0]?.pathKey;
+  /** Live caret row present in `model`; never falls back to `model.spine[0]`. */
+  const liveCaretKey = (model: PaneNavigationModel): string | undefined => {
+    const key = env.getFocusedPathKey();
+    return key !== undefined && model.byPathKey.has(key) ? key : undefined;
+  };
 
-  const visualHeadKey = (): string | undefined => {
+  /** Entry row for non-extending navigation motions (j/k/gg/G/nG) when the Pane has no live caret yet. */
+  const navigationEntryKey = (model: PaneNavigationModel): string | undefined => {
+    const live = liveCaretKey(model);
+    if (live !== undefined) {
+      return live;
+    }
+    const remembered = env.getRememberedPathKey?.();
+    return remembered !== undefined && model.byPathKey.has(remembered) ? remembered : model.spine[0]?.pathKey;
+  };
+
+  const visualHeadKey = (model: PaneNavigationModel): string | undefined => {
     const sel = env.getSelection();
     return sel.selection.kind === "items" && sel.selection.focusKey !== undefined
       ? sel.selection.focusKey
-      : caretFocusKey();
-  };
-
-  const focusRow = (row: TreeRow, offset = 0): void => {
-    env.setFocusedPathKey(row.pathKey);
-    env.focusPath(row.pathKey, offset);
+      : liveCaretKey(model);
   };
 
   const resolveTrackForMove = (
     model: PaneNavigationModel,
     extend: boolean,
-  ): Readonly<{ track: PaneTrack; currentIndex: number }> | undefined => {
+  ): Readonly<{ track: PaneTrack; currentIndex: number; hadLiveCaret: boolean }> | undefined => {
     if (!extend) {
-      const track = resolvePaneTrack(env.replica, model, caretFocusKey());
-      return track === undefined ? undefined : { track, currentIndex: track.currentIndex };
+      const live = liveCaretKey(model);
+      const track = resolvePaneTrack(env.replica, model, live ?? navigationEntryKey(model));
+      return track === undefined
+        ? undefined
+        : { track, currentIndex: track.currentIndex, hadLiveCaret: live !== undefined };
     }
     const curSel = env.getSelection();
-    const anchorKey = (curSel.selection.kind === "items" ? curSel.selection.anchorKey : undefined) ?? caretFocusKey();
-    const focusKey = visualHeadKey();
+    const anchorKey =
+      (curSel.selection.kind === "items" ? curSel.selection.anchorKey : undefined) ?? liveCaretKey(model);
+    const focusKey = visualHeadKey(model);
     const originKey =
       visualTrackOriginKey !== undefined && model.byPathKey.has(visualTrackOriginKey)
         ? visualTrackOriginKey
@@ -75,7 +96,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       return undefined;
     }
     const focusIdx = focusKey === undefined ? -1 : track.rows.findIndex((row) => row.pathKey === focusKey);
-    return { track, currentIndex: focusIdx >= 0 ? focusIdx : track.currentIndex };
+    return { track, currentIndex: focusIdx >= 0 ? focusIdx : track.currentIndex, hadLiveCaret: true };
   };
 
   const moveToTrackIndex = (
@@ -94,7 +115,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       const anchorKey =
         (curSel.selection.kind === "items" ? curSel.selection.anchorKey : undefined) ??
         visualTrackOriginKey ??
-        caretFocusKey() ??
+        liveCaretKey(model) ??
         targetRow.pathKey;
       const anchorIndex = track.rows.findIndex((row) => row.pathKey === anchorKey);
       if (anchorIndex >= 0) {
@@ -137,20 +158,22 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       if (resolved === undefined || resolved.track.rows.length === 0) {
         return false;
       }
-      const { track, currentIndex } = resolved;
+      const { track, currentIndex, hadLiveCaret } = resolved;
       const steps = Math.max(1, count);
       let targetIndex: number | undefined;
       if (direction === "first") {
         targetIndex = 0;
       } else if (direction === "last") {
         targetIndex = track.rows.length - 1;
+      } else if (!hadLiveCaret && !extend && (direction === "down" || direction === "up")) {
+        targetIndex = currentIndex;
       } else if (direction === "down") {
         targetIndex = clampTrackIndex(track, currentIndex + steps);
       } else if (direction === "up") {
         targetIndex = clampTrackIndex(track, currentIndex - steps);
       }
       return targetIndex === undefined ||
-        (targetIndex === currentIndex && !extend && (direction === "up" || direction === "down"))
+        (hadLiveCaret && targetIndex === currentIndex && !extend && (direction === "up" || direction === "down"))
         ? false
         : moveToTrackIndex(model, track, currentIndex, targetIndex, extend);
     },
@@ -164,7 +187,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       return moveToTrackIndex(model, resolved.track, resolved.currentIndex, targetIndex, extend);
     },
     enterVisualLine: (): boolean => {
-      const key = caretFocusKey();
+      const key = liveCaretKey(env.getModel());
       if (key === undefined) {
         return false;
       }
@@ -188,7 +211,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     runItemOperator: (action, controller, options) => {
       const outcome = runPaneItemOperator(
         env,
-        caretFocusKey(),
+        liveCaretKey(env.getModel()),
         isReadOnly(),
         action,
         controller,
@@ -203,7 +226,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       if (isReadOnly()) {
         return { applied: false };
       }
-      const outcome = runPaneOpenRow(env, caretFocusKey(), placement, count, replayText);
+      const outcome = runPaneOpenRow(env, liveCaretKey(env.getModel()), placement, count, replayText);
       if (outcome.applied) {
         visualTrackOriginKey = undefined;
       }
@@ -213,7 +236,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       if (isReadOnly()) {
         return { applied: false };
       }
-      const outcome = runPaneJoinRows(env, caretFocusKey(), count);
+      const outcome = runPaneJoinRows(env, liveCaretKey(env.getModel()), count);
       if (outcome.applied) {
         visualTrackOriginKey = undefined;
       }
@@ -223,68 +246,41 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       if (isReadOnly()) {
         return { applied: false };
       }
-      const outcome = runPanePasteItems(env, caretFocusKey(), action, controller, options?.fromVisualLine === true);
+      const outcome = runPanePasteItems(
+        env,
+        liveCaretKey(env.getModel()),
+        action,
+        controller,
+        options?.fromVisualLine === true,
+      );
       if (outcome.applied) {
         visualTrackOriginKey = undefined;
       }
       return outcome;
     },
-    fold: (foldAction: VimFoldAction): boolean => {
-      const model = env.getModel();
-      if (foldAction === "open-all" || foldAction === "close-all") {
-        const open = foldAction === "open-all";
-        let changed = false;
-        for (const entry of model.spine) {
-          if (entry.row.canExpand && entry.row.expanded !== open) {
-            env.setExpanded(entry.pathKey, open);
-            changed = true;
-          }
-        }
-        return changed;
-      }
-      const key = caretFocusKey();
-      const entry = key === undefined ? undefined : model.byPathKey.get(key);
-      if (entry === undefined) {
-        return false;
-      }
-      const { row } = entry;
-      if (foldAction === "toggle") {
-        if (!row.canExpand) {
-          return false;
-        }
-        env.setExpanded(row.pathKey, !row.expanded);
-        return true;
-      }
-      if (foldAction === "open") {
-        if (!row.canExpand || row.expanded) {
-          return false;
-        }
-        env.setExpanded(row.pathKey, true);
-        return true;
-      }
-      if (row.canExpand && row.expanded) {
-        env.setExpanded(row.pathKey, false);
-        return true;
-      }
-      if (row.path.length > 2) {
-        const parentEntry = model.byPathKey.get(pathKeyOf(row.path.slice(0, -1)));
-        if (parentEntry !== undefined) {
-          focusRow(parentEntry.row, 0);
-          return true;
-        }
-      }
-      return false;
-    },
+    fold: (foldAction: VimFoldAction): boolean => runPaneFold(env, liveCaretKey(env.getModel()), foldAction),
     history: (kind: "undo" | "redo", count: number): boolean => {
       if (isReadOnly()) {
         return false;
       }
+      const beforeModel = env.getModel();
+      const anchor = capturePaneFocusAnchor(env.replica, beforeModel, liveCaretKey(beforeModel));
       let any = false;
       for (let i = 0; i < Math.max(1, count); i++) {
         if (!env.history(kind)) {
           break;
         }
         any = true;
+      }
+      if (any && anchor !== undefined) {
+        const afterModel = env.getModel();
+        if (!afterModel.byPathKey.has(anchor.key)) {
+          const recovered = resolvePaneFocusRecovery(env.replica, afterModel, anchor);
+          if (recovered !== undefined) {
+            env.setFocusedPathKey(recovered);
+            env.focusPath(recovered, 0);
+          }
+        }
       }
       return any;
     },
