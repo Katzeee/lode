@@ -52,6 +52,11 @@ export type VimOuterExecutionOutcome = VimExecutionOutcome &
     targetEditorId?: string;
   }>;
 
+export type VimOuterActionOptions = Readonly<{
+  /** True only when the host is dispatching from an active Visual-Line session (false for Normal `.` replay). */
+  fromVisualLine?: boolean;
+}>;
+
 /** Item-level capability provided by any outer surface (Pane for Outline/Table, Sidebar, or future views). */
 export type VimOuterSurface = Readonly<{
   readOnly: boolean;
@@ -64,10 +69,15 @@ export type VimOuterSurface = Readonly<{
   runItemOperator: (
     action: VimOuterItemAction,
     controller: VimController<VimItemRegisterPayload>,
+    options?: VimOuterActionOptions,
   ) => VimOuterExecutionOutcome;
   openRow?: (placement: "open-below" | "open-above", count: number, replayText?: string) => VimOuterExecutionOutcome;
   joinRows?: (count: number) => VimExecutionOutcome;
-  pasteItems?: (action: VimOuterPasteAction, controller: VimController<VimItemRegisterPayload>) => VimExecutionOutcome;
+  pasteItems?: (
+    action: VimOuterPasteAction,
+    controller: VimController<VimItemRegisterPayload>,
+    options?: VimOuterActionOptions,
+  ) => VimExecutionOutcome;
   fold?: (action: VimFoldAction) => boolean;
   history?: (action: "undo" | "redo", count: number) => boolean;
   beginUndoGroup?: () => () => void;

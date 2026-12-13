@@ -141,11 +141,14 @@ export function resolveRowsForVisualAction(
   selection: OutlineSelection,
   focusedKey: string | undefined,
   replayLineCount: number | undefined,
+  fromVisualLine: boolean,
 ): Readonly<{ rows: readonly TreeRow[]; visualLineCount: number }> {
-  const allRows = model.all.map((entry) => entry.row);
-  const selected = resolveSelectedRows(pruneSelection(selection, allRows), allRows);
-  if (selected.length > 0) {
-    return { rows: selected, visualLineCount: selected.length };
+  if (fromVisualLine) {
+    const allRows = model.all.map((entry) => entry.row);
+    const selected = resolveSelectedRows(pruneSelection(selection, allRows), allRows);
+    if (selected.length > 0) {
+      return { rows: selected, visualLineCount: selected.length };
+    }
   }
   const track = resolvePaneTrack(replica, model, focusedKey);
   if (track === undefined || track.rows.length === 0) {

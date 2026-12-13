@@ -255,6 +255,7 @@ export class DesktopVimHost {
       return { applied: false };
     }
 
+    const visualOpts = { fromVisualLine: prevMode === "visual-line" };
     switch (action.type) {
       case "region-focus": {
         const focused = this.#onFocusRegion(action.direction);
@@ -299,14 +300,14 @@ export class DesktopVimHost {
       case "redo":
         return { applied: outer?.history?.(action.type, action.count) ?? false };
       case "item-operator":
-        return outer?.runItemOperator(action, this.controller) ?? { applied: false };
+        return outer?.runItemOperator(action, this.controller, { fromVisualLine: false }) ?? { applied: false };
       case "visual-operator":
         return action.linewise
-          ? (outer?.runItemOperator({ ...action, linewise: true }, this.controller) ?? { applied: false })
+          ? (outer?.runItemOperator({ ...action, linewise: true }, this.controller, visualOpts) ?? { applied: false })
           : this.#runText(action, text);
       case "visual-paste":
         return action.linewise
-          ? (outer?.pasteItems?.({ ...action, linewise: true }, this.controller) ?? { applied: false })
+          ? (outer?.pasteItems?.({ ...action, linewise: true }, this.controller, visualOpts) ?? { applied: false })
           : this.#runText(action, text);
       case "paste": {
         const entry = this.controller.readRegister(action.register);
@@ -314,7 +315,7 @@ export class DesktopVimHost {
           return { applied: false };
         }
         return entry.kind === "items"
-          ? (outer?.pasteItems?.(action, this.controller) ?? { applied: false })
+          ? (outer?.pasteItems?.(action, this.controller, { fromVisualLine: false }) ?? { applied: false })
           : this.#runText(action, text);
       }
       case "text-motion":

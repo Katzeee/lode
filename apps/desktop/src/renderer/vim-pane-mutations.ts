@@ -46,12 +46,20 @@ export function runPaneItemOperator(
   readOnly: boolean,
   action: VimOuterItemAction,
   controller: VimController<VimItemRegisterPayload>,
+  fromVisualLine: boolean,
 ): VimOuterExecutionOutcome {
   const model = env.getModel();
   const resolved =
     action.type === "item-operator"
       ? { rows: resolveRowsForItemOperator(env.replica, model, focusedKey, action), visualLineCount: undefined }
-      : resolveRowsForVisualAction(env.replica, model, env.getSelection(), focusedKey, action.lineCount);
+      : resolveRowsForVisualAction(
+          env.replica,
+          model,
+          env.getSelection(),
+          focusedKey,
+          action.lineCount,
+          fromVisualLine,
+        );
   if (resolved.rows.length === 0) {
     return { applied: false };
   }
@@ -186,6 +194,7 @@ export function runPanePasteItems(
   focusedKey: string | undefined,
   action: VimOuterPasteAction,
   controller: VimController<VimItemRegisterPayload>,
+  fromVisualLine: boolean,
 ): VimExecutionOutcome {
   const regEntry = controller.readRegister(action.register);
   if (regEntry === undefined) {
@@ -194,7 +203,7 @@ export function runPanePasteItems(
   const model = env.getModel();
   const isVisual = action.type === "visual-paste";
   const resolvedVisual = isVisual
-    ? resolveRowsForVisualAction(env.replica, model, env.getSelection(), focusedKey, action.lineCount)
+    ? resolveRowsForVisualAction(env.replica, model, env.getSelection(), focusedKey, action.lineCount, fromVisualLine)
     : undefined;
   const replacedTopLevel = isVisual ? topLevelRowsOf(resolvedVisual!.rows).filter((r) => r.line.canDelete) : [];
   if (isVisual && replacedTopLevel.length === 0) {

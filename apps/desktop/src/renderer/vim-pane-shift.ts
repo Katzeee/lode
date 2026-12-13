@@ -13,7 +13,7 @@ import {
   type OutdentTarget,
 } from "@lode/core";
 import type { VimExecutionOutcome } from "@cairn/input/vim";
-import { clearSelection, parentPathPrefix } from "./outline-selection.ts";
+import { clearSelection, hasSelection, parentPathPrefix } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
 import { resolvePaneTrack } from "./vim-pane-track.ts";
@@ -167,6 +167,9 @@ export function runPaneJoinRows(
   });
   if (joinCaret === undefined) {
     return { applied: false };
+  }
+  if (hasSelection(env.getSelection())) {
+    env.setSelection(clearSelection(env.getSelection()));
   }
   env.setFocusedPathKey(primary.pathKey);
   env.directFocus(primary.line.node, joinCaret, undefined, primary.pathKey);

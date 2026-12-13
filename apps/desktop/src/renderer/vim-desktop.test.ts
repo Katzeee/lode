@@ -18,6 +18,7 @@ import { executeRegistryCommand, resolveCommandLineItems } from "./commands/regi
 import { GLOBAL_COMMAND_TARGET, type CommandContext } from "./commands/types.ts";
 import { EMPTY_SELECTION, type OutlineSelection } from "./outline-selection.ts";
 import { buildPaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
+import { stepPaneSelection } from "./pane-selection-range.ts";
 import { readUiPreferences, resetUiPreferences, setVimMode, toggleVimMode } from "./ui-preferences.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import { DesktopVimHost } from "./vim-host.ts";
@@ -803,12 +804,15 @@ test("real Table cell column and horizontal tuple value slices keep Vjd, post-de
   }
 });
 
-test("horizontal tuple value slice keeps Vd and `.` repeat on the value slot without deleting the field tuple", () => {
+test("horizontal tuple value slice keeps Vd, `.` repeat, Vjjk contraction, and anchor-swap o on the value track without deleting field tuples", () => {
   const replica = Workspace.create(3n);
   const home = replica.system.home;
   try {
     const ownerTuple = replica.execute(createTuple, home, { name: "Owner" }, "Alice")!;
     const roleTuple = replica.execute(createTuple, home, { name: "Role" }, "Manager")!;
+    const parentNote = replica.execute(createWithText, home, [{ insert: "ParentNote" }])!;
+    replica.execute(createWithText, parentNote, [{ insert: "ChildNote" }]);
+    replica.execute(createWithText, home, [{ insert: "LastNote" }]);
     const expanded = new Map<string, boolean>();
     let selection: OutlineSelection = EMPTY_SELECTION;
     let focusedPathKey: string | undefined;
@@ -835,6 +839,16 @@ test("horizontal tuple value slice keeps Vd and `.` repeat on the value slot wit
       }
       return buildPaneNavigationModel(slices);
     };
+
+    const selectedNames = () => {
+      if (selection.selection.kind !== "items") {
+        return [];
+      }
+      const model = getModel();
+      return [...selection.selection.keys].map((pathKey) => plainText(model.byPathKey.get(pathKey)!.row.line.name));
+    };
+    const rootNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
+    const tupleValues = (tuple: NodeAddress) => replica.readOutline(tuple).rows.map((row) => plainText(row.name));
 
     const outer = createPaneVimSurface({
       replica,
@@ -869,21 +883,52 @@ test("horizontal tuple value slice keeps Vd and `.` repeat on the value slot wit
     });
 
     const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const pressOuter = (seq: string) => {
+      for (const ch of seq) {
+        host.handleKeyDown(key(ch), { outer });
+      }
+    };
+
+    // 1. `Vj` vs `Vjjk`: expanding into ParentNote and contracting back stays on Alice's value track (`Alice|Manager`, never `Role`).
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
-    host.handleKeyDown(key("V"), { outer });
-    host.handleKeyDown(key("d"), { outer });
-    deepStrictEqual(
-      replica.readOutline(ownerTuple).rows.map((row) => plainText(row.name)),
-      [""],
-    );
+    pressOuter("Vj");
+    const vjPaths = selection.selection.kind === "items" ? [...selection.selection.keys] : [];
+    deepStrictEqual(selectedNames(), ["Alice", "Manager"]);
+    pressOuter("jk");
+    const vjjkPaths = selection.selection.kind === "items" ? [...selection.selection.keys] : [];
+    deepStrictEqual(vjjkPaths, vjPaths);
+    deepStrictEqual(selectedNames(), ["Alice", "Manager"]);
+
+    // `Vjjkd` clears only the two values, keeps both Owner/Role field rows and ParentNote, and matches `Vjd` identically.
+    pressOuter("d");
+    deepStrictEqual(rootNames(), ["Owner", "Role", "ParentNote", "LastNote"]);
+    deepStrictEqual(tupleValues(ownerTuple), [""]);
+    deepStrictEqual(tupleValues(roleTuple), [""]);
+    const afterVjjkdValues = [tupleValues(ownerTuple), tupleValues(roleTuple), rootNames()];
+    pressOuter("u");
+    deepStrictEqual(tupleValues(ownerTuple), ["Alice"]);
+    deepStrictEqual(tupleValues(roleTuple), ["Manager"]);
+
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
+    pressOuter("Vjd");
+    deepStrictEqual([tupleValues(ownerTuple), tupleValues(roleTuple), rootNames()], afterVjjkdValues);
+    pressOuter("u");
+
+    // 2. Anchor swap `o` after `Vjj` (`Alice|Manager|ParentNote`) still shrinks along the value track (`Manager|ParentNote`).
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
+    pressOuter("Vjjoj");
+    deepStrictEqual(selectedNames(), ["Manager", "ParentNote"]);
+    host.handleKeyDown(key("Escape"), { outer });
+
+    // 3. `Vd` on Alice followed by `.` on Manager clears both values without deleting either field tuple.
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
+    pressOuter("Vd");
+    deepStrictEqual(tupleValues(ownerTuple), [""]);
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey)!.row.line.name), "Manager");
 
-    host.handleKeyDown(key("."), { outer });
-    deepStrictEqual(
-      replica.readOutline(roleTuple).rows.map((row) => plainText(row.name)),
-      [""],
-    );
-    strictEqual(replica.readOutline(home).rows.length, 2);
+    pressOuter(".");
+    deepStrictEqual(tupleValues(roleTuple), [""]);
+    deepStrictEqual(rootNames(), ["Owner", "Role", "ParentNote", "LastNote"]);
   } finally {
     replica.close();
   }
@@ -1048,5 +1093,110 @@ test("mode-transition gate and editor-bound InsertSession invariants (Vjv -> Esc
     strictEqual(h.rootTexts()[0], "Charlie");
   } finally {
     h.cleanup();
+  }
+});
+
+test("Normal commands and `.` replay ignore native Shift+Arrow row selections and always act on the real caret row", () => {
+  const replica = Workspace.create(4n);
+  const home = replica.system.home;
+  try {
+    for (const name of ["Charlie", "Delta", "Echo", "Foxtrot", "Hotel"]) {
+      replica.execute(createWithText, home, [{ insert: name }]);
+    }
+    const expanded = new Map<string, boolean>();
+    let selection: OutlineSelection = EMPTY_SELECTION;
+    let focusedPathKey: string | undefined;
+
+    const getModel = () => {
+      const built = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      return buildPaneNavigationModel([
+        { viewId: "outline:root", slot: "root", inTable: false, visible: built.visible, order: 0 },
+      ]);
+    };
+    focusedPathKey = getModel().spine[0]!.pathKey;
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedPathKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      directFocus: (_node, _offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedPathKey = pathKey;
+        }
+      },
+      moveFocusVerticalPath: (pathKey) => {
+        focusedPathKey = pathKey;
+        return true;
+      },
+      focusPath: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      setExpanded: (pathKey, open) => {
+        expanded.set(pathKey, open);
+      },
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (seq: string) => {
+      for (const ch of seq) {
+        host.handleKeyDown(key(ch), { outer });
+      }
+    };
+    const rootNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
+    const shiftDownTwice = () => {
+      selection = stepPaneSelection(replica, selection, getModel(), focusedPathKey!, "down");
+      selection = stepPaneSelection(replica, selection, getModel(), focusedPathKey!, "down");
+      strictEqual(selection.selection.kind, "items");
+      strictEqual(selection.selection.keys.size, 2);
+      strictEqual(host.getMode(), "normal");
+    };
+
+    // 1. Native Shift+Down x2 on Charlie selects [Charlie, Delta] in Normal mode; `dd` deletes Charlie (real caret), keeping Delta.
+    shiftDownTwice();
+    press("dd");
+    deepStrictEqual(rootNames(), ["Delta", "Echo", "Foxtrot", "Hotel"]);
+    strictEqual(selection.selection.kind, "none");
+    press("u");
+    deepStrictEqual(rootNames(), ["Charlie", "Delta", "Echo", "Foxtrot", "Hotel"]);
+
+    // 2. Record 1-line `Vd` on Hotel, return to Charlie, native Shift+Down x2, press `.`: deletes ONLY Charlie (1-line span), keeping Delta.
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Hotel")!.pathKey;
+    press("Vd");
+    deepStrictEqual(rootNames(), ["Charlie", "Delta", "Echo", "Foxtrot"]);
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Charlie")!.pathKey;
+    shiftDownTwice();
+    press(".");
+    deepStrictEqual(rootNames(), ["Delta", "Echo", "Foxtrot"]);
+    strictEqual(selection.selection.kind, "none");
+    press("u");
+
+    // 3. Native Shift+Down x2 on Charlie followed by `V` starts Visual-Line on Charlie (not Delta); `J` joins Charlie+Delta and clears selection.
+    focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Charlie")!.pathKey;
+    shiftDownTwice();
+    press("V");
+    const getSelection = (): OutlineSelection => selection;
+    const afterVisual = getSelection().selection;
+    strictEqual(afterVisual.kind, "items");
+    deepStrictEqual(
+      [...afterVisual.keys].map((k) => plainText(getModel().byPathKey.get(k)!.row.line.name)),
+      ["Charlie"],
+    );
+    host.handleKeyDown(key("Escape"), { outer });
+    shiftDownTwice();
+    press("J");
+    deepStrictEqual(rootNames(), ["Charlie Delta", "Echo", "Foxtrot"]);
+    strictEqual(selection.selection.kind, "none");
+  } finally {
+    replica.close();
   }
 });
