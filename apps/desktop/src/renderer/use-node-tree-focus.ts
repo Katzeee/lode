@@ -131,9 +131,12 @@ export function useNodeTreeFocus({
       direction: "up" | "down",
       range: LineRange,
       fallbackPathKey?: string,
-      options?: Readonly<{ clampNormal?: boolean }>,
+      options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
     ): boolean => {
       const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
+      if (options?.ignoreTargetX === true) {
+        goal.x = undefined;
+      }
       const offset = goal.stickyEnd ? Number.MAX_SAFE_INTEGER : goal.column;
       const targetX = goal.stickyEnd ? undefined : goal.x;
       const focused = focusController.focusNow({

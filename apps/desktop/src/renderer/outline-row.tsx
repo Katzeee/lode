@@ -117,6 +117,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
         closing={closing}
         compact={inTable && !expanded}
         host={line.node}
+        hostRowPathKey={pathKey}
         onOpenNode={pane.onOpenNode}
         replica={replica}
         tags={line.tags}

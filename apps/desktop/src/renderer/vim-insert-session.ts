@@ -112,21 +112,11 @@ export function buildVimInputContext(
   charVisual: VimCharVisualRange | undefined,
   outerReadOnly: boolean,
 ): VimInputContext {
-  const textRead = text?.read();
   return {
     hasTextEditable: text !== undefined,
     readOnly: outerReadOnly || (text !== undefined && !text.writable && outer === undefined),
     hasActivePopup: text?.hasActivePopup?.() ?? false,
     hasSelection: charVisual !== undefined || (outer?.hasSelection() ?? false),
-    textBoundary:
-      textRead === undefined
-        ? undefined
-        : {
-            up: textRead.atTopWrap,
-            down: textRead.atBottomWrap,
-            start: textRead.head === 0,
-            end: textRead.head >= textRead.text.length,
-          },
   };
 }
 
@@ -138,12 +128,26 @@ export function isBlockedCrossNodeVisualMove(
 ): boolean {
   return (
     (prevMode === "visual" || charVisual !== undefined) &&
-    (action.type === "hybrid-vertical-move" ||
+    (action.type === "display-vertical-move" ||
       action.type === "spatial-move" ||
       action.type === "tree-move" ||
       action.type === "goto-line") &&
     action.extend
   );
+}
+
+/** Settles an InsertSession, committing net inserted text for `.` replay and closing its undo group. */
+export function settleVimInsertSession(
+  session: InsertSession | undefined,
+  commitInsertText: (inserted: string) => void,
+): void {
+  if (session === undefined) {
+    return;
+  }
+  if (session.commitsDotRepeat && session.readSnapshot !== undefined) {
+    commitInsertText(computeInsertedText(session.baseline, session.readSnapshot().text));
+  }
+  session.closeUndoGroup?.();
 }
 
 /** Single mode-transition gate ensuring live selections and InsertSession always match the active VimMode. */

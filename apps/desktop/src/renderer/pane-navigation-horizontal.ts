@@ -1,0 +1,166 @@
+// Purpose: Resolves Pane-scoped horizontal-slot, linear reading-order, Tab/Shift+Tab, and Vim tree-structural navigation queries over PaneNavigationModel.
+
+import { parentPathPrefix } from "./outline-selection.ts";
+import type { PaneNavigationModel, PaneNavSite, PaneRowEntry, PaneTabResolution } from "./pane-navigation-types.ts";
+import { pathKeyOf } from "./workspace-helpers.ts";
+
+/** Resolves the adjacent horizontal slot on the SAME visual row (field label <-> value, table columns, trailing tags, or multi-button strips). */
+export function resolvePaneHorizontalSlot(
+  model: PaneNavigationModel,
+  fromSiteKey: string,
+  direction: "left" | "right",
+): PaneNavSite | undefined {
+  const site = model.sitesByKey.get(fromSiteKey);
+  if (site === undefined) {
+    return undefined;
+  }
+  const slots = model.horizontalSlotsByHost.get(site.hostRowPathKey);
+  if (slots === undefined || slots.length <= 1) {
+    return undefined;
+  }
+  let currentSlotIndex = slots.findIndex((candidate) => candidate.siteKey === site.siteKey);
+  if (currentSlotIndex < 0) {
+    currentSlotIndex = slots.findIndex((candidate, idx) => idx > 0 && candidate.slot === site.slot);
+  }
+  if (currentSlotIndex < 0) {
+    return undefined;
+  }
+  const targetIndex = currentSlotIndex + (direction === "right" ? 1 : -1);
+  return targetIndex >= 0 && targetIndex < slots.length ? slots[targetIndex] : undefined;
+}
+
+/** Resolves the previous or next focusable site in deterministic Pane reading order (used by normal/Insert boundary ← / →). */
+export function resolvePaneLinearNeighbor(
+  model: PaneNavigationModel,
+  fromSiteKey: string,
+  direction: "prev" | "next",
+): PaneNavSite | undefined {
+  const index = model.linearOrder.findIndex((site) => site.siteKey === fromSiteKey);
+  return index < 0 ? undefined : model.linearOrder[index + (direction === "next" ? 1 : -1)];
+}
+
+/**
+ * Unified Tab / Shift+Tab resolver for horizontal fields, tables, trailing tags, and aux strips.
+ * Returns `undefined` on ordinary outline rows so standard indent/outdent runs unchanged.
+ */
+export function resolvePaneTabTarget(
+  model: PaneNavigationModel,
+  fromSiteKey: string,
+  direction: "next" | "prev",
+): PaneTabResolution | undefined {
+  const site = model.sitesByKey.get(fromSiteKey);
+  if (site === undefined) {
+    return undefined;
+  }
+  if ((site.kind === "aux" && site.aux.placement !== "side-slot") || site.slot.startsWith("tag:")) {
+    const neighbor = resolvePaneHorizontalSlot(model, fromSiteKey, direction === "next" ? "right" : "left");
+    return neighbor === undefined ? { kind: "consume" } : { kind: "site", site: neighbor };
+  }
+  const hostEntry = model.byPathKey.get(site.hostRowPathKey);
+  if (hostEntry === undefined) {
+    return undefined;
+  }
+
+  if (hostEntry.inTable) {
+    const tableSlice = model.slicesById.get(hostEntry.viewId);
+    if (tableSlice === undefined) {
+      return { kind: "consume" };
+    }
+    const tableSites: PaneNavSite[] = [];
+    for (const row of tableSlice.visible) {
+      const slots = model.horizontalSlotsByHost.get(row.pathKey);
+      if (slots !== undefined) {
+        tableSites.push(...slots.filter((s) => !s.slot.startsWith("tag:")));
+      }
+    }
+    const currentIndex = tableSites.findIndex(
+      (candidate) => candidate.hostRowPathKey === site.hostRowPathKey && candidate.slot === site.slot,
+    );
+    const target = currentIndex < 0 ? undefined : tableSites[currentIndex + (direction === "next" ? 1 : -1)];
+    return target === undefined ? { kind: "consume" } : { kind: "site", site: target };
+  }
+
+  if (site.slot === "value") {
+    if (direction === "prev") {
+      const labelSite = model.sitesByKey.get(hostEntry.pathKey);
+      return labelSite === undefined ? { kind: "consume" } : { kind: "site", site: labelSite };
+    }
+    return { kind: "consume" };
+  }
+  if (site.kind === "row" && site.entry.row.isHorizontalTuple && direction === "next") {
+    const rightSlot = resolvePaneHorizontalSlot(model, fromSiteKey, "right");
+    if (rightSlot === undefined) {
+      return { kind: "consume" };
+    }
+    return rightSlot.kind === "aux" && rightSlot.aux.kind === "placeholder"
+      ? { kind: "create-field-value", hostRow: site.entry.row }
+      : { kind: "site", site: rightSlot };
+  }
+
+  return undefined;
+}
+
+/** Resolves Vim outliner structural motions (`{` prev-sibling, `}` next-sibling, `gp` parent). */
+export function resolvePaneTreeTarget(
+  model: PaneNavigationModel,
+  fromSiteKey: string,
+  motion: "prev-sibling" | "next-sibling" | "parent",
+  count = 1,
+): PaneRowEntry | undefined {
+  const site = model.sitesByKey.get(fromSiteKey);
+  if (site === undefined) {
+    return undefined;
+  }
+  const steps = Math.max(1, count);
+
+  if (motion === "parent") {
+    let currentKey: string = site.siteKey;
+    let remaining = steps;
+    if (site.kind === "aux") {
+      const parentKey = site.aux.placement === "side-slot" ? site.hostRowPathKey : site.aux.anchorPathKey;
+      const host = model.byPathKey.get(parentKey);
+      if (host === undefined) {
+        return undefined;
+      }
+      currentKey = host.pathKey;
+      remaining--;
+    } else if (site.entry.spineIndex === undefined) {
+      const host = model.byPathKey.get(site.hostRowPathKey);
+      if (host === undefined) {
+        return undefined;
+      }
+      currentKey = host.pathKey;
+      remaining--;
+    }
+    let currentEntry = model.byPathKey.get(currentKey);
+    while (remaining > 0 && currentEntry !== undefined) {
+      const parentPathKey =
+        currentEntry.row.path.length > 2 ? pathKeyOf(currentEntry.row.path.slice(0, -1)) : currentEntry.hostRowPathKey;
+      const parentEntry = parentPathKey === undefined ? undefined : model.byPathKey.get(parentPathKey);
+      if (parentEntry === undefined || parentEntry.pathKey === currentEntry.pathKey) {
+        break;
+      }
+      currentEntry = parentEntry;
+      remaining--;
+    }
+    return currentEntry !== undefined && currentEntry.pathKey !== fromSiteKey ? currentEntry : undefined;
+  }
+
+  const anchorEntry =
+    site.kind === "row" && site.entry.spineIndex !== undefined ? site.entry : model.byPathKey.get(site.hostRowPathKey);
+  const ownerSlice = anchorEntry === undefined ? undefined : model.slicesById.get(anchorEntry.viewId);
+  if (anchorEntry === undefined || ownerSlice === undefined) {
+    return undefined;
+  }
+  const parentPrefix = parentPathPrefix(anchorEntry.pathKey);
+  const siblings = ownerSlice.visible.filter((row) => parentPathPrefix(row.pathKey) === parentPrefix);
+  const index = siblings.findIndex((row) => row.pathKey === anchorEntry.pathKey);
+  if (index < 0) {
+    return undefined;
+  }
+  const targetIndex = Math.max(0, Math.min(siblings.length - 1, index + (motion === "next-sibling" ? steps : -steps)));
+  const targetRow = siblings[targetIndex];
+  return targetRow === undefined || targetRow.pathKey === anchorEntry.pathKey
+    ? undefined
+    : model.byPathKey.get(targetRow.pathKey);
+}

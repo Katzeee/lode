@@ -48,7 +48,7 @@ export type PaneSelectionOptions = Readonly<{
     direction: "up" | "down",
     range: LineRange,
     fallbackPathKey?: string,
-    options?: Readonly<{ clampNormal?: boolean }>,
+    options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
   ) => boolean;
   resetGoal: () => void;
   setGoalStickyEnd: () => void;

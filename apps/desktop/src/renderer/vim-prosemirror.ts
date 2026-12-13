@@ -26,10 +26,12 @@ function buildBlockCaretDecorations(state: EditorState, hasFocus: boolean, mode:
   if (!selection.empty) {
     return DecorationSet.empty;
   }
+  const pending = mode === "operator-pending";
+  const caretClass = pending ? "lode-vim-block-caret lode-vim-block-caret-pending" : "lode-vim-block-caret";
   const maxPos = Math.max(1, doc.content.size - 1);
   if (maxPos <= 1) {
     const widget = document.createElement("span");
-    widget.className = "lode-vim-block-caret lode-vim-block-caret-empty";
+    widget.className = `${caretClass} lode-vim-block-caret-empty`;
     widget.setAttribute("aria-hidden", "true");
     return DecorationSet.create(doc, [Decoration.widget(1, widget, { side: 1 })]);
   }
@@ -40,7 +42,7 @@ function buildBlockCaretDecorations(state: EditorState, hasFocus: boolean, mode:
   const toPos = Math.min(maxPos, Math.max(fromPos, endOffset + 1));
   return fromPos >= toPos
     ? DecorationSet.empty
-    : DecorationSet.create(doc, [Decoration.inline(fromPos, toPos, { class: "lode-vim-block-caret" })]);
+    : DecorationSet.create(doc, [Decoration.inline(fromPos, toPos, { class: caretClass })]);
 }
 
 /** ProseMirror plugin that paints a Patina-styled block caret on the focused LineEditor in Normal / Operator-Pending modes. */
@@ -83,8 +85,6 @@ export function createProseMirrorVimTextSurface(
         text,
         anchor: Math.max(0, Math.min(text.length, anchor - 1)),
         head: Math.max(0, Math.min(text.length, head - 1)),
-        atTopWrap: view.endOfTextblock("up"),
-        atBottomWrap: view.endOfTextblock("down"),
       };
     },
     setSelection: (anchor: number, head: number) => {

@@ -84,6 +84,7 @@ export function useOutlineTree({
   pane.syncView({
     viewId,
     hostRowPathKey: parentInfo?.hostRowPathKey,
+    rootPathKey,
     slot,
     inTable,
     tableColumns,
@@ -113,7 +114,6 @@ export function useOutlineTree({
     inTable,
     inTableCell,
     clearSelection: pane.clearSelection,
-    clearFocus: pane.clearFocus,
     onActivateSurface: pane.activatePane,
     createDraftNode,
   });

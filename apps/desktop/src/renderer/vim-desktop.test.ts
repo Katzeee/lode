@@ -6,6 +6,7 @@ import {
   create,
   createTuple,
   createWithText,
+  cycleDoneState,
   editText,
   editLineText,
   setViewType,
@@ -19,12 +20,7 @@ import { focusScopeRegionByDirection, type SurfaceScopeData } from "./command-ho
 import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
 import { GLOBAL_COMMAND_TARGET, type CommandContext } from "./commands/types.ts";
 import { EMPTY_SELECTION, toggleSelectedPath, type OutlineSelection } from "./outline-selection.ts";
-import {
-  buildPaneNavigationModel,
-  paneSlotSiteKey,
-  type PaneSlotControl,
-  type PaneViewSlice,
-} from "./pane-navigation.ts";
+import { buildPaneNavigationModel, paneSlotSiteKey, type PaneAuxSite, type PaneViewSlice } from "./pane-navigation.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
 import { readUiPreferences, resetUiPreferences, setVimMode, toggleVimMode } from "./ui-preferences.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
@@ -147,8 +143,6 @@ function createPaneHarness(
         text,
         anchor: Math.min(caretAnchor, text.length),
         head: Math.min(caretHead, text.length),
-        atTopWrap: true,
-        atBottomWrap: true,
       };
     },
     setSelection: (anchor, head) => {
@@ -1014,7 +1008,7 @@ test("characterwise text `.` repeat never deletes a Sidebar node, Trash containe
     const leakyText: VimTextSurface = {
       id: "trash-note",
       writable: true,
-      read: () => ({ text: "TrashNote", anchor: 0, head: 0, atTopWrap: true, atBottomWrap: true }),
+      read: () => ({ text: "TrashNote", anchor: 0, head: 0 }),
       setSelection: () => undefined,
       replaceRange: () => {
         textMutated = true;
@@ -1567,8 +1561,15 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
           order: 2,
         },
       ];
-      const controls: PaneSlotControl[] = [
-        { siteKey: doneControlKey, hostRowPathKey: doneKey, slot: "value", kind: "checkbox", order: 3 },
+      const controls: PaneAuxSite[] = [
+        {
+          siteKey: doneControlKey,
+          anchorPathKey: doneKey,
+          placement: "side-slot",
+          slot: "value",
+          kind: "checkbox",
+          order: 3,
+        },
       ];
       return buildPaneNavigationModel(slices, controls);
     };
@@ -1637,8 +1638,6 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
           text: plainText(entry.row.line.name),
           anchor: caretAnchor,
           head: caretHead,
-          atTopWrap: true,
-          atBottomWrap: true,
         }),
         setSelection: (anchor, head) => {
           caretAnchor = anchor;
@@ -1794,6 +1793,186 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
     press("g");
     press("p");
     strictEqual(focusedSiteKey, ownerKey);
+  } finally {
+    replica.close();
+  }
+});
+
+test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped display lines, and Space activates tasks and aux sites", () => {
+  const replica = Workspace.create(1n);
+  try {
+    const home = replica.system.home;
+    const taskRow = replica.execute(createWithText, home, [{ insert: "A long wrapped task line" }])!;
+    replica.execute(cycleDoneState, taskRow); // none -> unchecked (showCheckbox = true)
+    const plainRow = replica.execute(createWithText, home, [{ insert: "Plain bullet" }])!;
+
+    const rootPath = [stableAddressKey(replica, home)];
+    const rootKey = pathKeyOf(rootPath);
+    const taskKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, taskRow)));
+    const plainKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, plainRow)));
+    const draftKey = `__lode_draft__:${rootKey}`;
+    const tagKey = paneSlotSiteKey(plainKey, "tag:t1");
+
+    let focusedSiteKey: string | undefined = taskKey;
+    let caretHead = 0;
+    let selection: OutlineSelection = EMPTY_SELECTION;
+    let wrapCalls = 0;
+    let wrapLineIndex = 0;
+    const activatedSites: string[] = [];
+
+    const getModel = () =>
+      buildPaneNavigationModel(
+        [
+          {
+            viewId: "root",
+            rootPathKey: rootKey,
+            slot: "root",
+            inTable: false,
+            visible: buildOutlineTree(replica, home, new Map(), { rootPath }).visible,
+            order: 0,
+          },
+        ],
+        [
+          {
+            siteKey: tagKey,
+            anchorPathKey: plainKey,
+            placement: "side-slot",
+            slot: "tag:t1",
+            kind: "tag",
+            order: 0,
+          },
+          {
+            siteKey: draftKey,
+            anchorPathKey: rootKey,
+            placement: "after-children",
+            kind: "draft",
+            order: 1,
+          },
+        ],
+      );
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedSiteKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedSiteKey = pathKey;
+      },
+      directFocus: (_node, offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedSiteKey = pathKey;
+        }
+        caretHead = offset;
+      },
+      moveFocusVerticalPath: (pathKey, _dir, range) => {
+        focusedSiteKey = pathKey;
+        caretHead = range.start;
+        wrapLineIndex = 0;
+        return true;
+      },
+      focusPath: (pathKey, offset) => {
+        focusedSiteKey = pathKey;
+        caretHead = offset;
+        wrapLineIndex = 0;
+      },
+      setExpanded: () => undefined,
+      activateSite: (siteKey) => {
+        activatedSites.push(siteKey);
+        return true;
+      },
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const activeText = (): VimTextSurface | undefined => {
+      const entry = focusedSiteKey === undefined ? undefined : getModel().byPathKey.get(focusedSiteKey);
+      if (entry === undefined) {
+        return undefined;
+      }
+      return {
+        id: focusedSiteKey!,
+        writable: true,
+        read: () => ({ text: plainText(entry.row.line.name), anchor: caretHead, head: caretHead }),
+        setSelection: (_a, head) => {
+          caretHead = head;
+        },
+        replaceRange: () => false,
+        moveWrappedVertical: (dir) => {
+          wrapCalls++;
+          if (focusedSiteKey !== taskKey) {
+            return false;
+          }
+          if (dir === "down" && wrapLineIndex === 0) {
+            wrapLineIndex = 1;
+            caretHead = 12;
+            return true;
+          }
+          if (dir === "up" && wrapLineIndex === 1) {
+            wrapLineIndex = 0;
+            caretHead = 0;
+            return true;
+          }
+          return false;
+        },
+      };
+    };
+
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
+
+    // `j` moves directly to the next logical node (`plainKey`), never calling `moveWrappedVertical`.
+    press("j");
+    strictEqual(focusedSiteKey, plainKey);
+    strictEqual(wrapCalls, 0);
+
+    // `k` returns to `taskKey`; `gj` steps inside soft-wrapped display line first, then a second `gj` crosses to `plainKey`.
+    press("k");
+    strictEqual(focusedSiteKey, taskKey);
+    press("g");
+    press("j");
+    strictEqual(focusedSiteKey, taskKey);
+    strictEqual(caretHead, 12);
+    strictEqual(wrapCalls, 1);
+    press("g");
+    press("k");
+    strictEqual(focusedSiteKey, taskKey);
+    strictEqual(caretHead, 0);
+    press("g");
+    press("j");
+    press("g");
+    press("j");
+    strictEqual(focusedSiteKey, plainKey);
+
+    // `Space` toggles task checkbox on task row, is a safe no-op on plain row, and activates focused aux sites (`#tag`, `draft`).
+    focusedSiteKey = taskKey;
+    strictEqual(replica.readDoneState(taskRow).isDone, false);
+    press(" ");
+    strictEqual(replica.readDoneState(taskRow).isDone, true);
+    press(" ");
+    strictEqual(replica.readDoneState(taskRow).isDone, false);
+
+    focusedSiteKey = plainKey;
+    press(" ");
+    strictEqual(replica.readDoneState(plainRow).showCheckbox, false);
+
+    // `l` at end of `plainKey` steps onto `#tag`, `Space` activates it, `h` returns, `j` lands on virtual `draft`, `Space` activates it.
+    caretHead = "Plain bullet".length - 1;
+    press("l");
+    strictEqual(focusedSiteKey, tagKey);
+    press(" ");
+    deepStrictEqual(activatedSites, [tagKey]);
+    press("h");
+    strictEqual(focusedSiteKey, plainKey);
+    press("j");
+    strictEqual(focusedSiteKey, draftKey);
+    press(" ");
+    deepStrictEqual(activatedSites, [tagKey, draftKey]);
   } finally {
     replica.close();
   }

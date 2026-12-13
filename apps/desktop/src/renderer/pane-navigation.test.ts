@@ -22,7 +22,7 @@ import {
   resolvePaneTabTarget,
   resolvePaneTreeTarget,
   resolvePaneVerticalTarget,
-  type PaneSlotControl,
+  type PaneAuxSite,
   type PaneViewSlice,
 } from "./pane-navigation.ts";
 import { selectPaneRange, stepPaneSelection } from "./pane-selection-range.ts";
@@ -408,8 +408,15 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
     const managerKey = pathKeyOf(extendPath(rolePath, stableAddressKey(replica, role.value)));
     const doneCheckboxKey = paneSlotSiteKey(doneKey, "value");
 
-    const controls: PaneSlotControl[] = [
-      { siteKey: doneCheckboxKey, hostRowPathKey: doneKey, slot: "value", kind: "checkbox", order: 1 },
+    const controls: PaneAuxSite[] = [
+      {
+        siteKey: doneCheckboxKey,
+        anchorPathKey: doneKey,
+        placement: "side-slot",
+        slot: "value",
+        kind: "checkbox",
+        order: 1,
+      },
     ];
     const model = buildPaneNavigationModel(
       [
@@ -550,7 +557,16 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
           order: 4,
         }),
       ],
-      [{ siteKey: t2EmptyStageKey, hostRowPathKey: t2Key, slot: stageSlot, kind: "placeholder", order: 5 }],
+      [
+        {
+          siteKey: t2EmptyStageKey,
+          anchorPathKey: t2Key,
+          placement: "side-slot",
+          slot: stageSlot,
+          kind: "placeholder",
+          order: 5,
+        },
+      ],
     );
 
     // Table column vertical navigation lands on empty placeholder control, exits top/bottom onto outer outline, and re-enters same column via sticky lane.
@@ -600,5 +616,221 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
     assert.equal(resolvePaneTreeTarget(model, tailKey, "prev-sibling", 1)?.pathKey, gridKey);
     assert.equal(resolvePaneTreeTarget(model, childKey, "parent", 1)?.pathKey, tailKey);
     assert.equal(resolvePaneTreeTarget(model, annKey, "parent", 1)?.pathKey, t1Key);
+  });
+
+  it("converges spine aux strips (draft, hidden-fields, optional-field), trailing tag chips, crossedLane, and safe Tab on non-text fields", () => {
+    const replica = Workspace.create(1n);
+    const home = replica.system.home;
+    const owner = addFieldValue(replica, home, { name: "Owner" }, "Alice");
+    const emptyTextTuple = replica.execute(createTuple, home, { name: "Notes" }, "")!;
+    const emptyCheckboxTuple = replica.execute(createTuple, home, { name: "Done" }, "")!;
+    const emptyOptionTuple = replica.execute(createTuple, home, { name: "Status" }, "")!;
+    const parent = addNamed(replica, home, "Parent");
+    const child = addNamed(replica, parent, "Child");
+
+    const rootPath = [stableAddressKey(replica, home)];
+    const rootKey = pathKeyOf(rootPath);
+    const ownerPath = extendPath(rootPath, stableAddressKey(replica, owner.tuple));
+    const ownerKey = pathKeyOf(ownerPath);
+    const aliceKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, owner.value)));
+    const emptyTextKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, emptyTextTuple)));
+    const emptyCheckboxKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, emptyCheckboxTuple)));
+    const emptyOptionKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, emptyOptionTuple)));
+    const parentPath = extendPath(rootPath, stableAddressKey(replica, parent));
+    const parentKey = pathKeyOf(parentPath);
+    const childKey = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, child)));
+
+    const textPlaceholderKey = paneSlotSiteKey(emptyTextKey, "value");
+    const checkboxKey = paneSlotSiteKey(emptyCheckboxKey, "value");
+    const pickerKey = paneSlotSiteKey(emptyOptionKey, "value");
+    const tag1Key = paneSlotSiteKey(parentKey, "tag:t1");
+    const tag2Key = paneSlotSiteKey(parentKey, "tag:t2");
+    const hidden1Key = `${parentKey}/__hidden:h1__`;
+    const hidden2Key = `${parentKey}/__hidden:h2__`;
+    const childDraftKey = `__lode_draft__:${parentKey}`;
+    const optionalKey = `${parentKey}/__optional__`;
+    const rootDraftKey = `__lode_draft__:${rootKey}`;
+
+    const model = buildPaneNavigationModel(
+      [
+        {
+          viewId: "root",
+          rootPathKey: rootKey,
+          slot: "root",
+          inTable: false,
+          visible: buildRows(replica, home, rootPath, new Map([[parentKey, true]])),
+          order: 0,
+        },
+        viewSlice("owner-val", buildRows(replica, owner.tuple, ownerPath), {
+          hostRowPathKey: ownerKey,
+          slot: "value",
+          order: 1,
+        }),
+      ],
+      [
+        {
+          siteKey: textPlaceholderKey,
+          anchorPathKey: emptyTextKey,
+          placement: "side-slot",
+          slot: "value",
+          kind: "placeholder",
+          order: 1,
+        },
+        {
+          siteKey: checkboxKey,
+          anchorPathKey: emptyCheckboxKey,
+          placement: "side-slot",
+          slot: "value",
+          kind: "checkbox",
+          order: 2,
+        },
+        {
+          siteKey: pickerKey,
+          anchorPathKey: emptyOptionKey,
+          placement: "side-slot",
+          slot: "value",
+          kind: "picker",
+          order: 3,
+        },
+        {
+          siteKey: tag1Key,
+          anchorPathKey: parentKey,
+          placement: "side-slot",
+          slot: "tag:t1",
+          kind: "tag",
+          order: 4,
+        },
+        {
+          siteKey: tag2Key,
+          anchorPathKey: parentKey,
+          placement: "side-slot",
+          slot: "tag:t2",
+          kind: "tag",
+          order: 5,
+        },
+        {
+          siteKey: hidden1Key,
+          anchorPathKey: parentKey,
+          placement: "before-children",
+          stripGroup: "hidden-items",
+          kind: "hidden-field",
+          order: 6,
+        },
+        {
+          siteKey: hidden2Key,
+          anchorPathKey: parentKey,
+          placement: "before-children",
+          stripGroup: "hidden-items",
+          kind: "hidden-field",
+          order: 7,
+        },
+        {
+          siteKey: childDraftKey,
+          anchorPathKey: parentKey,
+          placement: "after-children",
+          kind: "draft",
+          order: 8,
+        },
+        {
+          siteKey: optionalKey,
+          anchorPathKey: parentKey,
+          placement: "after-children",
+          kind: "optional-field",
+          order: 9,
+        },
+        {
+          siteKey: rootDraftKey,
+          anchorPathKey: rootKey,
+          placement: "after-children",
+          kind: "draft",
+          order: 10,
+        },
+      ],
+    );
+
+    // Data-row spine excludes aux strips (preserving dd/V/marquee semantics); spineSites includes them in visual order.
+    assert.deepEqual(
+      model.spine.map((e) => e.pathKey),
+      [ownerKey, emptyTextKey, emptyCheckboxKey, emptyOptionKey, parentKey, childKey],
+    );
+    assert.deepEqual(
+      model.spineSites.map((s) => s.siteKey),
+      [
+        ownerKey,
+        emptyTextKey,
+        emptyCheckboxKey,
+        emptyOptionKey,
+        parentKey,
+        hidden1Key,
+        childKey,
+        childDraftKey,
+        optionalKey,
+        rootDraftKey,
+      ],
+    );
+
+    // Horizontal slot stepping reaches trailing #Supertag chips and multi-button hidden-field strips.
+    assert.equal(resolvePaneHorizontalSlot(model, parentKey, "right")?.siteKey, tag1Key);
+    assert.equal(resolvePaneHorizontalSlot(model, tag1Key, "right")?.siteKey, tag2Key);
+    assert.equal(resolvePaneHorizontalSlot(model, tag2Key, "left")?.siteKey, tag1Key);
+    assert.equal(resolvePaneHorizontalSlot(model, hidden1Key, "right")?.siteKey, hidden2Key);
+    assert.equal(resolvePaneHorizontalSlot(model, hidden2Key, "left")?.siteKey, hidden1Key);
+
+    // Vertical stepping with includeAuxSpine visits hidden-fields, child, child draft, optional-field, and root draft.
+    assert.equal(
+      resolvePaneVerticalTarget(replica, model, parentKey, "down", { includeAuxSpine: true })?.pathKey,
+      hidden1Key,
+    );
+    assert.equal(
+      resolvePaneVerticalTarget(replica, model, hidden2Key, "down", { includeAuxSpine: true })?.pathKey,
+      childKey,
+    );
+    assert.equal(
+      resolvePaneVerticalTarget(replica, model, childKey, "down", { includeAuxSpine: true })?.pathKey,
+      childDraftKey,
+    );
+    assert.equal(
+      resolvePaneVerticalTarget(replica, model, childDraftKey, "down", { includeAuxSpine: true })?.pathKey,
+      optionalKey,
+    );
+    assert.equal(
+      resolvePaneVerticalTarget(replica, model, optionalKey, "down", { includeAuxSpine: true })?.pathKey,
+      rootDraftKey,
+    );
+
+    // Crossing from field-value lane onto a spine row reports crossedLane=true; staying in field-value reports false.
+    const fvLane = laneOfPaneSite(model, aliceKey)!;
+    assert.equal(
+      resolvePaneVerticalTarget(replica, model, aliceKey, "down", { lane: fvLane, includeAuxSpine: true })?.crossedLane,
+      false,
+    );
+    const crossTarget = resolvePaneVerticalTarget(replica, model, pickerKey, "down", {
+      lane: fvLane,
+      includeAuxSpine: true,
+    });
+    assert.equal(crossTarget?.pathKey, parentKey);
+    assert.equal(crossTarget?.crossedLane, true);
+
+    // Tab safety regression: Tab on empty text placeholder creates value; Tab on Checkbox/Option focuses control (never creates [""]); Tab on missing control consumes safely.
+    assert.equal(resolvePaneTabTarget(model, emptyTextKey, "next")?.kind, "create-field-value");
+    assert.deepEqual(resolvePaneTabTarget(model, emptyCheckboxKey, "next"), {
+      kind: "site",
+      site: model.sitesByKey.get(checkboxKey)!,
+    });
+    assert.deepEqual(resolvePaneTabTarget(model, emptyOptionKey, "next"), {
+      kind: "site",
+      site: model.sitesByKey.get(pickerKey)!,
+    });
+    const modelWithoutAux = buildPaneNavigationModel([
+      {
+        viewId: "root",
+        rootPathKey: rootKey,
+        slot: "root",
+        inTable: false,
+        visible: buildRows(replica, home, rootPath),
+        order: 0,
+      },
+    ]);
+    assert.deepEqual(resolvePaneTabTarget(modelWithoutAux, emptyCheckboxKey, "next"), { kind: "consume" });
   });
 });

@@ -55,7 +55,7 @@ export type NodeTreePane = PaneEphemeralState &
       direction: "up" | "down",
       range: LineRange,
       fallbackPathKey?: string,
-      options?: Readonly<{ clampNormal?: boolean }>,
+      options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
     ) => boolean;
     needsCaretX: () => boolean;
     resetGoal: () => void;

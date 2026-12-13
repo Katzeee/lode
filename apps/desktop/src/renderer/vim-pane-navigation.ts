@@ -164,6 +164,7 @@ export function runPaneVerticalStepMove(
     const target = resolvePaneVerticalTarget(cb.env.replica, model, cursor, direction, {
       lane: activeLane,
       exitTable: true,
+      includeAuxSpine: true,
     });
     if (target === undefined) {
       break;

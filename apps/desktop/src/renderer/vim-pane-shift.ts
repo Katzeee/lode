@@ -6,6 +6,7 @@ import {
   indentOccurrences,
   mergeForward,
   outdentOccurrences,
+  toggleDone,
   type IndentTarget,
   type MovedOccurrence,
   type NodeAddress,
@@ -225,4 +226,31 @@ export function runPaneFold(
     }
   }
   return false;
+}
+
+/** Runs Vim Normal `Space` (`activate`): activates a focused aux control or toggles a task row's checkbox. */
+export function runPaneActivate(
+  env: PaneVimAdapterEnv,
+  focusedSiteKey: string | undefined,
+  readOnly: boolean,
+): boolean {
+  if (focusedSiteKey === undefined) {
+    return false;
+  }
+  const model = env.getModel();
+  if (model.auxByKey.has(focusedSiteKey)) {
+    return env.activateSite?.(focusedSiteKey) ?? false;
+  }
+  if (readOnly) {
+    return false;
+  }
+  const entry = model.byPathKey.get(focusedSiteKey);
+  if (entry === undefined || entry.row.line.kind === "tuple") {
+    return false;
+  }
+  if (!env.replica.readDoneState(entry.row.line.node).showCheckbox) {
+    return false;
+  }
+  env.replica.execute(toggleDone, entry.row.line.node);
+  return true;
 }

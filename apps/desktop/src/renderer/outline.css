@@ -99,15 +99,33 @@
   caret-color: transparent;
 }
 .lode-vim-block-caret {
-  border-radius: var(--cairn-radius-indicator);
-  background-color: var(--cairn-accent-solid);
-  color: var(--cairn-accent-on-solid);
+  border-radius: var(--cairn-border-width);
+  background-color: var(--cairn-color-primary);
+  color: var(--cairn-color-on-primary);
+  box-shadow:
+    calc(var(--cairn-border-width) * -1) 0 0 0 var(--cairn-color-primary),
+    var(--cairn-border-width) 0 0 0 var(--cairn-color-primary);
+}
+.lode-vim-block-caret-pending {
+  border-radius: 0;
+  background-color: transparent;
+  color: inherit;
+  box-shadow: inset 0 calc(var(--cairn-space-1) * -1) 0 0 var(--cairn-color-primary);
 }
 .lode-vim-block-caret-empty {
   display: inline-block;
-  inline-size: 1ch;
-  block-size: var(--cairn-text-body-size);
-  vertical-align: text-bottom;
+  inline-size: 0.65ch;
+  block-size: var(--cairn-outline-font-size);
+  vertical-align: middle;
+}
+.lode-site-host-inline {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--cairn-radius-indicator);
+}
+.lode-site-host-inline:focus-visible {
+  outline: var(--cairn-focus-outline);
+  box-shadow: var(--cairn-focus-shadow);
 }
 .lode-vim-indicator {
   position: fixed;

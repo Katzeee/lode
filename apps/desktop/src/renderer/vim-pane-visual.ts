@@ -1,11 +1,12 @@
 // Purpose: Manages Vim Visual-Line session ownership, range extension, anchor swapping, and track resolution for Pane surfaces.
 
+import type { NavDirection } from "@cairn/input";
 import { setItemSelection } from "@cairn/input";
 import type { OutlineSelection } from "./outline-selection.ts";
 import type { PaneNavigationModel, PaneNavLane } from "./pane-navigation.ts";
 import { selectPaneRange } from "./pane-selection-range.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
-import { resolvePaneTrack, type PaneTrack } from "./vim-pane-track.ts";
+import { clampTrackIndex, resolvePaneTrack, type PaneTrack } from "./vim-pane-track.ts";
 
 export type VisualLineSession = Readonly<{
   originKey: string;
@@ -99,4 +100,22 @@ export function swapPaneVisualAnchor(
     originKey: visualSession.originKey,
     selection: setItemSelection(selection, keys, nextDir, focus, anchor),
   };
+}
+
+export function resolveSpatialTrackTargetIndex(
+  track: PaneTrack,
+  currentIndex: number,
+  direction: NavDirection,
+  steps: number,
+): number | undefined {
+  if (direction === "first") {
+    return 0;
+  }
+  if (direction === "last") {
+    return track.rows.length - 1;
+  }
+  if (direction === "down") {
+    return clampTrackIndex(track, currentIndex + steps);
+  }
+  return direction === "up" ? clampTrackIndex(track, currentIndex - steps) : undefined;
 }

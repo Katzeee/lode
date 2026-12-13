@@ -1,15 +1,17 @@
-// Purpose: Manages inline draft-node placeholders in a NodeView tree, materializing empty rows on first keystroke or Enter using pane-scoped pathKeys.
+// Purpose: Manages inline draft-node placeholders as first-class PaneAuxSites, materializing empty rows on first keystroke or Enter using pane-scoped pathKeys.
 
 import { useCallback, useRef, type ReactNode } from "react";
 import { create, createWithText, editText, sameAddress, type NodeAddress } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import { useCommandHost } from "./command-host-context.tsx";
 import type { InlineSession } from "./inline-trigger.ts";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type LineAction } from "./line-editor.tsx";
 import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
 import { runDraftAction } from "./outline-actions.ts";
 import { interceptDraftTextInput } from "./outline-row-controls.tsx";
+import { PaneSiteHost } from "./pane-site-host.tsx";
 import { extendPath, pathKeyOf, stableAddressKey, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
@@ -18,7 +20,6 @@ type Options = Readonly<{
   inTable?: boolean;
   inTableCell?: boolean;
   clearSelection: () => void;
-  clearFocus: () => void;
   onActivateSurface: () => void;
   createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
 }>;
@@ -29,11 +30,11 @@ export function useOutlineDraft({
   inTable = false,
   inTableCell = false,
   clearSelection,
-  clearFocus,
   onActivateSurface,
   createDraftNode,
 }: Options) {
   const { t } = useI18n();
+  const host = useCommandHost();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
 
@@ -76,8 +77,23 @@ export function useOutlineDraft({
     }
   };
 
-  const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction): boolean =>
-    runDraftAction(parent, parentPath, action, {
+  const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction): boolean => {
+    const key = draftFocusKey(pathKeyOf(parentPath));
+    if (action === "outline.moveUp" || action === "outline.moveDown") {
+      const moved = pane.navigateVertical(key, action === "outline.moveUp" ? "up" : "down", { start: 0, end: 0 });
+      if (moved) {
+        pane.clearDraft();
+        return true;
+      }
+    }
+    if (action === "outline.moveLeft" || action === "outline.moveRight") {
+      const moved = pane.navigateHorizontal(key, action === "outline.moveLeft" ? "left" : "right");
+      if (moved) {
+        pane.clearDraft();
+        return true;
+      }
+    }
+    return runDraftAction(parent, parentPath, action, {
       replica,
       root,
       visible,
@@ -88,10 +104,11 @@ export function useOutlineDraft({
       directFocus: pane.directFocus,
       onZoomOut: pane.onZoomOut,
     });
+  };
 
-  const activateDraftSurface = () => {
+  const activateDraftSurface = (siteKey: string) => {
     clearSelection();
-    clearFocus();
+    pane.onSiteFocus(siteKey);
     onActivateSurface();
   };
 
@@ -108,46 +125,68 @@ export function useOutlineDraft({
   const renderPlaceholder = useCallback(
     (parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode => {
       const parentPathKey = pathKeyOf(parentPath);
-      if (pane.draftPathKey === parentPathKey) {
-        const key = draftFocusKey(parentPathKey);
-        return (
-          <Outline.Placeholder
-            content={
-              <LineEditor
-                act={(action) => handlersRef.current.actDraft(parent, parentPath, action)}
-                edit={(delta, caret, openInlineTrigger) =>
-                  handlersRef.current.materializeDraft(parent, parentPath, delta, caret, openInlineTrigger)
-                }
-                focusController={pane.focusController}
-                focusNodeKey={key}
-                focusPathKey={key}
-                inlineTriggers={{ tag: !closing, mention: !closing }}
-                onBlur={pane.clearDraft}
-                onFocus={() => handlersRef.current.activateDraftSurface()}
-                onPasteRow={closing ? undefined : (item) => pane.pasteInParent(parent, parentPath, item)}
-                onResetGoal={pane.resetGoal}
-                onTextIntercept={(text) => handlersRef.current.interceptDraftText(text, parent, parentPath)}
-                placeholder={t("outline.emptyHint")}
-                runs={[]}
-                writable={!closing}
-              />
-            }
-          />
-        );
-      }
+      const key = draftFocusKey(parentPathKey);
+      const isActive = pane.draftPathKey === parentPathKey;
+      const activateNow = () => {
+        if (closing) {
+          return;
+        }
+        handlersRef.current.activateDraftSurface(key);
+        pane.activateDraft(parentPathKey);
+      };
       return (
-        <Outline.Placeholder
-          disabled={closing}
-          label={label ?? t("outline.addNode")}
-          onActivate={() => {
-            handlersRef.current.activateDraftSurface();
-            pane.activateDraft(parentPathKey);
+        <PaneSiteHost
+          closing={closing}
+          delegatesFocus={isActive}
+          onActivate={activateNow}
+          onEnterInsert={activateNow}
+          onFocusSite={(focusDefault) => {
+            if (!closing && (!host.vimHost.enabled || host.vimHost.getMode() === "insert")) {
+              activateNow();
+            } else {
+              focusDefault();
+            }
           }}
-        />
+          site={{
+            siteKey: key,
+            anchorPathKey: parentPathKey,
+            placement: "after-children",
+            kind: "draft",
+            order: 0,
+          }}
+        >
+          {isActive ? (
+            <Outline.Placeholder
+              content={
+                <LineEditor
+                  act={(action) => handlersRef.current.actDraft(parent, parentPath, action)}
+                  edit={(delta, caret, openInlineTrigger) =>
+                    handlersRef.current.materializeDraft(parent, parentPath, delta, caret, openInlineTrigger)
+                  }
+                  focusController={pane.focusController}
+                  focusNodeKey={key}
+                  focusPathKey={key}
+                  inlineTriggers={{ tag: !closing, mention: !closing }}
+                  onBlur={pane.clearDraft}
+                  onFocus={() => handlersRef.current.activateDraftSurface(key)}
+                  onPasteRow={closing ? undefined : (item) => pane.pasteInParent(parent, parentPath, item)}
+                  onResetGoal={pane.resetGoal}
+                  onTextIntercept={(text) => handlersRef.current.interceptDraftText(text, parent, parentPath)}
+                  placeholder={t("outline.emptyHint")}
+                  runs={[]}
+                  writable={!closing}
+                />
+              }
+            />
+          ) : (
+            <Outline.Placeholder disabled={closing} label={label ?? t("outline.addNode")} onActivate={activateNow} />
+          )}
+        </PaneSiteHost>
       );
     },
     [
       closing,
+      host.vimHost,
       pane.activateDraft,
       pane.clearDraft,
       pane.draftPathKey,

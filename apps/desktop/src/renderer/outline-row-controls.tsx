@@ -13,6 +13,7 @@ import type { NodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
+import { PaneSiteHost } from "./pane-site-host.tsx";
 import {
   extendPath,
   pathKeyOf,
@@ -81,35 +82,47 @@ export function interceptDraftTextInput(
 type OptionalFieldInsertMenuProps = Readonly<{
   pane: NodeTreePane;
   host: NodeAddress;
+  hostPathKey: string;
   entries: readonly OptionalFieldEntry[];
 }>;
 
-export function OptionalFieldInsertMenu({ pane, host, entries }: OptionalFieldInsertMenuProps) {
+export function OptionalFieldInsertMenu({ pane, host, hostPathKey, entries }: OptionalFieldInsertMenuProps) {
   const { t } = useI18n();
   if (entries.length === 0) {
     return null;
   }
   return (
-    <Box pl="5" py="1">
-      <DropdownMenu.Root>
-        <DropdownMenu.Trigger>
-          <Button disabled={pane.closing} size="sm" variant="ghost">
-            <Icon glyph={Plus} size="xs" />
-            {t("optionalField.insert")}
-          </Button>
-        </DropdownMenu.Trigger>
-        <DropdownMenu.Content align="start">
-          {entries.map((entry) => (
-            <DropdownMenu.Item
-              key={entry.field}
-              onSelect={() => void pane.replica.execute(insertOptionalField, host, entry.field)}
-            >
-              {plainText(pane.replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled")}
-            </DropdownMenu.Item>
-          ))}
-        </DropdownMenu.Content>
-      </DropdownMenu.Root>
-    </Box>
+    <PaneSiteHost
+      closing={pane.closing}
+      site={{
+        siteKey: `${hostPathKey}/__optional__`,
+        anchorPathKey: hostPathKey,
+        placement: "after-children",
+        kind: "optional-field",
+        order: 1,
+      }}
+    >
+      <Box pl="5" py="1">
+        <DropdownMenu.Root>
+          <DropdownMenu.Trigger>
+            <Button disabled={pane.closing} size="sm" variant="ghost">
+              <Icon glyph={Plus} size="xs" />
+              {t("optionalField.insert")}
+            </Button>
+          </DropdownMenu.Trigger>
+          <DropdownMenu.Content align="start">
+            {entries.map((entry) => (
+              <DropdownMenu.Item
+                key={entry.field}
+                onSelect={() => void pane.replica.execute(insertOptionalField, host, entry.field)}
+              >
+                {plainText(pane.replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled")}
+              </DropdownMenu.Item>
+            ))}
+          </DropdownMenu.Content>
+        </DropdownMenu.Root>
+      </Box>
+    </PaneSiteHost>
   );
 }
 
@@ -207,7 +220,7 @@ export function OutlineRowChildren({
     ) : undefined;
   const optionalInsertRow =
     availableOptional.length > 0 ? (
-      <OptionalFieldInsertMenu entries={availableOptional} host={line.node} pane={pane} />
+      <OptionalFieldInsertMenu entries={availableOptional} host={line.node} hostPathKey={pathKey} pane={pane} />
     ) : undefined;
 
   if (expanded && hasCustomChildView) {

@@ -11,13 +11,13 @@ import {
 } from "@cairn/input/vim";
 import {
   buildVimInputContext,
-  computeInsertedText,
   createCommandInsertSession,
   createContinuationInsertSession,
   isBlockedCrossNodeVisualMove,
   isFreshLineInsertAction,
   isInsertEnteringAction,
   reconcileVimModeTransition,
+  settleVimInsertSession,
   type InsertSession,
 } from "./vim-insert-session.ts";
 import type {
@@ -219,30 +219,19 @@ export class DesktopVimHost {
 
   #settleInsertSession(): void {
     const session = this.#insertSession;
-    if (session === undefined) {
-      return;
-    }
     this.#insertSession = undefined;
-    if (session.commitsDotRepeat && session.readSnapshot !== undefined) {
-      this.controller.commitInsertText(computeInsertedText(session.baseline, session.readSnapshot().text));
-    }
-    session.closeUndoGroup?.();
+    settleVimInsertSession(session, (inserted) => this.controller.commitInsertText(inserted));
   }
 
   #runText(action: VimAction, text: VimTextSurface | undefined): VimExecutionOutcome {
-    if (text === undefined) {
-      return { applied: false };
-    }
-    return (
-      executeVimTextAction(action, {
-        surface: text,
-        controller: this.controller,
-        getCharVisual: () => this.#charVisual,
-        setCharVisual: (next) => {
-          this.#charVisual = next;
-        },
-      }) ?? { applied: false }
-    );
+    return text === undefined
+      ? { applied: false }
+      : (executeVimTextAction(action, {
+          surface: text,
+          controller: this.controller,
+          getCharVisual: () => this.#charVisual,
+          setCharVisual: (next) => void (this.#charVisual = next),
+        }) ?? { applied: false });
   }
 
   #executeAction(
@@ -267,7 +256,7 @@ export class DesktopVimHost {
       case "exit-insert":
         this.#settleInsertSession();
         return this.#runText(action, text);
-      case "hybrid-vertical-move":
+      case "display-vertical-move":
         return !action.extend && action.count === 1 && (text?.moveWrappedVertical?.(action.direction, false) ?? false)
           ? { applied: true }
           : {
@@ -298,6 +287,8 @@ export class DesktopVimHost {
         return outer?.joinRows?.(action.count) ?? { applied: false };
       case "fold":
         return { applied: outer?.fold?.(action.action) ?? false };
+      case "activate":
+        return { applied: outer?.activate?.() ?? false };
       case "undo":
       case "redo":
         return { applied: outer?.history?.(action.type, action.count) ?? false };

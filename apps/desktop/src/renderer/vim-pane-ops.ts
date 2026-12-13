@@ -18,11 +18,12 @@ import {
 } from "./vim-pane-navigation.ts";
 import {
   computeExtendedVisualSelection,
+  resolveSpatialTrackTargetIndex,
   resolveVisualOrNavTrack,
   swapPaneVisualAnchor,
   type VisualLineSession,
 } from "./vim-pane-visual.ts";
-import { runPaneFold, runPaneJoinRows } from "./vim-pane-shift.ts";
+import { runPaneActivate, runPaneFold, runPaneJoinRows } from "./vim-pane-shift.ts";
 import { clampTrackIndex, type PaneTrack } from "./vim-pane-track.ts";
 import type { VimOuterSurface } from "./vim-surface.ts";
 
@@ -49,7 +50,7 @@ export type PaneVimAdapterEnv = Readonly<{
     direction: "up" | "down",
     range: LineRange,
     fallbackPathKey?: string,
-    options?: Readonly<{ clampNormal?: boolean }>,
+    options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
   ) => boolean;
   focusPath: (
     pathKey: string,
@@ -58,6 +59,7 @@ export type PaneVimAdapterEnv = Readonly<{
     options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
   ) => void;
   setExpanded: (pathKey: string, open: boolean) => void;
+  activateSite?: (siteKey: string) => boolean;
   history: (action: "undo" | "redo") => boolean;
 }>;
 
@@ -132,7 +134,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     }
     const col = nav.verticalGoalCol(caretOffset);
     env.setFocusedPathKey(targetKey);
-    if (model.sitesByKey.get(targetKey)?.kind === "control") {
+    if (model.sitesByKey.get(targetKey)?.kind === "aux") {
       env.focusPath(targetKey, 0, undefined, { preserveGoal: true });
       return true;
     }
@@ -226,18 +228,8 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       if (resolved === undefined || resolved.track.rows.length === 0) {
         return false;
       }
-      const { track, currentIndex } = resolved;
-      const targetIndex =
-        direction === "first"
-          ? 0
-          : direction === "last"
-            ? track.rows.length - 1
-            : direction === "down"
-              ? clampTrackIndex(track, currentIndex + steps)
-              : direction === "up"
-                ? clampTrackIndex(track, currentIndex - steps)
-                : undefined;
-      return targetIndex !== undefined && moveToTrackIndex(model, track, targetIndex, extend);
+      const targetIndex = resolveSpatialTrackTargetIndex(resolved.track, resolved.currentIndex, direction, steps);
+      return targetIndex !== undefined && moveToTrackIndex(model, resolved.track, targetIndex, extend);
     },
     moveWord: (motion, count, text) => runPaneWordMove(navCallbacks, motion, count, text),
     moveTree: (motion, count, extend, caretOffset) => runPaneTreeMove(navCallbacks, motion, count, extend, caretOffset),
@@ -313,6 +305,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       );
     },
     fold: (foldAction: VimFoldAction): boolean => runPaneFold(env, liveCaretKey(env.getModel()), foldAction),
+    activate: (): boolean => runPaneActivate(env, liveSiteKey(env.getModel()), isReadOnly()),
     history: (kind: "undo" | "redo", count: number): boolean =>
       !isReadOnly() && runPaneHistorySteps(env, liveCaretKey(env.getModel()), kind, count),
     beginUndoGroup: () => (isReadOnly() ? () => {} : env.replica.beginUndoGroup()),

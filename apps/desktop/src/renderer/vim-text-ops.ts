@@ -226,7 +226,7 @@ export function executeVimTextAction(action: VimAction, env: VimTextExecutionEnv
       surface.setSelection(landed, landed);
       return { applied: true };
     }
-    case "hybrid-vertical-move":
+    case "display-vertical-move":
     case "spatial-move":
     case "tree-move":
     case "goto-line":
@@ -235,6 +235,7 @@ export function executeVimTextAction(action: VimAction, env: VimTextExecutionEnv
     case "undo":
     case "redo":
     case "fold":
+    case "activate":
     case "region-focus":
       return undefined;
   }

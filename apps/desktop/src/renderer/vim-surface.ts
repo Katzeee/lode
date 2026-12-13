@@ -34,8 +34,6 @@ export type VimTextSurface = Readonly<{
     text: string;
     anchor: number;
     head: number;
-    atTopWrap: boolean;
-    atBottomWrap: boolean;
   }>;
   setSelection: (anchor: number, head: number) => void;
   /** Atomically replaces UTF-16 `[from, to)` with `insertText` and places caret at `caretOffset`. */
@@ -89,6 +87,7 @@ export type VimOuterSurface = Readonly<{
     options?: VimOuterActionOptions,
   ) => VimExecutionOutcome;
   fold?: (action: VimFoldAction) => boolean;
+  activate?: () => boolean;
   history?: (action: "undo" | "redo", count: number) => boolean;
   beginUndoGroup?: () => () => void;
 }>;

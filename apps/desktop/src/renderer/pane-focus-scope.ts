@@ -122,14 +122,18 @@ export function reconcilePaneFocusAfterCommit(
 ): void {
   const { replica, model, container, isPaneActive, focusedPathKeyRef, lastFocusAnchorRef, focusPath } = args;
   const liveDomKey = resolveInnermostFocusedRowPathKey(container);
-  if (liveDomKey !== undefined && model.byPathKey.has(liveDomKey)) {
+  if (liveDomKey !== undefined && model.sitesByKey.has(liveDomKey)) {
     focusedPathKeyRef.current = liveDomKey;
-    lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, liveDomKey);
+    if (model.byPathKey.has(liveDomKey)) {
+      lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, liveDomKey);
+    }
     return;
   }
   const trackedKey = focusedPathKeyRef.current;
-  if (trackedKey !== undefined && model.byPathKey.has(trackedKey)) {
-    lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, trackedKey);
+  if (trackedKey !== undefined && model.sitesByKey.has(trackedKey)) {
+    if (model.byPathKey.has(trackedKey)) {
+      lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, trackedKey);
+    }
     return;
   }
   if (trackedKey === undefined) {
@@ -200,6 +204,7 @@ export function createPaneFocusScope(
     setFocusedPathKey: (pathKey: string) => void;
     getNavLane: () => PaneNavLane | undefined;
     setNavLane: (lane: PaneNavLane | undefined) => void;
+    activateSite: (siteKey: string) => boolean;
     stepSelection: (fallbackPathKey: string, direction: "up" | "down") => boolean;
     navigateVertical: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
     clearSelection: () => void;
@@ -271,6 +276,7 @@ export function buildPaneVimSurfaceForHook(
     setFocusedPathKey: (pathKey: string) => void;
     getNavLane: () => PaneNavLane | undefined;
     setNavLane: (lane: PaneNavLane | undefined) => void;
+    activateSite: (siteKey: string) => boolean;
   }>,
 ): VimOuterSurface {
   const { optionsRef } = args;
@@ -294,6 +300,7 @@ export function buildPaneVimSurfaceForHook(
       optionsRef.current.moveFocusVerticalPath(pathKey, direction, range, fallbackPathKey, options),
     focusPath: (pathKey, offset, end, options) => optionsRef.current.focusPath(pathKey, offset, end, options),
     setExpanded: (pathKey, open) => optionsRef.current.setExpanded(pathKey, open),
+    activateSite: args.activateSite,
     history: (action) => optionsRef.current.history(action),
   });
 }

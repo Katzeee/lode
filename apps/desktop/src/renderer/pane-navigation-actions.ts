@@ -10,9 +10,9 @@ import {
   resolvePaneLinearNeighbor,
   resolvePaneTabTarget,
   resolvePaneVerticalTarget,
+  type PaneAuxSite,
   type PaneNavigationModel,
   type PaneNavLane,
-  type PaneSlotControl,
 } from "./pane-navigation.ts";
 import { compareDomOrder } from "./pane-focus-scope.ts";
 import type { PaneSelectionOptions, RegisteredPaneView } from "./pane-rows-target.ts";
@@ -81,15 +81,56 @@ export function selectAllRowsInPane(
   return selectAllInPane(current, model, key);
 }
 
+export class PaneSiteRegistry {
+  readonly views = new Map<string, RegisteredPaneView>();
+  readonly auxSites = new Map<string, PaneAuxSite>();
+  readonly #activators = new Map<string, () => boolean>();
+  #nextOrder = 0;
+
+  readonly syncView = (view: Omit<RegisteredPaneView, "order">): void => {
+    const existing = this.views.get(view.viewId);
+    this.views.set(view.viewId, { ...view, order: existing?.order ?? ++this.#nextOrder });
+  };
+
+  readonly unregisterView = (viewId: string): void => {
+    this.views.delete(viewId);
+  };
+
+  readonly syncAuxSite = (site: Omit<PaneAuxSite, "order"> & { order?: number }): void => {
+    const existing = this.auxSites.get(site.siteKey);
+    this.auxSites.set(site.siteKey, { ...site, order: site.order ?? existing?.order ?? ++this.#nextOrder });
+  };
+
+  readonly unregisterAuxSite = (siteKey: string): void => {
+    this.auxSites.delete(siteKey);
+    this.#activators.delete(siteKey);
+  };
+
+  readonly registerSiteActivator = (siteKey: string, activate: () => boolean): (() => void) => {
+    this.#activators.set(siteKey, activate);
+    return () => {
+      if (this.#activators.get(siteKey) === activate) {
+        this.#activators.delete(siteKey);
+      }
+    };
+  };
+
+  readonly activateSite = (siteKey: string): boolean => this.#activators.get(siteKey)?.() ?? false;
+
+  readonly getModel = (): PaneNavigationModel => buildOrderedPaneModel(this.views, this.auxSites);
+
+  readonly getSpineKeys = (): ReadonlySet<string> => new Set(this.getModel().spine.map((entry) => entry.pathKey));
+}
+
 export function buildOrderedPaneModel(
   views: ReadonlyMap<string, RegisteredPaneView>,
-  controls: ReadonlyMap<string, PaneSlotControl>,
+  auxSites: ReadonlyMap<string, PaneAuxSite>,
 ): PaneNavigationModel {
   const entries = [...views.values()];
   entries.sort((a, b) => compareDomOrder(a.getElement(), b.getElement()) || a.order - b.order);
   return buildPaneNavigationModel(
     entries.map((entry, index) => ({ ...entry, order: index })),
-    [...controls.values()],
+    [...auxSites.values()],
   );
 }
 
@@ -128,7 +169,7 @@ export type PaneNavigationRuntime = Readonly<{
     direction: "up" | "down",
     range: LineRange,
     fallbackPathKey?: string,
-    options?: Readonly<{ clampNormal?: boolean }>,
+    options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean }>,
   ) => boolean;
 }>;
 
@@ -140,7 +181,11 @@ export function runPaneVerticalNavigation(
 ): boolean {
   const lane = rt.getNavLane() ?? laneOfPaneSite(rt.model, fromPathKey) ?? { kind: "spine" };
   rt.setNavLane(lane);
-  const target = resolvePaneVerticalTarget(rt.replica, rt.model, fromPathKey, direction, { lane, exitTable: true });
+  const target = resolvePaneVerticalTarget(rt.replica, rt.model, fromPathKey, direction, {
+    lane,
+    exitTable: true,
+    includeAuxSpine: true,
+  });
   if (target === undefined) {
     return false;
   }
@@ -149,13 +194,10 @@ export function runPaneVerticalNavigation(
     rt.focusPath(target.pathKey, 0, undefined, { preserveGoal: true });
     return true;
   }
-  return rt.moveFocusVerticalPath(
-    target.pathKey,
-    direction,
-    range,
-    target.fallbackPathKey,
-    rt.isVimNormal ? { clampNormal: true } : undefined,
-  );
+  return rt.moveFocusVerticalPath(target.pathKey, direction, range, target.fallbackPathKey, {
+    clampNormal: rt.isVimNormal,
+    ignoreTargetX: target.crossedLane === true,
+  });
 }
 
 export function runPaneHorizontalNavigation(

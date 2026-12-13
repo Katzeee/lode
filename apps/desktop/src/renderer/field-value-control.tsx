@@ -22,7 +22,7 @@ import {
 import { FieldOptionPicker } from "./field-option-picker.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
-import { PaneSlotControlHost } from "./pane-slot-control.tsx";
+import { PaneSideSlotHost } from "./pane-site-host.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
 
@@ -95,7 +95,7 @@ export function FieldValueControl({
   // and falls back to the options picker (Yes / No / SET / NOT SET / DEFINED / NOT DEFINED) inside search queries.
   if (isCheckboxControl) {
     return (
-      <PaneSlotControlHost closing={closing} kind="checkbox">
+      <PaneSideSlotHost closing={closing} kind="checkbox">
         <Flex align="center">
           <Checkbox
             aria-label={checkboxLabel}
@@ -105,7 +105,7 @@ export function FieldValueControl({
             size="sm"
           />
         </Flex>
-      </PaneSlotControlHost>
+      </PaneSideSlotHost>
     );
   }
 
@@ -149,9 +149,9 @@ export function FieldValueControl({
         {picker}
       </Flex>
     ) : (
-      <PaneSlotControlHost closing={closing} kind="picker">
+      <PaneSideSlotHost closing={closing} kind="picker">
         {picker}
-      </PaneSlotControlHost>
+      </PaneSideSlotHost>
     );
   }
 
@@ -171,19 +171,19 @@ export function FieldValueControl({
         {datePopover}
       </Flex>
     ) : (
-      <PaneSlotControlHost closing={closing} kind="date">
+      <PaneSideSlotHost closing={closing} kind="date">
         {datePopover}
-      </PaneSlotControlHost>
+      </PaneSideSlotHost>
     );
   }
 
   if (!hasValues) {
     return (
-      <PaneSlotControlHost closing={closing} kind="placeholder" onActivatePlaceholder={addEmptyValue}>
+      <PaneSideSlotHost closing={closing} kind="placeholder" onEnterInsert={addEmptyValue}>
         <Outline.Root inset="inline">
           <Outline.Placeholder disabled={closing} label={placeholder} onActivate={addEmptyValue} />
         </Outline.Root>
-      </PaneSlotControlHost>
+      </PaneSideSlotHost>
     );
   }
 

@@ -165,8 +165,13 @@ export function handleLineKeyDown(
     return true;
   }
   const { from, to, head } = active.state.selection;
+  const isVimNormal = vim?.vimHost.enabled === true && vim.vimHost.getMode() !== "insert";
   let caretX: number | undefined;
-  if ((action === "outline.moveUp" || action === "outline.moveDown") && (props.needsCaretX?.() ?? true)) {
+  if (
+    !isVimNormal &&
+    (action === "outline.moveUp" || action === "outline.moveDown") &&
+    (props.needsCaretX?.() ?? true)
+  ) {
     try {
       caretX = active.coordsAtPos(head).left;
     } catch {
