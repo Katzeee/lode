@@ -10,8 +10,21 @@ import {
   setViewType,
   type NodeId,
 } from "@lode/core";
-import { ArrowUpDown, Columns3, Eye, EyeOff, Filter, List as ListIcon, RotateCcw, Save, Table2, X } from "lucide-react";
+import {
+  ArrowUpDown,
+  Columns3,
+  Eye,
+  EyeOff,
+  Filter,
+  Keyboard,
+  List as ListIcon,
+  RotateCcw,
+  Save,
+  Table2,
+  X,
+} from "lucide-react";
 import { collectCandidateFields, viewAccountFor } from "../node-view-helpers.ts";
+import { readUiPreferences, toggleVimMode } from "../ui-preferences.ts";
 import { defaultViewToolbarVisible, viewToolbarKey } from "../view-toolbar-controller.ts";
 import { plainText } from "../workspace-helpers.ts";
 import { singleOutlineRow, type CommandContext, type CommandDefinition, type CommandViewContext } from "./types.ts";
@@ -281,6 +294,18 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
       if (viewCtx !== undefined && account !== undefined) {
         ctx.replica.execute(discardPersonalView, viewCtx.address, account);
       }
+    },
+  },
+  {
+    id: "view.toggleVimMode",
+    group: "view",
+    placements: ["command-line"],
+    icon: Keyboard,
+    label: (ctx) => (readUiPreferences().vimMode ? ctx.t("view.disableVimMode") : ctx.t("view.enableVimMode")),
+    keywords: () => ["vim", "vim mode", "modal", "normal mode", "keyboard", "键盘模式", "切换 vim"],
+    when: () => true,
+    run: () => {
+      toggleVimMode();
     },
   },
 ];

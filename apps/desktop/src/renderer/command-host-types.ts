@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { DocId, NodeAddress, NodeId, Workspace } from "@lode/core";
 import type { FocusScope, FocusScopeRegistry } from "@cairn/input";
+import type { VimRegionDirection } from "@cairn/input/vim";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
 import type { PinFor } from "./commands/pin.ts";
@@ -17,6 +18,8 @@ import {
 import type { InlineTrigger } from "./inline-trigger.ts";
 import type { InlineAnchorRect, InlineCompletionAccepted } from "./use-inline-completion-host.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
+import type { DesktopVimHost } from "./vim-host.ts";
+import type { VimOuterSurface } from "./vim-surface.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type FocusRegionKind = "sidebar" | "main" | "search";
@@ -35,11 +38,15 @@ export type SurfaceScopeData = Readonly<{
   getView?: () => CommandViewContext | undefined;
   copySelectedRows?: (event: ClipboardEvent) => boolean;
   clearSelection?: () => void;
+  vimSurface?: VimOuterSurface;
 }>;
 
 export type CommandHostApi = Readonly<{
   ui: CommandUiActions;
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
+  vimHost: DesktopVimHost;
+  hasActiveInlineCompletion: () => boolean;
+  dismissInlineCompletion: () => boolean;
   inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
   buildContext: (
     target: CommandTarget,
@@ -196,6 +203,17 @@ export function focusNextScopeRegion(scopeRegistry: FocusScopeRegistry<SurfaceSc
     }
   }
   return false;
+}
+
+/** Routes Vim `Ctrl+W` region focus directions (`left`/`right`/`next`/`previous`/`up`/`down`) across workspace regions. */
+export function focusScopeRegionByDirection(
+  scopeRegistry: FocusScopeRegistry<SurfaceScopeData>,
+  direction: VimRegionDirection,
+): boolean {
+  if (direction === "left") {
+    return focusScopeRegion(scopeRegistry, "sidebar");
+  }
+  return direction === "right" ? focusScopeRegion(scopeRegistry, "main") : focusNextScopeRegion(scopeRegistry);
 }
 
 export type ScopedCommandUiHandlers = Readonly<{

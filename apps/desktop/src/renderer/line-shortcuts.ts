@@ -5,6 +5,7 @@ import type { EditorView } from "prosemirror-view";
 import { matchCommand, type CommandId } from "./keybindings.ts";
 import { toggleFormatTransaction, type FormatMark } from "./line-document.ts";
 import type { CompositionState, LineEditorProps } from "./line-editor-events.ts";
+import { createProseMirrorVimTextSurface, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
 
 export type LineAction = Extract<
   CommandId,
@@ -95,6 +96,7 @@ export function handleLineKeyDown(
   props: LineEditorProps,
   ime: CompositionState,
   callbacks: Readonly<{ flushComposition: () => void; dismissSelectionToolbar: () => void }>,
+  vim?: LineEditorVimRuntime,
 ): boolean {
   if (active.composing || event.isComposing || event.keyCode === 229) {
     return false;
@@ -104,6 +106,17 @@ export function handleLineKeyDown(
   }
   if (event.key === "Escape") {
     callbacks.dismissSelectionToolbar();
+  }
+  if (vim !== undefined && vim.vimHost.enabled) {
+    const textSurface = createProseMirrorVimTextSurface(active, props.writable, {
+      hasActivePopup: vim.hasActiveInlineCompletion,
+      dismissPopup: vim.dismissInlineCompletion,
+    });
+    const outerSurface = vim.scopeRegistry.findInActivePath((scope) => scope.data?.vimSurface);
+    if (vim.vimHost.handleKeyDown(event, { text: textSurface, outer: outerSurface })) {
+      event.preventDefault();
+      return true;
+    }
   }
   if (props.onKeyIntercept?.(event)) {
     event.preventDefault();
@@ -124,6 +137,9 @@ export function handleLineKeyDown(
   }
   const hasRowSelection = props.hasRowSelection === true;
   const action = lineAction(active, event, hasRowSelection);
+  if (action === "outline.escape" && vim?.vimHost.enabled === true) {
+    return false;
+  }
   if (action === "outline.enter" && props.act === undefined) {
     return true;
   }
@@ -198,8 +214,9 @@ export function handleLineBeforeInput(
   props: LineEditorProps,
   ime: CompositionState,
   callbacks: Readonly<{ flushComposition: () => void; dismissSelectionToolbar: () => void }>,
+  vim?: LineEditorVimRuntime,
 ): boolean {
-  if (!props.writable) {
+  if (!props.writable || vim?.vimHost.blocksTextInput() === true) {
     event.preventDefault();
     return true;
   }
@@ -229,7 +246,11 @@ export function handleNonTextSelectionInput(
   props: LineEditorProps,
   ime: CompositionState,
   callbacks: Readonly<{ flushComposition: () => void; dismissSelectionToolbar: () => void }>,
+  vim?: LineEditorVimRuntime,
 ): boolean {
+  if (vim?.vimHost.blocksTextInput() === true) {
+    return true;
+  }
   return active.composing || active.state.selection instanceof TextSelection
     ? false
     : handleLineTextInput(active, text, props, ime, callbacks);

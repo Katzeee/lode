@@ -32,9 +32,11 @@ import {
 } from "./outline-overlays.tsx";
 import { SelectionToolbarProvider } from "./selection-toolbar-context.tsx";
 import { useCommandLineOverlay } from "./use-command-line-overlay.ts";
+import { useDesktopVimHost } from "./use-desktop-vim.ts";
 import { useGlobalShortcuts } from "./use-global-shortcuts.ts";
 import { useInlineCompletionHost } from "./use-inline-completion-host.ts";
 import { useViewToolbarController, type ViewToolbarController } from "./view-toolbar-controller.ts";
+import { VimModeIndicator } from "./vim-mode-indicator.tsx";
 
 const CommandHostContext = createContext<CommandHostApi | undefined>(undefined);
 const ViewToolbarContext = createContext<ViewToolbarController | undefined>(undefined);
@@ -50,10 +52,22 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const inlineHost = useInlineCompletionHost(activeWorkspace);
   const scopeRegistry = useMemo(() => new FocusScopeRegistry<SurfaceScopeData>(), []);
   const commandLine = useCommandLineOverlay(scopeRegistry);
+  const vimHost = useDesktopVimHost(
+    scopeRegistry,
+    commandLine.open ||
+      addTag !== undefined ||
+      alias !== undefined ||
+      createSupertagReplica !== undefined ||
+      debugInspector !== undefined,
+  );
   const pageTokenRef = useRef<symbol | undefined>(undefined);
   const pageHeaderRef = useRef<CommandTarget | undefined>(undefined);
   const pageViewRef = useRef<CommandViewContext | undefined>(undefined);
   const createdSupertagRef = useRef<((node: NodeAddress, caret: number) => void) | undefined>(undefined);
+  const inlineOpenRef = useRef(false);
+  inlineOpenRef.current = inlineHost.inlineCompletion !== undefined;
+  const dismissInlineRef = useRef(inlineHost.dismissInlineCompletion);
+  dismissInlineRef.current = inlineHost.dismissInlineCompletion;
 
   const envRef = useRef<HostEnv>({ ...shell, toolbar, t });
   envRef.current = { ...shell, toolbar, t };
@@ -185,10 +199,22 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
         )
       : undefined;
 
+  const hasActiveInlineCompletion = useCallback(() => inlineOpenRef.current, []);
+  const dismissInlineCompletion = useCallback(() => {
+    if (!inlineOpenRef.current) {
+      return false;
+    }
+    dismissInlineRef.current();
+    return true;
+  }, []);
+
   const api: CommandHostApi = useMemo(
     () => ({
       ui,
       scopeRegistry,
+      vimHost,
+      hasActiveInlineCompletion,
+      dismissInlineCompletion,
       inlineKeyHandlerRef: inlineHost.inlineKeyHandlerRef,
       buildContext,
       executeCommand,
@@ -198,7 +224,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       clearInlineCompletion: inlineHost.clearInlineCompletion,
     }),
     // prettier-ignore
-    [buildContext, clearPageContext, executeCommand, inlineHost.clearInlineCompletion, inlineHost.handleInlineTrigger, inlineHost.inlineKeyHandlerRef, registerPageContext, scopeRegistry, ui],
+    [buildContext, clearPageContext, dismissInlineCompletion, executeCommand, hasActiveInlineCompletion, inlineHost.clearInlineCompletion, inlineHost.handleInlineTrigger, inlineHost.inlineKeyHandlerRef, registerPageContext, scopeRegistry, ui, vimHost],
   );
 
   return (
@@ -207,6 +233,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
         <SelectionToolbarProvider activeWorkspace={activeWorkspace} closing={closing}>
           {children}
         </SelectionToolbarProvider>
+        <VimModeIndicator />
         {sessions !== undefined && activeWorkspace !== undefined && (
           <>
             <OutlineOverlays
@@ -252,6 +279,10 @@ export function useCommandHost(): CommandHostApi {
     throw new Error("useCommandHost must be used within CommandHostProvider");
   }
   return host;
+}
+
+export function useOptionalCommandHost(): CommandHostApi | undefined {
+  return useContext(CommandHostContext);
 }
 
 export function useViewToolbar(): ViewToolbarController {

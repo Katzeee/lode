@@ -30,6 +30,7 @@ import {
 } from "./line-shortcuts.ts";
 import { createPointerSelectionTracker, reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import type { SelectionToolbarController } from "./selection-toolbar-context.tsx";
+import { VIM_CURSOR_PLUGIN_KEY, vimCursorPlugin, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
 
 export type LineEditorRuntimeRefs = Readonly<{
   editorId: symbol;
@@ -38,7 +39,7 @@ export type LineEditorRuntimeRefs = Readonly<{
   lastRunsRef: RefObject<readonly OutlineNameRun[] | undefined>;
   lastAttributesRef: RefObject<Record<string, string> | undefined>;
   toolbarRef: RefObject<SelectionToolbarController | undefined>;
-  currentRef: RefObject<{ props: LineEditorProps; nodeInputLabel: string }>;
+  currentRef: RefObject<{ props: LineEditorProps; nodeInputLabel: string; vim?: LineEditorVimRuntime }>;
 }>;
 
 export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRefs): () => void {
@@ -75,20 +76,34 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
     currentRef.current.nodeInputLabel,
     currentRef.current.props,
     initialDoc.content.size <= 2,
+    currentRef.current.vim?.vimMode,
   );
   const view = new EditorView(host, {
     state: EditorState.create({
       schema: lineSchema,
       doc: initialDoc,
-      plugins: [inlineSessionPlugin(() => currentRef.current.props.inlineTriggers)],
+      plugins: [
+        inlineSessionPlugin(() => currentRef.current.props.inlineTriggers),
+        vimCursorPlugin(() => currentRef.current.vim?.vimMode),
+      ],
     }),
     attributes: initialAttributes,
     // Keep the browser's caret and selection on a locked name.
     handleDOMEvents: {
       beforeinput: (active, event) =>
-        handleLineBeforeInput(active, event, currentRef.current.props, ime, keyCallbacks(active)),
-      focus: () => {
+        handleLineBeforeInput(
+          active,
+          event,
+          currentRef.current.props,
+          ime,
+          keyCallbacks(active),
+          currentRef.current.vim,
+        ),
+      focus: (active) => {
         currentRef.current.props.onFocus?.();
+        if (currentRef.current.vim?.vimHost.enabled) {
+          active.dispatch(active.state.tr.setMeta(VIM_CURSOR_PLUGIN_KEY, true));
+        }
         return false;
       },
       mousedown: (active, event) => {
@@ -99,6 +114,7 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
         }
         if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
           currentRef.current.props.onClearSelection?.();
+          currentRef.current.vim?.vimHost.onPointerFocus();
         }
         const closeTr = closeInlineSessionTransaction(active.state);
         if (closeTr !== undefined) {
@@ -134,6 +150,9 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
         }
         currentRef.current.props.onInlineTrigger?.(editorId, undefined);
         toolbarRef.current?.dismiss(editorId);
+        if (currentRef.current.vim?.vimHost.enabled) {
+          active.dispatch(active.state.tr.setMeta(VIM_CURSOR_PLUGIN_KEY, true));
+        }
         currentRef.current.props.onBlur?.();
         return false;
       },
@@ -158,11 +177,18 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
         return false;
       },
     },
-    handlePaste: (active, event) => handleLinePaste(active, event, currentRef.current.props),
+    handlePaste: (active, event) => handleLinePaste(active, event, currentRef.current.props, currentRef.current.vim),
     handleTextInput: (active, _from, _to, text) =>
-      handleNonTextSelectionInput(active, text, currentRef.current.props, ime, keyCallbacks(active)),
+      handleNonTextSelectionInput(
+        active,
+        text,
+        currentRef.current.props,
+        ime,
+        keyCallbacks(active),
+        currentRef.current.vim,
+      ),
     handleKeyDown: (active, event) =>
-      handleLineKeyDown(active, event, currentRef.current.props, ime, keyCallbacks(active)),
+      handleLineKeyDown(active, event, currentRef.current.props, ime, keyCallbacks(active), currentRef.current.vim),
     dispatchTransaction: (transaction) => {
       const before = view.state;
       if (transaction.docChanged && !currentRef.current.props.writable) {

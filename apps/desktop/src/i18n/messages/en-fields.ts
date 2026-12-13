@@ -166,4 +166,12 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
   "nav.focusSidebar": "Focus sidebar",
   "nav.focusMain": "Focus main pane",
   "nav.focusNextRegion": "Switch focus region",
+  "view.enableVimMode": "Enable Vim mode",
+  "view.disableVimMode": "Disable Vim mode",
+  "vim.modeNormal": "NORMAL",
+  "vim.modeInsert": "INSERT",
+  "vim.modeVisual": "VISUAL",
+  "vim.modeVisualLine": "V-LINE",
+  "vim.modeOperator": "OP",
+  "vim.statusLabel": "Vim mode",
 };

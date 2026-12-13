@@ -1,6 +1,7 @@
 // Purpose: Handles ProseMirror DOM events, IME composition flushing, clipboard reference copy/paste, and tag trigger emission.
 
 import { sameAddress, type OutlineNameRun, type PasteOutlineOptions } from "@lode/core";
+import type { VimMode } from "@cairn/input/vim";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
@@ -19,6 +20,7 @@ import {
 import { inlineAnchorEdit, lineDelta, type AnchorEdit, type LineDelta } from "./line-document.ts";
 import type { LineAction } from "./line-shortcuts.ts";
 import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
+import type { LineEditorVimRuntime } from "./vim-prosemirror.ts";
 
 export type LineRange = { start: number; end: number; caretX?: number };
 export type FocusFallback = Readonly<{
@@ -126,14 +128,11 @@ export function applyEditorFocus(view: EditorView, request: Focus): void {
   let headPos = request.end === undefined ? anchorPos : Math.min(Math.max(1, request.end + 1), maxPos);
   if (request.targetX !== undefined && maxPos > 1) {
     try {
-      const edgePos = request.fromDirection === "up" ? maxPos : 1;
-      const edgeCoords = view.coordsAtPos(edgePos);
-      const targetY = (edgeCoords.top + edgeCoords.bottom) / 2;
-      const resolved = view.posAtCoords({ left: request.targetX, top: targetY });
+      const edgeCoords = view.coordsAtPos(request.fromDirection === "up" ? maxPos : 1);
+      const resolved = view.posAtCoords({ left: request.targetX, top: (edgeCoords.top + edgeCoords.bottom) / 2 });
       if (resolved !== null) {
-        const clamped = Math.min(Math.max(1, resolved.pos), maxPos);
-        anchorPos = clamped;
-        headPos = clamped;
+        anchorPos = Math.min(Math.max(1, resolved.pos), maxPos);
+        headPos = anchorPos;
       }
     } catch {
       // Fall back to character offset when coordinates are unavailable.
@@ -150,24 +149,19 @@ export function editorAttributes(
   label: string,
   { placeholder, immediatePlaceholder, writable }: LineEditorProps,
   empty: boolean,
+  vimMode?: VimMode,
 ): Record<string, string> {
-  const attributes: Record<string, string> = {
+  return {
     role: "textbox",
     "aria-label": label,
     "aria-multiline": "false",
     "aria-readonly": String(!writable),
     spellcheck: "false",
+    ...(placeholder !== undefined ? { "data-placeholder": placeholder } : {}),
+    ...(immediatePlaceholder ? { "data-placeholder-immediate": "true" } : {}),
+    ...(empty ? { "data-empty": "true" } : {}),
+    ...(vimMode !== undefined ? { "data-vim-mode": vimMode } : {}),
   };
-  if (placeholder !== undefined) {
-    attributes["data-placeholder"] = placeholder;
-  }
-  if (immediatePlaceholder) {
-    attributes["data-placeholder-immediate"] = "true";
-  }
-  if (empty) {
-    attributes["data-empty"] = "true";
-  }
-  return attributes;
 }
 
 export function emitInlineTrigger(
@@ -296,8 +290,13 @@ export function handleRowCopy(active: EditorView, event: ClipboardEvent, props: 
   return active.state.selection.empty || props.hasRowSelection === true ? (props.onCopyRows?.(event) ?? false) : false;
 }
 
-export function handleLinePaste(active: EditorView, event: ClipboardEvent, props: LineEditorProps): boolean {
-  if (!props.writable) {
+export function handleLinePaste(
+  active: EditorView,
+  event: ClipboardEvent,
+  props: LineEditorProps,
+  vim?: LineEditorVimRuntime,
+): boolean {
+  if (!props.writable || vim?.vimHost.blocksTextInput() === true) {
     event.preventDefault();
     return true;
   }

@@ -1,10 +1,11 @@
 // Purpose: Runs a single ProseMirror row with IME-buffered CRDT commits, inline formatting, imperative goal-column focus, and outline key routing.
 
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { OutlineNameRun } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { useI18n } from "../i18n/react.tsx";
+import { useOptionalCommandHost } from "./command-host-context.tsx";
 import { lineDocument } from "./line-document.ts";
 import {
   applyEditorFocus,
@@ -18,13 +19,35 @@ import {
 import { mountLineEditorView } from "./line-editor-view.ts";
 import { reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
+import { VIM_CURSOR_PLUGIN_KEY, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
 export type { Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
 
+const NOOP_SUBSCRIBE = () => () => {};
+const NO_VIM_MODE = () => undefined;
+
 export function LineEditor(props: LineEditorProps) {
   const { t } = useI18n();
+  const commandHost = useOptionalCommandHost();
   const selectionToolbar = useOptionalSelectionToolbar();
+  const vimMode = useSyncExternalStore(
+    commandHost === undefined ? NOOP_SUBSCRIBE : (listener) => commandHost.vimHost.subscribe(listener),
+    commandHost === undefined
+      ? NO_VIM_MODE
+      : () => (commandHost.vimHost.enabled ? commandHost.vimHost.getMode() : undefined),
+    NO_VIM_MODE,
+  );
+  const vimRuntime: LineEditorVimRuntime | undefined =
+    commandHost === undefined
+      ? undefined
+      : {
+          vimHost: commandHost.vimHost,
+          vimMode,
+          scopeRegistry: commandHost.scopeRegistry,
+          hasActiveInlineCompletion: commandHost.hasActiveInlineCompletion,
+          dismissInlineCompletion: commandHost.dismissInlineCompletion,
+        };
   const nodeInputLabel = props.label ?? t("outline.nodeInput");
   const host = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView>(null);
@@ -32,10 +55,15 @@ export function LineEditor(props: LineEditorProps) {
   const composition = useRef<CompositionState>({ phase: "idle", baseline: null, timer: undefined });
   const lastRuns = useRef<readonly OutlineNameRun[] | undefined>(undefined);
   const lastAttributes = useRef<Record<string, string> | undefined>(undefined);
+  const lastVimMode = useRef(vimMode);
   const toolbarRef = useRef(selectionToolbar);
   toolbarRef.current = selectionToolbar;
-  const current = useRef({ props, nodeInputLabel });
-  current.current = { props, nodeInputLabel };
+  const current = useRef<{ props: LineEditorProps; nodeInputLabel: string; vim?: LineEditorVimRuntime }>({
+    props,
+    nodeInputLabel,
+    vim: vimRuntime,
+  });
+  current.current = { props, nodeInputLabel, vim: vimRuntime };
 
   useLayoutEffect(() => {
     if (host.current === null) {
@@ -78,10 +106,16 @@ export function LineEditor(props: LineEditorProps) {
         );
       }
     }
-    const nextAttributes = editorAttributes(nodeInputLabel, props, activeDoc.content.size <= 2);
+    const nextAttributes = editorAttributes(nodeInputLabel, props, activeDoc.content.size <= 2, vimMode);
     if (!sameAttributes(lastAttributes.current, nextAttributes)) {
       lastAttributes.current = nextAttributes;
       view.setProps({ attributes: nextAttributes });
+    }
+    if (lastVimMode.current !== vimMode) {
+      lastVimMode.current = vimMode;
+      if (view.hasFocus()) {
+        view.dispatch(view.state.tr.setMeta(VIM_CURSOR_PLUGIN_KEY, true));
+      }
     }
     if (!props.writable || props.hasRowSelection === true) {
       toolbarRef.current?.dismiss(editorIdRef.current);
@@ -99,6 +133,7 @@ export function LineEditor(props: LineEditorProps) {
     props.placeholder,
     props.immediatePlaceholder,
     nodeInputLabel,
+    vimMode,
   ]);
 
   useLayoutEffect(() => {

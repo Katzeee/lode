@@ -164,4 +164,12 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "nav.focusSidebar": "聚焦侧栏",
   "nav.focusMain": "聚焦主内容区",
   "nav.focusNextRegion": "切换焦点区域",
+  "view.enableVimMode": "启用 Vim 模式",
+  "view.disableVimMode": "关闭 Vim 模式",
+  "vim.modeNormal": "NORMAL",
+  "vim.modeInsert": "INSERT",
+  "vim.modeVisual": "VISUAL",
+  "vim.modeVisualLine": "V-LINE",
+  "vim.modeOperator": "OP",
+  "vim.statusLabel": "Vim 模式",
 };

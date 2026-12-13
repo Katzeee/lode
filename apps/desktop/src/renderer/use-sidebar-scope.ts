@@ -22,6 +22,7 @@ import {
   resolveSidebarKeyAction,
 } from "./sidebar-navigation.ts";
 import type { SidebarFocusedEntry, SidebarFocusReporter } from "./sidebar-tree.tsx";
+import { createDomSidebarVimSurface } from "./vim-sidebar-ops.ts";
 
 const SIDEBAR_SCOPE_ID = "region:sidebar";
 
@@ -105,6 +106,22 @@ export function useSidebarScope() {
     return false;
   }, []);
 
+  const sidebarVimSurface = useMemo(
+    () =>
+      createDomSidebarVimSurface({
+        commandHost,
+        getNav: () => navRef.current,
+        getLastFocusedItem: () => lastFocusedItemRef.current,
+        setFallbackNeighbor: (el) => {
+          fallbackNeighborRef.current = el;
+        },
+        getFocusedEntry: () => focusedEntryRef.current,
+        getLastReplica: () => lastReplicaRef.current,
+        focusSidebarItem,
+      }),
+    [commandHost, focusSidebarItem],
+  );
+
   useEffect(
     () =>
       commandHost.scopeRegistry.register({
@@ -120,9 +137,10 @@ export function useSidebarScope() {
           getTarget: () => (navRef.current?.inert ? undefined : focusedEntryRef.current?.getTarget()),
           getReplica: () =>
             navRef.current?.inert ? undefined : (focusedEntryRef.current?.replica ?? lastReplicaRef.current),
+          vimSurface: sidebarVimSurface,
         },
       }),
-    [commandHost.scopeRegistry, exitOverlay, focusSidebar],
+    [commandHost.scopeRegistry, exitOverlay, focusSidebar, sidebarVimSurface],
   );
 
   const focusReporter = useMemo<SidebarFocusReporter>(
@@ -190,6 +208,14 @@ export function useSidebarScope() {
       if (item === null) {
         return;
       }
+      if (
+        commandHost.vimHost.enabled &&
+        commandHost.vimHost.handleKeyDown(event.nativeEvent, { outer: sidebarVimSurface })
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
         if (item.dataset.sidebarSearch !== "true") {
           requestAnimationFrame(() => void commandHost.ui.focusMain());
@@ -250,7 +276,7 @@ export function useSidebarScope() {
         }
       }
     },
-    [commandHost],
+    [commandHost, focusSidebarItem, sidebarVimSurface],
   );
 
   return { navOpen, setNavOpen, navRef, handleRef, focusReporter, onFocusCapture, onKeyDown };

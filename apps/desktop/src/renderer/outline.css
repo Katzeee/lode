@@ -94,3 +94,25 @@
   background-color: var(--cairn-color-overlay);
   box-shadow: var(--cairn-elevation-popover);
 }
+.lode-line-editor .ProseMirror[data-vim-mode="normal"],
+.lode-line-editor .ProseMirror[data-vim-mode="operator-pending"] {
+  caret-color: transparent;
+}
+.lode-vim-block-caret {
+  border-radius: var(--cairn-radius-indicator);
+  background-color: var(--cairn-accent-solid);
+  color: var(--cairn-accent-on-solid);
+}
+.lode-vim-block-caret-empty {
+  display: inline-block;
+  inline-size: 1ch;
+  block-size: var(--cairn-text-body-size);
+  vertical-align: text-bottom;
+}
+.lode-vim-indicator {
+  position: fixed;
+  inset-block-end: var(--cairn-space-3);
+  inset-inline-end: var(--cairn-space-3);
+  z-index: var(--cairn-layer-popup);
+  pointer-events: none;
+}

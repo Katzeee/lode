@@ -1,16 +1,19 @@
-// Purpose: Stores lightweight local UI preferences (such as `collapseHiddenFields`) with reactive React subscription and Node-safe fallback.
+// Purpose: Stores lightweight local UI preferences (`collapseHiddenFields`, `vimMode`) with reactive React subscription and Node-safe fallback.
 
 import { useSyncExternalStore } from "react";
 
 export type UiPreferences = Readonly<{
   /** Matches the reference `collapseHiddenFields` preference (default `false`: show hidden field buttons inline). */
   collapseHiddenFields: boolean;
+  /** Enables native Vim modal editing across Outline, Table, and Sidebar (default `false`). */
+  vimMode: boolean;
 }>;
 
 const STORAGE_KEY = "lode:ui-preferences:v1";
 
 const DEFAULT_PREFERENCES: UiPreferences = {
   collapseHiddenFields: false,
+  vimMode: false,
 };
 
 let currentPreferences: UiPreferences = loadInitialPreferences();
@@ -33,6 +36,7 @@ function loadInitialPreferences(): UiPreferences {
     const parsed = JSON.parse(raw) as Partial<UiPreferences> | null;
     return {
       collapseHiddenFields: parsed?.collapseHiddenFields === true,
+      vimMode: parsed?.vimMode === true,
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -48,7 +52,10 @@ function persistPreferences(next: UiPreferences): void {
 }
 
 function updatePreferences(next: UiPreferences): void {
-  if (next.collapseHiddenFields === currentPreferences.collapseHiddenFields) {
+  if (
+    next.collapseHiddenFields === currentPreferences.collapseHiddenFields &&
+    next.vimMode === currentPreferences.vimMode
+  ) {
     return;
   }
   currentPreferences = next;
@@ -68,6 +75,14 @@ export function setCollapseHiddenFields(collapse: boolean): void {
 
 export function toggleCollapseHiddenFields(): void {
   setCollapseHiddenFields(!currentPreferences.collapseHiddenFields);
+}
+
+export function setVimMode(enabled: boolean): void {
+  updatePreferences({ ...currentPreferences, vimMode: enabled });
+}
+
+export function toggleVimMode(): void {
+  setVimMode(!currentPreferences.vimMode);
 }
 
 /** Resets preferences to defaults (used by deterministic unit tests). */

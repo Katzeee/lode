@@ -7,6 +7,10 @@ import type { CommandTarget, RegistryCommandId } from "./commands/types.ts";
 import type { LineRange } from "./line-editor.tsx";
 import { dispatchSelectedRowsKeyDown } from "./outline-actions.ts";
 import { hasSelection, shouldClearSelectionOnFocusTarget, type OutlineSelection } from "./outline-selection.ts";
+import type { PaneNavigationModel } from "./pane-navigation.ts";
+import type { PaneSelectionOptions } from "./pane-rows-target.ts";
+import { createPaneVimSurface } from "./vim-pane-ops.ts";
+import type { VimOuterSurface } from "./vim-surface.ts";
 
 export function dismissTextCaret(): void {
   if (document.activeElement instanceof HTMLElement && document.activeElement.closest('[role="textbox"]') !== null) {
@@ -98,8 +102,12 @@ export function createPaneFocusScope(
     paneScopeId: string;
     host: CommandHostApi;
     replica: Workspace;
+    optionsRef: { current: PaneSelectionOptions };
+    getModel: () => PaneNavigationModel;
     getSelection: () => OutlineSelection;
+    setSelection: (next: OutlineSelection) => void;
     getFocusedPathKey: () => string | undefined;
+    setFocusedPathKey: (pathKey: string) => void;
     stepSelection: (fallbackPathKey: string, direction: "up" | "down") => boolean;
     navigateVertical: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
     clearSelection: () => void;
@@ -108,14 +116,18 @@ export function createPaneFocusScope(
     focusPane: () => boolean;
   }>,
 ): FocusScope<SurfaceScopeData> {
+  const vimSurface = buildPaneVimSurfaceForHook(args);
   const focusKey = () => {
     const sel = args.getSelection();
     return (sel.selection.kind === "items" ? sel.selection.focusKey : undefined) ?? args.getFocusedPathKey();
   };
   return {
     id: args.paneScopeId,
-    onKeyDown: (event) =>
-      dispatchSelectedRowsKeyDown(event, {
+    onKeyDown: (event) => {
+      if (args.host.vimHost.enabled && args.host.vimHost.handleKeyDown(event, { outer: vimSurface })) {
+        return true;
+      }
+      return dispatchSelectedRowsKeyDown(event, {
         hasSelection: hasSelection(args.getSelection()),
         stepSelection: (dir) => {
           const key = focusKey();
@@ -131,7 +143,8 @@ export function createPaneFocusScope(
         },
         executeSelectedCommand: (id: RegistryCommandId) =>
           args.host.executeCommand(id, args.buildRowsTarget(), args.replica),
-      }),
+      });
+    },
     onDeactivate: () => args.clearSelection(),
     data: {
       region: "main",
@@ -145,6 +158,38 @@ export function createPaneFocusScope(
       getReplica: () => args.replica,
       copySelectedRows: (event) => args.copyRows(event),
       clearSelection: args.clearSelection,
+      vimSurface,
     },
   };
+}
+
+/** Binds the Pane's live refs and callbacks to `createPaneVimSurface`. */
+export function buildPaneVimSurfaceForHook(
+  args: Readonly<{
+    optionsRef: { current: PaneSelectionOptions };
+    getModel: () => PaneNavigationModel;
+    getSelection: () => OutlineSelection;
+    setSelection: (next: OutlineSelection) => void;
+    getFocusedPathKey: () => string | undefined;
+    setFocusedPathKey: (pathKey: string) => void;
+  }>,
+): VimOuterSurface {
+  const { optionsRef } = args;
+  return createPaneVimSurface({
+    replica: optionsRef.current.replica,
+    paneRoot: optionsRef.current.paneRoot,
+    isTrashRoot: optionsRef.current.isTrashRoot,
+    closing: () => optionsRef.current.closing,
+    getModel: args.getModel,
+    getSelection: args.getSelection,
+    setSelection: args.setSelection,
+    getFocusedPathKey: args.getFocusedPathKey,
+    setFocusedPathKey: args.setFocusedPathKey,
+    directFocus: (node, offset, end, pathKey) => optionsRef.current.directFocus(node, offset, end, pathKey),
+    moveFocusVerticalPath: (pathKey, direction, range, fallbackPathKey) =>
+      optionsRef.current.moveFocusVerticalPath(pathKey, direction, range, fallbackPathKey),
+    focusPath: (pathKey, offset, end) => optionsRef.current.focusPath(pathKey, offset, end),
+    setExpanded: (pathKey, open) => optionsRef.current.setExpanded(pathKey, open),
+    history: (action) => optionsRef.current.history(action),
+  });
 }

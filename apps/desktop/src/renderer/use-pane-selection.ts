@@ -116,9 +116,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   const navigateVertical = useCallback(
     (fromPathKey: string, direction: "up" | "down", range: LineRange): boolean => {
       const target = resolvePaneVerticalTarget(replica, getModel(), fromPathKey, direction);
-      return target === undefined
-        ? false
-        : moveFocusVerticalPath(target.pathKey, direction, range, target.fallbackPathKey);
+      return target !== undefined && moveFocusVerticalPath(target.pathKey, direction, range, target.fallbackPathKey);
     },
     [getModel, moveFocusVerticalPath, replica],
   );
@@ -262,6 +260,12 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     [activatePane, getModel, paneRef],
   );
 
+  const getSelection = useCallback(() => selectionRef.current, []);
+  const getFocusedPathKey = useCallback(
+    () => resolveInnermostFocusedRowPathKey(paneRef.current) ?? focusedPathKeyRef.current,
+    [paneRef],
+  );
+
   useEffect(
     () =>
       host.scopeRegistry.register(
@@ -269,27 +273,25 @@ export function usePaneSelection(options: PaneSelectionOptions) {
           paneScopeId,
           host,
           replica,
-          getSelection: () => selectionRef.current,
-          getFocusedPathKey: () => resolveInnermostFocusedRowPathKey(paneRef.current) ?? focusedPathKeyRef.current,
+          optionsRef,
+          getModel,
+          getSelection,
+          setSelection: (next) => {
+            selectionRef.current = next;
+            setSelection(next);
+          },
+          getFocusedPathKey,
+          setFocusedPathKey: (pathKey) => void (focusedPathKeyRef.current = pathKey),
           stepSelection,
           navigateVertical,
-          clearSelection: clearRowSelection,
           buildRowsTarget,
           copyRows,
           focusPane,
+          clearSelection: clearRowSelection,
         }),
       ),
-    [
-      buildRowsTarget,
-      clearRowSelection,
-      copyRows,
-      focusPane,
-      host,
-      navigateVertical,
-      paneScopeId,
-      replica,
-      stepSelection,
-    ],
+    // prettier-ignore
+    [buildRowsTarget, clearRowSelection, copyRows, focusPane, getFocusedPathKey, getModel, getSelection, host, navigateVertical, options.isTrashRoot, paneRoot, paneScopeId, replica, stepSelection],
   );
 
   return useMemo(

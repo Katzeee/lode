@@ -32,10 +32,12 @@ export type PaneSelectionOptions = Readonly<{
   replica: Workspace;
   paneRoot: NodeAddress;
   paneRef: RefObject<HTMLDivElement | null>;
+  closing: boolean;
   isTrashRoot: boolean;
   focusController: FocusController;
   hiddenFieldCommands: HiddenFieldCommands;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
+  focusPath: (pathKey: string, offset: number, end?: number) => void;
   moveFocusVerticalPath: (
     pathKey: string,
     direction: "up" | "down",
@@ -50,6 +52,7 @@ export type PaneSelectionOptions = Readonly<{
   onOpenNode: (node: NodeAddress) => void;
   onZoomOut: () => void;
   onRestoreFromTrash: (node: NodeAddress) => void;
+  history: (action: "undo" | "redo") => boolean;
 }>;
 
 export type BuildPaneRowsTargetEnv = Readonly<{

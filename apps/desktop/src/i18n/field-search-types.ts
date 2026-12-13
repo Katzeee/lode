@@ -162,4 +162,12 @@ export type FieldAndSearchMessages = Readonly<{
   "nav.focusSidebar": string;
   "nav.focusMain": string;
   "nav.focusNextRegion": string;
+  "view.enableVimMode": string;
+  "view.disableVimMode": string;
+  "vim.modeNormal": string;
+  "vim.modeInsert": string;
+  "vim.modeVisual": string;
+  "vim.modeVisualLine": string;
+  "vim.modeOperator": string;
+  "vim.statusLabel": string;
 }>;

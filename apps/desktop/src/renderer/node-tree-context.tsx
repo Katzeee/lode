@@ -230,10 +230,12 @@ export function NodeTreeProvider({
     replica,
     paneRoot,
     paneRef,
+    closing,
     isTrashRoot,
     focusController: focus.focusController,
     hiddenFieldCommands: ephemeral.hiddenFieldCommands,
     directFocus: focus.directFocus,
+    focusPath: focus.focusPath,
     moveFocusVerticalPath: focus.moveFocusVerticalPath,
     resetGoal: focus.resetGoal,
     setExpanded: ephemeral.setExpanded,
@@ -243,6 +245,7 @@ export function NodeTreeProvider({
     onOpenNode: stableOpenNode,
     onZoomOut: stableZoomOut,
     onRestoreFromTrash: stableRestoreFromTrash,
+    history,
   });
 
   const value: NodeTreePane = useMemo(

@@ -22,7 +22,7 @@ type SearchPaletteItem = SuggestionItem & Readonly<{ hit: WindowSearchEntry }>;
 
 export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: SearchDialogProps) {
   const { t } = useI18n();
-  const { scopeRegistry, ui } = useCommandHost();
+  const { scopeRegistry, ui, vimHost } = useCommandHost();
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState<{ term: string; value: WindowSearch }>();
   const [selectionStatus, setSelectionStatus] = useState<"opening" | "notCaughtUp" | "gone">();
@@ -33,6 +33,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
 
   useEffect(() => {
     if (open) {
+      vimHost.onOverlayOpen();
       if (!wasOpenRef.current) {
         preOpenFocusRef.current = {
           el: document.activeElement instanceof HTMLElement ? document.activeElement : null,
@@ -47,7 +48,7 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
       requestAnimationFrame(() => restoreFocusAfterOverlay(saved.el, saved.region, scopeRegistry));
     }
     wasOpenRef.current = open;
-  }, [open, scopeRegistry]);
+  }, [open, scopeRegistry, vimHost]);
 
   useEffect(() => {
     if (!open) {
