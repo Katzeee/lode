@@ -12,7 +12,7 @@ import {
   querySidebarItems,
 } from "./sidebar-navigation.ts";
 import type { SidebarFocusedEntry } from "./sidebar-tree.tsx";
-import type { VimOuterItemAction, VimOuterSurface } from "./vim-surface.ts";
+import type { VimOuterActionOptions, VimOuterItemAction, VimOuterSurface } from "./vim-surface.ts";
 
 export type SidebarVimItemSnapshot = Readonly<{
   index: number;
@@ -67,8 +67,16 @@ export function createSidebarVimSurface(env: SidebarVimAdapterEnv): VimOuterSurf
     },
     enterVisualLine: () => false,
     swapVisualAnchor: () => false,
-    runItemOperator: (action: VimOuterItemAction): VimExecutionOutcome => ({
-      applied: action.operator === "delete" && env.readCurrent()?.canDelete === true && env.deleteCurrent(),
+    runItemOperator: (
+      action: VimOuterItemAction,
+      _controller,
+      options?: VimOuterActionOptions,
+    ): VimExecutionOutcome => ({
+      applied:
+        options?.fromVisualLine !== true &&
+        action.operator === "delete" &&
+        env.readCurrent()?.canDelete === true &&
+        env.deleteCurrent(),
     }),
     fold: (foldAction: VimFoldAction): boolean => {
       const state = env.readCurrent();

@@ -16,7 +16,7 @@ import { createTranslator } from "../i18n/index.ts";
 import { focusScopeRegionByDirection, type SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
 import { GLOBAL_COMMAND_TARGET, type CommandContext } from "./commands/types.ts";
-import { EMPTY_SELECTION, type OutlineSelection } from "./outline-selection.ts";
+import { EMPTY_SELECTION, toggleSelectedPath, type OutlineSelection } from "./outline-selection.ts";
 import { buildPaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
 import { readUiPreferences, resetUiPreferences, setVimMode, toggleVimMode } from "./ui-preferences.ts";
@@ -1322,6 +1322,170 @@ test("Undo recovers local focus when the focused row vanishes, and missing/stale
     focusedPathKey = undefined;
     press("G");
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), initial.at(-1));
+  } finally {
+    replica.close();
+  }
+});
+
+test("rejected Visual entry and VisualLineSession ownership block native-selection hijacking across Pane, Table, Horizontal Field, and Sidebar", () => {
+  const replica = Workspace.create(6n);
+  const home = replica.system.home;
+  try {
+    const initial = ["A\u{1f600}B", "Delta", "Golf", "Hotel", "India"];
+    for (const name of initial) {
+      replica.execute(createWithText, home, [{ insert: name }]);
+    }
+    const expanded = new Map<string, boolean>();
+    let selection: OutlineSelection = EMPTY_SELECTION;
+    let focusedPathKey: string | undefined;
+
+    const getModel = () => {
+      const built = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      return buildPaneNavigationModel([
+        { viewId: "outline:root", slot: "root", inTable: false, visible: built.visible, order: 0 },
+      ]);
+    };
+    const rootNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
+    const pathOf = (name: string) => getModel().all.find((entry) => plainText(entry.row.line.name) === name)!.pathKey;
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedPathKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      directFocus: (_node, _offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedPathKey = pathKey;
+        }
+      },
+      moveFocusVerticalPath: (pathKey) => {
+        focusedPathKey = pathKey;
+        return true;
+      },
+      focusPath: (pathKey) => {
+        focusedPathKey = pathKey;
+      },
+      setExpanded: (pathKey, open) => {
+        expanded.set(pathKey, open);
+      },
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (seq: string) => {
+      for (const ch of seq) {
+        host.handleKeyDown(key(ch), { outer });
+      }
+    };
+
+    // Seed register "a with Hotel and record a baseline lastChange (`Vd` then undo).
+    focusedPathKey = pathOf("Hotel");
+    press('"ayy');
+    focusedPathKey = pathOf("India");
+    press("Vd");
+    press("u");
+    deepStrictEqual(rootNames(), initial);
+    const savedUnnamed = host.controller.readRegister();
+    const savedRegA = host.controller.readRegister("a");
+    const savedLastChange = host.getState().lastChange;
+
+    // 1. Matrix: {missing caret, stale caret} x {no selection, native Ctrl+Click selection on Delta}.
+    const deltaKey = pathOf("Delta");
+    for (const caretState of [undefined, `${String(home)}/vanished-caret`]) {
+      for (const withNativeSelection of [false, true]) {
+        selection = withNativeSelection ? toggleSelectedPath(EMPTY_SELECTION, deltaKey) : EMPTY_SELECTION;
+        focusedPathKey = caretState;
+
+        // `V` must be rejected and stay in Normal; follow-up `d` must NOT delete Delta or emit visual delete.
+        press("V");
+        strictEqual(host.getMode(), "normal");
+        press("d");
+        strictEqual(host.getMode(), "operator-pending");
+        deepStrictEqual(rootNames(), initial);
+        host.handleKeyDown(key("Escape"), { outer });
+        strictEqual(host.getMode(), "normal");
+
+        // `V"aP`, `vd`, `dd`, `.`, `o`, `cc` must all leave document, registers, and lastChange untouched.
+        for (const seq of ['V"aP', "vd", "dd", ".", "o", "cc"]) {
+          selection = withNativeSelection ? toggleSelectedPath(EMPTY_SELECTION, deltaKey) : EMPTY_SELECTION;
+          focusedPathKey = caretState;
+          press(seq);
+          host.handleKeyDown(key("Escape"), { outer });
+          deepStrictEqual(rootNames(), initial);
+          deepStrictEqual(host.controller.readRegister(), savedUnnamed);
+          deepStrictEqual(host.controller.readRegister("a"), savedRegA);
+          deepStrictEqual(host.getState().lastChange, savedLastChange);
+          strictEqual(host.getMode(), "normal");
+        }
+      }
+    }
+
+    // 2. Defense-in-depth: VisualLineSession ownership rejects foreign OutlineSelection even if live caret exists and `fromVisualLine: true` is passed directly.
+    focusedPathKey = pathOf("Golf");
+    selection = toggleSelectedPath(EMPTY_SELECTION, deltaKey);
+    const directReject = outer.runItemOperator(
+      { type: "visual-operator", operator: "delete", linewise: true, count: 1, register: '"' },
+      host.controller,
+      { fromVisualLine: true },
+    );
+    strictEqual(directReject.applied, false);
+    deepStrictEqual(rootNames(), initial);
+
+    // Replacing an active Visual-Line selection externally (e.g. native Ctrl+Click) invalidates VisualLineSession ownership.
+    press("V");
+    strictEqual(host.getMode(), "visual-line");
+    selection = toggleSelectedPath(EMPTY_SELECTION, deltaKey);
+    press("d");
+    deepStrictEqual(rootNames(), initial);
+    strictEqual(host.getMode(), "normal");
+
+    // 3. Sidebar (`enterVisualLine: () => false`) rejects `V` and `v`, keeping Normal so follow-up `d` never deletes a Sidebar item.
+    const sidebarDeleted: string[] = [];
+    const sidebar = createSidebarVimSurface({
+      readCurrent: () => ({
+        index: 0,
+        count: 1,
+        expandable: false,
+        expanded: false,
+        hasParent: false,
+        canDelete: true,
+      }),
+      focusIndex: () => true,
+      focusParent: () => false,
+      setExpanded: () => false,
+      deleteCurrent: () => {
+        sidebarDeleted.push("Item");
+        return true;
+      },
+      history: () => false,
+    });
+    host.onRegionChange(outer);
+    for (const trigger of ["V", "v"]) {
+      host.handleKeyDown(key(trigger), { outer: sidebar });
+      strictEqual(host.getMode(), "normal");
+      host.handleKeyDown(key("d"), { outer: sidebar });
+      strictEqual(host.getMode(), "operator-pending");
+      deepStrictEqual(sidebarDeleted, []);
+      host.handleKeyDown(key("Escape"), { outer: sidebar });
+      strictEqual(host.getMode(), "normal");
+    }
+    strictEqual(
+      sidebar.runItemOperator(
+        { type: "visual-operator", operator: "delete", linewise: true, count: 1, register: '"' },
+        host.controller,
+        { fromVisualLine: true },
+      ).applied,
+      false,
+    );
+    deepStrictEqual(sidebarDeleted, []);
   } finally {
     replica.close();
   }

@@ -43,17 +43,28 @@ export type PaneVimAdapterEnv = Readonly<{
   history: (action: "undo" | "redo") => boolean;
 }>;
 
+type VisualLineSession = Readonly<{
+  originKey: string;
+  selection: OutlineSelection;
+}>;
+
 /** Creates a VimOuterSurface bound to one Pane (serving Outline and Table uniformly). */
 export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
   const isReadOnly = () => env.isTrashRoot || env.closing();
-  // Anchors the active Visual-Line session to the track chosen at `V` entry so extensions/contractions never switch tracks.
-  let visualTrackOriginKey: string | undefined;
+  // Owns the active Visual-Line session (track origin + exact OutlineSelection written by Vim) so native selections can never be hijacked.
+  let visualSession: VisualLineSession | undefined;
 
   /** Live caret row present in `model`; never falls back to `model.spine[0]`. */
   const liveCaretKey = (model: PaneNavigationModel): string | undefined => {
     const key = env.getFocusedPathKey();
     return key !== undefined && model.byPathKey.has(key) ? key : undefined;
   };
+
+  /** True only while a Vim Visual-Line session is active, holds a live caret, and still owns the Pane's item selection. */
+  const hasOwnedVisualSelection = (model: PaneNavigationModel): boolean =>
+    visualSession !== undefined &&
+    liveCaretKey(model) !== undefined &&
+    env.getSelection().selection === visualSession.selection.selection;
 
   /** Entry row for non-extending navigation motions (j/k/gg/G/nG) when the Pane has no live caret yet. */
   const navigationEntryKey = (model: PaneNavigationModel): string | undefined => {
@@ -83,14 +94,17 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
         ? undefined
         : { track, currentIndex: track.currentIndex, hadLiveCaret: live !== undefined };
     }
+    if (!hasOwnedVisualSelection(model)) {
+      visualSession = undefined;
+      return undefined;
+    }
     const curSel = env.getSelection();
     const anchorKey =
       (curSel.selection.kind === "items" ? curSel.selection.anchorKey : undefined) ?? liveCaretKey(model);
     const focusKey = visualHeadKey(model);
-    const originKey =
-      visualTrackOriginKey !== undefined && model.byPathKey.has(visualTrackOriginKey)
-        ? visualTrackOriginKey
-        : (anchorKey ?? focusKey);
+    const originKey = model.byPathKey.has(visualSession!.originKey)
+      ? visualSession!.originKey
+      : (anchorKey ?? focusKey);
     const track = resolvePaneTrack(env.replica, model, originKey);
     if (track === undefined || track.rows.length === 0) {
       return undefined;
@@ -111,25 +125,34 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       return false;
     }
     if (extend) {
+      if (!hasOwnedVisualSelection(model)) {
+        visualSession = undefined;
+        return false;
+      }
       const curSel = env.getSelection();
       const anchorKey =
         (curSel.selection.kind === "items" ? curSel.selection.anchorKey : undefined) ??
-        visualTrackOriginKey ??
+        visualSession!.originKey ??
         liveCaretKey(model) ??
         targetRow.pathKey;
       const anchorIndex = track.rows.findIndex((row) => row.pathKey === anchorKey);
-      if (anchorIndex >= 0) {
-        const from = Math.min(anchorIndex, targetIndex);
-        const to = Math.max(anchorIndex, targetIndex);
-        const keys = track.rows.slice(from, to + 1).map((row) => row.pathKey);
-        const direction = targetIndex >= anchorIndex ? "forward" : "backward";
-        env.setSelection(setItemSelection(curSel, keys, direction, anchorKey, targetRow.pathKey));
-        return true;
-      }
-      env.setSelection(selectPaneRange(env.replica, model, anchorKey, targetRow.pathKey, curSel));
+      const nextSel =
+        anchorIndex >= 0
+          ? setItemSelection(
+              curSel,
+              track.rows
+                .slice(Math.min(anchorIndex, targetIndex), Math.max(anchorIndex, targetIndex) + 1)
+                .map((r) => r.pathKey),
+              targetIndex >= anchorIndex ? "forward" : "backward",
+              anchorKey,
+              targetRow.pathKey,
+            )
+          : selectPaneRange(env.replica, model, anchorKey, targetRow.pathKey, curSel);
+      visualSession = { originKey: visualSession!.originKey, selection: nextSel };
+      env.setSelection(nextSel);
       return true;
     }
-    visualTrackOriginKey = undefined;
+    visualSession = undefined;
     if (hasSelection(env.getSelection())) {
       env.setSelection(clearSelection(env.getSelection()));
     }
@@ -141,13 +164,20 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     return true;
   };
 
+  const clearVisualOnApply = <T extends { applied: boolean }>(outcome: T): T => {
+    if (outcome.applied) {
+      visualSession = undefined;
+    }
+    return outcome;
+  };
+
   return {
     get readOnly() {
       return isReadOnly();
     },
     hasSelection: () => hasSelection(env.getSelection()),
     clearSelection: () => {
-      visualTrackOriginKey = undefined;
+      visualSession = undefined;
       if (hasSelection(env.getSelection())) {
         env.setSelection(clearSelection(env.getSelection()));
       }
@@ -189,14 +219,21 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     enterVisualLine: (): boolean => {
       const key = liveCaretKey(env.getModel());
       if (key === undefined) {
+        visualSession = undefined;
         return false;
       }
-      visualTrackOriginKey = key;
-      env.setSelection(selectSinglePath(key, env.getSelection()));
+      const nextSel = selectSinglePath(key, env.getSelection());
+      visualSession = { originKey: key, selection: nextSel };
+      env.setSelection(nextSel);
       env.setFocusedPathKey(key);
       return true;
     },
     swapVisualAnchor: (): boolean => {
+      const model = env.getModel();
+      if (!hasOwnedVisualSelection(model)) {
+        visualSession = undefined;
+        return false;
+      }
       const sel = env.getSelection();
       if (sel.selection.kind !== "items" || sel.selection.keys.size === 0) {
         return false;
@@ -205,58 +242,46 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       const anchor = sel.selection.anchorKey ?? keys[0]!;
       const focus = sel.selection.focusKey ?? keys.at(-1)!;
       const nextDir = sel.selection.direction === "backward" ? "forward" : "backward";
-      env.setSelection(setItemSelection(sel, keys, nextDir, focus, anchor));
+      const nextSel = setItemSelection(sel, keys, nextDir, focus, anchor);
+      visualSession = { originKey: visualSession!.originKey, selection: nextSel };
+      env.setSelection(nextSel);
       return true;
     },
     runItemOperator: (action, controller, options) => {
-      const outcome = runPaneItemOperator(
-        env,
-        liveCaretKey(env.getModel()),
-        isReadOnly(),
-        action,
-        controller,
-        options?.fromVisualLine === true,
+      const model = env.getModel();
+      return clearVisualOnApply(
+        runPaneItemOperator(
+          env,
+          liveCaretKey(model),
+          isReadOnly(),
+          action,
+          controller,
+          options?.fromVisualLine === true,
+          hasOwnedVisualSelection(model),
+        ),
       );
-      if (outcome.applied) {
-        visualTrackOriginKey = undefined;
-      }
-      return outcome;
     },
-    openRow: (placement, count, replayText) => {
-      if (isReadOnly()) {
-        return { applied: false };
-      }
-      const outcome = runPaneOpenRow(env, liveCaretKey(env.getModel()), placement, count, replayText);
-      if (outcome.applied) {
-        visualTrackOriginKey = undefined;
-      }
-      return outcome;
-    },
-    joinRows: (count) => {
-      if (isReadOnly()) {
-        return { applied: false };
-      }
-      const outcome = runPaneJoinRows(env, liveCaretKey(env.getModel()), count);
-      if (outcome.applied) {
-        visualTrackOriginKey = undefined;
-      }
-      return outcome;
-    },
+    openRow: (placement, count, replayText) =>
+      isReadOnly()
+        ? { applied: false }
+        : clearVisualOnApply(runPaneOpenRow(env, liveCaretKey(env.getModel()), placement, count, replayText)),
+    joinRows: (count) =>
+      isReadOnly() ? { applied: false } : clearVisualOnApply(runPaneJoinRows(env, liveCaretKey(env.getModel()), count)),
     pasteItems: (action, controller, options) => {
       if (isReadOnly()) {
         return { applied: false };
       }
-      const outcome = runPanePasteItems(
-        env,
-        liveCaretKey(env.getModel()),
-        action,
-        controller,
-        options?.fromVisualLine === true,
+      const model = env.getModel();
+      return clearVisualOnApply(
+        runPanePasteItems(
+          env,
+          liveCaretKey(model),
+          action,
+          controller,
+          options?.fromVisualLine === true,
+          hasOwnedVisualSelection(model),
+        ),
       );
-      if (outcome.applied) {
-        visualTrackOriginKey = undefined;
-      }
-      return outcome;
     },
     fold: (foldAction: VimFoldAction): boolean => runPaneFold(env, liveCaretKey(env.getModel()), foldAction),
     history: (kind: "undo" | "redo", count: number): boolean => {

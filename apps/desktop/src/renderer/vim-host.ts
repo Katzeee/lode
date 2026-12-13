@@ -268,22 +268,15 @@ export class DesktopVimHost {
         this.#settleInsertSession();
         return this.#runText(action, text);
       case "hybrid-vertical-move":
-        if (action.extend) {
-          return { applied: outer?.moveSpatial(action.direction, action.count, true) ?? false };
-        }
-        return action.count === 1 && (text?.moveWrappedVertical?.(action.direction, false) ?? false)
+        return !action.extend && action.count === 1 && (text?.moveWrappedVertical?.(action.direction, false) ?? false)
           ? { applied: true }
-          : { applied: outer?.moveSpatial(action.direction, action.count, false) ?? false };
+          : { applied: outer?.moveSpatial(action.direction, action.count, action.extend) ?? false };
       case "spatial-move":
         return { applied: outer?.moveSpatial(action.direction, action.count, action.extend) ?? false };
       case "goto-line":
         return { applied: outer?.gotoLine(action.line, action.extend) ?? false };
       case "enter-visual":
-        if (action.linewise) {
-          return { applied: outer?.enterVisualLine() ?? false };
-        }
-        outer?.clearSelection();
-        return this.#runText(action, text);
+        return action.linewise ? { applied: outer?.enterVisualLine() ?? false } : this.#runText(action, text);
       case "visual-swap-anchor":
         return this.#charVisual !== undefined
           ? this.#runText(action, text)
@@ -311,12 +304,11 @@ export class DesktopVimHost {
           : this.#runText(action, text);
       case "paste": {
         const entry = this.controller.readRegister(action.register);
-        if (entry === undefined) {
-          return { applied: false };
-        }
-        return entry.kind === "items"
-          ? (outer?.pasteItems?.(action, this.controller, { fromVisualLine: false }) ?? { applied: false })
-          : this.#runText(action, text);
+        return entry === undefined
+          ? { applied: false }
+          : entry.kind === "items"
+            ? (outer?.pasteItems?.(action, this.controller, { fromVisualLine: false }) ?? { applied: false })
+            : this.#runText(action, text);
       }
       case "text-motion":
       case "select-text-object":

@@ -206,13 +206,15 @@ export function resolveRowsForVisualAction(
   focusedKey: string | undefined,
   replayLineCount: number | undefined,
   fromVisualLine: boolean,
+  ownsVisualSelection: boolean,
 ): Readonly<{ rows: readonly TreeRow[]; visualLineCount: number }> {
   if (fromVisualLine) {
+    if (!ownsVisualSelection || focusedKey === undefined || !model.byPathKey.has(focusedKey)) {
+      return { rows: [], visualLineCount: 0 };
+    }
     const allRows = model.all.map((entry) => entry.row);
     const selected = resolveSelectedRows(pruneSelection(selection, allRows), allRows);
-    if (selected.length > 0) {
-      return { rows: selected, visualLineCount: selected.length };
-    }
+    return { rows: selected, visualLineCount: selected.length };
   }
   const track = resolvePaneTrack(replica, model, focusedKey);
   if (track === undefined || track.rows.length === 0) {

@@ -172,6 +172,9 @@ export function reconcileVimModeTransition(
   if (prevMode === "insert") {
     settleInsertSession();
   }
+  if (nextMode === "visual") {
+    outer?.clearSelection();
+  }
   if (nextMode === "normal") {
     clearCharVisual();
     outer?.clearSelection();
