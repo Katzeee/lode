@@ -3,7 +3,7 @@
 import type { Focus } from "./line-editor-events.ts";
 
 export type FocusHandler = (request: Focus) => void;
-export type WrappedVerticalStepper = (direction: "up" | "down") => boolean;
+export type WrappedVerticalStepper = (direction: "up" | "down", targetX?: number) => boolean;
 
 type Registration = Readonly<{
   pathKey: string;
@@ -118,8 +118,8 @@ export class FocusController {
   }
 
   /** Steps one soft-wrapped visual line inside a mounted editor at `pathKey`; returns false at the wrap boundary. */
-  stepWrappedVertical(pathKey: string, direction: "up" | "down"): boolean {
-    return this.#byPathKey.get(pathKey)?.stepWrapped?.(direction) ?? false;
+  stepWrappedVertical(pathKey: string, direction: "up" | "down", targetX?: number): boolean {
+    return this.#byPathKey.get(pathKey)?.stepWrapped?.(direction, targetX) ?? false;
   }
 
   /** Cancels a queued focus request when the user manually moves focus elsewhere. */

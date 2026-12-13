@@ -2091,6 +2091,7 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
       captureVerticalGoal: (range) => {
         sharedGoal ??= { column: range.start };
       },
+      getVerticalGoalX: () => (sharedGoal === undefined ? undefined : sharedGoal.column * 10),
       resetGoal: () => {
         sharedGoal = undefined;
       },
@@ -2141,6 +2142,10 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
           caretHead = head;
         },
         replaceRange: () => false,
+        readDisplayGoal: () => {
+          const col = focusedSiteKey === wrappedKey ? caretHead % 10 : caretHead;
+          return { column: col, caretX: col * 10 };
+        },
         moveWrappedVertical: (dir) => stepWrappedOnKey(focusedSiteKey!, dir),
       };
     };
@@ -2185,6 +2190,175 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
     strictEqual(focusedSiteKey, wrappedKey);
     strictEqual(wrapLine, 2);
     strictEqual(caretHead, 21);
+
+    // 4. Crossing out of a wrapped node via chained `gj gj gj` vs counted `3gj` lands on the exact same column of `After`,
+    //    and reversing from line 2 via `gk gk` vs `2gk` lands on the exact same column of the row above.
+    focusedSiteKey = wrappedKey;
+    wrapLine = 0;
+    caretHead = 0;
+    sharedGoal = undefined;
+    press("0lgjgjgj");
+    strictEqual(focusedSiteKey, afterKey);
+    strictEqual(caretHead, 1);
+
+    focusedSiteKey = wrappedKey;
+    wrapLine = 0;
+    caretHead = 0;
+    sharedGoal = undefined;
+    press("0l3gj");
+    strictEqual(focusedSiteKey, afterKey);
+    strictEqual(caretHead, 1);
+
+    focusedSiteKey = wrappedKey;
+    wrapLine = 0;
+    caretHead = 0;
+    sharedGoal = undefined;
+    press("0lgjgkgk");
+    strictEqual(focusedSiteKey, roleKey);
+    strictEqual(caretHead, 1);
+
+    focusedSiteKey = wrappedKey;
+    wrapLine = 0;
+    caretHead = 0;
+    sharedGoal = undefined;
+    press("0lgj2gk");
+    strictEqual(focusedSiteKey, roleKey);
+    strictEqual(caretHead, 1);
+  } finally {
+    replica.close();
+  }
+});
+
+test("G from a table virtual New row jumps to outer TailNote regardless of entry column while j/k preserves sticky column", () => {
+  const replica = Workspace.create(1n);
+  try {
+    const home = replica.system.home;
+    const grid = replica.execute(createWithText, home, [{ insert: "Grid" }])!;
+    const t3 = replica.execute(createWithText, grid, [{ insert: "T3" }])!;
+    const statusTuple = replica.execute(createTuple, t3, { name: "Status" }, "Closed")!;
+    const statusFieldId = replica.readOutline(t3).rows[0]!.definition as NodeId;
+    const closed = replica.readOutline(statusTuple).rows[0]!.node;
+    const tail = replica.execute(createWithText, home, [{ insert: "TailNote" }])!;
+    replica.execute(setViewType, grid, "table");
+
+    const rootPath = [stableAddressKey(replica, home)];
+    const rootKey = pathKeyOf(rootPath);
+    const gridPath = extendPath(rootPath, stableAddressKey(replica, grid));
+    const gridKey = pathKeyOf(gridPath);
+    const tailKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, tail)));
+    const expanded = new Map([[gridKey, true]]);
+    const rootVisible = buildOutlineTree(replica, home, expanded, { rootPath }).visible.filter(
+      (row) => !row.pathKey.startsWith(`${gridKey}/`),
+    );
+    const tableVisible = buildOutlineTree(replica, grid, new Map(), { rootPath: gridPath }).visible;
+    const t3Row = tableVisible[0]!;
+    const statusSlot = `cell:${statusFieldId}` as const;
+    const statusTuplePath = extendPath(extendPath(t3Row.path, statusSlot), stableAddressKey(replica, statusTuple));
+    const closedKey = pathKeyOf(extendPath(statusTuplePath, stableAddressKey(replica, closed)));
+    const newRowKey = `__lode_draft__:${gridKey}`;
+
+    const getModel = () =>
+      buildPaneNavigationModel(
+        [
+          { viewId: "root", rootPathKey: rootKey, slot: "root", inTable: false, visible: rootVisible, order: 0 },
+          {
+            viewId: "table",
+            hostRowPathKey: gridKey,
+            rootPathKey: gridKey,
+            slot: "child-view",
+            inTable: true,
+            tableColumns: [statusFieldId],
+            visible: tableVisible,
+            order: 1,
+          },
+          {
+            viewId: "cell-status",
+            hostRowPathKey: t3Row.pathKey,
+            slot: statusSlot,
+            inTable: true,
+            visible: buildOutlineTree(replica, statusTuple, new Map(), { rootPath: statusTuplePath }).visible,
+            order: 2,
+          },
+        ],
+        [
+          {
+            siteKey: newRowKey,
+            anchorPathKey: gridKey,
+            placement: "after-children",
+            kind: "draft",
+            order: 3,
+          },
+        ],
+      );
+
+    let focusedSiteKey: string | undefined = closedKey;
+    let caretHead = 0;
+    let selection: OutlineSelection = EMPTY_SELECTION;
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedSiteKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedSiteKey = pathKey;
+      },
+      directFocus: (_node, offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedSiteKey = pathKey;
+        }
+        caretHead = offset;
+      },
+      moveFocusVerticalPath: (pathKey) => {
+        focusedSiteKey = pathKey;
+        return true;
+      },
+      focusPath: (pathKey, offset) => {
+        focusedSiteKey = pathKey;
+        caretHead = offset;
+      },
+      setExpanded: () => undefined,
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const activeText = (): VimTextSurface | undefined => {
+      const entry = focusedSiteKey === undefined ? undefined : getModel().byPathKey.get(focusedSiteKey);
+      if (entry === undefined) {
+        return undefined;
+      }
+      return {
+        id: focusedSiteKey!,
+        writable: true,
+        read: () => ({ text: plainText(entry.row.line.name), anchor: caretHead, head: caretHead }),
+        setSelection: (_a, head) => {
+          caretHead = head;
+        },
+        replaceRange: () => false,
+      };
+    };
+
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (seq: string) => {
+      for (const ch of seq) {
+        host.handleKeyDown(key(ch), { text: activeText(), outer });
+      }
+    };
+
+    // Entering `New row` from `Closed` keeps sticky column for `k`...
+    press("j");
+    strictEqual(focusedSiteKey, newRowKey);
+    press("k");
+    strictEqual(focusedSiteKey, closedKey);
+
+    // ...while `j G` from `Closed` lands on `TailNote` (outer Pane end), NEVER back on `Closed`.
+    press("jG");
+    strictEqual(focusedSiteKey, tailKey);
   } finally {
     replica.close();
   }

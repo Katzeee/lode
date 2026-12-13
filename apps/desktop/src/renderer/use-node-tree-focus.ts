@@ -57,6 +57,10 @@ export function useNodeTreeFocus({
   const captureVerticalGoal = useCallback((range: LineRange) => {
     goalColumn.current ??= { x: range.caretX, column: range.start };
   }, []);
+  const getVerticalGoalX = useCallback((): number | undefined => {
+    const goal = goalColumn.current;
+    return goal === undefined ? undefined : goal.stickyEnd ? 1e6 : goal.x;
+  }, []);
 
   const directFocus = useCallback(
     (
@@ -138,7 +142,7 @@ export function useNodeTreeFocus({
         goal.x = undefined;
       }
       const offset = goal.stickyEnd ? Number.MAX_SAFE_INTEGER : goal.column;
-      const targetX = goal.stickyEnd ? undefined : goal.x;
+      const targetX = goal.stickyEnd || options?.verticalMode === "logical" ? undefined : goal.x;
       const focused = focusController.focusNow({
         key: leafKeyOf(pathKey),
         pathKey,
@@ -201,6 +205,7 @@ export function useNodeTreeFocus({
     resetGoal,
     setGoalStickyEnd,
     captureVerticalGoal,
+    getVerticalGoalX,
     activateDraft,
     clearDraft,
   };

@@ -30,7 +30,7 @@ export function readVimCaretOffset(text: VimTextSurface | undefined): number | u
   return clampNormalOffset(snap.text, snap.head);
 }
 
-/** Executes `gj` / `gk` by stepping soft-wrapped visual lines one by one before crossing to adjacent Pane sites. */
+/** Executes `gj` / `gk` by sharing one display-line goal across wrapped steps and adjacent Pane site crossings. */
 export function dispatchVimDisplayVerticalMove(
   action: Extract<VimAction, { type: "display-vertical-move" }>,
   text: VimTextSurface | undefined,
@@ -41,18 +41,20 @@ export function dispatchVimDisplayVerticalMove(
       applied: outer?.moveSpatial(action.direction, action.count, true, readVimCaretOffset(text)) ?? false,
     };
   }
-  const initialOffset = readVimCaretOffset(text);
+  const rawGoal =
+    text?.readDisplayGoal?.() ?? (text === undefined ? undefined : { column: readVimCaretOffset(text) ?? 0 });
+  const targetX = outer?.captureDisplayGoal?.(rawGoal);
   let remaining = Math.max(1, action.count);
   let moved = false;
-  while (remaining > 0 && text?.moveWrappedVertical?.(action.direction, false) === true) {
+  while (remaining > 0 && text?.moveWrappedVertical?.(action.direction, false, targetX) === true) {
     remaining--;
     moved = true;
   }
   if (remaining > 0) {
     const crossed =
       outer?.moveDisplayVertical !== undefined
-        ? outer.moveDisplayVertical(action.direction, remaining, initialOffset)
-        : (outer?.moveSpatial(action.direction, remaining, false, initialOffset) ?? false);
+        ? outer.moveDisplayVertical(action.direction, remaining, rawGoal)
+        : (outer?.moveSpatial(action.direction, remaining, false, rawGoal?.column) ?? false);
     moved = crossed || moved;
   }
   return { applied: moved };

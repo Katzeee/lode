@@ -294,13 +294,14 @@ export function buildPaneVimSurfaceForHook(
     getNavLane: args.getNavLane,
     setNavLane: args.setNavLane,
     captureVerticalGoal: (range) => optionsRef.current.captureVerticalGoal(range),
+    getVerticalGoalX: () => optionsRef.current.getVerticalGoalX(),
     resetGoal: () => optionsRef.current.resetGoal(),
     setGoalStickyEnd: () => optionsRef.current.setGoalStickyEnd(),
     directFocus: (node, offset, end, pathKey) => optionsRef.current.directFocus(node, offset, end, pathKey),
     moveFocusVerticalPath: (pathKey, direction, range, fallbackPathKey, options) =>
       optionsRef.current.moveFocusVerticalPath(pathKey, direction, range, fallbackPathKey, options),
-    stepWrappedVertical: (pathKey, direction) =>
-      optionsRef.current.focusController.stepWrappedVertical(pathKey, direction),
+    stepWrappedVertical: (pathKey, direction, targetX) =>
+      optionsRef.current.focusController.stepWrappedVertical(pathKey, direction, targetX),
     focusPath: (pathKey, offset, end, options) => optionsRef.current.focusPath(pathKey, offset, end, options),
     setExpanded: (pathKey, open) => optionsRef.current.setExpanded(pathKey, open),
     activateSite: args.activateSite,

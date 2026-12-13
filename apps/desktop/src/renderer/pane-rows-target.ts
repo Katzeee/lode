@@ -51,6 +51,7 @@ export type PaneSelectionOptions = Readonly<{
     options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
   ) => boolean;
   captureVerticalGoal: (range: LineRange) => void;
+  getVerticalGoalX: () => number | undefined;
   resetGoal: () => void;
   setGoalStickyEnd: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;

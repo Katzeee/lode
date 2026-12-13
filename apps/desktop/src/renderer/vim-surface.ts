@@ -25,6 +25,11 @@ export type VimCharVisualRange = {
   head: number;
 };
 
+export type VimDisplayGoal = Readonly<{
+  column: number;
+  caretX?: number;
+}>;
+
 /** Text-editing capability provided by a focused LineEditor (ProseMirror in browser or CRDT-backed in tests). */
 export type VimTextSurface = Readonly<{
   /** Stable identity of the editor/row owning this text surface (occurrence pathKey or editor symbol). */
@@ -38,8 +43,10 @@ export type VimTextSurface = Readonly<{
   setSelection: (anchor: number, head: number) => void;
   /** Atomically replaces UTF-16 `[from, to)` with `insertText` and places caret at `caretOffset`. */
   replaceRange: (from: number, to: number, insertText: string, caretOffset: number) => boolean;
+  /** Reads the visual-line column and screen X on demand for `gj`/`gk` display-line goal sharing (never called on blur). */
+  readDisplayGoal?: () => VimDisplayGoal;
   /** Moves within wrapped visual lines if possible; returns false when already at the top/bottom wrap boundary. */
-  moveWrappedVertical?: (direction: "up" | "down", extend: boolean) => boolean;
+  moveWrappedVertical?: (direction: "up" | "down", extend: boolean, targetX?: number) => boolean;
   hasActivePopup?: () => boolean;
   dismissPopup?: () => boolean;
 }>;
@@ -68,7 +75,8 @@ export type VimOuterSurface = Readonly<{
   hasSelection: () => boolean;
   clearSelection: () => void;
   moveSpatial: (direction: NavDirection, count: number, extend: boolean, caretOffset?: number) => boolean;
-  moveDisplayVertical?: (direction: "up" | "down", count: number, caretOffset?: number) => boolean;
+  moveDisplayVertical?: (direction: "up" | "down", count: number, goal?: VimDisplayGoal) => boolean;
+  captureDisplayGoal?: (goal: VimDisplayGoal | undefined) => number | undefined;
   moveWord?: (motion: VimWordMotion, count: number, text: VimTextSurface) => boolean;
   moveTree?: (motion: VimTreeMotion, count: number, extend: boolean, caretOffset?: number) => boolean;
   onHorizontalTextMove?: (kind: "reset" | "sticky-end") => void;

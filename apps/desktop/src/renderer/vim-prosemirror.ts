@@ -97,6 +97,31 @@ export function resolveVerticalFocusPos(
     : undefined;
 }
 
+function findDisplayLineStart(view: EditorView, pos: number, lineTop: number): number {
+  const maxPos = Math.max(1, view.state.doc.content.size - 1);
+  let lineStart = Math.min(maxPos, Math.max(1, pos));
+  while (lineStart < maxPos && view.coordsAtPos(lineStart).top < lineTop - 2) {
+    lineStart++;
+  }
+  while (lineStart > 1 && view.coordsAtPos(lineStart - 1).top >= lineTop - 2) {
+    lineStart--;
+  }
+  return lineStart;
+}
+
+/** Reads the active caret's visual-line column and screen X for `gj`/`gk` display-line goal sharing. */
+export function readProseMirrorDisplayGoal(view: EditorView): Readonly<{ column: number; caretX?: number }> {
+  const maxPos = Math.max(1, view.state.doc.content.size - 1);
+  const clamped = Math.min(maxPos, Math.max(1, view.state.selection.head));
+  try {
+    const coords = view.coordsAtPos(clamped);
+    const lineStart = findDisplayLineStart(view, clamped, coords.top);
+    return { column: Math.max(0, clamped - lineStart), caretX: coords.left };
+  } catch {
+    return { column: Math.max(0, clamped - 1) };
+  }
+}
+
 /** Resolves a character column onto the last soft-wrapped visual line of `view` when entering from below (`gk` / display `up`). */
 export function resolveBottomDisplayLinePos(view: EditorView, column: number): number | undefined {
   const maxPos = Math.max(1, view.state.doc.content.size - 1);
@@ -110,14 +135,8 @@ export function resolveBottomDisplayLinePos(view: EditorView, column: number): n
       return undefined;
     }
     const midY = (last.top + last.bottom) / 2;
-    let lineStart = view.posAtCoords({ left: first.left, top: midY })?.pos ?? maxPos;
-    lineStart = Math.min(maxPos, Math.max(1, lineStart));
-    while (lineStart < maxPos && view.coordsAtPos(lineStart).top < last.top - 2) {
-      lineStart++;
-    }
-    while (lineStart > 1 && view.coordsAtPos(lineStart - 1).top >= last.top - 2) {
-      lineStart--;
-    }
+    const seed = view.posAtCoords({ left: first.left, top: midY })?.pos ?? maxPos;
+    const lineStart = findDisplayLineStart(view, seed, last.top);
     return Math.min(maxPos, lineStart + Math.max(0, column));
   } catch {
     return undefined;
@@ -129,6 +148,7 @@ export function stepProseMirrorWrappedVertical(
   view: EditorView,
   direction: "up" | "down",
   clampNormal = true,
+  targetX?: number,
 ): boolean {
   if (view.endOfTextblock(direction)) {
     return false;
@@ -138,7 +158,7 @@ export function stepProseMirrorWrappedVertical(
     const coords = view.coordsAtPos(view.state.selection.head);
     const lineHeight = Math.max(12, coords.bottom - coords.top);
     const probeY = direction === "down" ? coords.bottom + lineHeight * 0.5 : coords.top - lineHeight * 0.5;
-    const resolved = view.posAtCoords({ left: coords.left, top: probeY });
+    const resolved = view.posAtCoords({ left: targetX ?? coords.left, top: probeY });
     if (resolved === null) {
       return false;
     }
@@ -199,7 +219,9 @@ export function createProseMirrorVimTextSurface(
       view.dispatch(tr.setSelection(TextSelection.create(tr.doc, nextCaret, nextCaret)).scrollIntoView());
       return true;
     },
-    moveWrappedVertical: (direction: "up" | "down") => stepProseMirrorWrappedVertical(view, direction, true),
+    readDisplayGoal: () => readProseMirrorDisplayGoal(view),
+    moveWrappedVertical: (direction, _extend, targetX) =>
+      stepProseMirrorWrappedVertical(view, direction, true, targetX),
     hasActivePopup: popup.hasActivePopup,
     dismissPopup: popup.dismissPopup,
   };

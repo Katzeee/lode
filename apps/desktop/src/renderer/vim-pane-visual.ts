@@ -25,6 +25,7 @@ export type PaneVimAdapterEnv = Readonly<{
   getNavLane?: () => PaneNavLane | undefined;
   setNavLane?: (lane: PaneNavLane | undefined) => void;
   captureVerticalGoal?: (range: LineRange) => void;
+  getVerticalGoalX?: () => number | undefined;
   resetGoal?: () => void;
   setGoalStickyEnd?: () => void;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
@@ -35,7 +36,7 @@ export type PaneVimAdapterEnv = Readonly<{
     fallbackPathKey?: string,
     options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
   ) => boolean;
-  stepWrappedVertical?: (pathKey: string, direction: "up" | "down") => boolean;
+  stepWrappedVertical?: (pathKey: string, direction: "up" | "down", targetX?: number) => boolean;
   focusPath: (
     pathKey: string,
     offset: number,
@@ -62,23 +63,25 @@ export function resolveVisualOrNavTrack(
     visualHeadKey: string | undefined;
     visualSession: VisualLineSession | undefined;
     hasOwnedVisual: boolean;
-    stickyLane: PaneNavLane | undefined;
   }>,
 ): Readonly<{ track: PaneTrack; currentIndex: number }> | undefined {
   if (!extend) {
     const anchorKey = args.liveCaretKey ?? args.entryKey;
     const site = anchorKey === undefined ? undefined : model.sitesByKey.get(anchorKey);
-    let anchorRowKey: string | undefined;
-    if (anchorKey !== undefined && model.byPathKey.has(anchorKey)) {
-      anchorRowKey = anchorKey;
-    } else if (site !== undefined && model.byPathKey.has(site.hostRowPathKey)) {
-      anchorRowKey = site.hostRowPathKey;
-    } else if (site?.kind === "aux" && model.byPathKey.has(site.aux.anchorPathKey)) {
-      anchorRowKey = site.aux.anchorPathKey;
-    } else if (site !== undefined) {
-      anchorRowKey = model.spine[0]?.pathKey;
+    if (site?.kind === "aux" && site.aux.placement !== "side-slot") {
+      return model.spine.length === 0
+        ? undefined
+        : { track: { rows: model.spine.map((entry) => entry.row), currentIndex: 0 }, currentIndex: 0 };
     }
-    const track = resolvePaneTrack(env.replica, model, anchorRowKey, args.stickyLane);
+    const anchorRowKey =
+      anchorKey === undefined
+        ? undefined
+        : model.byPathKey.has(anchorKey)
+          ? anchorKey
+          : site !== undefined && model.byPathKey.has(site.hostRowPathKey)
+            ? site.hostRowPathKey
+            : undefined;
+    const track = resolvePaneTrack(env.replica, model, anchorRowKey);
     return track === undefined ? undefined : { track, currentIndex: track.currentIndex };
   }
   if (!args.hasOwnedVisual || args.visualSession === undefined) {

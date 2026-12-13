@@ -60,7 +60,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       ? sel.selection.focusKey
       : liveCaretKey(model);
   };
-  const resolveTrack = (model: PaneNavigationModel, extend: boolean, useStickyLane: boolean) => {
+  const resolveTrack = (model: PaneNavigationModel, extend: boolean) => {
     const owned = hasOwnedVisualSelection(model);
     if (extend && !owned) {
       visualSession = undefined;
@@ -71,7 +71,6 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       visualHeadKey: visualHeadKey(model),
       visualSession,
       hasOwnedVisual: owned,
-      stickyLane: useStickyLane ? nav.readLane() : undefined,
     });
   };
   const extendVisualToRow = (model: PaneNavigationModel, track: PaneTrack, targetKey: string): boolean => {
@@ -97,9 +96,11 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     direction: "up" | "down",
     caretOffset: number | undefined,
     verticalMode: "logical" | "display" = "logical",
+    caretX?: number,
+    crossedLane = false,
   ): boolean => {
     clearIfSelected();
-    nav.captureGoal(caretOffset);
+    nav.captureGoal(caretOffset, caretX);
     const col = nav.verticalGoalCol(caretOffset);
     env.setFocusedPathKey(targetKey);
     if (model.sitesByKey.get(targetKey)?.kind === "aux") {
@@ -107,8 +108,9 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       return true;
     }
     if (
-      !env.moveFocusVerticalPath(targetKey, direction, { start: col, end: col }, fallbackKey, {
+      !env.moveFocusVerticalPath(targetKey, direction, { start: col, end: col, caretX }, fallbackKey, {
         clampNormal: true,
+        ignoreTargetX: crossedLane,
         verticalMode,
       })
     ) {
@@ -131,6 +133,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     }
     clearIfSelected();
     nav.resetGoal();
+    nav.writeLane(laneOfPaneSite(model, targetRow.pathKey));
     env.setFocusedPathKey(targetRow.pathKey);
     env.focusPath(targetRow.pathKey, 0, undefined, { clampNormal: true });
     return true;
@@ -140,6 +143,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     env,
     readLane: nav.readLane,
     writeLane: nav.writeLane,
+    getGoalX: nav.getGoalX,
     resetGoal: nav.resetGoal,
     clearVisual: () => void (visualSession = undefined),
     liveSiteKey,
@@ -147,7 +151,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     visualHeadKey,
     focusSiteVertical,
     extendVisualToKey: (model, targetKey) => {
-      const resolved = resolveTrack(model, true, false);
+      const resolved = resolveTrack(model, true);
       return resolved !== undefined && extendVisualToRow(model, resolved.track, targetKey);
     },
   };
@@ -186,20 +190,21 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       if (!extend && (direction === "up" || direction === "down")) {
         return runPaneVerticalStepMove(navCallbacks, model, direction, steps, caretOffset);
       }
-      const resolved = resolveTrack(model, extend, !extend);
+      const resolved = resolveTrack(model, extend);
       if (resolved === undefined || resolved.track.rows.length === 0) {
         return false;
       }
       const targetIndex = resolveSpatialTrackTargetIndex(resolved.track, resolved.currentIndex, direction, steps);
       return targetIndex !== undefined && moveToTrackIndex(model, resolved.track, targetIndex, extend);
     },
-    moveDisplayVertical: (direction, count, caretOffset) =>
-      runPaneDisplayVerticalMove(navCallbacks, env.getModel(), direction, Math.max(1, count), caretOffset),
+    moveDisplayVertical: (direction, count, goal) =>
+      runPaneDisplayVerticalMove(navCallbacks, env.getModel(), direction, Math.max(1, count), goal),
+    captureDisplayGoal: (goal) => nav.captureDisplayGoal(goal),
     moveWord: (motion, count, text) => runPaneWordMove(navCallbacks, motion, count, text),
     moveTree: (motion, count, extend, caretOffset) => runPaneTreeMove(navCallbacks, motion, count, extend, caretOffset),
     gotoLine: (line: number, extend: boolean): boolean => {
       const model = env.getModel();
-      const resolved = resolveTrack(model, extend, !extend);
+      const resolved = resolveTrack(model, extend);
       return (
         resolved !== undefined &&
         resolved.track.rows.length > 0 &&

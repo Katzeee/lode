@@ -244,6 +244,7 @@ export function NodeTreeProvider({
     focusPath: focus.focusPath,
     moveFocusVerticalPath: focus.moveFocusVerticalPath,
     captureVerticalGoal: focus.captureVerticalGoal,
+    getVerticalGoalX: focus.getVerticalGoalX,
     resetGoal: focus.resetGoal,
     setGoalStickyEnd: focus.setGoalStickyEnd,
     setExpanded: ephemeral.setExpanded,
