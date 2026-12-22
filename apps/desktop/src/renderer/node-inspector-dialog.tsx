@@ -7,7 +7,7 @@ import {
   Callout,
   Card,
   Chip,
-  Code,
+  CodeBlock,
   Dialog,
   Flex,
   Heading,
@@ -199,7 +199,7 @@ export function NodeInspectorDialog({ replica, node, onSelectInspectNode, onClos
                 <Heading as="h3" size="label">
                   {t("debug.inspectorFacts")}
                 </Heading>
-                <Code block>{formatJson(facts)}</Code>
+                <CodeBlock>{formatJson(facts)}</CodeBlock>
               </Flex>
             </Card>
           </Flex>
