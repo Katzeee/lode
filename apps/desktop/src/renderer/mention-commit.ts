@@ -124,7 +124,9 @@ export type GateContainer = Readonly<{ contains(target: Node | null): boolean }>
 export type PendingMentionGateOptions = Readonly<{
   sourceEditor: GateContainer | null | undefined;
   popupPanel: GateContainer | null | undefined;
-  onEscape: () => void;
+  /** Called on `Escape` or outside `mousedown`/`touchstart` to cancel the wait and dismiss the popup. */
+  onDismiss: () => void;
+  /** Called on `compositionstart`, external `focusout`, or safety timeout to abort the wait. */
   onCancel: () => void;
   /** Injectable capture target for DOM-free tests; defaults to `document` in browser environments. */
   eventTarget?: Pick<EventTarget, "addEventListener">;
@@ -188,8 +190,9 @@ export function isFocusWithinPendingOwner(
  * waits for authoritative search results, matching the reference system's `waitForChoice`:
  * - Events inside the source editor or popup are blocked (`Escape` cancels and dismisses;
  *   `compositionstart` cancels).
- * - Events outside (e.g. clicking another outline row) pass through so focus change cleanly blurs
- *   and cancels the session without ever letting stale results steal focus or mutate after close.
+ * - Outside `mousedown`/`touchstart` cancels and dismisses without preventing default so clicks
+ *   on non-focus-stealing controls (e.g. another row's expand chevron) still execute cleanly with
+ *   zero writes to the original row.
  */
 export function attachPendingMentionGate(options: PendingMentionGateOptions): () => void {
   const target = options.eventTarget ?? (typeof document === "undefined" ? undefined : document);
@@ -214,13 +217,17 @@ export function attachPendingMentionGate(options: PendingMentionGateOptions): ()
     }
     const node = eventNodeTarget(event.target);
     if (!isInContainers(node)) {
+      if (event.type === "mousedown" || event.type === "touchstart") {
+        dispose();
+        options.onDismiss();
+      }
       return;
     }
     event.preventDefault();
     event.stopPropagation();
     if (event.type === "keydown" && "key" in event && (event as KeyboardEvent).key === "Escape") {
       dispose();
-      options.onEscape();
+      options.onDismiss();
     }
   };
 

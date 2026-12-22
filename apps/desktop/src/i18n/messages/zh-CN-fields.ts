@@ -159,6 +159,7 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "mention.empty": "没有匹配的节点",
   "mention.recentEmpty": "输入关键词以搜索或创建节点",
   "mention.loading": "正在搜索节点…",
+  "mention.resolving": "正在匹配引用… 按 Esc 取消",
   "mention.unavailable": "搜索索引暂不可用",
   "mention.create": (name) => `新建“${name}”`,
   "nav.focusSidebar": "聚焦侧栏",

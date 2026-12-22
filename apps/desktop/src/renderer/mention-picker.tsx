@@ -159,10 +159,12 @@ export function InlineMentionPopup({
     }
   };
 
+  const visibleItems = pendingAccept ? [] : items;
+
   const controller = useSuggestionList({
-    items,
+    items: visibleItems,
     sessionKey,
-    defaultActiveId,
+    defaultActiveId: pendingAccept ? null : defaultActiveId,
     keyBindings: MENTION_KEY_BINDINGS,
     onAccept: (item, modifiers) => {
       if (pendingAcceptRef.current !== undefined) {
@@ -201,7 +203,7 @@ export function InlineMentionPopup({
           sourceEditor,
           popupPanel: panelRef.current,
           onCancel: cancelPendingAccept,
-          onEscape: dismissPopup,
+          onDismiss: dismissPopup,
         });
         const pending: PendingAcceptState = { abort, disposeGate, sourceEditor };
         pendingAcceptRef.current = pending;
@@ -260,12 +262,13 @@ export function InlineMentionPopup({
     if (panelRef.current !== null) {
       positionInlinePopup(panelRef.current, session.anchor);
     }
-  }, [session, items.length]);
+  }, [session, visibleItems.length]);
 
-  const emptyLabel =
-    trimmed === ""
+  const emptyLabel = pendingAccept
+    ? t("mention.resolving")
+    : trimmed === ""
       ? t("mention.recentEmpty")
-      : loading || pendingAccept
+      : loading
         ? t("mention.loading")
         : result?.status === "unavailable"
           ? t("mention.unavailable")
@@ -276,7 +279,7 @@ export function InlineMentionPopup({
       controller={controller}
       emptyLabel={emptyLabel}
       heading={trimmed === "" ? t("mention.recentHeading") : t("mention.pickerHeading")}
-      items={items}
+      items={visibleItems}
       label={t("mention.pickerLabel")}
       panelRef={panelRef}
       renderItem={renderNodePickerItem}

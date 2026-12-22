@@ -161,6 +161,7 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
   "mention.empty": "No matching nodes",
   "mention.recentEmpty": "Type to search or create a node",
   "mention.loading": "Searching nodes…",
+  "mention.resolving": "Resolving mention… Press Esc to cancel",
   "mention.unavailable": "Search index unavailable",
   "mention.create": (name) => `Create "${name}"`,
   "nav.focusSidebar": "Focus sidebar",

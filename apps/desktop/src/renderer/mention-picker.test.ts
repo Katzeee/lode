@@ -596,15 +596,15 @@ test("session-bound pending mention gate blocks source-editor mutations, cancels
     return { defaultPrevented: event.defaultPrevented, stopped };
   };
 
-  let escaped = 0;
+  let dismissedByGate = 0;
   let cancelled = 0;
   const dispose = attachPendingMentionGate({
     sourceEditor,
     popupPanel,
     eventTarget: bus,
     timeoutMs: 5000,
-    onEscape: () => {
-      escaped += 1;
+    onDismiss: () => {
+      dismissedByGate += 1;
     },
     onCancel: () => {
       cancelled += 1;
@@ -617,10 +617,9 @@ test("session-bound pending mention gate blocks source-editor mutations, cancels
   deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "Enter" }), { defaultPrevented: true, stopped: true });
   deepStrictEqual(dispatchOn("mousedown", popupNode), { defaultPrevented: true, stopped: true });
 
-  // Clicking Row 2 outside the source editor and popup passes through freely so focus can move and blur Row 1.
-  deepStrictEqual(dispatchOn("mousedown", row2Node), { defaultPrevented: false, stopped: false });
+  // Non-pointer events targeting Row 2 pass through without cancelling.
   deepStrictEqual(dispatchOn("keydown", row2Node, { key: "?" }), { defaultPrevented: false, stopped: false });
-  strictEqual(escaped, 0);
+  strictEqual(dismissedByGate, 0);
   strictEqual(cancelled, 0);
 
   // Focus moving from source editor to popup does not cancel, while moving to Row 2 cancels and disposes immediately.
@@ -632,21 +631,44 @@ test("session-bound pending mention gate blocks source-editor mutations, cancels
   deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "!" }), { defaultPrevented: false, stopped: false });
   dispose();
 
-  // Escape inside source editor cancels and invokes onEscape.
+  // Outside mousedown/touchstart (e.g. clicking another row's non-focus-stealing expand chevron)
+  // cancels and dismisses without preventing default so the clicked control executes normally.
+  for (const outsideType of ["mousedown", "touchstart"] as const) {
+    const before: number = dismissedByGate;
+    const disposeOutside = attachPendingMentionGate({
+      sourceEditor,
+      popupPanel,
+      eventTarget: bus,
+      timeoutMs: 5000,
+      onDismiss: () => {
+        dismissedByGate += 1;
+      },
+      onCancel: () => {
+        cancelled += 1;
+      },
+    });
+    deepStrictEqual(dispatchOn(outsideType, row2Node), { defaultPrevented: false, stopped: false });
+    strictEqual(dismissedByGate, before + 1);
+    deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "!" }), { defaultPrevented: false, stopped: false });
+    disposeOutside();
+  }
+
+  // Escape inside source editor cancels and invokes onDismiss.
+  const beforeEsc = dismissedByGate;
   const disposeEsc = attachPendingMentionGate({
     sourceEditor,
     popupPanel,
     eventTarget: bus,
     timeoutMs: 5000,
-    onEscape: () => {
-      escaped += 1;
+    onDismiss: () => {
+      dismissedByGate += 1;
     },
     onCancel: () => {
       cancelled += 1;
     },
   });
   deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "Escape" }), { defaultPrevented: true, stopped: true });
-  strictEqual(escaped, 1);
+  strictEqual(dismissedByGate, beforeEsc + 1);
   deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "!" }), { defaultPrevented: false, stopped: false });
   disposeEsc();
 
@@ -656,8 +678,8 @@ test("session-bound pending mention gate blocks source-editor mutations, cancels
     popupPanel,
     eventTarget: bus,
     timeoutMs: 5000,
-    onEscape: () => {
-      escaped += 1;
+    onDismiss: () => {
+      dismissedByGate += 1;
     },
     onCancel: () => {
       cancelled += 1;
@@ -674,7 +696,7 @@ test("session-bound pending mention gate blocks source-editor mutations, cancels
       popupPanel,
       eventTarget: bus,
       timeoutMs: 15,
-      onEscape: () => undefined,
+      onDismiss: () => undefined,
       onCancel: () => {
         cancelled += 1;
         resolve();
@@ -683,6 +705,8 @@ test("session-bound pending mention gate blocks source-editor mutations, cancels
   });
   strictEqual(cancelled, 3);
   deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "!" }), { defaultPrevented: false, stopped: false });
+  ok(tEn("mention.resolving").includes("Esc"));
+  ok(tZh("mention.resolving").includes("Esc"));
 
   // 2. handleMentionKeyDown blocks all keys while `pendingAccept` is active except Escape (which dismisses).
   let dismissed = 0;
