@@ -70,14 +70,29 @@ export function claimInlineCompletionSession(
   return active === undefined || (sessionId !== undefined && active.sessionId !== sessionId) ? undefined : active;
 }
 
-/** Positions a caret-anchored floating popup within viewport bounds, flipping above the caret when needed. */
+const INLINE_POPUP_DEFAULT_MAX_HEIGHT = 288;
+
+/**
+ * Positions a caret-anchored floating popup within viewport bounds, deciding above-vs-below placement
+ * from the popup's max height (rather than its fluctuating current item count) so typing never flips
+ * the popup back and forth across the caret.
+ */
 export function positionInlinePopup(panel: HTMLElement, anchor: InlineAnchorRect): void {
   const margin = 8;
   const width = panel.offsetWidth || 288;
   const height = panel.offsetHeight || 200;
+  const computedMaxHeight = Number.parseFloat(getComputedStyle(panel).maxHeight);
+  const flipHeight =
+    Number.isFinite(computedMaxHeight) && computedMaxHeight > 0
+      ? Math.max(height, computedMaxHeight)
+      : Math.max(height, INLINE_POPUP_DEFAULT_MAX_HEIGHT);
   const left = Math.max(margin, Math.min(anchor.left, window.innerWidth - width - margin));
   const below = anchor.bottom + 4;
-  const top = below + height <= window.innerHeight - margin ? below : Math.max(margin, anchor.top - height - 4);
+  const fitsBelow = below + flipHeight <= window.innerHeight - margin;
+  const spaceAbove = anchor.top - 4 - margin;
+  const spaceBelow = window.innerHeight - margin - below;
+  const placeBelow = fitsBelow || spaceBelow >= spaceAbove;
+  const top = placeBelow ? below : Math.max(margin, anchor.top - height - 4);
   panel.style.left = `${String(left)}px`;
   panel.style.top = `${String(top)}px`;
 }

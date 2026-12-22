@@ -1,24 +1,23 @@
 // Purpose: Provides the inline `#` supertag completion popup and shared daemon tag query hooks.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { addressKey, tagFromText, type NodeAddress, type NodeId, type SearchEntry, type Workspace } from "@lode/core";
+import { addressKey, tagFromText, type NodeAddress, type SearchEntry, type Workspace } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
 import { Icon, SuggestionList, useSuggestionList, type SuggestionKeyboardEvent } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
 import { useJapaneseReaderRevision } from "./japanese-reader.ts";
-import { renderNodePickerItem, supertagPickerVisual, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
+import { renderNodePickerItem } from "./node-picker-item.tsx";
+import { buildTagOptions } from "./tag-picker-data.ts";
 import {
   positionInlinePopup,
   type InlineCompletionAccepted,
   type InlineCompletionSession,
 } from "./use-inline-completion-host.ts";
-import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
-export type TagOption = NodePickerSuggestionItem &
-  (Readonly<{ kind: "existing"; node: NodeId }> | Readonly<{ kind: "create"; name: string }>);
+export { buildTagOptions, type TagOption } from "./tag-picker-data.ts";
 
 export function useTagQuery(
   open: boolean,
@@ -26,10 +25,12 @@ export function useTagQuery(
   replica: Workspace,
   host: NodeAddress | undefined,
   query: string,
-): { result: SearchResult | undefined; loading: boolean } {
+): { result: SearchResult | undefined; previousEntries: readonly SearchEntry[] | undefined; loading: boolean } {
   const hostKey = host === undefined ? "" : addressKey(host);
+  const scopeKey = `${replica.id}:${hostKey}`;
   const [state, setState] = useState<{ key: string; result: SearchResult }>();
-  const requestKey = `${replica.id}:${hostKey}:${query}`;
+  const [lastReady, setLastReady] = useState<{ scope: string; entries: readonly SearchEntry[] }>();
+  const requestKey = `${scopeKey}:${query}`;
 
   useEffect(() => {
     if (!open || host === undefined) {
@@ -43,6 +44,9 @@ export function useTagQuery(
         return;
       }
       setState({ key: requestKey, result });
+      if (result.status === "ready" && result.kind === "tags") {
+        setLastReady({ scope: scopeKey, entries: result.entries });
+      }
       if (result.status === "rebuilding" || result.status === "notCaughtUp") {
         timer = setTimeout(() => void load(), 150);
       }
@@ -52,55 +56,14 @@ export function useTagQuery(
       lifetime.abort();
       clearTimeout(timer);
     };
-  }, [open, sessions, replica, host, query, requestKey]);
+  }, [open, sessions, replica, host, query, scopeKey, requestKey]);
 
   const matched = state?.key === requestKey ? state.result : undefined;
   return {
     result: matched,
+    previousEntries: lastReady?.scope === scopeKey ? lastReady.entries : undefined,
     loading: open && (matched === undefined || matched.status === "rebuilding" || matched.status === "notCaughtUp"),
   };
-}
-
-export function buildTagOptions(
-  replica: Workspace,
-  host: NodeAddress,
-  query: string,
-  result: SearchResult | undefined,
-  formatCreate: (name: string) => string,
-): TagOption[] {
-  const trimmed = query.trim();
-  const normalized = trimmed.toLowerCase();
-  let entries: SearchEntry[] = [];
-  let canCreate = false;
-  if (result?.status === "ready" && result.kind === "tags") {
-    entries = result.entries;
-    canCreate = result.canCreate;
-  } else if (result?.status === "unavailable") {
-    const suggested = replica.readLocalTextTagSuggestions(host, query, 20);
-    entries = suggested.entries;
-    canCreate = suggested.canCreate && trimmed !== "";
-  }
-  const options: TagOption[] = entries.map((entry) => ({
-    id: entry.node,
-    label: entry.name,
-    nodeVisual: supertagPickerVisual(entry.name, entry.node),
-    kind: "existing",
-    node: entry.node,
-  }));
-  const existingNames = new Set([
-    ...entries.map((entry) => entry.name.trim().toLowerCase()),
-    ...replica.readNodeHeader(host).tags.map((tag) => plainText(tag.name).trim().toLowerCase()),
-  ]);
-  if (canCreate && trimmed !== "" && !existingNames.has(normalized)) {
-    options.push({
-      id: "__create__",
-      label: formatCreate(trimmed),
-      leading: <Icon glyph={Plus} size="xs" />,
-      kind: "create",
-      name: trimmed,
-    });
-  }
-  return options;
 }
 
 type InlineTagPopupProps = Readonly<{
@@ -124,8 +87,16 @@ export function InlineTagPopup({
   useJapaneseReaderRevision();
   const panelRef = useRef<HTMLDivElement>(null);
   const query = session.trigger.query;
-  const { result, loading } = useTagQuery(true, sessions, replica, session.host, query);
-  const items = buildTagOptions(replica, session.host, query, result, (name) => t("tag.create", name));
+  const { result, previousEntries, loading } = useTagQuery(true, sessions, replica, session.host, query);
+  const items = buildTagOptions(
+    replica,
+    session.host,
+    query,
+    result,
+    (name) => t("tag.create", name),
+    previousEntries,
+    <Icon glyph={Plus} size="xs" />,
+  );
 
   const controller = useSuggestionList({
     items,

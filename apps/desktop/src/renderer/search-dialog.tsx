@@ -8,7 +8,12 @@ import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { restoreFocusAfterOverlay, type FocusRegionKind } from "./command-host-types.ts";
 import type { GlobalRecentNode } from "./navigation-history.ts";
-import { resolveRecentSearchItems, type RecentSearchEntry } from "./search-recents.ts";
+import {
+  resolveRecentSearchItems,
+  resolveSearchDialogView,
+  type RecentSearchEntry,
+  type WindowSearchEntry,
+} from "./search-recents.ts";
 import { supertagHueByName } from "./supertag-hue.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -20,8 +25,6 @@ type SearchDialogProps = Readonly<{
   onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
 }>;
 
-type WindowSearchEntry = WindowSearch["entries"][number];
-
 type SearchPaletteItem = SuggestionItem & (Readonly<{ kind: "hit"; hit: WindowSearchEntry }> | RecentSearchEntry);
 
 export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], onSelectNode }: SearchDialogProps) {
@@ -29,6 +32,7 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
   const { scopeRegistry, ui, vimHost } = useCommandHost();
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState<{ term: string; value: WindowSearch }>();
+  const [lastEntries, setLastEntries] = useState<readonly WindowSearchEntry[]>();
   const [selectionStatus, setSelectionStatus] = useState<"opening" | "notCaughtUp" | "gone">();
   const opening = useRef<AbortController | undefined>(undefined);
   const preOpenFocusRef = useRef<Readonly<{ el: HTMLElement | null; region?: FocusRegionKind }>>({ el: null });
@@ -47,6 +51,7 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
       }
       setQuery("");
       setResponse(undefined);
+      setLastEntries(undefined);
     } else if (wasOpenRef.current && !selectedHitRef.current) {
       const saved = preOpenFocusRef.current;
       requestAnimationFrame(() => restoreFocusAfterOverlay(saved.el, saved.region, scopeRegistry));
@@ -69,6 +74,8 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
   useEffect(() => {
     setSelectionStatus(undefined);
     if (!open || query.trim() === "") {
+      setResponse(undefined);
+      setLastEntries(undefined);
       return;
     }
     const lifetime = new AbortController();
@@ -77,6 +84,9 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
       const value = await sessions.searchNodes(query, 16, lifetime.signal);
       if (!lifetime.signal.aborted) {
         setResponse({ term: query, value });
+        if (!value.unavailable && (!value.pending || value.entries.length > 0)) {
+          setLastEntries(value.entries);
+        }
         if (value.pending) {
           timer = setTimeout(() => void load(), 200);
         }
@@ -91,13 +101,10 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
   }, [open, query, sessions]);
 
   const isEmptyQuery = query.trim() === "";
-  const current = response?.term === query ? response.value : undefined;
-  const results = useMemo(() => current?.entries ?? [], [current]);
-  const emptyKey = current?.unavailable
-    ? "search.unavailable"
-    : !isEmptyQuery && (current === undefined || current.pending)
-      ? "search.waiting"
-      : "search.empty";
+  const { entries: results, emptyKey } = useMemo(
+    () => resolveSearchDialogView(query, response, lastEntries),
+    [query, response, lastEntries],
+  );
 
   const items = useMemo<readonly SearchPaletteItem[]>(() => {
     if (isEmptyQuery) {
@@ -194,6 +201,7 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
   return (
     <CommandPalette
       emptyLabel={t(emptyKey)}
+      height="fixed"
       items={items}
       label={t("search.title")}
       leading={<Icon glyph={Search} size="sm" />}

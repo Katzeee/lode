@@ -17,7 +17,7 @@ import {
 import type { Response, SearchRequest, SearchResult, WorkspaceRequest } from "@lode/daemon/protocol";
 import type { StoredSnapshot } from "@lode/store/snapshot";
 import type { Desktop, WorkspaceConnection } from "../bridge.ts";
-import { resolveRecentSearchItems } from "./search-recents.ts";
+import { resolveRecentSearchItems, resolveSearchDialogView, type WindowSearchEntry } from "./search-recents.ts";
 import { PERSISTENT_FAILURE_THRESHOLD, WorkspaceSession, type SaveStatus } from "./session.ts";
 import { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -293,6 +293,37 @@ test("WorkspaceSessions.searchNodes merges across mounted workspaces by unified 
     deepStrictEqual(
       afterRemoveB.map((item) => item.node),
       [noteA],
+    );
+
+    // Stale-while-revalidate Cmd+S view retains prior search hits while the next query is in flight,
+    // switching to empty only when a settled search returns zero hits.
+    const hitA: WindowSearchEntry = {
+      workspace: daemonA.authority.id,
+      version: wsA.version(),
+      node: noteA,
+      name: "Alpha Note",
+      tags: [],
+      isSupertag: false,
+      rank: { tier: 3, score: 10 },
+    };
+    deepStrictEqual(resolveSearchDialogView("a", undefined, undefined), { entries: [], emptyKey: "search.waiting" });
+    deepStrictEqual(
+      resolveSearchDialogView("ab", { term: "a", value: { entries: [hitA], pending: false, unavailable: false } }, [
+        hitA,
+      ]),
+      { entries: [hitA], emptyKey: "search.waiting" },
+    );
+    deepStrictEqual(
+      resolveSearchDialogView("abz", { term: "abz", value: { entries: [], pending: false, unavailable: false } }, [
+        hitA,
+      ]),
+      { entries: [], emptyKey: "search.empty" },
+    );
+    deepStrictEqual(
+      resolveSearchDialogView("abz", { term: "abz", value: { entries: [], pending: false, unavailable: true } }, [
+        hitA,
+      ]),
+      { entries: [], emptyKey: "search.unavailable" },
     );
   } finally {
     sessions.forceClose();

@@ -3,9 +3,43 @@
 import { sameAddress, type NodeId, type Workspace } from "@lode/core";
 import type { GlobalRecentNode } from "./navigation-history.ts";
 import { plainText } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
+import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
 
 const MAX_RECENT_RESULTS = 30;
+
+export type WindowSearchEntry = WindowSearch["entries"][number];
+
+export type SearchDialogView = Readonly<{
+  entries: readonly WindowSearchEntry[];
+  emptyKey: "search.unavailable" | "search.waiting" | "search.empty";
+}>;
+
+/**
+ * Stale-while-revalidate view resolver for `Cmd+S` (aligned with the reference system's `KX` / `SERP`):
+ * keeps the last ready search results visible while subsequent queries debounce or run so the palette
+ * never flashes back to `"Searching…"` on every keystroke, switching to empty state only when a settled
+ * search yields zero hits or no previous results exist yet.
+ */
+export function resolveSearchDialogView(
+  query: string,
+  response: Readonly<{ term: string; value: WindowSearch }> | undefined,
+  lastEntries: readonly WindowSearchEntry[] | undefined,
+): SearchDialogView {
+  if (query.trim() === "") {
+    return { entries: [], emptyKey: "search.empty" };
+  }
+  const current = response?.term === query ? response.value : undefined;
+  if (current?.unavailable) {
+    return { entries: [], emptyKey: "search.unavailable" };
+  }
+  if (current !== undefined && (!current.pending || current.entries.length > 0)) {
+    return { entries: current.entries, emptyKey: "search.empty" };
+  }
+  return {
+    entries: lastEntries !== undefined && lastEntries.length > 0 ? lastEntries : [],
+    emptyKey: "search.waiting",
+  };
+}
 
 export type RecentSearchEntry = Readonly<{
   id: string;

@@ -93,7 +93,7 @@ export function InlineMentionPopup({
     session.parent,
     query,
   );
-  const recentNodes = trimmed === "" ? recentNodesFor(replica.id) : [];
+  const recentNodes = recentNodesFor(replica.id);
   const { items, defaultActiveId } = buildMentionOptions(
     replica,
     session.host,
@@ -279,6 +279,7 @@ export function InlineMentionPopup({
       controller={controller}
       emptyLabel={emptyLabel}
       heading={trimmed === "" ? t("mention.recentHeading") : t("mention.pickerHeading")}
+      height="fixed"
       items={visibleItems}
       label={t("mention.pickerLabel")}
       panelRef={panelRef}

@@ -7,6 +7,7 @@ import {
   clearSearchExpansionCache,
   completeInlineMention,
   create,
+  createSupertag,
   createTuple,
   deleteOccurrence,
   editLineText,
@@ -38,6 +39,7 @@ import { selectReusableMentionQuery, type ActiveMentionQuery } from "./use-menti
 import { recentNodesForWorkspace, recordRecentNode, type RecentNodesByWorkspace } from "./navigation-history.ts";
 import { readOutlineRowState } from "./outline-row-reads.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
+import { buildTagOptions } from "./tag-picker-data.ts";
 
 const tEn = createTranslator("en");
 const tZh = createTranslator("zh-CN");
@@ -73,13 +75,39 @@ test("buildMentionOptions orders [Create, ...matches] with defaultActiveId on fi
     );
     strictEqual(empty.defaultActiveId, exact);
 
-    // Non-empty query while in-flight with no previous entries offers Create.
+    // Non-empty query while in-flight with no previous entries offers Create; with recent nodes it retains matching recents instead of flashing down to Create alone.
     const inflight = buildMentionOptions(w, host, home, "Al", undefined, [], tEn);
     deepStrictEqual(
       inflight.items.map((item) => item.id),
       [MENTION_CREATE_ID],
     );
     strictEqual(inflight.defaultActiveId, MENTION_CREATE_ID);
+    const inflightFromRecent = buildMentionOptions(
+      w,
+      host,
+      home,
+      "Al",
+      undefined,
+      recentNodesForWorkspace(recents, w.id, home),
+      tEn,
+    );
+    deepStrictEqual(
+      inflightFromRecent.items.map((item) => item.id),
+      [MENTION_CREATE_ID, exact, prefix],
+    );
+    strictEqual(inflightFromRecent.defaultActiveId, exact);
+
+    // `#` tag completion retains matching previousEntries while in-flight instead of flashing empty.
+    const projectTag = w.execute(createSupertag, "Project");
+    const taskTag = w.execute(createSupertag, "Task");
+    const retainedTags = buildTagOptions(w, host, "Pro", undefined, (name) => tEn("tag.create", name), [
+      { node: projectTag, name: "Project", tags: [], isSupertag: true },
+      { node: taskTag, name: "Task", tags: [], isSupertag: true },
+    ]);
+    deepStrictEqual(
+      retainedTags.map((item) => item.id),
+      [projectTag, "__create__"],
+    );
 
     // Refining `@Al` -> `@Ali` while daemon is in-flight retains still-matching `Alice` as defaultActiveId.
     const previousEntries = [

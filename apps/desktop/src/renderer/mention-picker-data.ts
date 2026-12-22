@@ -94,6 +94,11 @@ export function buildMentionOptions(
     const retained = replica.readInlineMentionSuggestions(host, query, previousEntries, MENTION_LIMIT, parent);
     entries = retained.entries;
     canCreate = retained.canCreate;
+  } else if (recentNodes.length > 0) {
+    const recentSeed = replica.readRecentInlineMentionSuggestions(host, recentNodes, MENTION_LIMIT, parent).entries;
+    const retained = replica.readInlineMentionSuggestions(host, query, recentSeed, MENTION_LIMIT, parent);
+    entries = retained.entries;
+    canCreate = retained.canCreate;
   } else {
     canCreate = replica.canMentionFromText(host, undefined, parent);
   }
