@@ -8,7 +8,7 @@ import { NodeInspectorDialog } from "./node-inspector-dialog.tsx";
 import { AliasDialog, type AliasEditTarget } from "./reference-dialogs.tsx";
 import { CreateSupertagDialog } from "./schema-panel.tsx";
 import { InlineTagPopup } from "./tag-picker.tsx";
-import type { InlineCompletionAccepted, InlineCompletionSession } from "./use-inline-completion-host.ts";
+import type { InlineCompletionAccepted, InlineCompletionHostState } from "./use-inline-completion-host.ts";
 import { runsTextLength } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -19,16 +19,16 @@ export type ScopedDebugInspector = Readonly<{ replica: Workspace; node: NodeAddr
 type OutlineOverlaysProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: Workspace;
-  inlineCompletionReplica: Workspace;
-  inlineCompletion: InlineCompletionSession | undefined;
+  inlineCompletion: InlineCompletionHostState | undefined;
   recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
   addTag: ScopedAddTag | undefined;
   alias: ScopedAlias | undefined;
   createSupertagReplica: Workspace | undefined;
   debugInspector: ScopedDebugInspector | undefined;
   inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
-  onInlineCompletionAccepted: (result: InlineCompletionAccepted) => void;
-  onDismissInlineCompletion: () => void;
+  onInlineCompletionAccepted: (result: InlineCompletionAccepted, sessionId?: symbol) => void;
+  onDismissInlineCompletion: (sessionId?: symbol) => void;
+  isInlineSessionActive?: (sessionId: symbol) => boolean;
   onClearAddTag: () => void;
   onClearAlias: () => void;
   onClearDebugInspector: () => void;
@@ -40,7 +40,6 @@ type OutlineOverlaysProps = Readonly<{
 export function OutlineOverlays({
   sessions,
   replica,
-  inlineCompletionReplica,
   inlineCompletion,
   recentNodesFor,
   addTag,
@@ -50,6 +49,7 @@ export function OutlineOverlays({
   inlineKeyHandlerRef,
   onInlineCompletionAccepted,
   onDismissInlineCompletion,
+  isInlineSessionActive,
   onClearAddTag,
   onClearAlias,
   onClearDebugInspector,
@@ -61,23 +61,26 @@ export function OutlineOverlays({
   const debugReplica = debugInspector?.replica ?? replica;
   return (
     <>
-      {inlineCompletion?.trigger.kind === "tag" ? (
+      {inlineCompletion?.session.trigger.kind === "tag" ? (
         <InlineTagPopup
           keyHandlerRef={inlineKeyHandlerRef}
-          onAccepted={onInlineCompletionAccepted}
-          onDismiss={onDismissInlineCompletion}
-          replica={inlineCompletionReplica}
-          session={inlineCompletion}
+          onAccepted={(result) => onInlineCompletionAccepted(result, inlineCompletion.sessionId)}
+          onDismiss={() => onDismissInlineCompletion(inlineCompletion.sessionId)}
+          replica={inlineCompletion.replica}
+          session={inlineCompletion.session}
           sessions={sessions}
         />
-      ) : inlineCompletion?.trigger.kind === "mention" ? (
+      ) : inlineCompletion?.session.trigger.kind === "mention" ? (
         <InlineMentionPopup
+          isSessionActive={
+            isInlineSessionActive === undefined ? undefined : () => isInlineSessionActive(inlineCompletion.sessionId)
+          }
           keyHandlerRef={inlineKeyHandlerRef}
-          onAccepted={onInlineCompletionAccepted}
-          onDismiss={onDismissInlineCompletion}
+          onAccepted={(result) => onInlineCompletionAccepted(result, inlineCompletion.sessionId)}
+          onDismiss={() => onDismissInlineCompletion(inlineCompletion.sessionId)}
           recentNodesFor={recentNodesFor}
-          replica={inlineCompletionReplica}
-          session={inlineCompletion}
+          replica={inlineCompletion.replica}
+          session={inlineCompletion.session}
           sessions={sessions}
         />
       ) : null}

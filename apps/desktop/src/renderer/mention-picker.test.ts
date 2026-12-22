@@ -21,7 +21,11 @@ import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import { createTranslator } from "../i18n/index.ts";
 import { watchWorkspacesForHanText } from "./japanese-reader.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
-import { commitDetachedMentionAcceptance, resolveAuthoritativeMentionChoice } from "./mention-commit.ts";
+import {
+  attachPendingMentionGate,
+  isEventWithinPendingOwner,
+  resolveAuthoritativeMentionChoice,
+} from "./mention-commit.ts";
 import {
   buildMentionOptions,
   handleMentionKeyDown,
@@ -30,6 +34,7 @@ import {
   resolveFreshDefaultMentionChoice,
   resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
+import { selectReusableMentionQuery, type ActiveMentionQuery } from "./use-mention-query.ts";
 import { recentNodesForWorkspace, recordRecentNode, type RecentNodesByWorkspace } from "./navigation-history.ts";
 import { readOutlineRowState } from "./outline-row-reads.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
@@ -567,79 +572,185 @@ test("first live Han edit triggers Japanese reader warming and authoritative Ent
   }
 });
 
-test("consumed in-flight Enter reuses the active query, preserves trailing typing (`Meet @Ali` + Enter + `!` -> `Meet [Alice]!`), and aborts cleanly if `@Ali` is edited", async () => {
-  const w = Workspace.create(3n, { name: "DetachedEnter" });
-  try {
-    const { home } = w.system;
-    const alice = w.execute(create, home)!;
-    w.execute(editText, alice, [{ insert: "Alice" }]);
-    const host = w.execute(create, home)!;
-    w.execute(editText, host, [{ insert: "Meet @Ali" }]);
+test("session-bound pending mention gate blocks source-editor mutations, cancels on Escape/IME/focusout, allows outside clicks, and reuses active rebuilding retries", async () => {
+  // 1. Capture-phase gate mirrors reference `waitForChoice`: blocks source editor + popup events,
+  // lets outside clicks through, cancels on Escape / compositionstart / external focusout / timeout.
+  const bus = new EventTarget();
+  const sourceNode = new EventTarget();
+  const popupNode = new EventTarget();
+  const row2Node = new EventTarget();
+  const sourceEditor = { contains: (node: Node | null) => node === (sourceNode as unknown as Node) };
+  const popupPanel = { contains: (node: Node | null) => node === (popupNode as unknown as Node) };
 
-    // Share one deferred in-flight Daemon query (simulating 160ms latency) between list and Enter.
-    const deferred = Promise.withResolvers<SearchResult>();
-    let extraSearchCalls = 0;
-    const commitPromise = commitDetachedMentionAcceptance({
-      sessions: {
-        searchMentions: () => {
-          extraSearchCalls += 1;
-          return Promise.resolve({ status: "unavailable" });
-        },
+  const dispatchOn = (type: string, target: EventTarget, extra: Record<string, unknown> = {}) => {
+    const event = new Event(type, { cancelable: true, bubbles: true });
+    Object.defineProperty(event, "target", { value: target });
+    for (const [key, value] of Object.entries(extra)) {
+      Object.defineProperty(event, key, { value });
+    }
+    let stopped = false;
+    event.stopPropagation = () => {
+      stopped = true;
+    };
+    bus.dispatchEvent(event);
+    return { defaultPrevented: event.defaultPrevented, stopped };
+  };
+
+  let escaped = 0;
+  let cancelled = 0;
+  const dispose = attachPendingMentionGate({
+    sourceEditor,
+    popupPanel,
+    eventTarget: bus,
+    timeoutMs: 5000,
+    onEscape: () => {
+      escaped += 1;
+    },
+    onCancel: () => {
+      cancelled += 1;
+    },
+  });
+
+  // Typing `!`, repeated Enter, beforeinput, and popup clicks inside gated containers are blocked.
+  deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "!" }), { defaultPrevented: true, stopped: true });
+  deepStrictEqual(dispatchOn("beforeinput", sourceNode), { defaultPrevented: true, stopped: true });
+  deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "Enter" }), { defaultPrevented: true, stopped: true });
+  deepStrictEqual(dispatchOn("mousedown", popupNode), { defaultPrevented: true, stopped: true });
+
+  // Clicking Row 2 outside the source editor and popup passes through freely so focus can move and blur Row 1.
+  deepStrictEqual(dispatchOn("mousedown", row2Node), { defaultPrevented: false, stopped: false });
+  deepStrictEqual(dispatchOn("keydown", row2Node, { key: "?" }), { defaultPrevented: false, stopped: false });
+  strictEqual(escaped, 0);
+  strictEqual(cancelled, 0);
+
+  // Focus moving from source editor to popup does not cancel, while moving to Row 2 cancels and disposes immediately.
+  dispatchOn("focusout", sourceNode, { relatedTarget: popupNode });
+  strictEqual(cancelled, 0);
+  dispatchOn("focusout", sourceNode, { relatedTarget: row2Node });
+  strictEqual(cancelled, 1);
+  // Once disposed by focusout, source editor events are unblocked again.
+  deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "!" }), { defaultPrevented: false, stopped: false });
+  dispose();
+
+  // Escape inside source editor cancels and invokes onEscape.
+  const disposeEsc = attachPendingMentionGate({
+    sourceEditor,
+    popupPanel,
+    eventTarget: bus,
+    timeoutMs: 5000,
+    onEscape: () => {
+      escaped += 1;
+    },
+    onCancel: () => {
+      cancelled += 1;
+    },
+  });
+  deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "Escape" }), { defaultPrevented: true, stopped: true });
+  strictEqual(escaped, 1);
+  deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "!" }), { defaultPrevented: false, stopped: false });
+  disposeEsc();
+
+  // IME compositionstart inside source editor cancels and unblocks cleanly.
+  const disposeIme = attachPendingMentionGate({
+    sourceEditor,
+    popupPanel,
+    eventTarget: bus,
+    timeoutMs: 5000,
+    onEscape: () => {
+      escaped += 1;
+    },
+    onCancel: () => {
+      cancelled += 1;
+    },
+  });
+  dispatchOn("compositionstart", sourceNode);
+  strictEqual(cancelled, 2);
+  disposeIme();
+
+  // Safety timeout cancels and releases the gate if a query stalls.
+  await new Promise<void>((resolve) => {
+    attachPendingMentionGate({
+      sourceEditor,
+      popupPanel,
+      eventTarget: bus,
+      timeoutMs: 15,
+      onEscape: () => undefined,
+      onCancel: () => {
+        cancelled += 1;
+        resolve();
       },
-      replica: w,
-      host,
-      parent: home,
-      trigger: { kind: "mention", prefix: "@", start: 5, end: 9, query: "Ali" },
-      forceInline: false,
-      ensureKanjiReader: () => Promise.resolve(false),
-      initialResult: deferred.promise,
     });
+  });
+  strictEqual(cancelled, 3);
+  deepStrictEqual(dispatchOn("keydown", sourceNode, { key: "!" }), { defaultPrevented: false, stopped: false });
 
-    // User types `!` 25ms after pressing Enter while the shared query is still in-flight.
-    w.execute(editText, host, [{ retain: 9 }, { insert: "!" }]);
-    deferred.resolve({
-      status: "ready",
-      kind: "mentions",
-      version: w.version(),
-      entries: [{ node: alice, name: "Alice", tags: [], isSupertag: false }],
-      canCreate: true,
-    });
-
-    const accepted = await commitPromise;
-    ok(accepted !== undefined);
-    strictEqual(extraSearchCalls, 0, "must reuse the in-flight query promise instead of issuing a second query");
-    strictEqual(accepted.caret, 7, "caret stays right after the trailing `!`");
-    const runs = w.readNodeHeader(host).name;
-    deepStrictEqual(
-      runs.map((run) => (run.caption !== undefined ? `[${run.caption}]` : run.text)),
-      ["Meet ", "[Alice]", "!"],
+  // 2. handleMentionKeyDown blocks all keys while `pendingAccept` is active except Escape (which dismisses).
+  let dismissed = 0;
+  for (const key of ["Enter", "Tab", "ArrowDown", "!"]) {
+    strictEqual(
+      handleMentionKeyDown(keyEvent(key), {
+        items: [{ id: MENTION_CREATE_ID, label: "Create Ali", kind: "create", name: "Ali" }],
+        selectedId: null,
+        loading: true,
+        pendingAccept: true,
+        onAcceptChoice: () => {
+          throw new Error("must not accept while pendingAccept is active");
+        },
+        onAcceptFreshDefault: () => {
+          throw new Error("must not start a second pendingAccept");
+        },
+        onDismiss: () => {
+          dismissed += 1;
+        },
+        forwardToController: () => {
+          throw new Error("must not forward keys while pendingAccept is active");
+        },
+      }),
+      true,
     );
-
-    // If user instead backspaces into `@Ali` before the query resolves, pending commit refuses with zero writes.
-    const host2 = w.execute(create, home)!;
-    w.execute(editText, host2, [{ insert: "Meet @Ali" }]);
-    const deferred2 = Promise.withResolvers<SearchResult>();
-    const cancelledCommit = commitDetachedMentionAcceptance({
-      sessions: { searchMentions: () => Promise.resolve({ status: "unavailable" }) },
-      replica: w,
-      host: host2,
-      parent: home,
-      trigger: { kind: "mention", prefix: "@", start: 5, end: 9, query: "Ali" },
-      forceInline: false,
-      ensureKanjiReader: () => Promise.resolve(false),
-      initialResult: deferred2.promise,
-    });
-    w.execute(editText, host2, [{ retain: 8 }, { delete: 1 }]);
-    deferred2.resolve({
-      status: "ready",
-      kind: "mentions",
-      version: w.version(),
-      entries: [{ node: alice, name: "Alice", tags: [], isSupertag: false }],
-      canCreate: true,
-    });
-    strictEqual(await cancelledCommit, undefined);
-    deepStrictEqual(w.readNodeHeader(host2).name, [{ text: "Meet @Al" }]);
-  } finally {
-    w.close();
   }
+  strictEqual(dismissed, 0);
+  strictEqual(
+    handleMentionKeyDown(keyEvent("Escape"), {
+      items: [{ id: MENTION_CREATE_ID, label: "Create Ali", kind: "create", name: "Ali" }],
+      selectedId: null,
+      loading: true,
+      pendingAccept: true,
+      onAcceptChoice: () => undefined,
+      onAcceptFreshDefault: () => undefined,
+      onDismiss: () => {
+        dismissed += 1;
+      },
+      forwardToController: () => false,
+    }),
+    true,
+  );
+  strictEqual(dismissed, 1);
+
+  // 3. isEventWithinPendingOwner rejects events targeting a different row editor (including hidden-window focus transfers without blur).
+  strictEqual(isEventWithinPendingOwner({ target: sourceNode }, sourceEditor, popupPanel), true);
+  strictEqual(isEventWithinPendingOwner({ target: popupNode }, sourceEditor, popupPanel), true);
+  strictEqual(isEventWithinPendingOwner({ target: row2Node }, sourceEditor, popupPanel), false);
+
+  // 4. selectReusableMentionQuery prefers an unsettled retry promise over a stale `rebuilding` matched result.
+  const retryDeferred = Promise.withResolvers<SearchResult>();
+  let timerCancelled = 0;
+  const activeRetry: ActiveMentionQuery = {
+    key: "ws:host::Ali",
+    promise: retryDeferred.promise,
+    settled: false,
+    claimed: false,
+    cancelTimer: () => {
+      timerCancelled += 1;
+    },
+  };
+  const reused = selectReusableMentionQuery("ws:host::Ali", activeRetry, { status: "rebuilding" });
+  strictEqual(reused, retryDeferred.promise);
+  strictEqual(activeRetry.claimed, true);
+  strictEqual(timerCancelled, 1);
+
+  // Once settled, falls back to the settled matched result.
+  activeRetry.settled = true;
+  const unavailable: SearchResult = { status: "unavailable" };
+  strictEqual(selectReusableMentionQuery("ws:host::Ali", activeRetry, unavailable), unavailable);
 });

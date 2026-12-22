@@ -152,6 +152,8 @@ export type MentionKeyContext = Readonly<{
   /** Explicit user selection from `useSuggestionList` (`null` while only the provisional default is active). */
   selectedId: string | null;
   loading: boolean;
+  /** True while a consumed plain `Enter`/`Tab` is awaiting authoritative resolution within this session. */
+  pendingAccept?: boolean;
   onAcceptChoice: (choice: InlineMentionChoice, forceInline: boolean) => void;
   onAcceptFreshDefault: (forceInline: boolean) => void;
   onDismiss: () => void;
@@ -167,6 +169,12 @@ export type MentionKeyContext = Readonly<{
  *   authoritatively ONLY when the user has not explicitly selected an item (`selectedId === null`).
  */
 export function handleMentionKeyDown(event: SuggestionKeyboardEvent, ctx: MentionKeyContext): boolean {
+  if (ctx.pendingAccept === true) {
+    if (event.key === "Escape" && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      ctx.onDismiss();
+    }
+    return true;
+  }
   if (event.isComposing) {
     return false;
   }

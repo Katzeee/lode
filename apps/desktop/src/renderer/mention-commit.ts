@@ -1,19 +1,25 @@
-// Purpose: Resolves in-flight `@` / `[[` mention acceptance authoritatively and commits detached mentions while preserving subsequent editor input.
+// Purpose: Resolves in-flight `@` / `[[` mention acceptance authoritatively and gates source-editor input while a session-bound choice resolves.
 
-import {
-  completeInlineMention,
-  hasJapaneseKanjiReader,
-  type InlineMentionChoice,
-  type NodeAddress,
-  type Workspace,
-} from "@lode/core";
+import { hasJapaneseKanjiReader, type InlineMentionChoice, type NodeAddress, type Workspace } from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
-import { matchesLiveInlineTrigger, runsAsUtf16, type InlineTrigger } from "./inline-trigger.ts";
 import { workspaceHasHanText } from "./japanese-reader.ts";
 import { isLocalMentionReadingsMissing, MENTION_LIMIT } from "./mention-picker-data.ts";
-import type { InlineCompletionAccepted } from "./use-inline-completion-host.ts";
-import { runsTextLength } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
+
+const GATED_EVENTS = [
+  "keydown",
+  "keyup",
+  "beforeinput",
+  "input",
+  "paste",
+  "cut",
+  "drop",
+  "mousedown",
+  "touchstart",
+  "click",
+] as const;
+
+const DEFAULT_GATE_TIMEOUT_MS = 5000;
 
 function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -113,86 +119,158 @@ export async function resolveAuthoritativeMentionChoice(
   return undefined;
 }
 
-export type DetachedMentionCommitOptions = Readonly<{
-  sessions: Pick<WorkspaceSessions, "searchMentions">;
-  replica: Workspace;
-  host: NodeAddress;
-  parent: NodeAddress | undefined;
-  trigger: InlineTrigger;
-  forceInline: boolean;
-  ensureKanjiReader: () => Promise<boolean>;
-  initialResult?: SearchResult | Promise<SearchResult>;
-  onCommitted?: (result: InlineCompletionAccepted) => void;
-  retryDelayMs?: number;
-  maxAttempts?: number;
+export type GateContainer = Readonly<{ contains(target: Node | null): boolean }>;
+
+export type PendingMentionGateOptions = Readonly<{
+  sourceEditor: GateContainer | null | undefined;
+  popupPanel: GateContainer | null | undefined;
+  onEscape: () => void;
+  onCancel: () => void;
+  /** Injectable capture target for DOM-free tests; defaults to `document` in browser environments. */
+  eventTarget?: Pick<EventTarget, "addEventListener">;
+  timeoutMs?: number;
 }>;
 
+/** Resolves the currently focused LineEditor host (or active editable element) for input gating. */
+export function resolveActiveSourceEditor(): HTMLElement | null {
+  if (typeof document === "undefined") {
+    return null;
+  }
+  const active = document.activeElement;
+  return active instanceof HTMLElement && active !== document.body
+    ? (active.closest<HTMLElement>(".lode-line-editor") ?? active.closest<HTMLElement>("[contenteditable]") ?? active)
+    : null;
+}
+
+function eventNodeTarget(target: EventTarget | null): Node | null {
+  if (target === null) {
+    return null;
+  }
+  return typeof Node !== "undefined" && target instanceof Node
+    ? target instanceof Element
+      ? target
+      : target.parentElement
+    : (target as unknown as Node);
+}
+
+/** Returns true when a DOM event target belongs to the originating editor or popup panel (or when no DOM target exists in unit tests). */
+export function isEventWithinPendingOwner(
+  event: unknown,
+  sourceEditor: GateContainer | null | undefined,
+  popupPanel: GateContainer | null | undefined,
+): boolean {
+  if (sourceEditor === null || sourceEditor === undefined) {
+    return true;
+  }
+  if (typeof event !== "object" || event === null || !("target" in event)) {
+    return true;
+  }
+  const node = eventNodeTarget((event as { target: EventTarget | null }).target);
+  return node === null || sourceEditor.contains(node) || (popupPanel?.contains(node) ?? false);
+}
+
+/** Returns true when DOM focus has not moved outside the originating editor and popup panel. */
+export function isFocusWithinPendingOwner(
+  sourceEditor: GateContainer | null | undefined,
+  popupPanel: GateContainer | null | undefined,
+): boolean {
+  if (typeof document === "undefined" || sourceEditor === null || sourceEditor === undefined) {
+    return true;
+  }
+  const active = document.activeElement;
+  return active === null || active === document.body
+    ? true
+    : sourceEditor.contains(active) || (popupPanel?.contains(active) ?? false);
+}
+
 /**
- * Executes a consumed plain `Enter`/`Tab` acceptance independently of popup mount state so
- * characters typed immediately after `Enter` (e.g. `Meet @Ali` + Enter + `!`) stay intact as
- * `Meet [Alice]!`, while edits that alter or delete `@Ali` safely refuse with zero writes.
+ * Gates editing input on the originating editor and mention popup while an in-flight plain Enter
+ * waits for authoritative search results, matching the reference system's `waitForChoice`:
+ * - Events inside the source editor or popup are blocked (`Escape` cancels and dismisses;
+ *   `compositionstart` cancels).
+ * - Events outside (e.g. clicking another outline row) pass through so focus change cleanly blurs
+ *   and cancels the session without ever letting stale results steal focus or mutate after close.
  */
-export async function commitDetachedMentionAcceptance(
-  options: DetachedMentionCommitOptions,
-): Promise<InlineCompletionAccepted | undefined> {
-  const {
-    sessions,
-    replica,
-    host,
-    parent,
-    trigger,
-    forceInline,
-    ensureKanjiReader,
-    initialResult,
-    onCommitted,
-    retryDelayMs,
-    maxAttempts,
-  } = options;
-  const trailingBeforeCommit = Math.max(0, runsAsUtf16(replica.readNodeHeader(host).name).length - trigger.end);
-  const controller = new AbortController();
-  const choice = await resolveAuthoritativeMentionChoice({
-    sessions,
-    replica,
-    host,
-    parent,
-    query: trigger.query,
-    signal: controller.signal,
-    ensureKanjiReader,
-    initialResult,
-    retryDelayMs,
-    maxAttempts,
-  });
-  if (choice === undefined) {
-    return undefined;
+export function attachPendingMentionGate(options: PendingMentionGateOptions): () => void {
+  const target = options.eventTarget ?? (typeof document === "undefined" ? undefined : document);
+  if (target === undefined) {
+    return () => {};
   }
-  const liveName = replica.readNodeHeader(host).name;
-  if (!matchesLiveInlineTrigger(liveName, trigger)) {
-    return undefined;
+  const containers: GateContainer[] = [];
+  if (options.sourceEditor !== undefined && options.sourceEditor !== null) {
+    containers.push(options.sourceEditor);
   }
-  const typedAfterEnter = Math.max(0, runsAsUtf16(liveName).length - trigger.end - trailingBeforeCommit);
-  const completed = replica.execute(
-    completeInlineMention,
-    {
-      host,
-      parent,
-      start: trigger.start,
-      end: trigger.end,
-      expectedText: `${trigger.prefix}${trigger.query}`,
-    },
-    choice,
-    { query: trigger.query, forceInline },
-  );
-  if (completed === undefined) {
-    return undefined;
+  if (options.popupPanel !== undefined && options.popupPanel !== null) {
+    containers.push(options.popupPanel);
   }
-  const accepted: InlineCompletionAccepted =
-    completed.kind === "inline"
-      ? { host: completed.host, caret: completed.caret + typedAfterEnter }
-      : {
-          host,
-          caret: runsTextLength(replica.readNodeHeader(completed.node).name),
-          replacedWith: completed.reused ? undefined : completed.node,
-        };
-  onCommitted?.(accepted);
-  return accepted;
+  const isInContainers = (node: Node | null) =>
+    node !== null && containers.some((container) => container.contains(node));
+  const listenerAbort = new AbortController();
+  let disposed = false;
+
+  const onGatedEvent = (event: Event) => {
+    if (disposed) {
+      return;
+    }
+    const node = eventNodeTarget(event.target);
+    if (!isInContainers(node)) {
+      return;
+    }
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.type === "keydown" && "key" in event && (event as KeyboardEvent).key === "Escape") {
+      dispose();
+      options.onEscape();
+    }
+  };
+
+  const onCompositionStart = (event: Event) => {
+    if (disposed) {
+      return;
+    }
+    const node = eventNodeTarget(event.target);
+    if (options.sourceEditor !== undefined && options.sourceEditor !== null && options.sourceEditor.contains(node)) {
+      dispose();
+      options.onCancel();
+    }
+  };
+
+  const onFocusOut = (event: Event) => {
+    if (disposed) {
+      return;
+    }
+    const node = eventNodeTarget(event.target);
+    if (options.sourceEditor === undefined || options.sourceEditor === null || !options.sourceEditor.contains(node)) {
+      return;
+    }
+    const related = "relatedTarget" in event ? eventNodeTarget((event as FocusEvent).relatedTarget) : null;
+    if (!isInContainers(related)) {
+      dispose();
+      options.onCancel();
+    }
+  };
+
+  const gatedOptions: AddEventListenerOptions = { capture: true, passive: false, signal: listenerAbort.signal };
+  const captureOptions: AddEventListenerOptions = { capture: true, signal: listenerAbort.signal };
+  for (const type of GATED_EVENTS) {
+    target.addEventListener(type, onGatedEvent, gatedOptions);
+  }
+  target.addEventListener("compositionstart", onCompositionStart, captureOptions);
+  target.addEventListener("focusout", onFocusOut, captureOptions);
+
+  const timer = setTimeout(() => {
+    dispose();
+    options.onCancel();
+  }, options.timeoutMs ?? DEFAULT_GATE_TIMEOUT_MS);
+
+  const dispose = () => {
+    if (disposed) {
+      return;
+    }
+    disposed = true;
+    clearTimeout(timer);
+    listenerAbort.abort();
+  };
+
+  return dispose;
 }

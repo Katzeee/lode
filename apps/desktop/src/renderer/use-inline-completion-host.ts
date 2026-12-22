@@ -1,7 +1,7 @@
 // Purpose: Manages the single floating inline completion popup state (`#tag` and `@`/`[[` mention) across all outlines, scoped by owning LineEditor instance ID.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { NodeAddress, Workspace } from "@lode/core";
+import { sameAddress, type NodeAddress, type Workspace } from "@lode/core";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import type { InlineTrigger } from "./inline-trigger.ts";
 
@@ -22,9 +22,17 @@ export type InlineCompletionAccepted = Readonly<{
 }>;
 
 export type InlineCompletionHostState = Readonly<{
+  sessionId: symbol;
   editorId: symbol;
   replica: Workspace;
   session: InlineCompletionSession;
+}>;
+
+export type InlineCompletionCallbacks = Readonly<{
+  sessionId: symbol;
+  editorId: symbol;
+  onAccepted: (result: InlineCompletionAccepted) => void;
+  onDismissEditor?: () => void;
 }>;
 
 export function nextInlineCompletionHostState(
@@ -39,7 +47,27 @@ export function nextInlineCompletionHostState(
   if (trigger === undefined || anchor === undefined) {
     return current !== undefined && current.editorId === editorId ? undefined : current;
   }
-  return { editorId, replica, session: { host, parent, trigger, anchor } };
+  const sameSession =
+    current !== undefined &&
+    current.editorId === editorId &&
+    current.replica === replica &&
+    sameAddress(current.session.host, host) &&
+    current.session.trigger.kind === trigger.kind &&
+    current.session.trigger.start === trigger.start;
+  const sessionId = sameSession ? current.sessionId : Symbol("inline-completion-session");
+  return { sessionId, editorId, replica, session: { host, parent, trigger, anchor } };
+}
+
+/**
+ * Pure session-identity guard for inline completion accept/dismiss callbacks.
+ * Mirrors the reference system's `chooseResult` callback identity check: stale sessions can never
+ * close a newer editor's popup or invoke another editor's accept handler.
+ */
+export function claimInlineCompletionSession(
+  active: InlineCompletionCallbacks | undefined,
+  sessionId?: symbol,
+): InlineCompletionCallbacks | undefined {
+  return active === undefined || (sessionId !== undefined && active.sessionId !== sessionId) ? undefined : active;
 }
 
 /** Positions a caret-anchored floating popup within viewport bounds, flipping above the caret when needed. */
@@ -56,15 +84,17 @@ export function positionInlinePopup(panel: HTMLElement, anchor: InlineAnchorRect
 
 export function useInlineCompletionHost(activeWorkspace: Workspace | undefined) {
   const [inlineCompletion, setInlineCompletion] = useState<InlineCompletionHostState>();
+  const hostStateRef = useRef<InlineCompletionHostState | undefined>(undefined);
+  const activeSessionRef = useRef<InlineCompletionCallbacks | undefined>(undefined);
   const inlineKeyHandlerRef = useRef<((event: SuggestionKeyboardEvent) => boolean) | undefined>(undefined);
-  const acceptedRef = useRef<((result: InlineCompletionAccepted) => void) | undefined>(undefined);
-  const dismissEditorRef = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
-    dismissEditorRef.current?.();
-    dismissEditorRef.current = undefined;
+    const active = activeSessionRef.current;
+    activeSessionRef.current = undefined;
+    hostStateRef.current = undefined;
     inlineKeyHandlerRef.current = undefined;
     setInlineCompletion(undefined);
+    active?.onDismissEditor?.();
   }, [activeWorkspace]);
 
   const handleInlineTrigger = useCallback(
@@ -78,51 +108,65 @@ export function useInlineCompletionHost(activeWorkspace: Workspace | undefined) 
       onAccepted: (result: InlineCompletionAccepted) => void,
       onDismissEditor?: () => void,
     ) => {
-      if (trigger === undefined || anchor === undefined) {
-        setInlineCompletion((current) => {
-          const next = nextInlineCompletionHostState(current, editorId, replica, host, parent, trigger, anchor);
-          if (next === undefined && current !== undefined) {
-            dismissEditorRef.current = undefined;
-            inlineKeyHandlerRef.current = undefined;
-          }
-          return next;
-        });
-        return;
+      const prev = hostStateRef.current;
+      const next = nextInlineCompletionHostState(prev, editorId, replica, host, parent, trigger, anchor);
+      hostStateRef.current = next;
+      if (next === undefined) {
+        if (prev !== undefined) {
+          activeSessionRef.current = undefined;
+          inlineKeyHandlerRef.current = undefined;
+        }
+      } else if (next.editorId === editorId) {
+        activeSessionRef.current = {
+          sessionId: next.sessionId,
+          editorId,
+          onAccepted,
+          onDismissEditor,
+        };
       }
-      acceptedRef.current = onAccepted;
-      dismissEditorRef.current = onDismissEditor;
-      setInlineCompletion((current) =>
-        nextInlineCompletionHostState(current, editorId, replica, host, parent, trigger, anchor),
-      );
+      setInlineCompletion(next);
     },
     [],
   );
 
   const clearInlineCompletion = useCallback(() => {
-    dismissEditorRef.current?.();
-    dismissEditorRef.current = undefined;
+    const active = activeSessionRef.current;
+    activeSessionRef.current = undefined;
+    hostStateRef.current = undefined;
     inlineKeyHandlerRef.current = undefined;
     setInlineCompletion(undefined);
+    active?.onDismissEditor?.();
   }, []);
 
-  const dismissInlineCompletion = useCallback(() => {
-    const closeEditor = dismissEditorRef.current;
-    dismissEditorRef.current = undefined;
-    inlineKeyHandlerRef.current = undefined;
-    setInlineCompletion(undefined);
-    closeEditor?.();
-  }, []);
-
-  const handleInlineAccepted = useCallback((result: InlineCompletionAccepted) => {
-    const closeEditor = dismissEditorRef.current;
-    if (closeEditor !== undefined) {
-      dismissEditorRef.current = undefined;
-      inlineKeyHandlerRef.current = undefined;
-      setInlineCompletion(undefined);
-      closeEditor();
+  const dismissInlineCompletion = useCallback((sessionId?: symbol) => {
+    const claimed = claimInlineCompletionSession(activeSessionRef.current, sessionId);
+    if (claimed === undefined) {
+      return;
     }
-    acceptedRef.current?.(result);
+    activeSessionRef.current = undefined;
+    hostStateRef.current = undefined;
+    inlineKeyHandlerRef.current = undefined;
+    setInlineCompletion(undefined);
+    claimed.onDismissEditor?.();
   }, []);
+
+  const handleInlineAccepted = useCallback((result: InlineCompletionAccepted, sessionId?: symbol) => {
+    const claimed = claimInlineCompletionSession(activeSessionRef.current, sessionId);
+    if (claimed === undefined) {
+      return;
+    }
+    activeSessionRef.current = undefined;
+    hostStateRef.current = undefined;
+    inlineKeyHandlerRef.current = undefined;
+    setInlineCompletion(undefined);
+    claimed.onDismissEditor?.();
+    claimed.onAccepted(result);
+  }, []);
+
+  const isInlineSessionActive = useCallback(
+    (sessionId: symbol) => activeSessionRef.current?.sessionId === sessionId,
+    [],
+  );
 
   return {
     inlineCompletion,
@@ -131,5 +175,6 @@ export function useInlineCompletionHost(activeWorkspace: Workspace | undefined) 
     clearInlineCompletion,
     dismissInlineCompletion,
     handleInlineAccepted,
+    isInlineSessionActive,
   };
 }

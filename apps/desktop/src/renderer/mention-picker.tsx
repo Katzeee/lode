@@ -1,4 +1,4 @@
-// Purpose: Provides the inline `@` / `[[` node mention completion popup and shared daemon mention query hook.
+// Purpose: Provides the inline `@` / `[[` node mention completion popup with session-bound input-gated pending acceptance.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -6,25 +6,25 @@ import {
   completeInlineMention,
   type DocId,
   type InlineMentionChoice,
-  type NodeAddress,
   type NodeId,
-  type SearchEntry,
   type Workspace,
 } from "@lode/core";
-import type { SearchResult } from "@lode/daemon/protocol";
 import { Icon, SuggestionList, useSuggestionList, type SuggestionKeyboardEvent } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
 import { ensureBrowserJapaneseKanjiReader, useJapaneseReaderRevision } from "./japanese-reader.ts";
-import { commitDetachedMentionAcceptance } from "./mention-commit.ts";
+import {
+  attachPendingMentionGate,
+  isEventWithinPendingOwner,
+  isFocusWithinPendingOwner,
+  resolveActiveSourceEditor,
+  resolveAuthoritativeMentionChoice,
+} from "./mention-commit.ts";
 import {
   buildMentionOptions,
   handleMentionKeyDown,
-  isLocalMentionReadingsMissing,
-  isMentionQueryPending,
   MENTION_KEY_BINDINGS,
-  MENTION_LIMIT,
   resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
 import { renderNodePickerItem } from "./node-picker-item.tsx";
@@ -33,6 +33,7 @@ import {
   type InlineCompletionAccepted,
   type InlineCompletionSession,
 } from "./use-inline-completion-host.ts";
+import { useMentionQuery } from "./use-mention-query.ts";
 import { runsTextLength } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -46,119 +47,13 @@ export {
   type MentionKeyContext,
   type MentionOption,
 } from "./mention-picker-data.ts";
+export { selectReusableMentionQuery, useMentionQuery, type ActiveMentionQuery } from "./use-mention-query.ts";
 
-type ActiveQueryHandle = {
-  key: string;
-  promise: Promise<SearchResult>;
-  detached: boolean;
-  cancelTimer: () => void;
-};
-
-export function useMentionQuery(
-  open: boolean,
-  sessions: WorkspaceSessions,
-  replica: Workspace,
-  host: NodeAddress | undefined,
-  parent: NodeAddress | undefined,
-  query: string,
-): {
-  result: SearchResult | undefined;
-  previousEntries: readonly SearchEntry[] | undefined;
-  loading: boolean;
-  detachActiveQuery: () => SearchResult | Promise<SearchResult> | undefined;
-} {
-  const trimmed = query.trim();
-  const hostKey = host === undefined ? "" : addressKey(host);
-  const parentKey = parent === undefined ? "" : addressKey(parent);
-  const scopeKey = `${replica.id}:${hostKey}:${parentKey}`;
-  const requestKey = `${scopeKey}:${query}`;
-  const [state, setState] = useState<{ key: string; result: SearchResult }>();
-  const [lastReady, setLastReady] = useState<{ scope: string; entries: readonly SearchEntry[] }>();
-  const activeQueryRef = useRef<ActiveQueryHandle | undefined>(undefined);
-  const pendingTimerRef = useRef<(() => void) | undefined>(undefined);
-
-  useEffect(() => {
-    if (!open || host === undefined || trimmed === "") {
-      return;
-    }
-    const lifetime = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const cancelTimer = () => {
-      if (timer !== undefined) {
-        clearTimeout(timer);
-        timer = undefined;
-      }
-    };
-    pendingTimerRef.current = cancelTimer;
-
-    const load = () => {
-      timer = undefined;
-      const promise = sessions.searchMentions(replica.id, host, query, {
-        parent,
-        limit: MENTION_LIMIT,
-        signal: lifetime.signal,
-      });
-      const handle: ActiveQueryHandle = { key: requestKey, promise, detached: false, cancelTimer };
-      activeQueryRef.current = handle;
-      void promise.then((result) => {
-        if (lifetime.signal.aborted || handle.detached) {
-          return;
-        }
-        setState({ key: requestKey, result });
-        if (result.status === "ready" && result.kind === "mentions") {
-          setLastReady({ scope: scopeKey, entries: result.entries });
-        }
-        if (result.status === "rebuilding" || result.status === "notCaughtUp") {
-          timer = setTimeout(load, 150);
-        }
-      });
-    };
-    timer = setTimeout(load, 40);
-    return () => {
-      cancelTimer();
-      if (pendingTimerRef.current === cancelTimer) {
-        pendingTimerRef.current = undefined;
-      }
-      if (activeQueryRef.current?.key === requestKey && activeQueryRef.current.detached) {
-        activeQueryRef.current = undefined;
-        return;
-      }
-      lifetime.abort();
-      if (activeQueryRef.current?.key === requestKey) {
-        activeQueryRef.current = undefined;
-      }
-    };
-  }, [open, sessions, replica, host, parent, query, trimmed, scopeKey, requestKey]);
-
-  const matched = state?.key === requestKey ? state.result : undefined;
-
-  useEffect(() => {
-    if (open && matched?.status === "unavailable" && isLocalMentionReadingsMissing(replica)) {
-      void ensureBrowserJapaneseKanjiReader();
-    }
-  }, [open, matched?.status, replica]);
-
-  const detachActiveQuery = (): SearchResult | Promise<SearchResult> | undefined => {
-    pendingTimerRef.current?.();
-    if (matched !== undefined) {
-      return matched;
-    }
-    const active = activeQueryRef.current;
-    if (active !== undefined && active.key === requestKey) {
-      active.detached = true;
-      active.cancelTimer();
-      return active.promise;
-    }
-    return undefined;
-  };
-
-  return {
-    result: matched,
-    previousEntries: lastReady?.scope === scopeKey ? lastReady.entries : undefined,
-    loading: open && isMentionQueryPending(replica, query, matched),
-    detachActiveQuery,
-  };
-}
+type PendingAcceptState = Readonly<{
+  abort: AbortController;
+  disposeGate: () => void;
+  sourceEditor: HTMLElement | null;
+}>;
 
 type InlineMentionPopupProps = Readonly<{
   sessions: WorkspaceSessions;
@@ -167,6 +62,7 @@ type InlineMentionPopupProps = Readonly<{
   recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
   onAccepted: (result: InlineCompletionAccepted) => void;
   onDismiss: () => void;
+  isSessionActive?: () => boolean;
   keyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
 }>;
 
@@ -177,15 +73,19 @@ export function InlineMentionPopup({
   recentNodesFor,
   onAccepted,
   onDismiss,
+  isSessionActive,
   keyHandlerRef,
 }: InlineMentionPopupProps) {
   const { t } = useI18n();
   useJapaneseReaderRevision();
   const panelRef = useRef<HTMLDivElement>(null);
+  const pendingAcceptRef = useRef<PendingAcceptState | undefined>(undefined);
+  const [pendingAccept, setPendingAccept] = useState(false);
   const query = session.trigger.query;
   const trimmed = query.trim();
+  const sessionKey = `${addressKey(session.host)}:${String(session.trigger.start)}:${session.trigger.prefix}:${query}`;
 
-  const { result, previousEntries, loading, detachActiveQuery } = useMentionQuery(
+  const { result, previousEntries, loading, captureActiveQuery } = useMentionQuery(
     true,
     sessions,
     replica,
@@ -206,9 +106,30 @@ export function InlineMentionPopup({
     previousEntries,
   );
 
+  const cancelPendingAccept = () => {
+    const active = pendingAcceptRef.current;
+    if (active === undefined) {
+      return;
+    }
+    pendingAcceptRef.current = undefined;
+    active.disposeGate();
+    active.abort.abort();
+    setPendingAccept(false);
+  };
+
+  useEffect(() => () => cancelPendingAccept(), [sessionKey]);
+
+  const dismissPopup = () => {
+    cancelPendingAccept();
+    onDismiss();
+  };
+
   const commitChoice = (choice: InlineMentionChoice, forceInline: boolean) => {
+    if (isSessionActive !== undefined && !isSessionActive()) {
+      return;
+    }
     if (!matchesLiveInlineTrigger(replica.readNodeHeader(session.host).name, session.trigger)) {
-      onDismiss();
+      dismissPopup();
       return;
     }
     const completed = replica.execute(
@@ -224,7 +145,7 @@ export function InlineMentionPopup({
       { query: session.trigger.query, forceInline },
     );
     if (completed === undefined) {
-      onDismiss();
+      dismissPopup();
       return;
     }
     if (completed.kind === "inline") {
@@ -240,44 +161,91 @@ export function InlineMentionPopup({
 
   const controller = useSuggestionList({
     items,
-    sessionKey: `${addressKey(session.host)}:${String(session.trigger.start)}:${session.trigger.prefix}:${query}`,
+    sessionKey,
     defaultActiveId,
     keyBindings: MENTION_KEY_BINDINGS,
     onAccept: (item, modifiers) => {
+      if (pendingAcceptRef.current !== undefined) {
+        return;
+      }
       const { choice, forceInline } = resolveMentionItemChoice(item, modifiers);
       commitChoice(choice, forceInline);
     },
-    onDismiss,
+    onDismiss: dismissPopup,
   });
 
   const latestKeyHandler = useRef<(event: SuggestionKeyboardEvent) => boolean>(() => false);
-  latestKeyHandler.current = (event) =>
-    handleMentionKeyDown(event, {
+  latestKeyHandler.current = (event) => {
+    const activePending = pendingAcceptRef.current;
+    if (
+      activePending !== undefined &&
+      !isEventWithinPendingOwner(event, activePending.sourceEditor, panelRef.current)
+    ) {
+      dismissPopup();
+      return false;
+    }
+    return handleMentionKeyDown(event, {
       items,
       selectedId: controller.selectedId,
       loading,
+      pendingAccept: pendingAccept || activePending !== undefined,
       onAcceptChoice: commitChoice,
       onAcceptFreshDefault: (forceInline) => {
-        const initialResult = detachActiveQuery();
-        const trigger = session.trigger;
-        const host = session.host;
-        const parent = session.parent;
-        onDismiss();
-        void commitDetachedMentionAcceptance({
+        if (pendingAcceptRef.current !== undefined) {
+          return;
+        }
+        const initialResult = captureActiveQuery();
+        const abort = new AbortController();
+        const sourceEditor = resolveActiveSourceEditor();
+        const disposeGate = attachPendingMentionGate({
+          sourceEditor,
+          popupPanel: panelRef.current,
+          onCancel: cancelPendingAccept,
+          onEscape: dismissPopup,
+        });
+        const pending: PendingAcceptState = { abort, disposeGate, sourceEditor };
+        pendingAcceptRef.current = pending;
+        setPendingAccept(true);
+        void resolveAuthoritativeMentionChoice({
           sessions,
           replica,
-          host,
-          parent,
-          trigger,
-          forceInline,
+          host: session.host,
+          parent: session.parent,
+          query: session.trigger.query,
+          signal: abort.signal,
           ensureKanjiReader: ensureBrowserJapaneseKanjiReader,
           initialResult,
-          onCommitted: onAccepted,
-        });
+        })
+          .then((choice) => {
+            if (pendingAcceptRef.current !== pending || abort.signal.aborted) {
+              return;
+            }
+            pendingAcceptRef.current = undefined;
+            disposeGate();
+            setPendingAccept(false);
+            if (isSessionActive !== undefined && !isSessionActive()) {
+              return;
+            }
+            if (!isFocusWithinPendingOwner(sourceEditor, panelRef.current)) {
+              onDismiss();
+              return;
+            }
+            if (choice === undefined) {
+              onDismiss();
+              return;
+            }
+            commitChoice(choice, forceInline);
+          })
+          .catch(() => {
+            if (pendingAcceptRef.current === pending) {
+              cancelPendingAccept();
+            }
+          });
       },
-      onDismiss,
+      onDismiss: dismissPopup,
       forwardToController: controller.handleKeyDown,
     });
+  };
   useLayoutEffect(() => {
     const forward = (event: SuggestionKeyboardEvent) => latestKeyHandler.current(event);
     keyHandlerRef.current = forward;
@@ -297,7 +265,7 @@ export function InlineMentionPopup({
   const emptyLabel =
     trimmed === ""
       ? t("mention.recentEmpty")
-      : loading
+      : loading || pendingAccept
         ? t("mention.loading")
         : result?.status === "unavailable"
           ? t("mention.unavailable")

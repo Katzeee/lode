@@ -1,6 +1,6 @@
 // Purpose: Guards the unified ProseMirror inline completion session (`#tag`, `@mention`, `[[mention`): boundary rules, click immunity, Escape dismissal, IME flush, policy gating, and host ownership.
 
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import type { NodeId, OutlineNameRun, Workspace } from "@lode/core";
 import { EditorState, TextSelection } from "prosemirror-state";
@@ -17,7 +17,11 @@ import {
 } from "./inline-trigger.ts";
 import { lineDocument, lineSchema } from "./line-document.ts";
 import { handleLineBeforeInput, handleLineKeyDown } from "./line-shortcuts.ts";
-import { nextInlineCompletionHostState } from "./use-inline-completion-host.ts";
+import {
+  claimInlineCompletionSession,
+  nextInlineCompletionHostState,
+  type InlineCompletionCallbacks,
+} from "./use-inline-completion-host.ts";
 
 function createEditor(
   runs: readonly OutlineNameRun[],
@@ -389,6 +393,32 @@ test("inline completion popup ownership is scoped by editorId and carries parent
     undefined,
   );
   strictEqual(afterSiblingSync, opened);
+
+  // Refining query within the same editor & trigger keeps the same sessionId.
+  const refinedTrigger = { kind: "mention" as const, prefix: "@" as const, start: 0, end: 3, query: "Al" };
+  const refined = nextInlineCompletionHostState(opened, primaryEditor, replica, host, parent, refinedTrigger, anchor);
+  strictEqual(refined?.sessionId, opened?.sessionId);
+
+  // Switching to a second editor mints a distinct sessionId so stale Row 1 callbacks cannot claim or close Row 2's session.
+  const row2Host = "node-2" as NodeId;
+  const row2Opened = nextInlineCompletionHostState(
+    refined,
+    referenceEditor,
+    replica,
+    row2Host,
+    parent,
+    { kind: "mention", prefix: "@", start: 8, end: 11, query: "Bo" },
+    anchor,
+  );
+  ok(row2Opened !== undefined && opened !== undefined);
+  ok(row2Opened.sessionId !== opened.sessionId);
+  const activeRow2: InlineCompletionCallbacks = {
+    sessionId: row2Opened.sessionId,
+    editorId: referenceEditor,
+    onAccepted: () => undefined,
+  };
+  strictEqual(claimInlineCompletionSession(activeRow2, opened.sessionId), undefined);
+  strictEqual(claimInlineCompletionSession(activeRow2, row2Opened.sessionId), activeRow2);
 
   // Owning editor reports no active trigger (e.g. Escape, Undo, blur) -> closes popup.
   const afterOwnerClear = nextInlineCompletionHostState(

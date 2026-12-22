@@ -241,9 +241,9 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
               alias={alias}
               createSupertagReplica={createSupertagReplica}
               debugInspector={debugInspector}
-              inlineCompletion={inlineHost.inlineCompletion?.session}
-              inlineCompletionReplica={inlineHost.inlineCompletion?.replica ?? activeWorkspace}
+              inlineCompletion={inlineHost.inlineCompletion}
               inlineKeyHandlerRef={inlineHost.inlineKeyHandlerRef}
+              isInlineSessionActive={inlineHost.isInlineSessionActive}
               onClearAddTag={() => setAddTag(undefined)}
               onClearAlias={() => setAlias(undefined)}
               onClearCreateSupertag={() => setCreateSupertagReplica(undefined)}
