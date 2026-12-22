@@ -5,6 +5,7 @@ import {
   addressKey,
   expandTextForSearch,
   scoreExpandedText,
+  type ExpandedMatchResult,
   type FieldDataType,
   type NodeAddress,
   type NodeHeader,
@@ -166,15 +167,55 @@ export function supertagPickerVisual(name: string, node?: NodeId): NodePickerVis
   return { kind: "supertag", node, name };
 }
 
-/** Matches a query against a NodePickerSuggestionItem via the unified text-search kernel (fuzzy, pinyin, kana/romaji, acronyms). */
-export function matchesNodePickerQuery(item: NodePickerSuggestionItem, query: string): boolean {
+/**
+ * Scores a `NodePickerSuggestionItem` via the unified text-search kernel, preferring direct label hits
+ * (e.g. exact `CF`) over secondary metadata/searchTerms hits (e.g. tags, path, description).
+ */
+export function scoreNodePickerQuery(item: NodePickerSuggestionItem, query: string): ExpandedMatchResult | undefined {
   const needle = query.trim();
   if (needle === "") {
-    return true;
+    return undefined;
   }
-  return item.searchTerms !== undefined
-    ? scoreExpandedText(needle, expandTextForSearch(item.searchTerms)) !== undefined
-    : scoreExpandedText(needle, expandTextForSearch(item.label)) !== undefined ||
-        (item.description !== undefined &&
-          scoreExpandedText(needle, expandTextForSearch(item.description)) !== undefined);
+  const labelHit = scoreExpandedText(needle, expandTextForSearch(item.label));
+  const secondaryText = item.searchTerms ?? item.description;
+  const secondaryRaw =
+    secondaryText !== undefined && secondaryText !== item.label
+      ? scoreExpandedText(needle, expandTextForSearch(secondaryText))
+      : undefined;
+  const secondaryHit =
+    secondaryRaw === undefined ? undefined : { ...secondaryRaw, tier: Math.min(3, secondaryRaw.tier) };
+  if (labelHit === undefined) {
+    return secondaryHit;
+  }
+  if (secondaryHit === undefined) {
+    return labelHit;
+  }
+  return labelHit.tier >= secondaryHit.tier ? labelHit : secondaryHit;
+}
+
+/** Filters and ranks Node picker items by match tier and fzy score, preserving original order on ties and empty queries. */
+export function filterAndRankNodePickerItems<T extends NodePickerSuggestionItem>(
+  items: readonly T[],
+  query: string,
+): T[] {
+  if (query.trim() === "") {
+    return [...items];
+  }
+  const ranked: { item: T; hit: ExpandedMatchResult; index: number }[] = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index]!;
+    const hit = scoreNodePickerQuery(item, query);
+    if (hit !== undefined) {
+      ranked.push({ item, hit, index });
+    }
+  }
+  ranked.sort(
+    (left, right) => right.hit.tier - left.hit.tier || right.hit.score - left.hit.score || left.index - right.index,
+  );
+  return ranked.map((entry) => entry.item);
+}
+
+/** Matches a query against a NodePickerSuggestionItem via the unified text-search kernel (fuzzy, pinyin, kana/romaji, acronyms). */
+export function matchesNodePickerQuery(item: NodePickerSuggestionItem, query: string): boolean {
+  return query.trim() === "" || scoreNodePickerQuery(item, query) !== undefined;
 }

@@ -65,19 +65,8 @@ import {
   type Outline,
   type OutlineChildSummary,
 } from "./outline.ts";
-import {
-  readInlineMentionSuggestions,
-  readLocalInlineMentionSuggestions,
-  readLocalTextTagSuggestions,
-  readPublishedFields,
-  readPublishedSupertags,
-  readRecentInlineMentionSuggestions,
-  readSearchIndexRecord,
-  readTextTagSuggestions,
-  type SearchEntry,
-  type SearchIndexRecord,
-  type TextTagSuggestions,
-} from "./search.ts";
+import * as searchReads from "./search.ts";
+import type { ExpandedSearchCandidate, SearchEntry, SearchIndexRecord, TextTagSuggestions } from "./search.ts";
 
 /** Committed read methods inherited by `Workspace`; subclasses supply the graph and open/committed guard. */
 export abstract class WorkspaceReads {
@@ -142,11 +131,11 @@ export abstract class WorkspaceReads {
   }
 
   readPublishedSupertags(): SearchEntry[] {
-    return readPublishedSupertags(this.committedGraph());
+    return searchReads.readPublishedSupertags(this.committedGraph());
   }
 
   readPublishedFields(): SearchEntry[] {
-    return readPublishedFields(this.committedGraph());
+    return searchReads.readPublishedFields(this.committedGraph());
   }
 
   isInsideSearchExpression(address: NodeAddress): boolean {
@@ -316,30 +305,26 @@ export abstract class WorkspaceReads {
       : canCompleteInlineMention(graph, host, parent) && isInlineMentionTarget(graph, host, target);
   }
 
-  /** Filters indexed candidates against one committed outline view before limiting the result. */
   readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
-    return readTextTagSuggestions(this.committedGraph(), host, matches, limit);
+    return searchReads.readTextTagSuggestions(this.committedGraph(), host, matches, limit);
   }
 
-  /** Ranks local published supertags when the daemon search index is unavailable. */
   readLocalTextTagSuggestions(host: NodeAddress, query: string, limit: number): TextTagSuggestions {
-    return readLocalTextTagSuggestions(this.committedGraph(), host, query, limit);
+    return searchReads.readLocalTextTagSuggestions(this.committedGraph(), host, query, limit);
   }
 
-  /** Ranks and filters indexed mention candidates against one committed outline view before limiting the result. */
   readInlineMentionSuggestions(
     host: NodeAddress,
     query: string,
-    matches: Iterable<SearchEntry>,
+    matches: Iterable<ExpandedSearchCandidate>,
     limit: number,
     parent?: NodeAddress,
   ) {
-    return readInlineMentionSuggestions(this.committedGraph(), host, query, matches, limit, parent);
+    return searchReads.readInlineMentionSuggestions(this.committedGraph(), host, query, matches, limit, parent);
   }
 
-  /** Scans local workspace nodes when the daemon search index is unavailable. */
   readLocalInlineMentionSuggestions(host: NodeAddress, query: string, limit: number, parent?: NodeAddress) {
-    return readLocalInlineMentionSuggestions(this.committedGraph(), host, query, limit, parent);
+    return searchReads.readLocalInlineMentionSuggestions(this.committedGraph(), host, query, limit, parent);
   }
 
   /** Filters per-workspace recently visited nodes into valid empty-query `@` mention candidates. */
@@ -349,7 +334,7 @@ export abstract class WorkspaceReads {
     limit: number,
     parent?: NodeAddress,
   ) {
-    return readRecentInlineMentionSuggestions(this.committedGraph(), host, recent, limit, parent);
+    return searchReads.readRecentInlineMentionSuggestions(this.committedGraph(), host, recent, limit, parent);
   }
 
   searchIndexNodes(): IterableIterator<NodeId> {
@@ -357,7 +342,7 @@ export abstract class WorkspaceReads {
   }
 
   readSearchIndexRecord(node: NodeId): SearchIndexRecord {
-    return readSearchIndexRecord(this.committedGraph(), node);
+    return searchReads.readSearchIndexRecord(this.committedGraph(), node);
   }
 
   /** Direct support as observed by index dependencies, independent of the supporting command's identity. */

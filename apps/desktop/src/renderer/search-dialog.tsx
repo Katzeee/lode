@@ -1,18 +1,16 @@
 // Purpose: Provides the quick-search palette for jumping to any node or supertag across workspaces, with cross-workspace Recently viewed on empty query.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { sameAddress, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
+import type { NodeAddress, Workspace } from "@lode/core";
 import { Chip, CommandPalette, Flex, Icon, Outline, Text, type SuggestionItem } from "@cairn/ui";
 import { Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { restoreFocusAfterOverlay, type FocusRegionKind } from "./command-host-types.ts";
 import type { GlobalRecentNode } from "./navigation-history.ts";
+import { resolveRecentSearchItems, type RecentSearchEntry } from "./search-recents.ts";
 import { supertagHueByName } from "./supertag-hue.ts";
-import { plainText } from "./workspace-helpers.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
-
-const MAX_RECENT_RESULTS = 30;
 
 type SearchDialogProps = Readonly<{
   open: boolean;
@@ -24,70 +22,7 @@ type SearchDialogProps = Readonly<{
 
 type WindowSearchEntry = WindowSearch["entries"][number];
 
-type SearchPaletteItem = SuggestionItem &
-  (
-    | Readonly<{ kind: "hit"; hit: WindowSearchEntry }>
-    | Readonly<{
-        kind: "recent";
-        workspace: Workspace;
-        node: NodeId;
-        name: string;
-        tags: readonly string[];
-        isSupertag: boolean;
-      }>
-  );
-
-/** Resolves valid cross-workspace recently visited entries for an empty `Cmd+S` search query (aligned with reference `NX`). */
-export function resolveRecentSearchItems(
-  sessions: WorkspaceSessions,
-  recentNodes: readonly GlobalRecentNode[],
-  groupLabel: string,
-  untitledLabel: string,
-): readonly Extract<SearchPaletteItem, { kind: "recent" }>[] {
-  const items: Extract<SearchPaletteItem, { kind: "recent" }>[] = [];
-  const seen = new Set<string>();
-  for (const recent of recentNodes) {
-    const key = `${recent.workspaceId}:${recent.node}`;
-    if (seen.has(key)) {
-      continue;
-    }
-    const workspace = sessions.space.workspace(recent.workspaceId);
-    if (workspace === undefined) {
-      continue;
-    }
-    if (
-      sameAddress(recent.node, workspace.system.home) ||
-      sameAddress(recent.node, workspace.system.trash) ||
-      sameAddress(recent.node, workspace.system.schema) ||
-      sameAddress(recent.node, workspace.system.library) ||
-      !workspace.canNavigateTo(recent.node)
-    ) {
-      continue;
-    }
-    const header = workspace.readNodeHeader(recent.node);
-    if (header.isFieldDefinition) {
-      continue;
-    }
-    const name = plainText(header.name);
-    const tags = header.tags.map((tag) => plainText(tag.name)).filter((tag) => tag.trim() !== "");
-    seen.add(key);
-    items.push({
-      id: key,
-      label: name.trim() === "" ? untitledLabel : name,
-      group: groupLabel,
-      kind: "recent",
-      workspace,
-      node: recent.node,
-      name,
-      tags,
-      isSupertag: header.isSupertag,
-    });
-    if (items.length >= MAX_RECENT_RESULTS) {
-      break;
-    }
-  }
-  return items;
-}
+type SearchPaletteItem = SuggestionItem & (Readonly<{ kind: "hit"; hit: WindowSearchEntry }> | RecentSearchEntry);
 
 export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], onSelectNode }: SearchDialogProps) {
   const { t } = useI18n();

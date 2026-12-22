@@ -15,9 +15,10 @@ import { Button, Icon, IconButton, PickerPopover, Text } from "@cairn/ui";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { FieldValueContext } from "./field-helpers.ts";
+import { useJapaneseReaderRevision } from "./japanese-reader.ts";
 import {
   buildNodePickerItem,
-  matchesNodePickerQuery,
+  filterAndRankNodePickerItems,
   renderNodePickerItem,
   type NodePickerSuggestionItem,
 } from "./node-picker-item.tsx";
@@ -55,6 +56,7 @@ export function FieldOptionPicker({
   onAddEmptyValue,
 }: FieldOptionPickerProps) {
   const { t } = useI18n();
+  useJapaneseReaderRevision();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
 
@@ -78,35 +80,31 @@ export function FieldOptionPicker({
 
   if (open) {
     if (context === "search") {
-      const predicates: readonly Readonly<{ id: NodeId; label: string }>[] = [
+      const predicates: OptionPickerEntry[] = [
         { id: replica.system.searchSet, label: t("liveSearch.predicateSet") },
         { id: replica.system.searchNotSet, label: t("liveSearch.predicateNotSet") },
         { id: replica.system.searchDefined, label: t("liveSearch.predicateDefined") },
         { id: replica.system.searchNotDefined, label: t("liveSearch.predicateNotDefined") },
-      ];
-      for (const predicate of predicates) {
-        if (needle === "" || predicate.label.toLowerCase().includes(needle)) {
-          entries.push({
-            id: predicate.id,
-            label: predicate.label,
-            group: t("liveSearch.operators"),
-            trailing: selectedIds.has(predicate.id) ? <Icon glyph={Check} size="xs" /> : undefined,
-            kind: "option",
-            node: predicate.id,
-          });
-        }
-      }
+      ].map((predicate) => ({
+        id: predicate.id,
+        label: predicate.label,
+        group: t("liveSearch.operators"),
+        trailing: selectedIds.has(predicate.id) ? <Icon glyph={Check} size="xs" /> : undefined,
+        kind: "option" as const,
+        node: predicate.id,
+      }));
+      entries.push(...filterAndRankNodePickerItems(predicates, query));
     }
 
-    for (const optionId of optionIds) {
-      const built = buildNodePickerItem(replica, optionId, t, {
+    const builtOptions: OptionPickerEntry[] = optionIds.map((optionId) => ({
+      ...buildNodePickerItem(replica, optionId, t, {
         group: context === "search" ? t("field.optionsBreadcrumb") : undefined,
         selected: selectedIds.has(optionId),
-      });
-      if (matchesNodePickerQuery(built, query)) {
-        entries.push({ ...built, kind: "option", node: optionId });
-      }
-    }
+      }),
+      kind: "option" as const,
+      node: optionId,
+    }));
+    entries.push(...filterAndRankNodePickerItems(builtOptions, query));
 
     if (config.dataType === "options" && context !== "search" && fieldDefinition !== undefined) {
       const hasExactMatch = optionIds.some(

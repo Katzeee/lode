@@ -16,12 +16,13 @@ import { Icon, SuggestionList, useSuggestionList, type SuggestionKeyboardEvent }
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
+import { ensureBrowserJapaneseKanjiReader, useJapaneseReaderRevision } from "./japanese-reader.ts";
 import {
   buildMentionOptions,
   handleMentionKeyDown,
   MENTION_KEY_BINDINGS,
   MENTION_LIMIT,
-  resolveFreshDefaultMentionChoice,
+  resolveAuthoritativeMentionChoice,
   resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
 import { renderNodePickerItem } from "./node-picker-item.tsx";
@@ -121,9 +122,18 @@ export function InlineMentionPopup({
   keyHandlerRef,
 }: InlineMentionPopupProps) {
   const { t } = useI18n();
+  useJapaneseReaderRevision();
   const panelRef = useRef<HTMLDivElement>(null);
+  const acceptAbortRef = useRef<AbortController | undefined>(undefined);
   const query = session.trigger.query;
   const trimmed = query.trim();
+
+  useEffect(
+    () => () => {
+      acceptAbortRef.current?.abort();
+    },
+    [query, session.host, session.trigger.start],
+  );
   const { result, previousEntries, loading } = useMentionQuery(
     true,
     sessions,
@@ -197,12 +207,25 @@ export function InlineMentionPopup({
       loading,
       onAcceptChoice: commitChoice,
       onAcceptFreshDefault: (forceInline) => {
-        const fresh = resolveFreshDefaultMentionChoice(replica, session.host, session.parent, query);
-        if (fresh === undefined) {
-          onDismiss();
-        } else {
-          commitChoice(fresh, forceInline);
-        }
+        acceptAbortRef.current?.abort();
+        const controllerAbort = new AbortController();
+        acceptAbortRef.current = controllerAbort;
+        void resolveAuthoritativeMentionChoice({
+          sessions,
+          replica,
+          host: session.host,
+          parent: session.parent,
+          query,
+          signal: controllerAbort.signal,
+          ensureKanjiReader: ensureBrowserJapaneseKanjiReader,
+        }).then((fresh) => {
+          if (controllerAbort.signal.aborted) {
+            return;
+          }
+          if (fresh !== undefined) {
+            commitChoice(fresh, forceInline);
+          }
+        });
       },
       onDismiss,
       forwardToController: controller.handleKeyDown,

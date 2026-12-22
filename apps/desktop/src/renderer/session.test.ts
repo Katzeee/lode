@@ -2,10 +2,22 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, coversVersion, create, deleteOccurrence, editText, type DocId, type NodeId } from "@lode/core";
+import {
+  Workspace,
+  addWorkspaceArea,
+  coversVersion,
+  create,
+  createTuple,
+  deleteOccurrence,
+  editText,
+  removeWorkspaceArea,
+  type DocId,
+  type NodeId,
+} from "@lode/core";
 import type { Response, SearchRequest, SearchResult, WorkspaceRequest } from "@lode/daemon/protocol";
 import type { StoredSnapshot } from "@lode/store/snapshot";
 import type { Desktop, WorkspaceConnection } from "../bridge.ts";
+import { resolveRecentSearchItems } from "./search-recents.ts";
 import { PERSISTENT_FAILURE_THRESHOLD, WorkspaceSession, type SaveStatus } from "./session.ts";
 import { WorkspaceSessions } from "./workspace-sessions.ts";
 
@@ -241,6 +253,47 @@ test("WorkspaceSessions.searchNodes merges across mounted workspaces by unified 
     strictEqual(merged.entries[0]?.node, "b-exact");
     strictEqual(merged.entries[1]?.workspace, daemonA.authority.id);
     strictEqual(merged.entries[1]?.node, "a-00");
+
+    // Empty-query `resolveRecentSearchItems` excludes removed sidebar workspaces and field tuples.
+    const noteA = daemonA.authority.execute(create, daemonA.authority.system.home)!;
+    daemonA.authority.execute(editText, noteA, [{ insert: "Alpha Note" }]);
+    const tupleA = daemonA.authority.execute(createTuple, daemonA.authority.system.home, { name: "Owner" }, "Alice")!;
+    const noteB = daemonB.authority.execute(create, daemonB.authority.system.home)!;
+    daemonB.authority.execute(editText, noteB, [{ insert: "Beta Note" }]);
+    const wsA = sessions.space.workspace(daemonA.authority.id)!;
+    const wsB = sessions.space.workspace(daemonB.authority.id)!;
+    wsA.importUpdates(daemonA.authority.exportUpdates(wsA.version()));
+    wsB.importUpdates(daemonB.authority.exportUpdates(wsB.version()));
+    wsA.execute(addWorkspaceArea, daemonB.authority.id);
+    const withBoth = resolveRecentSearchItems(
+      sessions,
+      [
+        { workspaceId: daemonB.authority.id, node: noteB },
+        { workspaceId: daemonA.authority.id, node: tupleA },
+        { workspaceId: daemonA.authority.id, node: noteA },
+      ],
+      "Recently viewed",
+      "Untitled",
+    );
+    deepStrictEqual(
+      withBoth.map((item) => item.node),
+      [noteB, noteA],
+    );
+    wsA.execute(removeWorkspaceArea, daemonB.authority.id);
+    const afterRemoveB = resolveRecentSearchItems(
+      sessions,
+      [
+        { workspaceId: daemonB.authority.id, node: noteB },
+        { workspaceId: daemonA.authority.id, node: tupleA },
+        { workspaceId: daemonA.authority.id, node: noteA },
+      ],
+      "Recently viewed",
+      "Untitled",
+    );
+    deepStrictEqual(
+      afterRemoveB.map((item) => item.node),
+      [noteA],
+    );
   } finally {
     sessions.forceClose();
     daemonA.authority.close();

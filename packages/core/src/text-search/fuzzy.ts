@@ -216,6 +216,35 @@ function fzySingleFolded(needle: string, map: FoldedTextMap): FuzzyMatch | undef
   };
 }
 
+/** Fast-path fzy matcher for already-folded strings (transliteration/pinyin/kana/romaji) that do not need source highlight mapping. */
+export function fzyMatchAlreadyFolded(foldedQuery: string, alreadyFolded: string): FuzzyMatch | undefined {
+  if (foldedQuery === "" || alreadyFolded === "") {
+    return undefined;
+  }
+  const map: FoldedTextMap = { folded: alreadyFolded, sourceIndices: [], wasUpper: [] };
+  const direct = fzySingleFolded(foldedQuery, map);
+  if (direct !== undefined) {
+    return direct;
+  }
+  const tokens = foldedQuery.split(/\s+/).filter(Boolean);
+  if (tokens.length < 2) {
+    return undefined;
+  }
+  let totalScore = 0;
+  let allPrefixOrWord = true;
+  for (const token of tokens) {
+    const hit = fzySingleFolded(token, map);
+    if (hit === undefined) {
+      return undefined;
+    }
+    totalScore += hit.score;
+    if (hit.kind !== "exact" && hit.kind !== "prefix" && hit.kind !== "wordPrefix") {
+      allPrefixOrWord = false;
+    }
+  }
+  return { kind: allPrefixOrWord ? "wordPrefix" : "fuzzy", score: totalScore / tokens.length - 0.15, positions: [] };
+}
+
 /**
  * Matches `query` against `rawText` using index-aligned Unicode folding (fixing reference `cafe` -> `Café noir`)
  * and `fzy` DP scoring, falling back to multi-token AND matching for whitespace-separated queries.

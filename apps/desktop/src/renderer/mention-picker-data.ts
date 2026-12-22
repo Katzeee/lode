@@ -1,10 +1,19 @@
 // Purpose: Builds DOM-free `@` / `[[` mention suggestions, default active IDs, and keyboard/pointer acceptance routing.
 
-import type { InlineMentionChoice, NodeAddress, NodeId, SearchEntry, Workspace } from "@lode/core";
+import {
+  hasJapaneseKanjiReader,
+  type InlineMentionChoice,
+  type NodeAddress,
+  type NodeId,
+  type SearchEntry,
+  type Workspace,
+} from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
 import type { SuggestionKeyBinding, SuggestionKeyboardEvent, SuggestionModifiers } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
+import { workspaceHasHanText } from "./japanese-reader.ts";
 import { buildNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-data.ts";
+import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type MentionOption = NodePickerSuggestionItem &
   (Readonly<{ kind: "existing"; node: NodeId }> | Readonly<{ kind: "create"; name: string }>);
@@ -100,7 +109,7 @@ export function resolveMentionItemChoice(
   return { choice, forceInline: modifiers.shiftKey };
 }
 
-/** Resolves the authoritative default mention choice synchronously against the local replica while daemon results are still in-flight. */
+/** Resolves the authoritative default mention choice synchronously against the local replica (used in sync unit tests). */
 export function resolveFreshDefaultMentionChoice(
   replica: Workspace,
   host: NodeAddress,
@@ -117,6 +126,99 @@ export function resolveFreshDefaultMentionChoice(
     return { kind: "existing", node: first.node };
   }
   return fresh.canCreate ? { kind: "create", name: trimmed } : undefined;
+}
+
+function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * Resolves an untouched in-flight plain `Enter`/`Tab` authoritatively via the Daemon SQLite index
+ * (avoiding UI-thread full-workspace re-tokenization and preventing incomplete readings from
+ * mis-creating a new node). Falls back to the local replica only when Daemon is `unavailable`,
+ * awaiting the Japanese Kanji dictionary first whenever the workspace contains Han text.
+ */
+export async function resolveAuthoritativeMentionChoice(
+  options: Readonly<{
+    sessions: Pick<WorkspaceSessions, "searchMentions">;
+    replica: Workspace;
+    host: NodeAddress;
+    parent: NodeAddress | undefined;
+    query: string;
+    signal: AbortSignal;
+    ensureKanjiReader: () => Promise<boolean>;
+    retryDelayMs?: number;
+    maxAttempts?: number;
+  }>,
+): Promise<InlineMentionChoice | undefined> {
+  const {
+    sessions,
+    replica,
+    host,
+    parent,
+    query,
+    signal,
+    ensureKanjiReader,
+    retryDelayMs = 50,
+    maxAttempts = 30,
+  } = options;
+  const trimmed = query.trim();
+  if (trimmed === "" || signal.aborted) {
+    return undefined;
+  }
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const result = await sessions.searchMentions(replica.id, host, query, { parent, limit: MENTION_LIMIT, signal });
+    if (signal.aborted) {
+      return undefined;
+    }
+    if (result.status === "ready" && result.kind === "mentions") {
+      const first = result.entries.find((entry) => replica.canMentionFromText(host, entry.node, parent));
+      if (first !== undefined) {
+        return { kind: "existing", node: first.node };
+      }
+      return result.canCreate ? { kind: "create", name: trimmed } : undefined;
+    }
+    if (result.status === "rebuilding" || result.status === "notCaughtUp") {
+      await sleepAbortable(retryDelayMs, signal);
+      if (signal.aborted) {
+        return undefined;
+      }
+      continue;
+    }
+    // Daemon is genuinely unavailable: fall back to the local replica after ensuring Kanji readings if needed.
+    const needsKanji = !hasJapaneseKanjiReader() && workspaceHasHanText(replica);
+    if (needsKanji) {
+      await ensureKanjiReader();
+      if (signal.aborted) {
+        return undefined;
+      }
+    }
+    const fresh = replica.readLocalInlineMentionSuggestions(host, query, MENTION_LIMIT, parent);
+    const first = fresh.entries[0];
+    if (first !== undefined) {
+      return { kind: "existing", node: first.node };
+    }
+    // Never treat a temporarily unreadable Han workspace as an intentional node creation on plain Enter.
+    if (needsKanji && !hasJapaneseKanjiReader()) {
+      return undefined;
+    }
+    return fresh.canCreate ? { kind: "create", name: trimmed } : undefined;
+  }
+  return undefined;
 }
 
 export type MentionKeyContext = Readonly<{

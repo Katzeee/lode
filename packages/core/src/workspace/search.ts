@@ -18,7 +18,7 @@ import type { NodeChanges } from "../store/dependencies.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { ANCHOR, inlineDates } from "../store/text.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
-import type { ExpandedMatchResult } from "../text-search/index.ts";
+import type { ExpandedMatchResult, ExpandedSearchText } from "../text-search/index.ts";
 import { compareNodeId, mentionMatchRank, scoreTagSearchEntry } from "./search-ranking.ts";
 
 export {
@@ -29,6 +29,9 @@ export {
 } from "./search-ranking.ts";
 
 export type SearchEntry = Readonly<{ node: NodeId; name: string; tags: string[]; isSupertag: boolean }>;
+/** Search candidate optionally carrying persisted pre-expanded forms from the Daemon SQLite index. */
+export type ExpandedSearchCandidate = SearchEntry &
+  Readonly<{ expandedName?: ExpandedSearchText; expandedTags?: readonly ExpandedSearchText[] }>;
 export type NodeSearchRank = Readonly<{ tier: number; score: number }>;
 export type RankedSearchEntry = SearchEntry & Readonly<{ rank: NodeSearchRank }>;
 export type SearchIndexMeta = Readonly<{ hasChildren: boolean; isDone: boolean }>;
@@ -140,7 +143,7 @@ export function readInlineMentionSuggestions(
   graph: Graph,
   host: NodeAddress,
   query: string,
-  matches: Iterable<SearchEntry>,
+  matches: Iterable<ExpandedSearchCandidate>,
   limit: number,
   parent?: NodeAddress,
 ): InlineMentionSuggestions {
@@ -266,15 +269,23 @@ function rankInlineMentionMatches(
   graph: Graph,
   resolvedHost: NodeAddress,
   query: string,
-  matches: Iterable<SearchEntry>,
+  matches: Iterable<ExpandedSearchCandidate>,
   limit: number,
   preFiltered: boolean,
 ): SearchEntry[] {
   const ranked: { tier: number; score: number; foldedLength: number; entry: SearchEntry }[] = [];
-  for (const entry of matches) {
-    const rank = mentionMatchRank(entry, query);
+  for (const candidate of matches) {
+    const rank = mentionMatchRank(candidate, query);
     if (rank !== undefined) {
-      ranked.push({ ...rank, entry });
+      ranked.push({
+        ...rank,
+        entry: {
+          node: candidate.node,
+          name: candidate.name,
+          tags: candidate.tags,
+          isSupertag: candidate.isSupertag,
+        },
+      });
     }
   }
   ranked.sort(

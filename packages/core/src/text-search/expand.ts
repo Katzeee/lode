@@ -1,6 +1,6 @@
 // Purpose: Expands text once for multi-script search (Unicode folding, acronyms, Chinese pinyin, Japanese kana/romaji) and scores queries.
 
-import { fzyMatch, type FuzzyMatch, type MatchKind } from "./fuzzy.ts";
+import { fzyMatch, fzyMatchAlreadyFolded, type FuzzyMatch, type MatchKind } from "./fuzzy.ts";
 import { expandJapaneseReadings, hasJapaneseKanjiReader } from "./japanese.ts";
 import {
   containsKana,
@@ -41,7 +41,7 @@ export type ExpandedMatchResult = Readonly<{
   positions: readonly number[];
 }>;
 
-const EXPANSION_CACHE_LIMIT = 2048;
+const EXPANSION_CACHE_LIMIT = 32768;
 const expansionCache = new Map<string, ExpandedSearchText>();
 
 /** Clears the in-memory expansion cache (e.g. after registering a new Japanese Kanji reader). */
@@ -162,11 +162,17 @@ function scoreSingleToken(query: string, expanded: ExpandedSearchText): Expanded
     }
   };
 
-  const literalHit = fzyMatch(foldedQuery, expanded.raw, expanded.foldedMap);
+  const literalHit =
+    expanded.foldedMap !== undefined
+      ? fzyMatch(foldedQuery, expanded.raw, expanded.foldedMap)
+      : fzyMatchAlreadyFolded(foldedQuery, expanded.folded);
   consider("literal", literalHit, literalHit?.positions ?? []);
 
   if (expanded.acronym !== undefined && foldedQuery.length >= 2) {
-    const acronymHit = fzyMatch(foldedQuery, expanded.acronym.text);
+    const acronymHit =
+      expanded.acronym.sourceIndices.length > 0
+        ? fzyMatch(foldedQuery, expanded.acronym.text)
+        : fzyMatchAlreadyFolded(foldedQuery, expanded.acronym.text);
     if (acronymHit !== undefined) {
       const mappedPositions =
         expanded.acronym.sourceIndices.length > 0
@@ -179,33 +185,37 @@ function scoreSingleToken(query: string, expanded: ExpandedSearchText): Expanded
   }
 
   for (let i = 0; i < expanded.pinyinSpaced.length; i += 1) {
-    consider("transliteration", fzyMatch(foldedQuery, expanded.pinyinSpaced[i]!), [], i === 0 ? 0.15 : 0);
+    consider("transliteration", fzyMatchAlreadyFolded(foldedQuery, expanded.pinyinSpaced[i]!), [], i === 0 ? 0.15 : 0);
   }
   for (let i = 0; i < expanded.pinyinCompact.length; i += 1) {
-    consider("transliteration", fzyMatch(foldedQuery, expanded.pinyinCompact[i]!), [], i === 0 ? 0.15 : 0);
+    consider("transliteration", fzyMatchAlreadyFolded(foldedQuery, expanded.pinyinCompact[i]!), [], i === 0 ? 0.15 : 0);
   }
   for (let i = 0; i < expanded.pinyinInitials.length; i += 1) {
-    consider("transliteration", fzyMatch(foldedQuery, expanded.pinyinInitials[i]!), [], i === 0 ? 0.15 : 0);
+    consider(
+      "transliteration",
+      fzyMatchAlreadyFolded(foldedQuery, expanded.pinyinInitials[i]!),
+      [],
+      i === 0 ? 0.15 : 0,
+    );
   }
 
   for (const reading of expanded.kanaReadings) {
-    consider("transliteration", fzyMatch(foldedQuery, reading), [], 0.2);
+    consider("transliteration", fzyMatchAlreadyFolded(foldedQuery, reading), [], 0.2);
   }
   for (const romaji of expanded.romajiSpaced) {
-    consider("transliteration", fzyMatch(foldedQuery, romaji), [], 0.15);
+    consider("transliteration", fzyMatchAlreadyFolded(foldedQuery, romaji), [], 0.15);
   }
   for (const romaji of expanded.romajiCompact) {
-    consider("transliteration", fzyMatch(foldedQuery, romaji), [], 0.15);
+    consider("transliteration", fzyMatchAlreadyFolded(foldedQuery, romaji), [], 0.15);
   }
   for (const initials of expanded.romajiInitials) {
-    consider("transliteration", fzyMatch(foldedQuery, initials), [], 0.1);
+    consider("transliteration", fzyMatchAlreadyFolded(foldedQuery, initials), [], 0.1);
   }
 
-  if (expanded.looseKana !== undefined && containsKana(foldedQuery)) {
-    const strippedQuery = stripKanaVoicing(foldedQuery);
-    if (strippedQuery !== "") {
-      consider("looseKana", fzyMatch(strippedQuery, expanded.looseKana), []);
-    }
+  // Loose voicing-stripped kana matching applies only when the query itself carries no explicit
+  // voicing marks (e.g. `はん` -> `ばん`/`ぱん`), keeping local scoring aligned with FTS5 recall.
+  if (expanded.looseKana !== undefined && containsKana(foldedQuery) && foldedQuery === stripKanaVoicing(foldedQuery)) {
+    consider("looseKana", fzyMatchAlreadyFolded(foldedQuery, expanded.looseKana), []);
   }
 
   return best;

@@ -85,7 +85,10 @@ export class SearchIndex {
           (containsHan(record.entry.name) || record.entry.tags.some((tag) => containsHan(tag))),
       );
     if (needsKanji) {
-      await ensureKanjiReader();
+      const loaded = await ensureKanjiReader();
+      if (!loaded || !hasJapaneseKanjiReader()) {
+        throw new Error("Japanese Kanji dictionary failed to load");
+      }
     }
     return this.#recover(() => this.#commit(batch));
   }
@@ -181,7 +184,11 @@ export class SearchIndex {
         workspace.readInlineMentionSuggestions(
           request.host,
           request.query,
-          Array.from(this.#recall(request), (row) => row.entry),
+          Array.from(this.#recall(request), (row) => ({
+            ...row.entry,
+            expandedName: row.expandedName,
+            expandedTags: row.expandedTags,
+          })),
           request.limit ?? 30,
           request.parent,
         ),

@@ -16,6 +16,7 @@ import {
 
 const gunzip = promisify(gunzipCallback);
 let pendingLoad: Promise<boolean> | undefined;
+let loadedReader: Parameters<typeof registerJapaneseKanjiReader>[0];
 
 function candidateDictDirs(): readonly string[] {
   const dirs: string[] = [];
@@ -58,12 +59,18 @@ export async function ensureNodeJapaneseKanjiReader(): Promise<boolean> {
   if (hasJapaneseKanjiReader()) {
     return true;
   }
+  if (loadedReader !== undefined) {
+    registerJapaneseKanjiReader(loadedReader);
+    clearSearchExpansionCache();
+    return true;
+  }
   if (pendingLoad !== undefined) {
     return pendingLoad;
   }
   pendingLoad = (async () => {
     const dictDir = resolveNodeKuromojiDictDir();
     if (dictDir === undefined) {
+      pendingLoad = undefined;
       return false;
     }
     const reader = await loadKuromojiKanjiReader({
@@ -73,6 +80,7 @@ export async function ensureNodeJapaneseKanjiReader(): Promise<boolean> {
         return raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength);
       },
     });
+    loadedReader = reader;
     registerJapaneseKanjiReader(reader);
     clearSearchExpansionCache();
     return true;

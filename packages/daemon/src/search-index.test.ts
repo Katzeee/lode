@@ -1,6 +1,9 @@
 // Purpose: Checks that rewriting parent support does not recompute sibling search records.
 
-import { deepStrictEqual, equal, ok } from "node:assert/strict";
+import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
   Workspace,
@@ -311,6 +314,117 @@ test("advanceAsync loads offline Kuromoji Kanji readings lazily for Han nodes an
         fromLocal.entries.map((e) => e.node),
       );
     }
+  } finally {
+    index.close();
+    w.close();
+    registerJapaneseKanjiReader(undefined);
+    clearSearchExpansionCache();
+  }
+});
+
+test("restarted SearchIndex preserves persisted Japanese readings for @ mentions without reloading Kuromoji and keeps voicing parity", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "lode-search-restart-"));
+  const dbPath = join(dir, "index.sqlite");
+  const w = Workspace.create(1n);
+  registerJapaneseKanjiReader(undefined);
+  clearSearchExpansionCache();
+  try {
+    const { home } = w.system;
+    const host = w.execute(create, home)!;
+    const meeting = w.execute(create, home)!;
+    w.execute(editText, meeting, [{ insert: "会議" }]);
+    const ban = w.execute(create, home)!;
+    w.execute(editText, ban, [{ insert: "ばん" }]);
+    const pan = w.execute(create, home)!;
+    w.execute(editText, pan, [{ insert: "ぱん" }]);
+
+    // First session: index with Kuromoji and persist to SQLite on disk.
+    const first = new SearchIndex(dbPath);
+    try {
+      await first.advanceAsync(w, ensureNodeJapaneseKanjiReader);
+    } finally {
+      first.close();
+    }
+
+    // Simulate Worker restart with zero edits and unloaded Kuromoji.
+    registerJapaneseKanjiReader(undefined);
+    clearSearchExpansionCache();
+    equal(hasJapaneseKanjiReader(), false);
+
+    const restarted = new SearchIndex(dbPath);
+    try {
+      await restarted.advanceAsync(w, ensureNodeJapaneseKanjiReader);
+      equal(hasJapaneseKanjiReader(), false, "clean restart with no edits should not reload dictionary");
+      equal(restarted.search(w, { type: "searchNodes", query: "kaigi", limit: 10 })[0]?.node, meeting);
+      equal(
+        restarted.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "kaigi", limit: 10 })
+          .entries[0]?.node,
+        meeting,
+      );
+      equal(
+        restarted.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "かいぎ", limit: 10 })
+          .entries[0]?.node,
+        meeting,
+      );
+
+      // Voicing parity between Daemon FTS and local fallback: `ばん` never matches `ぱん`, while `はん` matches both.
+      for (const query of ["ばん", "ぱん", "はん"]) {
+        const fromDaemon = restarted.suggestMentions(w, {
+          type: "searchMentions",
+          host,
+          parent: home,
+          query,
+          limit: 10,
+        });
+        const fromLocal = w.readLocalInlineMentionSuggestions(host, query, 10, home);
+        deepStrictEqual(
+          fromDaemon.entries.map((e) => e.node),
+          fromLocal.entries.map((e) => e.node),
+        );
+      }
+      deepStrictEqual(
+        restarted
+          .suggestMentions(w, { type: "searchMentions", host, parent: home, query: "ばん", limit: 10 })
+          .entries.map((e) => e.node),
+        [ban],
+      );
+      deepStrictEqual(
+        restarted
+          .suggestMentions(w, { type: "searchMentions", host, parent: home, query: "ぱん", limit: 10 })
+          .entries.map((e) => e.node),
+        [pan],
+      );
+    } finally {
+      restarted.close();
+    }
+  } finally {
+    w.close();
+    registerJapaneseKanjiReader(undefined);
+    clearSearchExpansionCache();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("advanceAsync rejects without committing version_cursor when Kanji dictionary fails and indexes all pending nodes on recovery", async () => {
+  const w = Workspace.create(1n);
+  const index = new SearchIndex(":memory:");
+  registerJapaneseKanjiReader(undefined);
+  clearSearchExpansionCache();
+  try {
+    const { home } = w.system;
+    const meeting = w.execute(create, home)!;
+    w.execute(editText, meeting, [{ insert: "会議" }]);
+
+    // Failed dictionary load must abort before committing version_cursor.
+    await rejects(() => index.advanceAsync(w, () => Promise.resolve(false)));
+
+    // Adding another Han node and recovering must index BOTH `会議` and `設定`.
+    const settings = w.execute(create, home)!;
+    w.execute(editText, settings, [{ insert: "設定" }]);
+    await index.advanceAsync(w, ensureNodeJapaneseKanjiReader);
+
+    equal(index.search(w, { type: "searchNodes", query: "kaigi", limit: 10 })[0]?.node, meeting);
+    equal(index.search(w, { type: "searchNodes", query: "settei", limit: 10 })[0]?.node, settings);
   } finally {
     index.close();
     w.close();

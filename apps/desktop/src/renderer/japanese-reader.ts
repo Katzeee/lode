@@ -1,20 +1,56 @@
-// Purpose: Lazily loads the offline Kuromoji IPADIC dictionary in the Electron browser renderer for synchronous Japanese Kanji reading expansion.
+// Purpose: Lazily loads the offline Kuromoji IPADIC dictionary in the renderer on mount or first Han edit, notifying open pickers reactively.
 
-import { useEffect } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import {
   clearSearchExpansionCache,
   containsHan,
   hasJapaneseKanjiReader,
   loadKuromojiKanjiReader,
   registerJapaneseKanjiReader,
+  type Workspace,
 } from "@lode/core";
 import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 let pendingBrowserLoad: Promise<boolean> | undefined;
+let loadedBrowserReader: Parameters<typeof registerJapaneseKanjiReader>[0];
+let readerRevision = 0;
+const listeners = new Set<() => void>();
+
+function notifyReaderListeners(): void {
+  readerRevision += 1;
+  for (const listener of listeners) {
+    listener();
+  }
+}
+
+function subscribeJapaneseReader(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function readJapaneseReaderRevision(): number {
+  return readerRevision;
+}
+
+/** Reactive hook triggering a re-render once the offline Japanese Kanji reader finishes loading. */
+export function useJapaneseReaderRevision(): number {
+  return useSyncExternalStore(subscribeJapaneseReader, readJapaneseReaderRevision, readJapaneseReaderRevision);
+}
+
+/** Whether `workspace` currently contains any indexed node with Han characters. */
+export function workspaceHasHanText(workspace: Workspace): boolean {
+  for (const node of workspace.searchIndexNodes()) {
+    if (containsHan(plainText(workspace.readNodeHeader(node).name))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 async function decompressIfGzip(bytes: Uint8Array): Promise<ArrayBuffer> {
-  // Gzip magic bytes: 0x1f 0x8b. Some HTTP servers auto-decompress while file:// returns raw .dat.gz bytes.
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b && typeof DecompressionStream === "function") {
     const stream = new Blob([bytes.slice()]).stream().pipeThrough(new DecompressionStream("gzip"));
     return new Response(stream).arrayBuffer();
@@ -28,6 +64,12 @@ async function decompressIfGzip(bytes: Uint8Array): Promise<ArrayBuffer> {
  */
 export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
   if (hasJapaneseKanjiReader()) {
+    return true;
+  }
+  if (loadedBrowserReader !== undefined) {
+    registerJapaneseKanjiReader(loadedBrowserReader);
+    clearSearchExpansionCache();
+    notifyReaderListeners();
     return true;
   }
   if (typeof window === "undefined" || typeof fetch !== "function") {
@@ -48,8 +90,10 @@ export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
         return decompressIfGzip(bytes);
       },
     });
+    loadedBrowserReader = reader;
     registerJapaneseKanjiReader(reader);
     clearSearchExpansionCache();
+    notifyReaderListeners();
     return true;
   })().catch(() => {
     pendingBrowserLoad = undefined;
@@ -58,19 +102,59 @@ export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
   return pendingBrowserLoad;
 }
 
-/** Lazily warms the offline IPADIC dictionary in the renderer whenever a mounted workspace contains Han text. */
+/**
+ * Watches mounted workspaces and triggers lazy IPADIC loading as soon as Han text exists at mount
+ * or is introduced by a live edit, detaching all listeners once loading begins.
+ */
+export function watchWorkspacesForHanText(
+  workspaces: readonly Workspace[],
+  triggerLoad: () => Promise<boolean> = ensureBrowserJapaneseKanjiReader,
+): () => void {
+  if (hasJapaneseKanjiReader() || workspaces.length === 0) {
+    return () => {};
+  }
+  for (const workspace of workspaces) {
+    if (workspaceHasHanText(workspace)) {
+      void triggerLoad();
+      return () => {};
+    }
+  }
+  let stopped = false;
+  const stops: (() => void)[] = [];
+  const stopAll = () => {
+    if (stopped) {
+      return;
+    }
+    stopped = true;
+    for (const stop of stops) {
+      stop();
+    }
+  };
+  for (const workspace of workspaces) {
+    const stop = workspace.subscribeChanges((changes) => {
+      if (stopped || hasJapaneseKanjiReader()) {
+        stopAll();
+        return;
+      }
+      for (const node of changes.keys()) {
+        if (containsHan(plainText(workspace.readNodeHeader(node).name))) {
+          stopAll();
+          void triggerLoad();
+          return;
+        }
+      }
+    });
+    stops.push(stop);
+  }
+  return stopAll;
+}
+
+/** React hook attaching `watchWorkspacesForHanText` across all currently mounted workspaces. */
 export function useWarmJapaneseReader(sessions: WorkspaceSessions | undefined, spaceRevision: number): void {
   useEffect(() => {
     if (sessions === undefined || hasJapaneseKanjiReader()) {
       return;
     }
-    for (const workspace of sessions.space.workspaces()) {
-      for (const node of workspace.searchIndexNodes()) {
-        if (containsHan(plainText(workspace.readNodeHeader(node).name))) {
-          void ensureBrowserJapaneseKanjiReader();
-          return;
-        }
-      }
-    }
+    return watchWorkspacesForHanText([...sessions.space.workspaces()]);
   }, [sessions, spaceRevision]);
 }

@@ -8,6 +8,7 @@ import type { MessageKey } from "../i18n/types.ts";
 import { recordCommandUse } from "./command-frecency.ts";
 import { resolveCommandLineItems, type ResolvedCommandLineItem } from "./commands/registry.ts";
 import type { CommandContext, CommandGroup } from "./commands/types.ts";
+import { useJapaneseReaderRevision } from "./japanese-reader.ts";
 
 const GROUP_LABEL_KEY: Readonly<Record<CommandGroup, MessageKey>> = {
   navigation: "commandLine.groupNavigation",
@@ -74,6 +75,7 @@ function renderHighlightedText(text: string, positions: readonly number[]): Reac
 
 export function CommandLineDialog({ open, onOpenChange, onCommandExecuted, context }: CommandLineDialogProps) {
   const { t } = useI18n();
+  const readerRevision = useJapaneseReaderRevision();
   const [query, setQuery] = useState("");
 
   useEffect(() => {
@@ -95,7 +97,7 @@ export function CommandLineDialog({ open, onOpenChange, onCommandExecuted, conte
             command: item,
           }))
         : [],
-    [open, context, query, t],
+    [open, context, query, t, readerRevision],
   );
 
   const targetContext = context === undefined ? undefined : describeTarget(context);

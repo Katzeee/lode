@@ -3,12 +3,11 @@
 import type { NodeId } from "../store/node-id.ts";
 import {
   expandTextForSearch,
-  foldSearchText,
   scoreExpandedText,
   type ExpandedMatchResult,
   type ExpandedSearchText,
 } from "../text-search/index.ts";
-import type { NodeSearchRank, SearchEntry, SearchIndexMeta } from "./search.ts";
+import type { ExpandedSearchCandidate, NodeSearchRank, SearchEntry, SearchIndexMeta } from "./search.ts";
 
 export function compareNodeId(left: NodeId, right: NodeId): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -103,18 +102,19 @@ export function scoreTagSearchEntry(
 }
 
 export function mentionMatchRank(
-  entry: SearchEntry,
+  entry: ExpandedSearchCandidate,
   query: string,
 ): { tier: number; score: number; foldedLength: number } | undefined {
-  const expandedName = expandTextForSearch(entry.name);
-  const foldedLength = Array.from(foldSearchText(entry.name)).length;
+  const expandedName = entry.expandedName ?? expandTextForSearch(entry.name);
+  const foldedLength = Array.from(expandedName.folded).length;
   const nameHit = scoreExpandedText(query, expandedName);
   if (nameHit !== undefined) {
     return { tier: nameHit.tier, score: nameHit.score, foldedLength };
   }
   let bestTag: ExpandedMatchResult | undefined;
-  for (const tag of entry.tags) {
-    const hit = scoreExpandedText(query, expandTextForSearch(tag));
+  for (let i = 0; i < entry.tags.length; i += 1) {
+    const tagExpanded = entry.expandedTags?.[i] ?? expandTextForSearch(entry.tags[i]!);
+    const hit = scoreExpandedText(query, tagExpanded);
     if (
       hit !== undefined &&
       (bestTag === undefined || hit.tier > bestTag.tier || (hit.tier === bestTag.tier && hit.score > bestTag.score))

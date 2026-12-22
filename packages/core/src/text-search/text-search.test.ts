@@ -69,6 +69,16 @@ test("Japanese kana normalization preserves dakuten and handakuten across halfwi
   ok(exactKa !== undefined && looseGa !== undefined);
   ok(exactKa.tier > looseGa.tier);
   strictEqual(looseGa.source, "looseKana");
+
+  // Explicitly voiced/semi-voiced query (`ばん`) never cross-matches differently voiced target (`ぱん`),
+  // while unvoiced query (`はん`) loosely matches both — keeping local scoring aligned with FTS5 recall.
+  const ban = expandTextForSearch("ばん");
+  const pan = expandTextForSearch("ぱん");
+  ok(scoreExpandedText("ばん", ban) !== undefined);
+  strictEqual(scoreExpandedText("ばん", pan), undefined);
+  strictEqual(scoreExpandedText("ぱん", ban), undefined);
+  strictEqual(scoreExpandedText("はん", ban)?.source, "looseKana");
+  strictEqual(scoreExpandedText("はん", pan)?.source, "looseKana");
 });
 
 test("intentional deviation: fzyMatch aligns diacritics (`cafe` -> `Café noir`) and keeps exact match finite", () => {

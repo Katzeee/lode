@@ -11,7 +11,9 @@ import { supertagHue, supertagHueByName } from "./supertag-hue.ts";
 
 export {
   buildNodePickerItem,
+  filterAndRankNodePickerItems,
   matchesNodePickerQuery,
+  scoreNodePickerQuery,
   supertagPickerVisual,
   type BuildNodePickerOptions,
   type NodePickerSuggestionItem,

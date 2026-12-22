@@ -4,23 +4,27 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   Workspace,
+  clearSearchExpansionCache,
   completeInlineMention,
   create,
   createTuple,
   deleteOccurrence,
   editLineText,
   editText,
+  registerJapaneseKanjiReader,
   storedNode,
   type InlineMentionChoice,
   type NodeId,
 } from "@lode/core";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import { createTranslator } from "../i18n/index.ts";
+import { watchWorkspacesForHanText } from "./japanese-reader.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
 import {
   buildMentionOptions,
   handleMentionKeyDown,
   MENTION_CREATE_ID,
+  resolveAuthoritativeMentionChoice,
   resolveFreshDefaultMentionChoice,
   resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
@@ -416,5 +420,86 @@ test("Library special container localizes labels, is never untitled, and shows W
     );
   } finally {
     w.close();
+  }
+});
+
+test("first live Han edit triggers Japanese reader warming and authoritative Enter waits for Daemon/Kanji instead of mis-creating", async () => {
+  registerJapaneseKanjiReader(undefined);
+  clearSearchExpansionCache();
+  const freshWs = Workspace.create(2n, { name: "EnglishFirst" });
+  try {
+    const enHost = freshWs.execute(create, freshWs.system.home)!;
+    freshWs.execute(editText, enHost, [{ insert: "Hello" }]);
+    let loadTriggers = 0;
+    const stopWatch = watchWorkspacesForHanText([freshWs], () => {
+      loadTriggers += 1;
+      return Promise.resolve(false);
+    });
+    strictEqual(loadTriggers, 0);
+    const jaMeeting = freshWs.execute(create, freshWs.system.home)!;
+    freshWs.execute(editText, jaMeeting, [{ insert: "会議" }]);
+    strictEqual(loadTriggers, 1);
+    stopWatch();
+
+    // 1. Daemon rebuilding -> ready: authoritative Enter resolves existing `会議` without mis-creating `kaigi`.
+    let calls = 0;
+    const daemonChoice = await resolveAuthoritativeMentionChoice({
+      sessions: {
+        searchMentions: () => {
+          calls += 1;
+          return Promise.resolve(
+            calls === 1
+              ? { status: "rebuilding" }
+              : {
+                  status: "ready",
+                  kind: "mentions",
+                  version: freshWs.version(),
+                  entries: [{ node: jaMeeting, name: "会議", tags: [], isSupertag: false }],
+                  canCreate: true,
+                },
+          );
+        },
+      },
+      replica: freshWs,
+      host: enHost,
+      parent: freshWs.system.home,
+      query: "kaigi",
+      signal: new AbortController().signal,
+      ensureKanjiReader: () => Promise.resolve(false),
+      retryDelayMs: 1,
+    });
+    deepStrictEqual(daemonChoice, { kind: "existing", node: jaMeeting });
+
+    // 2. Daemon unavailable + Kanji reader failed to load on Han workspace: plain Enter MUST NOT mis-create `kaigi`.
+    const blockedChoice = await resolveAuthoritativeMentionChoice({
+      sessions: { searchMentions: () => Promise.resolve({ status: "unavailable" }) },
+      replica: freshWs,
+      host: enHost,
+      parent: freshWs.system.home,
+      query: "kaigi",
+      signal: new AbortController().signal,
+      ensureKanjiReader: () => Promise.resolve(false),
+    });
+    strictEqual(blockedChoice, undefined);
+
+    // 3. Daemon unavailable + Kanji reader loads cleanly: resolves existing `会議`.
+    const recoveredChoice = await resolveAuthoritativeMentionChoice({
+      sessions: { searchMentions: () => Promise.resolve({ status: "unavailable" }) },
+      replica: freshWs,
+      host: enHost,
+      parent: freshWs.system.home,
+      query: "kaigi",
+      signal: new AbortController().signal,
+      ensureKanjiReader: () => {
+        registerJapaneseKanjiReader((text) => (text.includes("会議") ? ["カイギ"] : [text]));
+        clearSearchExpansionCache();
+        return Promise.resolve(true);
+      },
+    });
+    deepStrictEqual(recoveredChoice, { kind: "existing", node: jaMeeting });
+  } finally {
+    registerJapaneseKanjiReader(undefined);
+    clearSearchExpansionCache();
+    freshWs.close();
   }
 });

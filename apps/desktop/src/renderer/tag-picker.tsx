@@ -7,6 +7,7 @@ import { Icon, SuggestionList, useSuggestionList, type SuggestionKeyboardEvent }
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
+import { useJapaneseReaderRevision } from "./japanese-reader.ts";
 import { renderNodePickerItem, supertagPickerVisual, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import {
   positionInlinePopup,
@@ -120,6 +121,7 @@ export function InlineTagPopup({
   keyHandlerRef,
 }: InlineTagPopupProps) {
   const { t } = useI18n();
+  useJapaneseReaderRevision();
   const panelRef = useRef<HTMLDivElement>(null);
   const query = session.trigger.query;
   const { result, loading } = useTagQuery(true, sessions, replica, session.host, query);

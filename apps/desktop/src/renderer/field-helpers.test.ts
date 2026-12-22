@@ -53,7 +53,7 @@ import {
   type LineEditorProps,
 } from "./line-editor-events.ts";
 import { handleLineKeyDown, type LineAction } from "./line-shortcuts.ts";
-import { buildNodePickerItem, matchesNodePickerQuery } from "./node-picker-data.ts";
+import { buildNodePickerItem, filterAndRankNodePickerItems, matchesNodePickerQuery } from "./node-picker-data.ts";
 import { collectDiscoverableFields, viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
@@ -707,6 +707,21 @@ test("field helpers read checkbox, date, http url values and format validation m
     const cafeItem = buildNodePickerItem(replica, cafeNode, t);
     strictEqual(matchesNodePickerQuery(cafeItem, "cafe"), true);
     strictEqual(matchesNodePickerQuery(cafeItem, "cn"), true);
+
+    // Exact field option (`CF`) always outranks earlier acronym match (`Code Freeze`), while empty query keeps order.
+    const codeFreeze = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, codeFreeze, [{ insert: "Code Freeze" }]);
+    const exactCf = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, exactCf, [{ insert: "CF" }]);
+    const optionItems = [buildNodePickerItem(replica, codeFreeze, t), buildNodePickerItem(replica, exactCf, t)];
+    deepStrictEqual(
+      filterAndRankNodePickerItems(optionItems, "").map((item) => item.label),
+      ["Code Freeze", "CF"],
+    );
+    deepStrictEqual(
+      filterAndRankNodePickerItems(optionItems, "cf").map((item) => item.label),
+      ["CF", "Code Freeze"],
+    );
 
     strictEqual(defaultViewToolbarVisible(replica, host, replica.readNodeView(host)), false);
     strictEqual(viewToolbarCapabilities("outline").displayColumns, false);

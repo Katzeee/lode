@@ -87,6 +87,7 @@ export {
   compareRankedSearchEntries,
   scoreNodeSearchEntry,
   scoreTagSearchEntry,
+  type ExpandedSearchCandidate,
   type InlineMentionSuggestions,
   type NodeSearchRank,
   type RankedSearchEntry,
