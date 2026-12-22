@@ -4,7 +4,6 @@ import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gunzip as gunzipCallback } from "node:zlib";
 import {
@@ -18,37 +17,17 @@ const gunzip = promisify(gunzipCallback);
 let pendingLoad: Promise<boolean> | undefined;
 let loadedReader: Parameters<typeof registerJapaneseKanjiReader>[0];
 
-function candidateDictDirs(): readonly string[] {
-  const dirs: string[] = [];
-  // 1. Bundled CJS worker (`apps/desktop/dist/search-worker.cjs` -> `dist/kuromoji-dict`).
-  if (typeof __dirname === "string" && __dirname !== "") {
-    dirs.push(join(__dirname, "kuromoji-dict"));
+/** The desktop bundle ships its dictionary beside the worker. In source, @lode/core owns the dependency. */
+function resolveNodeKuromojiDictDir(): string | undefined {
+  if (typeof __dirname === "string") {
+    return join(__dirname, "kuromoji-dict");
   }
-  // 2. Source ESM path (`packages/daemon/src/japanese-reader.ts` -> walk workspace node_modules).
-  if (typeof import.meta?.url === "string" && import.meta.url.startsWith("file:")) {
-    const currentDir = dirname(fileURLToPath(import.meta.url));
-    dirs.push(join(currentDir, "kuromoji-dict"));
-    dirs.push(join(currentDir, "../../core/node_modules/@patdx/kuromoji/dict"));
-    dirs.push(join(currentDir, "../../../node_modules/@patdx/kuromoji/dict"));
-    try {
-      const req = createRequire(import.meta.url);
-      const entry = req.resolve("@patdx/kuromoji");
-      dirs.push(join(dirname(dirname(entry)), "dict"));
-    } catch {
-      // Fallback to explicit paths above.
-    }
+  try {
+    const fromCore = createRequire(import.meta.resolve("@lode/core"));
+    return join(dirname(dirname(fromCore.resolve("@patdx/kuromoji"))), "dict");
+  } catch {
+    return undefined;
   }
-  return dirs;
-}
-
-/** Resolves the offline IPADIC dictionary directory across both bundled Electron workers and Node tests. */
-export function resolveNodeKuromojiDictDir(): string | undefined {
-  for (const dir of candidateDictDirs()) {
-    if (existsSync(join(dir, "base.dat.gz"))) {
-      return dir;
-    }
-  }
-  return undefined;
 }
 
 /**
@@ -68,7 +47,7 @@ export async function ensureNodeJapaneseKanjiReader(): Promise<boolean> {
     return pendingLoad;
   }
   const dictDir = resolveNodeKuromojiDictDir();
-  if (dictDir === undefined) {
+  if (dictDir === undefined || !existsSync(join(dictDir, "base.dat.gz"))) {
     return false;
   }
   const load = (async () => {
