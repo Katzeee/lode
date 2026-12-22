@@ -78,7 +78,7 @@ export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
   if (pendingBrowserLoad !== undefined) {
     return pendingBrowserLoad;
   }
-  pendingBrowserLoad = (async () => {
+  const load = (async () => {
     const reader = await loadKuromojiKanjiReader({
       async loadArrayBuffer(file: string): Promise<ArrayBuffer> {
         const url = new URL(`./kuromoji-dict/${file}`, window.location.href);
@@ -95,11 +95,15 @@ export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
     clearSearchExpansionCache();
     notifyReaderListeners();
     return true;
-  })().catch(() => {
-    pendingBrowserLoad = undefined;
-    return false;
-  });
-  return pendingBrowserLoad;
+  })()
+    .catch(() => false)
+    .finally(() => {
+      if (pendingBrowserLoad === load) {
+        pendingBrowserLoad = undefined;
+      }
+    });
+  pendingBrowserLoad = load;
+  return load;
 }
 
 /**

@@ -1,4 +1,4 @@
-// Purpose: Builds DOM-free `@` / `[[` mention suggestions, default active IDs, and keyboard/pointer acceptance routing.
+// Purpose: Builds DOM-free `@` / `[[` mention suggestions, unified query readiness, default active IDs, and keyboard/pointer routing.
 
 import {
   hasJapaneseKanjiReader,
@@ -13,7 +13,6 @@ import type { SuggestionKeyBinding, SuggestionKeyboardEvent, SuggestionModifiers
 import type { Translator } from "../i18n/types.ts";
 import { workspaceHasHanText } from "./japanese-reader.ts";
 import { buildNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-data.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type MentionOption = NodePickerSuggestionItem &
   (Readonly<{ kind: "existing"; node: NodeId }> | Readonly<{ kind: "create"; name: string }>);
@@ -34,12 +33,31 @@ export const MENTION_KEY_BINDINGS: readonly SuggestionKeyBinding[] = [
   { key: "Tab", meta: true, shift: true, action: "accept" },
 ];
 
+/** Whether local fallback search is still missing Japanese Kanji readings for a Han-bearing workspace. */
+export function isLocalMentionReadingsMissing(replica: Workspace): boolean {
+  return !hasJapaneseKanjiReader() && workspaceHasHanText(replica);
+}
+
+/**
+ * Single source of truth for whether a non-empty mention query's candidate list is still incomplete
+ * (Daemon in-flight/rebuilding OR Daemon unavailable while local Han readings are not ready yet).
+ */
+export function isMentionQueryPending(replica: Workspace, query: string, result: SearchResult | undefined): boolean {
+  if (query.trim() === "") {
+    return false;
+  }
+  return result === undefined || result.status === "rebuilding" || result.status === "notCaughtUp"
+    ? true
+    : result.status === "unavailable" && isLocalMentionReadingsMissing(replica);
+}
+
 /**
  * Builds ordered `@` / `[[` mention suggestions and the default highlighted item ID:
  * - Empty query: per-workspace MRU recents (no Create row), defaulting to the first recent node.
  * - Non-empty query: Create row first, followed by ranked existing matches, defaulting to the first
- *   existing match when present. While a refined daemon query is in-flight, previous ready matches
- *   are re-filtered synchronously through Core so still-matching candidates stay highlighted.
+ *   existing match when present. When Daemon is unavailable on a Han workspace whose Kanji reader
+ *   is still missing, `Create` is kept for explicit creation (`Ctrl/Cmd+Enter` or arrow selection)
+ *   without becoming the provisional plain-Enter default.
  */
 export function buildMentionOptions(
   replica: Workspace,
@@ -95,7 +113,8 @@ export function buildMentionOptions(
       }
     : undefined;
   const items: MentionOption[] = createOption === undefined ? existing : [createOption, ...existing];
-  const defaultActiveId = existing[0]?.id ?? createOption?.id ?? null;
+  const localIncomplete = result?.status === "unavailable" && isLocalMentionReadingsMissing(replica);
+  const defaultActiveId = existing[0]?.id ?? (localIncomplete ? null : (createOption?.id ?? null));
   return { items, defaultActiveId };
 }
 
@@ -128,99 +147,6 @@ export function resolveFreshDefaultMentionChoice(
   return fresh.canCreate ? { kind: "create", name: trimmed } : undefined;
 }
 
-function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    if (signal.aborted) {
-      resolve();
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      resolve();
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
-/**
- * Resolves an untouched in-flight plain `Enter`/`Tab` authoritatively via the Daemon SQLite index
- * (avoiding UI-thread full-workspace re-tokenization and preventing incomplete readings from
- * mis-creating a new node). Falls back to the local replica only when Daemon is `unavailable`,
- * awaiting the Japanese Kanji dictionary first whenever the workspace contains Han text.
- */
-export async function resolveAuthoritativeMentionChoice(
-  options: Readonly<{
-    sessions: Pick<WorkspaceSessions, "searchMentions">;
-    replica: Workspace;
-    host: NodeAddress;
-    parent: NodeAddress | undefined;
-    query: string;
-    signal: AbortSignal;
-    ensureKanjiReader: () => Promise<boolean>;
-    retryDelayMs?: number;
-    maxAttempts?: number;
-  }>,
-): Promise<InlineMentionChoice | undefined> {
-  const {
-    sessions,
-    replica,
-    host,
-    parent,
-    query,
-    signal,
-    ensureKanjiReader,
-    retryDelayMs = 50,
-    maxAttempts = 30,
-  } = options;
-  const trimmed = query.trim();
-  if (trimmed === "" || signal.aborted) {
-    return undefined;
-  }
-  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-    const result = await sessions.searchMentions(replica.id, host, query, { parent, limit: MENTION_LIMIT, signal });
-    if (signal.aborted) {
-      return undefined;
-    }
-    if (result.status === "ready" && result.kind === "mentions") {
-      const first = result.entries.find((entry) => replica.canMentionFromText(host, entry.node, parent));
-      if (first !== undefined) {
-        return { kind: "existing", node: first.node };
-      }
-      return result.canCreate ? { kind: "create", name: trimmed } : undefined;
-    }
-    if (result.status === "rebuilding" || result.status === "notCaughtUp") {
-      await sleepAbortable(retryDelayMs, signal);
-      if (signal.aborted) {
-        return undefined;
-      }
-      continue;
-    }
-    // Daemon is genuinely unavailable: fall back to the local replica after ensuring Kanji readings if needed.
-    const needsKanji = !hasJapaneseKanjiReader() && workspaceHasHanText(replica);
-    if (needsKanji) {
-      await ensureKanjiReader();
-      if (signal.aborted) {
-        return undefined;
-      }
-    }
-    const fresh = replica.readLocalInlineMentionSuggestions(host, query, MENTION_LIMIT, parent);
-    const first = fresh.entries[0];
-    if (first !== undefined) {
-      return { kind: "existing", node: first.node };
-    }
-    // Never treat a temporarily unreadable Han workspace as an intentional node creation on plain Enter.
-    if (needsKanji && !hasJapaneseKanjiReader()) {
-      return undefined;
-    }
-    return fresh.canCreate ? { kind: "create", name: trimmed } : undefined;
-  }
-  return undefined;
-}
-
 export type MentionKeyContext = Readonly<{
   items: readonly MentionOption[];
   /** Explicit user selection from `useSuggestionList` (`null` while only the provisional default is active). */
@@ -236,8 +162,9 @@ export type MentionKeyContext = Readonly<{
  * Routes keyboard input for the mention popup:
  * - Empty list lets `Enter`/`Tab` fall back to the editor while `Escape` dismisses.
  * - `Ctrl/Cmd+Enter` and `Ctrl/Cmd+Tab` jump directly to the Create row on keyboard only (never on click).
- * - Plain/Shift `Enter`/`Tab` while a query is in-flight resolves synchronously against the local
- *   replica ONLY when the user has not explicitly selected an item (`selectedId === null`).
+ * - Plain/Shift `Enter`/`Tab` while candidates are still pending (`loading === true`, covering both
+ *   in-flight Daemon queries and unavailable-Daemon Han workspaces awaiting Kanji readings) resolves
+ *   authoritatively ONLY when the user has not explicitly selected an item (`selectedId === null`).
  */
 export function handleMentionKeyDown(event: SuggestionKeyboardEvent, ctx: MentionKeyContext): boolean {
   if (event.isComposing) {

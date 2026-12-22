@@ -67,12 +67,11 @@ export async function ensureNodeJapaneseKanjiReader(): Promise<boolean> {
   if (pendingLoad !== undefined) {
     return pendingLoad;
   }
-  pendingLoad = (async () => {
-    const dictDir = resolveNodeKuromojiDictDir();
-    if (dictDir === undefined) {
-      pendingLoad = undefined;
-      return false;
-    }
+  const dictDir = resolveNodeKuromojiDictDir();
+  if (dictDir === undefined) {
+    return false;
+  }
+  const load = (async () => {
     const reader = await loadKuromojiKanjiReader({
       async loadArrayBuffer(file: string): Promise<ArrayBuffer> {
         const compressed = await readFile(join(dictDir, file));
@@ -84,9 +83,13 @@ export async function ensureNodeJapaneseKanjiReader(): Promise<boolean> {
     registerJapaneseKanjiReader(reader);
     clearSearchExpansionCache();
     return true;
-  })().catch(() => {
-    pendingLoad = undefined;
-    return false;
-  });
-  return pendingLoad;
+  })()
+    .catch(() => false)
+    .finally(() => {
+      if (pendingLoad === load) {
+        pendingLoad = undefined;
+      }
+    });
+  pendingLoad = load;
+  return load;
 }

@@ -136,6 +136,17 @@ test("English word-boundary and camelCase acronyms match with source highlight p
   const camelHit = scoreExpandedText("ls", camel);
   ok(camelHit !== undefined);
   deepStrictEqual(camelHit.positions, [0, 4]);
+
+  // CamelCase boundary bonus survives SQLite serialization/deserialization (`LiveSearch` outranks `research` for `search`).
+  const research = expandTextForSearch("research");
+  const camelRestored = deserializeExpandedText(serializeExpandedText(camel));
+  const researchRestored = deserializeExpandedText(serializeExpandedText(research));
+  const liveScoreBefore = scoreExpandedText("search", camel)!;
+  const liveScoreAfter = scoreExpandedText("search", camelRestored)!;
+  const researchScoreAfter = scoreExpandedText("search", researchRestored)!;
+  strictEqual(liveScoreAfter.tier, liveScoreBefore.tier);
+  strictEqual(liveScoreAfter.score, liveScoreBefore.score);
+  ok(liveScoreAfter.score > researchScoreAfter.score);
 });
 
 test("Japanese kana and Kuromoji IPADIC kanji readings support hiragana, katakana, and IME romaji variants", async () => {

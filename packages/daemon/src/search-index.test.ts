@@ -275,6 +275,10 @@ test("advanceAsync loads offline Kuromoji Kanji readings lazily for Han nodes an
     w.execute(editText, ascii, [{ insert: "Create field" }]);
     const accented = w.execute(create, home)!;
     w.execute(editText, accented, [{ insert: "Café noir" }]);
+    const liveSearch = w.execute(create, home)!;
+    w.execute(editText, liveSearch, [{ insert: "LiveSearch" }]);
+    const research = w.execute(create, home)!;
+    w.execute(editText, research, [{ insert: "research" }]);
 
     // ASCII-only workspaces never load the Japanese Kanji dictionary.
     await index.advanceAsync(w, ensureNodeJapaneseKanjiReader);
@@ -305,8 +309,8 @@ test("advanceAsync loads offline Kuromoji Kanji readings lazily for Han nodes an
       localTagHits.entries.map((e) => e.node),
     );
 
-    // `@` mention completion stays identical between Daemon FTS and local synchronous fallback.
-    for (const query of ["cjzd", "kaigi", "かいぎ", "cf", "cafe"]) {
+    // `@` mention completion stays identical between Daemon FTS and local synchronous fallback (including camelCase ranking).
+    for (const query of ["cjzd", "kaigi", "かいぎ", "cf", "cafe", "search"]) {
       const fromDaemon = index.suggestMentions(w, { type: "searchMentions", host, parent: home, query, limit: 10 });
       const fromLocal = w.readLocalInlineMentionSuggestions(host, query, 10, home);
       deepStrictEqual(
@@ -314,6 +318,11 @@ test("advanceAsync loads offline Kuromoji Kanji readings lazily for Han nodes an
         fromLocal.entries.map((e) => e.node),
       );
     }
+    equal(
+      index.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "search", limit: 10 }).entries[0]
+        ?.node,
+      liveSearch,
+    );
   } finally {
     index.close();
     w.close();

@@ -1,6 +1,6 @@
 // Purpose: Expands text once for multi-script search (Unicode folding, acronyms, Chinese pinyin, Japanese kana/romaji) and scores queries.
 
-import { fzyMatch, fzyMatchAlreadyFolded, type FuzzyMatch, type MatchKind } from "./fuzzy.ts";
+import { fzyMatch, fzyMatchAlreadyFolded, isSubsequence, type FuzzyMatch, type MatchKind } from "./fuzzy.ts";
 import { expandJapaneseReadings, hasJapaneseKanjiReader } from "./japanese.ts";
 import {
   containsKana,
@@ -162,10 +162,19 @@ function scoreSingleToken(query: string, expanded: ExpandedSearchText): Expanded
     }
   };
 
+  // Pre-check subsequence on `expanded.folded` in O(n) before calling `fzyMatch` so non-matching
+  // deserialized rows avoid folding while matching rows preserve exact camelCase `wasUpper` bonuses.
   const literalHit =
     expanded.foldedMap !== undefined
       ? fzyMatch(foldedQuery, expanded.raw, expanded.foldedMap)
-      : fzyMatchAlreadyFolded(foldedQuery, expanded.folded);
+      : isSubsequence(foldedQuery, expanded.folded) ||
+          (foldedQuery.includes(" ") &&
+            foldedQuery
+              .split(/\s+/)
+              .filter(Boolean)
+              .every((token) => isSubsequence(token, expanded.folded)))
+        ? fzyMatch(foldedQuery, expanded.raw)
+        : undefined;
   consider("literal", literalHit, literalHit?.positions ?? []);
 
   if (expanded.acronym !== undefined && foldedQuery.length >= 2) {

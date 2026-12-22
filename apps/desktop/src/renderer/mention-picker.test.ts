@@ -16,15 +16,17 @@ import {
   type InlineMentionChoice,
   type NodeId,
 } from "@lode/core";
+import type { SearchResult } from "@lode/daemon/protocol";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import { createTranslator } from "../i18n/index.ts";
 import { watchWorkspacesForHanText } from "./japanese-reader.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
+import { commitDetachedMentionAcceptance, resolveAuthoritativeMentionChoice } from "./mention-commit.ts";
 import {
   buildMentionOptions,
   handleMentionKeyDown,
+  isMentionQueryPending,
   MENTION_CREATE_ID,
-  resolveAuthoritativeMentionChoice,
   resolveFreshDefaultMentionChoice,
   resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
@@ -470,21 +472,80 @@ test("first live Han edit triggers Japanese reader warming and authoritative Ent
     });
     deepStrictEqual(daemonChoice, { kind: "existing", node: jaMeeting });
 
-    // 2. Daemon unavailable + Kanji reader failed to load on Han workspace: plain Enter MUST NOT mis-create `kaigi`.
+    // 2. Daemon already returned `unavailable` BEFORE Enter while Kanji reader is still loading:
+    // unified readiness keeps `isMentionQueryPending === true`, clears provisional `Create` default,
+    // routes plain Enter to authoritative resolution (never mis-creating `kaigi`), and keeps explicit Ctrl+Enter creation.
+    const unavailableResult: SearchResult = { status: "unavailable" };
+    strictEqual(isMentionQueryPending(freshWs, "kaigi", unavailableResult), true);
+    const unavailableOpts = buildMentionOptions(
+      freshWs,
+      enHost,
+      freshWs.system.home,
+      "kaigi",
+      unavailableResult,
+      [],
+      tEn,
+    );
+    strictEqual(unavailableOpts.defaultActiveId, null);
+    ok(unavailableOpts.items.some((item) => item.id === MENTION_CREATE_ID));
+
+    let routedAuthoritative = 0;
+    let explicitCreated: InlineMentionChoice | undefined;
+    strictEqual(
+      handleMentionKeyDown(keyEvent("Enter"), {
+        items: unavailableOpts.items,
+        selectedId: null,
+        loading: isMentionQueryPending(freshWs, "kaigi", unavailableResult),
+        onAcceptChoice: () => {
+          throw new Error("plain Enter while unavailable+pending must not accept Create directly");
+        },
+        onAcceptFreshDefault: () => {
+          routedAuthoritative += 1;
+        },
+        onDismiss: () => undefined,
+        forwardToController: () => false,
+      }),
+      true,
+    );
+    strictEqual(routedAuthoritative, 1);
+    strictEqual(
+      handleMentionKeyDown(keyEvent("Enter", { ctrlKey: true }), {
+        items: unavailableOpts.items,
+        selectedId: null,
+        loading: true,
+        onAcceptChoice: (choice) => {
+          explicitCreated = choice;
+        },
+        onAcceptFreshDefault: () => undefined,
+        onDismiss: () => undefined,
+        forwardToController: () => false,
+      }),
+      true,
+    );
+    deepStrictEqual(explicitCreated, { kind: "create", name: "kaigi" });
+
+    // 3. Daemon unavailable + Kanji reader failed to load on Han workspace: plain Enter MUST NOT mis-create `kaigi`.
     const blockedChoice = await resolveAuthoritativeMentionChoice({
-      sessions: { searchMentions: () => Promise.resolve({ status: "unavailable" }) },
+      sessions: { searchMentions: () => Promise.resolve(unavailableResult) },
       replica: freshWs,
       host: enHost,
       parent: freshWs.system.home,
       query: "kaigi",
       signal: new AbortController().signal,
       ensureKanjiReader: () => Promise.resolve(false),
+      initialResult: unavailableResult,
     });
     strictEqual(blockedChoice, undefined);
 
-    // 3. Daemon unavailable + Kanji reader loads cleanly: resolves existing `会議`.
+    // 4. Daemon unavailable + Kanji reader loads cleanly: resolves existing `会議` without re-querying Daemon.
+    let extraDaemonCalls = 0;
     const recoveredChoice = await resolveAuthoritativeMentionChoice({
-      sessions: { searchMentions: () => Promise.resolve({ status: "unavailable" }) },
+      sessions: {
+        searchMentions: () => {
+          extraDaemonCalls += 1;
+          return Promise.resolve(unavailableResult);
+        },
+      },
       replica: freshWs,
       host: enHost,
       parent: freshWs.system.home,
@@ -495,11 +556,90 @@ test("first live Han edit triggers Japanese reader warming and authoritative Ent
         clearSearchExpansionCache();
         return Promise.resolve(true);
       },
+      initialResult: unavailableResult,
     });
     deepStrictEqual(recoveredChoice, { kind: "existing", node: jaMeeting });
+    strictEqual(extraDaemonCalls, 0);
   } finally {
     registerJapaneseKanjiReader(undefined);
     clearSearchExpansionCache();
     freshWs.close();
+  }
+});
+
+test("consumed in-flight Enter reuses the active query, preserves trailing typing (`Meet @Ali` + Enter + `!` -> `Meet [Alice]!`), and aborts cleanly if `@Ali` is edited", async () => {
+  const w = Workspace.create(3n, { name: "DetachedEnter" });
+  try {
+    const { home } = w.system;
+    const alice = w.execute(create, home)!;
+    w.execute(editText, alice, [{ insert: "Alice" }]);
+    const host = w.execute(create, home)!;
+    w.execute(editText, host, [{ insert: "Meet @Ali" }]);
+
+    // Share one deferred in-flight Daemon query (simulating 160ms latency) between list and Enter.
+    const deferred = Promise.withResolvers<SearchResult>();
+    let extraSearchCalls = 0;
+    const commitPromise = commitDetachedMentionAcceptance({
+      sessions: {
+        searchMentions: () => {
+          extraSearchCalls += 1;
+          return Promise.resolve({ status: "unavailable" });
+        },
+      },
+      replica: w,
+      host,
+      parent: home,
+      trigger: { kind: "mention", prefix: "@", start: 5, end: 9, query: "Ali" },
+      forceInline: false,
+      ensureKanjiReader: () => Promise.resolve(false),
+      initialResult: deferred.promise,
+    });
+
+    // User types `!` 25ms after pressing Enter while the shared query is still in-flight.
+    w.execute(editText, host, [{ retain: 9 }, { insert: "!" }]);
+    deferred.resolve({
+      status: "ready",
+      kind: "mentions",
+      version: w.version(),
+      entries: [{ node: alice, name: "Alice", tags: [], isSupertag: false }],
+      canCreate: true,
+    });
+
+    const accepted = await commitPromise;
+    ok(accepted !== undefined);
+    strictEqual(extraSearchCalls, 0, "must reuse the in-flight query promise instead of issuing a second query");
+    strictEqual(accepted.caret, 7, "caret stays right after the trailing `!`");
+    const runs = w.readNodeHeader(host).name;
+    deepStrictEqual(
+      runs.map((run) => (run.caption !== undefined ? `[${run.caption}]` : run.text)),
+      ["Meet ", "[Alice]", "!"],
+    );
+
+    // If user instead backspaces into `@Ali` before the query resolves, pending commit refuses with zero writes.
+    const host2 = w.execute(create, home)!;
+    w.execute(editText, host2, [{ insert: "Meet @Ali" }]);
+    const deferred2 = Promise.withResolvers<SearchResult>();
+    const cancelledCommit = commitDetachedMentionAcceptance({
+      sessions: { searchMentions: () => Promise.resolve({ status: "unavailable" }) },
+      replica: w,
+      host: host2,
+      parent: home,
+      trigger: { kind: "mention", prefix: "@", start: 5, end: 9, query: "Ali" },
+      forceInline: false,
+      ensureKanjiReader: () => Promise.resolve(false),
+      initialResult: deferred2.promise,
+    });
+    w.execute(editText, host2, [{ retain: 8 }, { delete: 1 }]);
+    deferred2.resolve({
+      status: "ready",
+      kind: "mentions",
+      version: w.version(),
+      entries: [{ node: alice, name: "Alice", tags: [], isSupertag: false }],
+      canCreate: true,
+    });
+    strictEqual(await cancelledCommit, undefined);
+    deepStrictEqual(w.readNodeHeader(host2).name, [{ text: "Meet @Al" }]);
+  } finally {
+    w.close();
   }
 });

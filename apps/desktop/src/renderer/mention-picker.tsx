@@ -1,4 +1,4 @@
-// Purpose: Provides the inline `@` / `[[` node mention completion popup and daemon mention query hook.
+// Purpose: Provides the inline `@` / `[[` node mention completion popup and shared daemon mention query hook.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
@@ -17,12 +17,14 @@ import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
 import { ensureBrowserJapaneseKanjiReader, useJapaneseReaderRevision } from "./japanese-reader.ts";
+import { commitDetachedMentionAcceptance } from "./mention-commit.ts";
 import {
   buildMentionOptions,
   handleMentionKeyDown,
+  isLocalMentionReadingsMissing,
+  isMentionQueryPending,
   MENTION_KEY_BINDINGS,
   MENTION_LIMIT,
-  resolveAuthoritativeMentionChoice,
   resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
 import { renderNodePickerItem } from "./node-picker-item.tsx";
@@ -45,6 +47,13 @@ export {
   type MentionOption,
 } from "./mention-picker-data.ts";
 
+type ActiveQueryHandle = {
+  key: string;
+  promise: Promise<SearchResult>;
+  detached: boolean;
+  cancelTimer: () => void;
+};
+
 export function useMentionQuery(
   open: boolean,
   sessions: WorkspaceSessions,
@@ -52,7 +61,12 @@ export function useMentionQuery(
   host: NodeAddress | undefined,
   parent: NodeAddress | undefined,
   query: string,
-): { result: SearchResult | undefined; previousEntries: readonly SearchEntry[] | undefined; loading: boolean } {
+): {
+  result: SearchResult | undefined;
+  previousEntries: readonly SearchEntry[] | undefined;
+  loading: boolean;
+  detachActiveQuery: () => SearchResult | Promise<SearchResult> | undefined;
+} {
   const trimmed = query.trim();
   const hostKey = host === undefined ? "" : addressKey(host);
   const parentKey = parent === undefined ? "" : addressKey(parent);
@@ -60,45 +74,89 @@ export function useMentionQuery(
   const requestKey = `${scopeKey}:${query}`;
   const [state, setState] = useState<{ key: string; result: SearchResult }>();
   const [lastReady, setLastReady] = useState<{ scope: string; entries: readonly SearchEntry[] }>();
+  const activeQueryRef = useRef<ActiveQueryHandle | undefined>(undefined);
+  const pendingTimerRef = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
     if (!open || host === undefined || trimmed === "") {
       return;
     }
     const lifetime = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const load = async () => {
-      const result = await sessions.searchMentions(replica.id, host, query, {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const cancelTimer = () => {
+      if (timer !== undefined) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    pendingTimerRef.current = cancelTimer;
+
+    const load = () => {
+      timer = undefined;
+      const promise = sessions.searchMentions(replica.id, host, query, {
         parent,
         limit: MENTION_LIMIT,
         signal: lifetime.signal,
       });
-      if (lifetime.signal.aborted) {
+      const handle: ActiveQueryHandle = { key: requestKey, promise, detached: false, cancelTimer };
+      activeQueryRef.current = handle;
+      void promise.then((result) => {
+        if (lifetime.signal.aborted || handle.detached) {
+          return;
+        }
+        setState({ key: requestKey, result });
+        if (result.status === "ready" && result.kind === "mentions") {
+          setLastReady({ scope: scopeKey, entries: result.entries });
+        }
+        if (result.status === "rebuilding" || result.status === "notCaughtUp") {
+          timer = setTimeout(load, 150);
+        }
+      });
+    };
+    timer = setTimeout(load, 40);
+    return () => {
+      cancelTimer();
+      if (pendingTimerRef.current === cancelTimer) {
+        pendingTimerRef.current = undefined;
+      }
+      if (activeQueryRef.current?.key === requestKey && activeQueryRef.current.detached) {
+        activeQueryRef.current = undefined;
         return;
       }
-      setState({ key: requestKey, result });
-      if (result.status === "ready" && result.kind === "mentions") {
-        setLastReady({ scope: scopeKey, entries: result.entries });
-      }
-      if (result.status === "rebuilding" || result.status === "notCaughtUp") {
-        timer = setTimeout(() => void load(), 150);
-      }
-    };
-    timer = setTimeout(() => void load(), 40);
-    return () => {
       lifetime.abort();
-      clearTimeout(timer);
+      if (activeQueryRef.current?.key === requestKey) {
+        activeQueryRef.current = undefined;
+      }
     };
   }, [open, sessions, replica, host, parent, query, trimmed, scopeKey, requestKey]);
 
   const matched = state?.key === requestKey ? state.result : undefined;
+
+  useEffect(() => {
+    if (open && matched?.status === "unavailable" && isLocalMentionReadingsMissing(replica)) {
+      void ensureBrowserJapaneseKanjiReader();
+    }
+  }, [open, matched?.status, replica]);
+
+  const detachActiveQuery = (): SearchResult | Promise<SearchResult> | undefined => {
+    pendingTimerRef.current?.();
+    if (matched !== undefined) {
+      return matched;
+    }
+    const active = activeQueryRef.current;
+    if (active !== undefined && active.key === requestKey) {
+      active.detached = true;
+      active.cancelTimer();
+      return active.promise;
+    }
+    return undefined;
+  };
+
   return {
     result: matched,
     previousEntries: lastReady?.scope === scopeKey ? lastReady.entries : undefined,
-    loading:
-      open &&
-      trimmed !== "" &&
-      (matched === undefined || matched.status === "rebuilding" || matched.status === "notCaughtUp"),
+    loading: open && isMentionQueryPending(replica, query, matched),
+    detachActiveQuery,
   };
 }
 
@@ -124,17 +182,10 @@ export function InlineMentionPopup({
   const { t } = useI18n();
   useJapaneseReaderRevision();
   const panelRef = useRef<HTMLDivElement>(null);
-  const acceptAbortRef = useRef<AbortController | undefined>(undefined);
   const query = session.trigger.query;
   const trimmed = query.trim();
 
-  useEffect(
-    () => () => {
-      acceptAbortRef.current?.abort();
-    },
-    [query, session.host, session.trigger.start],
-  );
-  const { result, previousEntries, loading } = useMentionQuery(
+  const { result, previousEntries, loading, detachActiveQuery } = useMentionQuery(
     true,
     sessions,
     replica,
@@ -207,24 +258,21 @@ export function InlineMentionPopup({
       loading,
       onAcceptChoice: commitChoice,
       onAcceptFreshDefault: (forceInline) => {
-        acceptAbortRef.current?.abort();
-        const controllerAbort = new AbortController();
-        acceptAbortRef.current = controllerAbort;
-        void resolveAuthoritativeMentionChoice({
+        const initialResult = detachActiveQuery();
+        const trigger = session.trigger;
+        const host = session.host;
+        const parent = session.parent;
+        onDismiss();
+        void commitDetachedMentionAcceptance({
           sessions,
           replica,
-          host: session.host,
-          parent: session.parent,
-          query,
-          signal: controllerAbort.signal,
+          host,
+          parent,
+          trigger,
+          forceInline,
           ensureKanjiReader: ensureBrowserJapaneseKanjiReader,
-        }).then((fresh) => {
-          if (controllerAbort.signal.aborted) {
-            return;
-          }
-          if (fresh !== undefined) {
-            commitChoice(fresh, forceInline);
-          }
+          initialResult,
+          onCommitted: onAccepted,
         });
       },
       onDismiss,

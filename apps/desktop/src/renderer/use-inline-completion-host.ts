@@ -115,10 +115,12 @@ export function useInlineCompletionHost(activeWorkspace: Workspace | undefined) 
 
   const handleInlineAccepted = useCallback((result: InlineCompletionAccepted) => {
     const closeEditor = dismissEditorRef.current;
-    dismissEditorRef.current = undefined;
-    inlineKeyHandlerRef.current = undefined;
-    setInlineCompletion(undefined);
-    closeEditor?.();
+    if (closeEditor !== undefined) {
+      dismissEditorRef.current = undefined;
+      inlineKeyHandlerRef.current = undefined;
+      setInlineCompletion(undefined);
+      closeEditor();
+    }
     acceptedRef.current?.(result);
   }, []);
 
