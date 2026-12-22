@@ -2,8 +2,19 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, addTag, create, createSupertag, editText, setViewType, type NodeAddress } from "@lode/core";
+import {
+  Workspace,
+  addTag,
+  completeInlineMention,
+  create,
+  createSupertag,
+  editText,
+  insertReference,
+  setViewType,
+  type NodeAddress,
+} from "@lode/core";
 import { createTranslator } from "../../i18n/index.ts";
+import { recordCommandUse, resetCommandFrecency } from "../command-frecency.ts";
 import { viewAccountFor } from "../node-view-helpers.ts";
 import { distinctRowNodes } from "../outline-selection.ts";
 import type { ViewToolbarController, ViewToolbarPanel } from "../view-toolbar-controller.ts";
@@ -456,6 +467,115 @@ test("done commands include explicitly selected child rows, openLine forwards tr
     ok(executeRegistryCommand("nav.focusNextRegion", navCtx));
     deepStrictEqual(regionCalls, ["sidebar", "main", "next"]);
   } finally {
+    replica.close();
+  }
+});
+
+test("Command Line indexes all locales automatically, highlights matches, renders secondary/synonym aliases, and keeps unlink strictly on inline mention unlinking", () => {
+  const replica = Workspace.create(1n, { name: "CrossLocaleCmdTest" });
+  resetCommandFrecency();
+  try {
+    const { home } = replica.system;
+    const alice = replica.execute(create, home)!;
+    replica.execute(editText, alice, [{ insert: "Alice" }]);
+
+    // Build a row containing an inline `@Alice` mention, plus a block reference to the same row.
+    const host = replica.execute(create, home)!;
+    replica.execute(editText, host, [{ insert: "Meet @Alice tomorrow" }]);
+    ok(
+      replica.execute(
+        completeInlineMention,
+        { host, start: 5, end: 11 },
+        { kind: "existing", node: alice },
+        { forceInline: true },
+      ),
+    );
+    const refParent = replica.execute(create, home)!;
+    replica.execute(insertReference, { workspace: replica.id, node: host }, { kind: "insert", parent: refParent });
+
+    const { visible } = buildOutlineTree(replica, home, new Map());
+    const hostRow = visible.find((row) => row.line.node === host)!;
+    const { visible: refVisible } = buildOutlineTree(replica, refParent, new Map());
+    const refRow = refVisible[0]!;
+
+    // 1. Cross-locale search: zh-CN UI searching English `delete` shows `删除节点 (Delete node)` with highlighted alias.
+    const zhCtx = makeContext(replica, {
+      t: createTranslator("zh-CN"),
+      target: makeRowTarget(home, [hostRow], { deletable: { count: 1, delete: () => {} } }),
+    });
+    const zhDeleteHits = resolveCommandLineItems(zhCtx, "delete");
+    const zhDelete = zhDeleteHits.find((item) => item.id === "outline.deleteNode");
+    ok(zhDelete !== undefined);
+    strictEqual(zhDelete.label, "删除节点");
+    strictEqual(zhDelete.matchedAlias?.text, "Delete node");
+    deepStrictEqual(zhDelete.matchedAlias?.positions, [0, 1, 2, 3, 4, 5]);
+
+    // 2. Centralized synonym search: `trash` hits `outline.deleteNode` via synonym alias without polluting delete with `unlink`.
+    const zhTrash = resolveCommandLineItems(zhCtx, "trash").find((item) => item.id === "outline.deleteNode");
+    ok(zhTrash !== undefined);
+    strictEqual(zhTrash.matchedAlias?.text, "trash");
+
+    // 3. Chinese pinyin initials (`scjd` -> `删除节点`) work even when active UI is English!
+    const enCtx = makeContext(replica, {
+      t: createTranslator("en"),
+      target: makeRowTarget(home, [hostRow], { deletable: { count: 1, delete: () => {} } }),
+    });
+    const enByPinyin = resolveCommandLineItems(enCtx, "scjd");
+    ok(enByPinyin.some((item) => item.id === "outline.deleteNode"));
+
+    // 4. `unlink` on a row with `@Alice` (both plain row AND block-reference row) ALWAYS ranks `reference.unlinkMention`
+    // first in BOTH English and Chinese, never matches `outline.deleteNode` / `outline.removeReference`, and keeps the row alive.
+    for (const locale of ["en", "zh-CN"] as const) {
+      for (const [row, isReference] of [
+        [hostRow, false],
+        [refRow, true],
+      ] as const) {
+        let deleted = false;
+        const ctx = makeContext(replica, {
+          t: createTranslator(locale),
+          target: makeRowTarget(isReference ? refParent : home, [row], {
+            deletable: {
+              count: 1,
+              isReference,
+              delete: () => {
+                deleted = true;
+              },
+            },
+          }),
+        });
+        const hits = resolveCommandLineItems(ctx, "unlink");
+        ok(hits.length >= 1, `expected unlink match in ${locale}`);
+        ok(
+          hits[0]!.id.startsWith("reference.unlinkMention:"),
+          `first hit in ${locale} must be unlinkMention, got ${hits[0]!.id}`,
+        );
+        strictEqual(hits[0]!.frecencyKey, "reference.unlinkMention");
+        strictEqual(
+          hits.some((item) => item.id === "outline.deleteNode"),
+          false,
+          `outline.deleteNode must never match unlink in ${locale} (isReference=${String(isReference)})`,
+        );
+        if (locale === "zh-CN" && !isReference) {
+          hits[0]!.run();
+          strictEqual(deleted, false);
+          strictEqual(plainText(replica.readNodeHeader(host).name), "Meet Alice tomorrow");
+          ok(replica.undo());
+        }
+      }
+    }
+
+    // 5. Frecency promotes habitual commands within the same match tier using stable keys without overriding exact hits.
+    const now = 1_700_000_000_000;
+    const baseCtx = makeContext(replica, { t: createTranslator("en") });
+    const before = resolveCommandLineItems(baseCtx, "focus", now);
+    ok(before.length >= 2);
+    const second = before[1]!;
+    recordCommandUse(second.frecencyKey, now);
+    recordCommandUse(second.frecencyKey, now);
+    const after = resolveCommandLineItems(baseCtx, "focus", now);
+    strictEqual(after[0]!.id, second.id);
+  } finally {
+    resetCommandFrecency();
     replica.close();
   }
 });

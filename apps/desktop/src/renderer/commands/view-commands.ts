@@ -85,8 +85,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "row-menu", "command-line"],
     iconFor: (ctx) => (resolveTargetView(ctx)?.view.config.viewType === "table" ? Table2 : ListIcon),
-    label: (ctx) => ctx.t("view.viewAs"),
-    keywords: () => ["view as", "视图"],
+    label: () => "view.viewAs",
     when: (ctx) => resolveTargetView(ctx) !== undefined,
     disabled: (ctx) => ctx.closing,
     subcommands: (ctx) => {
@@ -98,8 +97,8 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
       return [
         {
           id: "view.asOutline",
-          label: `${ctx.t("view.viewAs")}: ${ctx.t("view.outline")}`,
-          keywords: ["view as outline", "list", "outline", "大纲视图"],
+          frecencyKey: "view.asOutline",
+          label: { key: "view.outline", render: (t) => `${t("view.viewAs")}: ${t("view.outline")}` },
           icon: ListIcon,
           checked: mode === "outline",
           disabled: ctx.closing,
@@ -107,8 +106,8 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
         },
         {
           id: "view.asTable",
-          label: `${ctx.t("view.viewAs")}: ${ctx.t("view.table")}`,
-          keywords: ["view as table", "table", "表格视图"],
+          frecencyKey: "view.asTable",
+          label: { key: "view.table", render: (t) => `${t("view.viewAs")}: ${t("view.table")}` },
           icon: Table2,
           checked: mode === "table",
           disabled: ctx.closing,
@@ -125,8 +124,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "row-menu", "command-line"],
     iconFor: (ctx) => (activeViewInfo(ctx)?.visible ? EyeOff : Eye),
-    label: (ctx) => (activeViewInfo(ctx)?.visible ? ctx.t("view.hideToolbar") : ctx.t("view.showToolbar")),
-    keywords: () => ["view toolbar", "show toolbar", "hide toolbar", "工具栏", "视图栏"],
+    label: (ctx) => (activeViewInfo(ctx)?.visible ? "view.hideToolbar" : "view.showToolbar"),
     when: (ctx) => resolveTargetView(ctx) !== undefined,
     run: (ctx) => {
       const info = activeViewInfo(ctx);
@@ -146,8 +144,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "command-line"],
     icon: Filter,
-    label: (ctx) => ctx.t("view.filterBy"),
-    keywords: () => ["filter", "filter by", "筛选"],
+    label: () => "view.filterBy",
     when: (ctx) => resolveTargetView(ctx) !== undefined,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -163,8 +160,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "command-line"],
     icon: ArrowUpDown,
-    label: (ctx) => ctx.t("view.sortBy"),
-    keywords: () => ["sort", "sort by", "order", "排序"],
+    label: () => "view.sortBy",
     when: (ctx) => resolveTargetView(ctx) !== undefined,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -180,8 +176,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "command-line"],
     icon: Columns3,
-    label: (ctx) => ctx.t("view.columns"),
-    keywords: () => ["columns", "display", "fields", "列", "显示列"],
+    label: () => "view.columns",
     when: (ctx) => resolveTargetView(ctx)?.view.config.viewType === "table",
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -197,7 +192,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["command-line"],
     icon: Columns3,
-    label: (ctx) => ctx.t("view.columns"),
+    label: () => "view.columns",
     when: (ctx) => {
       const viewCtx = resolveTargetView(ctx);
       return viewCtx !== undefined && viewCtx.view.config.viewType === "table" && allColumnOptions(viewCtx).length > 0;
@@ -211,12 +206,14 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
       const columns = viewCtx.view.config.columns ?? [];
       const columnSet = new Set(columns);
       return allColumnOptions(viewCtx).map((fieldId) => {
-        const name = plainText(ctx.replica.readNodeHeader(fieldId).name).trim() || ctx.t("nav.untitled");
+        const rawName = plainText(ctx.replica.readNodeHeader(fieldId).name).trim();
         const shown = columnSet.has(fieldId);
         return {
           id: `view.toggleColumn:${fieldId}`,
-          label: shown ? ctx.t("view.hideColumn", name) : ctx.t("view.showColumn", name),
-          keywords: [name, "column", "table", shown ? "hide column" : "show column", "列"],
+          frecencyKey: "view.toggleColumn",
+          label: shown
+            ? { key: "view.hideColumn" as const, render: (t) => t("view.hideColumn", rawName || t("nav.untitled")) }
+            : { key: "view.showColumn" as const, render: (t) => t("view.showColumn", rawName || t("nav.untitled")) },
           icon: Columns3,
           checked: shown,
           disabled: ctx.closing,
@@ -233,8 +230,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["command-line"],
     icon: X,
-    label: (ctx) => ctx.t("view.filterClear"),
-    keywords: () => ["clear filters", "reset filters", "清除筛选"],
+    label: () => "view.filterClear",
     when: (ctx) => (resolveTargetView(ctx)?.view.config.filters.length ?? 0) > 0,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -249,8 +245,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["command-line"],
     icon: X,
-    label: (ctx) => ctx.t("view.clearSort"),
-    keywords: () => ["clear sort", "reset sort", "清除排序"],
+    label: () => "view.clearSort",
     when: (ctx) => (resolveTargetView(ctx)?.view.config.sort.length ?? 0) > 0,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -265,8 +260,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "command-line"],
     icon: Save,
-    label: (ctx) => ctx.t("view.saveForEveryone"),
-    keywords: () => ["save view", "save for everyone", "default view", "保存默认视图"],
+    label: () => "view.saveForEveryone",
     when: (ctx) =>
       viewAccountFor(ctx.replica) !== undefined && resolveTargetView(ctx)?.view.hasPersonalOverride === true,
     disabled: (ctx) => ctx.closing,
@@ -283,8 +277,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "command-line"],
     icon: RotateCcw,
-    label: (ctx) => ctx.t("view.discardPersonal"),
-    keywords: () => ["discard view", "reset personal view", "放弃个人视图"],
+    label: () => "view.discardPersonal",
     when: (ctx) =>
       viewAccountFor(ctx.replica) !== undefined && resolveTargetView(ctx)?.view.hasPersonalOverride === true,
     disabled: (ctx) => ctx.closing,
@@ -301,8 +294,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["command-line"],
     icon: Keyboard,
-    label: (ctx) => (readUiPreferences().vimMode ? ctx.t("view.disableVimMode") : ctx.t("view.enableVimMode")),
-    keywords: () => ["vim", "vim mode", "modal", "normal mode", "keyboard", "键盘模式", "切换 vim"],
+    label: () => (readUiPreferences().vimMode ? "view.disableVimMode" : "view.enableVimMode"),
     when: () => true,
     run: () => {
       toggleVimMode();

@@ -1,12 +1,13 @@
-// Purpose: Searches the stored workspace node index and filters inline tag and mention candidates against the committed graph.
+// Purpose: Searches the stored workspace node index and filters global, tag, and inline mention candidates against the committed graph.
 
+import { ownDoneRecord } from "../done/reads.ts";
 import { nameOf, nameString } from "../graph/content.ts";
 import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { canNavigateTo } from "../graph/navigation.ts";
+import { occurrences } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
-import { occurrences } from "../graph/occurrences.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { canCompleteInlineMention, isInlineMentionTarget } from "../operations/mention-lines.ts";
 import { isTypedTagCandidate, textTaggingHost } from "../operations/tag-guards.ts";
@@ -17,9 +18,25 @@ import type { NodeChanges } from "../store/dependencies.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { ANCHOR, inlineDates } from "../store/text.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
+import type { ExpandedMatchResult } from "../text-search/index.ts";
+import { compareNodeId, mentionMatchRank, scoreTagSearchEntry } from "./search-ranking.ts";
+
+export {
+  compareNodeId,
+  compareRankedSearchEntries,
+  scoreNodeSearchEntry,
+  scoreTagSearchEntry,
+} from "./search-ranking.ts";
 
 export type SearchEntry = Readonly<{ node: NodeId; name: string; tags: string[]; isSupertag: boolean }>;
-export type SearchIndexRecord = Readonly<{ entry: SearchEntry | undefined; dependencies: NodeChanges }>;
+export type NodeSearchRank = Readonly<{ tier: number; score: number }>;
+export type RankedSearchEntry = SearchEntry & Readonly<{ rank: NodeSearchRank }>;
+export type SearchIndexMeta = Readonly<{ hasChildren: boolean; isDone: boolean }>;
+export type SearchIndexRecord = Readonly<{
+  entry: SearchEntry | undefined;
+  meta: SearchIndexMeta | undefined;
+  dependencies: NodeChanges;
+}>;
 export type TextTagSuggestions = { entries: SearchEntry[]; canCreate: boolean };
 export type InlineMentionSuggestions = { entries: SearchEntry[]; canCreate: boolean };
 
@@ -63,6 +80,43 @@ export function readTextTagSuggestions(
   return { entries, canCreate: true };
 }
 
+/** Local fallback for `#` supertag completion when the daemon index is unavailable, sharing the unified text-search kernel. */
+export function readLocalTextTagSuggestions(
+  graph: Graph,
+  host: NodeAddress,
+  query: string,
+  limit: number,
+): TextTagSuggestions {
+  const checkedHost = textTaggingHost(graph, host);
+  if (checkedHost === undefined) {
+    return { entries: [], canCreate: false };
+  }
+  const trimmed = query.trim();
+  const candidates = readPublishedSupertags(graph).filter((entry) =>
+    isTypedTagCandidate(graph, checkedHost, entry.node),
+  );
+  if (trimmed === "") {
+    return { entries: candidates.slice(0, Math.max(0, limit)), canCreate: true };
+  }
+  const ranked: { hit: ExpandedMatchResult; entry: SearchEntry }[] = [];
+  for (const entry of candidates) {
+    const hit = scoreTagSearchEntry(trimmed, entry);
+    if (hit !== undefined) {
+      ranked.push({ hit, entry });
+    }
+  }
+  ranked.sort(
+    (left, right) =>
+      right.hit.tier - left.hit.tier ||
+      right.hit.score - left.hit.score ||
+      compareNodeId(left.entry.node, right.entry.node),
+  );
+  return {
+    entries: ranked.slice(0, Math.max(0, limit)).map((item) => item.entry),
+    canCreate: true,
+  };
+}
+
 /**
  * Whether `node` may appear as an `@` / `[[` inline mention suggestion for `resolvedHost`: passes
  * `isInlineMentionTarget` and additionally excludes schema/library containers, field tuples,
@@ -81,16 +135,7 @@ export function isInlineMentionSuggestionCandidate(graph: Graph, resolvedHost: N
   return kind !== "journal" && kind !== "journalPart" && kind !== "tuple" && !isPureDateRef(graph, node);
 }
 
-/** Normalizes and case-folds text idempotently across the local fallback and daemon FTS index. */
-export function foldSearchText(text: string): string {
-  return text.toLowerCase().normalize("NFC");
-}
-
-/**
- * Ranks and filters candidate entries against the committed graph for a non-empty inline `@`
- * mention query on `host` (within optional `parent` occurrence), sorting by match tier, NFC code-point
- * length, and deterministic node ID before deduplicating and applying `limit`.
- */
+/** Ranks and filters candidate entries against the committed graph for a non-empty inline `@` mention query. */
 export function readInlineMentionSuggestions(
   graph: Graph,
   host: NodeAddress,
@@ -100,24 +145,20 @@ export function readInlineMentionSuggestions(
   parent?: NodeAddress,
 ): InlineMentionSuggestions {
   const resolvedHost = resolveAddress(graph, host);
-  const term = foldSearchText(query.trim());
-  if (!canCompleteInlineMention(graph, resolvedHost, parent) || term === "") {
+  const trimmed = query.trim();
+  if (!canCompleteInlineMention(graph, resolvedHost, parent) || trimmed === "") {
     return { entries: [], canCreate: false };
   }
   if (limit <= 0) {
     return { entries: [], canCreate: true };
   }
   return {
-    entries: rankInlineMentionMatches(graph, resolvedHost, term, matches, limit, false),
+    entries: rankInlineMentionMatches(graph, resolvedHost, trimmed, matches, limit, false),
     canCreate: true,
   };
 }
 
-/**
- * Local in-memory fallback for `@` mention search when the daemon FTS index is unavailable: scans
- * eligible nodes in the current workspace and ranks them through the exact same pipeline as
- * `readInlineMentionSuggestions`.
- */
+/** Local in-memory fallback for `@` mention search when the daemon FTS index is unavailable or still in-flight. */
 export function readLocalInlineMentionSuggestions(
   graph: Graph,
   host: NodeAddress,
@@ -126,8 +167,8 @@ export function readLocalInlineMentionSuggestions(
   parent?: NodeAddress,
 ): InlineMentionSuggestions {
   const resolvedHost = resolveAddress(graph, host);
-  const term = foldSearchText(query.trim());
-  if (!canCompleteInlineMention(graph, resolvedHost, parent) || term === "") {
+  const trimmed = query.trim();
+  if (!canCompleteInlineMention(graph, resolvedHost, parent) || trimmed === "") {
     return { entries: [], canCreate: false };
   }
   if (limit <= 0) {
@@ -141,16 +182,12 @@ export function readLocalInlineMentionSuggestions(
     }
   }
   return {
-    entries: rankInlineMentionMatches(graph, resolvedHost, term, localCandidates(), limit, true),
+    entries: rankInlineMentionMatches(graph, resolvedHost, trimmed, localCandidates(), limit, true),
     canCreate: true,
   };
 }
 
-/**
- * Filters a per-workspace MRU list of visited node IDs into valid `@` mention suggestions for an
- * empty query, preserving recency order and excluding field definitions (matching the reference
- * system's recent-panel filter while keeping field definitions searchable by keyword) before `limit`.
- */
+/** Filters a per-workspace MRU list of visited node IDs into valid `@` mention suggestions for an empty query. */
 export function readRecentInlineMentionSuggestions(
   graph: Graph,
   host: NodeAddress,
@@ -183,15 +220,24 @@ export function readRecentInlineMentionSuggestions(
 
 export function readSearchIndexRecord(graph: Graph, node: NodeId): SearchIndexRecord {
   const { value, dependencies } = graph.store.reads.capture(() => {
-    return isSystemNode(graph.system, node) ||
+    if (
+      isSystemNode(graph.system, node) ||
       node === graph.system.schema ||
       node === graph.system.library ||
       isInsideSearchExpression(graph, node) ||
       !canNavigateTo(graph, node)
-      ? undefined
-      : readEntry(graph, node);
+    ) {
+      return undefined;
+    }
+    return {
+      entry: readEntry(graph, node),
+      meta: {
+        hasChildren: occurrences(graph, node).length > 0,
+        isDone: ownDoneRecord(graph, node).done,
+      },
+    };
   });
-  return { entry: value, dependencies };
+  return { entry: value?.entry, meta: value?.meta, dependencies };
 }
 
 function readEntry(graph: Graph, node: NodeId): SearchEntry {
@@ -219,21 +265,22 @@ function isPureDateRef(graph: Graph, node: NodeId): boolean {
 function rankInlineMentionMatches(
   graph: Graph,
   resolvedHost: NodeAddress,
-  term: string,
+  query: string,
   matches: Iterable<SearchEntry>,
   limit: number,
   preFiltered: boolean,
 ): SearchEntry[] {
-  const ranked: { bucket: number; foldedLength: number; entry: SearchEntry }[] = [];
+  const ranked: { tier: number; score: number; foldedLength: number; entry: SearchEntry }[] = [];
   for (const entry of matches) {
-    const rank = mentionMatchRank(entry, term);
+    const rank = mentionMatchRank(entry, query);
     if (rank !== undefined) {
       ranked.push({ ...rank, entry });
     }
   }
   ranked.sort(
     (left, right) =>
-      left.bucket - right.bucket ||
+      right.tier - left.tier ||
+      right.score - left.score ||
       left.foldedLength - right.foldedLength ||
       compareNodeId(left.entry.node, right.entry.node),
   );
@@ -253,23 +300,4 @@ function rankInlineMentionMatches(
     }
   }
   return entries;
-}
-
-function compareNodeId(left: NodeId, right: NodeId): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
-
-function mentionMatchRank(entry: SearchEntry, term: string): { bucket: number; foldedLength: number } | undefined {
-  const folded = foldSearchText(entry.name);
-  const foldedLength = Array.from(folded).length;
-  if (folded === term) {
-    return { bucket: 0, foldedLength };
-  }
-  if (folded.startsWith(term)) {
-    return { bucket: 1, foldedLength };
-  }
-  if (folded.includes(term)) {
-    return { bucket: 2, foldedLength };
-  }
-  return entry.tags.some((tag) => foldSearchText(tag).includes(term)) ? { bucket: 3, foldedLength } : undefined;
 }

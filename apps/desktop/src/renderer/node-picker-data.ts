@@ -3,6 +3,8 @@
 import type { ReactNode } from "react";
 import {
   addressKey,
+  expandTextForSearch,
+  scoreExpandedText,
   type FieldDataType,
   type NodeAddress,
   type NodeHeader,
@@ -99,7 +101,7 @@ export function buildNodePickerItem(
       trailing: options.trailing,
       selected: options.selected,
       nodeVisual: { kind: "supertag", node, name },
-      searchTerms: `${name} #${name}`.toLowerCase(),
+      searchTerms: `${name} #${name}`,
     };
   }
 
@@ -126,7 +128,7 @@ export function buildNodePickerItem(
       trailing: options.trailing,
       selected: options.selected,
       nodeVisual: { kind: "field", dataType: config.dataType, name, meta },
-      searchTerms: `${name} ${meta}`.toLowerCase(),
+      searchTerms: `${name} ${meta}`,
     };
   }
 
@@ -155,7 +157,7 @@ export function buildNodePickerItem(
       path,
       description,
     },
-    searchTerms: `${name} ${tagText} ${path ?? ""} ${description ?? ""}`.toLowerCase(),
+    searchTerms: `${name} ${tagText} ${path ?? ""} ${description ?? ""}`,
   };
 }
 
@@ -164,14 +166,15 @@ export function supertagPickerVisual(name: string, node?: NodeId): NodePickerVis
   return { kind: "supertag", node, name };
 }
 
-/** Matches a query against a NodePickerSuggestionItem's name, tags, field type, and ancestor path. */
+/** Matches a query against a NodePickerSuggestionItem via the unified text-search kernel (fuzzy, pinyin, kana/romaji, acronyms). */
 export function matchesNodePickerQuery(item: NodePickerSuggestionItem, query: string): boolean {
-  const needle = query.trim().toLowerCase();
+  const needle = query.trim();
   if (needle === "") {
     return true;
   }
   return item.searchTerms !== undefined
-    ? item.searchTerms.includes(needle)
-    : item.label.toLowerCase().includes(needle) ||
-        (item.description !== undefined && item.description.toLowerCase().includes(needle));
+    ? scoreExpandedText(needle, expandTextForSearch(item.searchTerms)) !== undefined
+    : scoreExpandedText(needle, expandTextForSearch(item.label)) !== undefined ||
+        (item.description !== undefined &&
+          scoreExpandedText(needle, expandTextForSearch(item.description)) !== undefined);
 }

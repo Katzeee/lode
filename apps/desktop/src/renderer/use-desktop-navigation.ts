@@ -10,15 +10,19 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
+import { useWarmJapaneseReader } from "./japanese-reader.ts";
 import {
   findBackIndex,
   findForwardIndex,
+  globalRecentNodesExcluding,
   initialHistory,
   pushHistory,
   recentNodesForWorkspace,
+  recordGlobalRecentNode,
   recordRecentNode,
   replaceCurrentHistory,
   stepHistory,
+  type GlobalRecentNode,
   type HistoryEntry,
   type NavigationHistoryState,
   type PageMode,
@@ -54,13 +58,23 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
   const [view, setView] = useState<ActiveView>();
   const [historyState, setHistoryState] = useState<NavigationHistoryState>();
   const [recentNodes, setRecentNodes] = useState<RecentNodesByWorkspace>({});
+  const [globalRecentNodes, setGlobalRecentNodes] = useState<readonly GlobalRecentNode[]>([]);
   const lastPath = useRef<CachedPath | undefined>(undefined);
+  useWarmJapaneseReader(sessions, spaceRevision);
 
-  const initializeView = useCallback((workspace: Workspace, node: NodeAddress) => {
-    setView({ workspace, node });
-    setHistoryState(initialHistory({ workspaceId: workspace.id, node }));
-    setRecentNodes((current) => recordRecentNode(current, workspace.id, node));
+  const trackRecent = useCallback((workspaceId: DocId, node: NodeAddress) => {
+    setRecentNodes((current) => recordRecentNode(current, workspaceId, node));
+    setGlobalRecentNodes((current) => recordGlobalRecentNode(current, workspaceId, node));
   }, []);
+
+  const initializeView = useCallback(
+    (workspace: Workspace, node: NodeAddress) => {
+      setView({ workspace, node });
+      setHistoryState(initialHistory({ workspaceId: workspace.id, node }));
+      trackRecent(workspace.id, node);
+    },
+    [trackRecent],
+  );
 
   const isEntryNavigable = useCallback(
     (entry: HistoryEntry): boolean => {
@@ -79,11 +93,14 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
     [sessions],
   );
 
-  const selectNode = useCallback((workspace: Workspace, node: NodeAddress, mode?: PageMode) => {
-    setView({ workspace, node, mode });
-    setHistoryState((current) => pushHistory(current, { workspaceId: workspace.id, node, mode }));
-    setRecentNodes((current) => recordRecentNode(current, workspace.id, node));
-  }, []);
+  const selectNode = useCallback(
+    (workspace: Workspace, node: NodeAddress, mode?: PageMode) => {
+      setView({ workspace, node, mode });
+      setHistoryState((current) => pushHistory(current, { workspaceId: workspace.id, node, mode }));
+      trackRecent(workspace.id, node);
+    },
+    [trackRecent],
+  );
 
   const stepNav = useCallback(
     (direction: "back" | "forward"): boolean => {
@@ -94,10 +111,10 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
       }
       setHistoryState(stepped.state);
       setView({ workspace, node: stepped.entry.node, mode: stepped.entry.mode });
-      setRecentNodes((current) => recordRecentNode(current, workspace.id, stepped.entry.node));
+      trackRecent(workspace.id, stepped.entry.node);
       return true;
     },
-    [historyState, isEntryNavigable, sessions],
+    [historyState, isEntryNavigable, sessions, trackRecent],
   );
 
   const zoomOutOrBack = useCallback(() => {
@@ -169,7 +186,7 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
       setHistoryState((current) =>
         replaceCurrentHistory(current, { workspaceId: sessions.space.root.id, node: fallbackHome }),
       );
-      setRecentNodes((current) => recordRecentNode(current, sessions.space.root.id, fallbackHome));
+      trackRecent(sessions.space.root.id, fallbackHome);
       return;
     }
     if (isProjected(view.node) || sameAddress(view.node, view.workspace.system.trash)) {
@@ -192,8 +209,8 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
       : view.workspace.system.home;
     setView({ workspace: view.workspace, node: fallback });
     setHistoryState((current) => replaceCurrentHistory(current, { workspaceId: view.workspace.id, node: fallback }));
-    setRecentNodes((current) => recordRecentNode(current, view.workspace.id, fallback));
-  }, [sessions, view, viewValidity]);
+    trackRecent(view.workspace.id, fallback);
+  }, [sessions, trackRecent, view, viewValidity]);
 
   const recentNodesFor = useCallback(
     (workspaceId: DocId): readonly NodeId[] =>
@@ -201,11 +218,17 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
     [recentNodes, view],
   );
 
+  const globalRecents = globalRecentNodesExcluding(
+    globalRecentNodes,
+    view === undefined ? undefined : { workspaceId: view.workspace.id, node: view.node },
+  );
+
   return {
     view,
     canGoBack: findBackIndex(historyState, isEntryNavigable) >= 0,
     canGoForward: findForwardIndex(historyState, isEntryNavigable) >= 0,
     recentNodesFor,
+    globalRecents,
     initializeView,
     selectNode,
     goBack: () => void stepNav("back"),

@@ -22,8 +22,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     shortcutId: "outline.selectAll",
     icon: CheckCheck,
-    label: (ctx) => ctx.t("outline.selectAll"),
-    keywords: () => ["select all", "全选"],
+    label: () => "outline.selectAll",
     when: (ctx) => ctx.target.selection !== undefined,
     run: (ctx) => ctx.target.selection?.selectAll(),
   },
@@ -33,8 +32,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     shortcutId: "outline.escape",
     icon: X,
-    label: (ctx) => ctx.t("outline.clearSelection"),
-    keywords: () => ["unselect", "clear selection", "deselect", "取消选择", "清除选区"],
+    label: () => "outline.clearSelection",
     when: (ctx) => (ctx.target.selection?.selectedCount ?? 0) > 0,
     run: (ctx) => ctx.target.selection?.clearSelection(),
   },
@@ -43,7 +41,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     group: "selection",
     placements: [],
     shortcutId: "outline.escape",
-    label: (ctx) => ctx.t("outline.clearSelection"),
+    label: () => "outline.clearSelection",
     when: (ctx) => {
       const sel = ctx.target.selection;
       return sel !== undefined && (sel.selectedCount > 0 || sel.selectFocused !== undefined);
@@ -66,8 +64,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     shortcutId: "outline.indent",
     icon: IndentIncrease,
-    label: (ctx) => ctx.t("outline.indent"),
-    keywords: () => ["indent", "nest", "tab", "缩进"],
+    label: () => "outline.indent",
     when: (ctx) => ctx.target.treeEdit?.canIndent === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.target.treeEdit?.indent(),
@@ -78,8 +75,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     shortcutId: "outline.outdent",
     icon: IndentDecrease,
-    label: (ctx) => ctx.t("outline.outdent"),
-    keywords: () => ["outdent", "unnest", "shift tab", "减少缩进", "反缩进"],
+    label: () => "outline.outdent",
     when: (ctx) => ctx.target.treeEdit?.canOutdent === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.target.treeEdit?.outdent(),
@@ -90,8 +86,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     shortcutId: "outline.moveRowUp",
     icon: ArrowUp,
-    label: (ctx) => ctx.t("outline.moveUp"),
-    keywords: () => ["move up", "reorder up", "上移"],
+    label: () => "outline.moveUp",
     when: (ctx) => ctx.target.treeEdit?.canMoveUp === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.target.treeEdit?.moveUp(),
@@ -102,8 +97,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     shortcutId: "outline.moveRowDown",
     icon: ArrowDown,
-    label: (ctx) => ctx.t("outline.moveDown"),
-    keywords: () => ["move down", "reorder down", "下移"],
+    label: () => "outline.moveDown",
     when: (ctx) => ctx.target.treeEdit?.canMoveDown === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.target.treeEdit?.moveDown(),
@@ -114,8 +108,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: ["header-menu", "command-line"],
     shortcutId: "outline.undo",
     icon: Undo2,
-    label: (ctx) => ctx.t("outline.undo"),
-    keywords: () => ["undo", "撤销"],
+    label: () => "outline.undo",
     when: () => true,
     disabled: (ctx) => ctx.closing || !ctx.replica.canUndo(),
     run: (ctx) => ctx.ui.history("undo"),
@@ -126,8 +119,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     placements: ["header-menu", "command-line"],
     shortcutId: "outline.redo",
     icon: Redo2,
-    label: (ctx) => ctx.t("outline.redo"),
-    keywords: () => ["redo", "重做"],
+    label: () => "outline.redo",
     when: () => true,
     disabled: (ctx) => ctx.closing || !ctx.replica.canRedo(),
     run: (ctx) => ctx.ui.history("redo"),
@@ -137,8 +129,7 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     group: "danger",
     placements: ["row-menu", "command-line"],
     icon: RotateCcw,
-    label: (ctx) => ctx.t("trash.restoreToHome"),
-    keywords: () => ["restore", "trash", "undelete", "恢复", "还原"],
+    label: () => "trash.restoreToHome",
     when: (ctx) => ctx.target.trashRestorable !== undefined,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.target.trashRestorable?.restore(),
@@ -152,11 +143,11 @@ export const OUTLINE_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => {
       const deletable = ctx.target.deletable;
       if (deletable !== undefined && deletable.count > 1) {
-        return ctx.t("outline.deleteSelected", deletable.count);
+        const count = deletable.count;
+        return { key: "outline.deleteSelected", render: (t) => t("outline.deleteSelected", count) };
       }
-      return deletable?.isReference ? ctx.t("outline.removeReference") : ctx.t("outline.deleteNode");
+      return deletable?.isReference ? "outline.removeReference" : "outline.deleteNode";
     },
-    keywords: () => ["delete", "remove", "trash", "unlink", "删除", "移除"],
     destructive: true,
     when: (ctx) => ctx.target.deletable !== undefined,
     disabled: (ctx) => ctx.closing,

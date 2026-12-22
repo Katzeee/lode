@@ -81,11 +81,19 @@ export { NodeSpace } from "./workspace/node-space.ts";
 export type { PeerHistories, PeerHistory } from "./workspace/peer-history.ts";
 export type { PeerLease, PeerLeaseAuthority, PeerRecord } from "./workspace/peers.ts";
 export type { NodeReference } from "./store/reference.ts";
+export * from "./text-search/index.ts";
 export {
-  foldSearchText,
+  compareNodeId,
+  compareRankedSearchEntries,
+  scoreNodeSearchEntry,
+  scoreTagSearchEntry,
   type InlineMentionSuggestions,
+  type NodeSearchRank,
+  type RankedSearchEntry,
   type SearchEntry,
+  type SearchIndexMeta,
   type SearchIndexRecord,
+  type TextTagSuggestions,
 } from "./workspace/search.ts";
 export type { ContainerRole, NodeHeader, Outline, OutlineChildSummary, OutlineRow } from "./workspace/outline.ts";
 export {

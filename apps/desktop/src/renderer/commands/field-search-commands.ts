@@ -71,8 +71,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     group: "fields",
     placements: ["header-menu", "command-line"],
     icon: SlidersHorizontal,
-    label: (ctx) => ctx.t("field.configure"),
-    keywords: () => ["configure field", "field settings", "field type", "配置字段", "字段设置"],
+    label: () => "field.configure",
     when: (ctx) => fieldDefinitionForContext(ctx) !== undefined,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -93,10 +92,9 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => {
       const row = singleOutlineRow(ctx);
       return row !== undefined && ctx.replica.isTupleVertical(row.line.node)
-        ? ctx.t("field.displayHorizontally")
-        : ctx.t("field.displayVertically");
+        ? "field.displayHorizontally"
+        : "field.displayVertically";
     },
-    keywords: () => ["vertical", "horizontal", "tuple layout", "field layout", "纵向", "横向"],
     when: (ctx) => ctx.target.nodes?.editable === true && singleOutlineRow(ctx)?.line.kind === "tuple",
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -111,8 +109,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     group: "fields",
     placements: ["header-menu", "command-line"],
     icon: Upload,
-    label: (ctx) => ctx.t("field.makeDiscoverable"),
-    keywords: () => ["make discoverable", "publish field", "schema", "设为全局可发现", "发布字段"],
+    label: () => "field.makeDiscoverable",
     when: (ctx) => {
       const def = fieldDefinitionForContext(ctx);
       return def !== undefined && ctx.replica.readNodeHeader(def).canMakeDiscoverable;
@@ -130,8 +127,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     group: "fields",
     placements: ["command-line"],
     icon: SlidersHorizontal,
-    label: (ctx) => ctx.t("field.convertToField"),
-    keywords: () => ["create field", "new field", "convert to field", "tuple", "创建字段", "新建字段", "转为字段"],
+    label: () => "field.convertToField",
     when: (ctx) => {
       const rc = ctx.target.rowContext;
       return (
@@ -165,8 +161,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["command-line"],
     icon: Search,
-    label: (ctx) => ctx.t("liveSearch.convertToSearch"),
-    keywords: () => ["convert to search", "live search", "query", "转为搜索节点", "动态搜索"],
+    label: () => "liveSearch.convertToSearch",
     when: canConvertRowToSearch,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -192,8 +187,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "command-line"],
     icon: SlidersHorizontal,
-    label: (ctx) => ctx.t("liveSearch.editQuery"),
-    keywords: () => ["edit query", "query builder", "search expression", "编辑查询", "查询构建器"],
+    label: () => "liveSearch.editQuery",
     when: (ctx) => ctx.target.queryEditor !== undefined && searchTargetForContext(ctx) !== undefined,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.target.queryEditor?.toggle(),
@@ -203,8 +197,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["header-menu", "command-line"],
     icon: FileText,
-    label: (ctx) => ctx.t("liveSearch.convertToPlain"),
-    keywords: () => ["convert to plain", "remove search", "转为普通节点"],
+    label: () => "liveSearch.convertToPlain",
     when: (ctx) => searchTargetForContext(ctx) !== undefined,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {

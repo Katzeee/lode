@@ -42,8 +42,9 @@ export function getCatalog(locale: Locale): MessageCatalog {
 
 export function createTranslator(locale: Locale): Translator {
   const strings = catalogs[locale].strings;
-  return <K extends MessageKey>(key: K, ...params: MessageParams<K>): string => {
+  const translate = <K extends MessageKey>(key: K, ...params: MessageParams<K>): string => {
     const entry = strings[key];
     return typeof entry === "function" ? (entry as (...args: unknown[]) => string)(...params) : entry;
   };
+  return Object.assign(translate, { locale });
 }

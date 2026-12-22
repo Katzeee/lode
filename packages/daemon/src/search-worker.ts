@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { parentPort, workerData } from "node:worker_threads";
 import { Workspace, type DocId, type WorkspaceVersion } from "@lode/core";
 import { readWorkspaceHistory } from "@lode/store/snapshot";
+import { ensureNodeJapaneseKanjiReader } from "./japanese-reader.ts";
 import type { SearchRequest, SearchResult } from "./protocol.ts";
 import { SearchIndex } from "./search-index.ts";
 
@@ -28,7 +29,7 @@ function publish(response: SearchWorkerResponse): void {
   port!.postMessage(response);
 }
 
-port.on("message", (message: SearchWorkerRequest) => {
+async function handleMessage(message: SearchWorkerRequest): Promise<void> {
   if (message.kind === "query") {
     try {
       const result =
@@ -58,12 +59,16 @@ port.on("message", (message: SearchWorkerRequest) => {
     }
     cursor = { generation: history.generation, sequence: history.sequence };
     index ??= new SearchIndex(join(directory, "index.sqlite"));
-    version = index.advance(workspace);
+    version = await index.advanceAsync(workspace, ensureNodeJapaneseKanjiReader);
     publish({ kind: "indexed", version });
   } catch {
     reset();
     publish({ kind: "failed" });
   }
+}
+
+port.on("message", (message: SearchWorkerRequest) => {
+  void handleMessage(message);
 });
 
 function search(model: Workspace, index: SearchIndex, version: WorkspaceVersion, request: SearchRequest): SearchResult {

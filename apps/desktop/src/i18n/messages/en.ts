@@ -50,6 +50,7 @@ export const enMessages: MessageCatalog = {
     "search.opening": "Opening node…",
     "search.gone": "This node is no longer available.",
     "search.openPending": "This node is still syncing. Try opening it again.",
+    "search.recentGroup": "Recently viewed",
     "status.openingWorkspace": "Opening workspace…",
     "recovery.errorTitle": "Unable to save changes",
     "recovery.errorDescription":

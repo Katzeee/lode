@@ -23,17 +23,17 @@ function taggableTargets(ctx: CommandContext): readonly NodeAddress[] {
 
 function removableTags(
   ctx: CommandContext,
-): readonly Readonly<{ tag: NodeAddress; name: string; hosts: readonly NodeAddress[] }>[] {
+): readonly Readonly<{ tag: NodeAddress; rawName: string; hosts: readonly NodeAddress[] }>[] {
   const hosts = targetNodeAddresses(ctx).filter((node) => ctx.replica.readNodeHeader(node).canRemoveTags);
   if (hosts.length === 0) {
     return [];
   }
-  const seen = new Map<string, { tag: NodeAddress; name: string }>();
+  const seen = new Map<string, { tag: NodeAddress; rawName: string }>();
   for (const host of hosts) {
     for (const tag of ctx.replica.readNodeHeader(host).tags) {
       const key = addressKey(tag.node);
       if (!seen.has(key)) {
-        seen.set(key, { tag: tag.node, name: plainText(tag.name).trim() || ctx.t("nav.untitled") });
+        seen.set(key, { tag: tag.node, rawName: plainText(tag.name).trim() });
       }
     }
   }
@@ -47,8 +47,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     placements: ["header-menu", "command-line"],
     shortcutId: "tag.add",
     icon: Tag,
-    label: (ctx) => ctx.t("tag.add"),
-    keywords: () => ["add tag", "supertag", "tag", "添加标签", "标签"],
+    label: () => "tag.add",
     when: (ctx) => taggableTargets(ctx).length > 0,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -63,15 +62,14 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     group: "tags",
     placements: ["header-menu", "command-line"],
     icon: X,
-    label: (ctx) => ctx.t("tag.removeTagMenu"),
-    keywords: () => ["remove tag", "untag", "移除标签"],
+    label: () => "tag.removeTagMenu",
     when: (ctx) => removableTags(ctx).length > 0,
     disabled: (ctx) => ctx.closing,
     subcommands: (ctx) =>
       removableTags(ctx).map((entry) => ({
         id: `tag.remove:${addressKey(entry.tag)}`,
-        label: ctx.t("tag.removeNamed", entry.name),
-        keywords: [entry.name, "remove tag", "untag", "移除标签"],
+        frecencyKey: "tag.remove",
+        label: { key: "tag.removeNamed", render: (t) => t("tag.removeNamed", entry.rawName || t("nav.untitled")) },
         icon: Hash,
         disabled: ctx.closing,
         run: () => void ctx.replica.execute(removeTag, entry.hosts, entry.tag),
@@ -82,8 +80,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     group: "tags",
     placements: ["header-menu", "command-line"],
     icon: Hash,
-    label: (ctx) => ctx.t("tag.convertToSupertag"),
-    keywords: () => ["convert to supertag", "make supertag", "转为 supertag", "转换为标签"],
+    label: () => "tag.convertToSupertag",
     when: (ctx) => {
       if (ctx.target.nodes?.editable !== true) {
         return false;
@@ -122,8 +119,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     group: "tags",
     placements: ["header-menu", "command-line"],
     icon: Upload,
-    label: (ctx) => ctx.t("tag.publishToSchema"),
-    keywords: () => ["publish", "schema", "发布到 Schema"],
+    label: () => "tag.publishToSchema",
     when: (ctx) => {
       if (ctx.target.nodes?.editable !== true) {
         return false;
@@ -148,8 +144,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     group: "tags",
     placements: ["command-line"],
     icon: Plus,
-    label: (ctx) => ctx.t("schema.newSupertag"),
-    keywords: () => ["new supertag", "create supertag", "新建 supertag"],
+    label: () => "schema.newSupertag",
     when: () => true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.ui.openCreateSupertag(),
@@ -159,8 +154,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     group: "tags",
     placements: ["header-menu", "command-line"],
     icon: SlidersHorizontal,
-    label: (ctx) => (ctx.view?.configureOpen ? ctx.t("homepage.closeConfigure") : ctx.t("homepage.configure")),
-    keywords: () => ["configure supertag", "template", "inspector", "配置 supertag", "模板"],
+    label: (ctx) => (ctx.view?.configureOpen ? "homepage.closeConfigure" : "homepage.configure"),
     when: (ctx) => ctx.view?.onToggleConfigure !== undefined,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.view?.onToggleConfigure?.(),

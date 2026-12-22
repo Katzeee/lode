@@ -16,12 +16,15 @@ import {
 import {
   findBackIndex,
   findForwardIndex,
+  globalRecentNodesExcluding,
   initialHistory,
   pushHistory,
   recentNodesForWorkspace,
+  recordGlobalRecentNode,
   recordRecentNode,
   replaceCurrentHistory,
   stepHistory,
+  type GlobalRecentNode,
   type HistoryEntry,
   type RecentNodesByWorkspace,
 } from "./navigation-history.ts";
@@ -155,4 +158,33 @@ test("empty-@ recents exclude the currently open page and field definitions befo
   } finally {
     w.close();
   }
+});
+
+test("cross-workspace global recents preserve exact inter-workspace visit order (A1 -> B1 -> A2 -> A3 vs A1 -> A2 -> B1 -> A3)", () => {
+  const wsA = "doc-a" as DocId;
+  const wsB = "doc-b" as DocId;
+  const a1 = "a1" as NodeId;
+  const a2 = "a2" as NodeId;
+  const a3 = "a3" as NodeId;
+  const b1 = "b1" as NodeId;
+
+  let firstOrder: readonly GlobalRecentNode[] = [];
+  firstOrder = recordGlobalRecentNode(firstOrder, wsA, a1);
+  firstOrder = recordGlobalRecentNode(firstOrder, wsB, b1);
+  firstOrder = recordGlobalRecentNode(firstOrder, wsA, a2);
+  firstOrder = recordGlobalRecentNode(firstOrder, wsA, a3);
+  deepStrictEqual(
+    globalRecentNodesExcluding(firstOrder, { workspaceId: wsA, node: a3 }).map((e) => `${e.workspaceId}:${e.node}`),
+    ["doc-a:a2", "doc-b:b1", "doc-a:a1"],
+  );
+
+  let secondOrder: readonly GlobalRecentNode[] = [];
+  secondOrder = recordGlobalRecentNode(secondOrder, wsA, a1);
+  secondOrder = recordGlobalRecentNode(secondOrder, wsA, a2);
+  secondOrder = recordGlobalRecentNode(secondOrder, wsB, b1);
+  secondOrder = recordGlobalRecentNode(secondOrder, wsA, a3);
+  deepStrictEqual(
+    globalRecentNodesExcluding(secondOrder, { workspaceId: wsA, node: a3 }).map((e) => `${e.workspaceId}:${e.node}`),
+    ["doc-b:b1", "doc-a:a2", "doc-a:a1"],
+  );
 });

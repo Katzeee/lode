@@ -2,7 +2,7 @@
 
 import type { EffectiveNodeView, NodeAddress, NodeId, Workspace } from "@lode/core";
 import type { IconGlyph } from "@cairn/ui";
-import type { Translator } from "../../i18n/types.ts";
+import type { MessageKey, Translator } from "../../i18n/types.ts";
 import type { HideFieldAction } from "../hidden-fields-state.ts";
 import type { CommandId } from "../keybindings.ts";
 import type { LineRange } from "../line-editor-events.ts";
@@ -266,10 +266,19 @@ export type CommandContext = Readonly<{
   t: Translator;
 }>;
 
+/** Declarative localized label bound to a semantic `MessageKey` so all loaded locales and synonyms index automatically. */
+export type LabelSpec =
+  | MessageKey
+  | Readonly<{
+      key: MessageKey;
+      render: (t: Translator) => string;
+    }>;
+
 export type CommandSubItem = Readonly<{
   id: string;
-  label: string;
-  keywords?: readonly string[];
+  /** Stable action key for Command Line Frecency (defaults to `id` when static). */
+  frecencyKey?: string;
+  label: LabelSpec;
   icon?: IconGlyph;
   checked?: boolean;
   disabled?: boolean;
@@ -282,8 +291,7 @@ export type CommandDefinition = Readonly<{
   group: CommandGroup;
   placements: readonly CommandPlacement[];
   shortcutId?: CommandId;
-  label: (ctx: CommandContext) => string;
-  keywords?: (ctx: CommandContext) => readonly string[];
+  label: (ctx: CommandContext) => LabelSpec;
   icon?: IconGlyph;
   iconFor?: (ctx: CommandContext) => IconGlyph;
   destructive?: boolean | ((ctx: CommandContext) => boolean);

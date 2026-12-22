@@ -2,6 +2,7 @@
 
 import { isProjected, promote, removeAlias, sameAddress, unlink } from "@lode/core";
 import { ArrowUpRight, ClipboardPaste, Copy, LocateFixed, PencilLine, Unlink } from "lucide-react";
+import type { Translator } from "../../i18n/types.ts";
 import { inlineMentionItems } from "../line-document.ts";
 import { plainText } from "../workspace-helpers.ts";
 import { singleOutlineRow, singleTargetNode, type CommandContext, type CommandDefinition } from "./types.ts";
@@ -32,8 +33,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     group: "reference",
     placements: ["row-menu", "header-menu", "sidebar-menu", "command-line"],
     icon: Copy,
-    label: (ctx) => ctx.t("reference.copy"),
-    keywords: () => ["copy reference", "link", "复制引用"],
+    label: () => "reference.copy",
     when: canCopyTarget,
     run: (ctx) => {
       const node = singleTargetNode(ctx);
@@ -47,8 +47,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     group: "reference",
     placements: ["row-menu", "header-menu", "command-line"],
     icon: ClipboardPaste,
-    label: (ctx) => ctx.t("reference.paste"),
-    keywords: () => ["paste reference", "粘贴引用"],
+    label: () => "reference.paste",
     when: (ctx) => !ctx.closing && ctx.target.pasteable !== undefined,
     run: (ctx) => ctx.target.pasteable?.paste(),
   },
@@ -57,8 +56,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     group: "reference",
     placements: ["command-line"],
     icon: LocateFixed,
-    label: (ctx) => ctx.t("reference.promote"),
-    keywords: () => ["promote", "bring here", "original", "提升为原件"],
+    label: () => "reference.promote",
     when: (ctx) => singleOutlineRow(ctx)?.line.canPromote === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -73,8 +71,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     group: "reference",
     placements: ["command-line"],
     icon: PencilLine,
-    label: (ctx) => (singleOutlineRow(ctx)?.line.hasAlias ? ctx.t("reference.editAlias") : ctx.t("reference.setAlias")),
-    keywords: () => ["alias", "rename reference", "别名"],
+    label: (ctx) => (singleOutlineRow(ctx)?.line.hasAlias ? "reference.editAlias" : "reference.setAlias"),
     when: (ctx) => singleOutlineRow(ctx)?.line.canSetAlias === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -94,8 +91,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     group: "reference",
     placements: ["command-line"],
     icon: Unlink,
-    label: (ctx) => ctx.t("reference.removeAlias"),
-    keywords: () => ["remove alias", "clear alias", "移除别名"],
+    label: () => "reference.removeAlias",
     when: (ctx) => singleOutlineRow(ctx)?.line.hasAlias === true,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -110,7 +106,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     group: "reference",
     placements: ["command-line"],
     icon: ArrowUpRight,
-    label: (ctx) => ctx.t("reference.openMention", ""),
+    label: () => ({ key: "reference.openMention", render: (t) => t("reference.openMention", "") }),
     when: (ctx) => {
       const row = singleOutlineRow(ctx);
       return row !== undefined && !row.line.hasAlias && inlineMentionItems(row.line.name).length > 0;
@@ -125,16 +121,22 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
       return [
         ...mentions.map((mention) => ({
           id: `reference.openMention:${String(mention.offset)}`,
-          label: ctx.t("reference.openMention", mention.caption),
-          keywords: [mention.caption, "mention", "open", "打开引用"],
+          frecencyKey: "reference.openMention",
+          label: {
+            key: "reference.openMention" as const,
+            render: (t: Translator) => t("reference.openMention", mention.caption),
+          },
           icon: ArrowUpRight,
           run: () => ctx.ui.openNode(mention.ref),
         })),
         ...(canUnlink
           ? mentions.map((mention) => ({
               id: `reference.unlinkMention:${String(mention.offset)}`,
-              label: ctx.t("reference.unlinkMention", mention.caption),
-              keywords: [mention.caption, "unlink", "mention", "取消链接"],
+              frecencyKey: "reference.unlinkMention",
+              label: {
+                key: "reference.unlinkMention" as const,
+                render: (t: Translator) => t("reference.unlinkMention", mention.caption),
+              },
               icon: Unlink,
               run: () =>
                 void ctx.replica.execute(unlink, {

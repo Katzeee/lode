@@ -1,6 +1,12 @@
 // Purpose: Owns the independent workspace sessions a desktop window mounts into one node space, publishing mount and save-status updates.
 
-import { NodeSpace, type DocId, type NodeAddress, type SearchEntry } from "@lode/core";
+import {
+  compareRankedSearchEntries,
+  NodeSpace,
+  type DocId,
+  type NodeAddress,
+  type RankedSearchEntry,
+} from "@lode/core";
 import type { SearchResult } from "@lode/daemon/protocol";
 import type { Desktop } from "../bridge.ts";
 import { sameSaveStatus, WorkspaceSession, type SaveStatus } from "./session.ts";
@@ -8,7 +14,7 @@ import type { SearchHit, SearchTarget } from "./session-search.ts";
 import { INITIAL_SAVE_STATUS } from "./session-status.ts";
 
 export type WindowSearch = {
-  entries: (SearchEntry & SearchHit)[];
+  entries: (RankedSearchEntry & SearchHit)[];
   pending: boolean;
   unavailable: boolean;
 };
@@ -113,14 +119,16 @@ export class WorkspaceSessions {
           result: await (await session).search({ type: "searchNodes", query, limit }, signal),
         })),
     );
+    const merged = results
+      .flatMap(({ workspace, result }) =>
+        result.status === "ready" && result.kind === "nodes"
+          ? result.entries.map((entry) => ({ ...entry, workspace, version: result.version }))
+          : [],
+      )
+      .sort(compareRankedSearchEntries)
+      .slice(0, limit);
     return {
-      entries: results
-        .flatMap(({ workspace, result }) =>
-          result.status === "ready" && result.kind === "nodes"
-            ? result.entries.map((entry) => ({ ...entry, workspace, version: result.version }))
-            : [],
-        )
-        .slice(0, limit),
+      entries: merged,
       pending: results.some(({ result }) => result.status === "rebuilding" || result.status === "notCaughtUp"),
       unavailable: results.some(({ result }) => result.status === "unavailable"),
     };

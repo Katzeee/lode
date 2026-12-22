@@ -6,7 +6,9 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "loro-crdt": "^1.17.1"
+    "@patdx/kuromoji": "^1.0.4",
+    "loro-crdt": "^1.17.1",
+    "pinyin-pro": "^3.29.5"
   },
   "devDependencies": {
     "@types/node": "^24.0.0"

@@ -42,9 +42,8 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => {
       const nodes = doneEligibleNodes(ctx);
       const allShown = nodes.length > 0 && nodes.every((n) => ctx.replica.readDoneState(n).showCheckbox);
-      return allShown ? ctx.t("done.hideCheckbox") : ctx.t("done.showCheckbox");
+      return allShown ? "done.hideCheckbox" : "done.showCheckbox";
     },
-    keywords: () => ["checkbox", "todo", "task", "show checkbox", "hide checkbox", "复选框", "待办"],
     when: (ctx) => doneEligibleNodes(ctx).length > 0,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -67,9 +66,8 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => {
       const nodes = doneEligibleNodes(ctx);
       const allDone = nodes.length > 0 && nodes.every((n) => ctx.replica.readDoneState(n).isDone);
-      return allDone ? ctx.t("done.markNotDone") : ctx.t("done.markDone");
+      return allDone ? "done.markNotDone" : "done.markDone";
     },
-    keywords: () => ["done", "complete", "check", "uncheck", "完成", "勾选"],
     when: (ctx) => {
       const nodes = doneEligibleNodes(ctx);
       return nodes.length > 0 && nodes.some((n) => ctx.replica.readDoneState(n).showCheckbox);
@@ -88,8 +86,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     placements: ["command-line"],
     shortcutId: "outline.cycleDone",
     icon: CheckSquare,
-    label: (ctx) => ctx.t("done.cycleState"),
-    keywords: () => ["cycle done", "toggle task", "mark done", "checkbox", "完成状态", "循环"],
+    label: () => "done.cycleState",
     when: (ctx) => doneEligibleNodes(ctx).length > 0,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -113,8 +110,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     group: "fields",
     placements: ["command-line"],
     icon: ArrowDownToLine,
-    label: (ctx) => ctx.t("optionalField.moveToOptional"),
-    keywords: () => ["optional field", "move field", "可选字段"],
+    label: () => "optionalField.moveToOptional",
     when: (ctx) => {
       const row = singleOutlineRow(ctx);
       return (
@@ -138,8 +134,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     group: "fields",
     placements: ["command-line"],
     icon: ArrowUpToLine,
-    label: (ctx) => ctx.t("optionalField.promoteToTemplate"),
-    keywords: () => ["promote field", "template field", "optional field", "移至模板", "模板字段"],
+    label: () => "optionalField.promoteToTemplate",
     when: (ctx) => {
       const row = singleOutlineRow(ctx);
       return (
@@ -167,8 +162,7 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
     group: "fields",
     placements: ["command-line"],
     icon: Plus,
-    label: (ctx) => ctx.t("optionalField.insert"),
-    keywords: () => ["insert field", "optional field", "插入字段", "可选字段"],
+    label: () => "optionalField.insert",
     when: (ctx) => {
       if (ctx.target.nodes?.editable !== true) {
         return false;
@@ -187,11 +181,11 @@ export const DONE_AND_FIELD_COMMANDS: readonly CommandDefinition[] = [
         return [];
       }
       return ctx.replica.readAvailableOptionalFields(host).map((entry) => {
-        const name = plainText(ctx.replica.readNodeHeader(entry.field).name).trim() || ctx.t("nav.untitled");
+        const rawName = plainText(ctx.replica.readNodeHeader(entry.field).name).trim();
         return {
           id: `field.insertOptional:${entry.field}`,
-          label: name,
-          keywords: [name, "optional field", "field", "可选字段"],
+          frecencyKey: "field.insertOptional",
+          label: { key: "optionalField.insert", render: (t) => rawName || t("nav.untitled") },
           icon: Plus,
           disabled: ctx.closing,
           run: () => void ctx.replica.execute(insertOptionalField, host, entry.field),

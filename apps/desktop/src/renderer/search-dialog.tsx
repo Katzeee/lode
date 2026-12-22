@@ -1,26 +1,95 @@
-// Purpose: Provides the quick-search palette for jumping to any node or supertag across the workspace via Cairn CommandPalette.
+// Purpose: Provides the quick-search palette for jumping to any node or supertag across workspaces, with cross-workspace Recently viewed on empty query.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { NodeAddress, Workspace } from "@lode/core";
+import { sameAddress, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
 import { Chip, CommandPalette, Flex, Icon, Outline, Text, type SuggestionItem } from "@cairn/ui";
 import { Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { restoreFocusAfterOverlay, type FocusRegionKind } from "./command-host-types.ts";
+import type { GlobalRecentNode } from "./navigation-history.ts";
 import { supertagHueByName } from "./supertag-hue.ts";
+import { plainText } from "./workspace-helpers.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
+
+const MAX_RECENT_RESULTS = 30;
 
 type SearchDialogProps = Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sessions: WorkspaceSessions;
+  recentNodes?: readonly GlobalRecentNode[];
   onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
 }>;
 
 type WindowSearchEntry = WindowSearch["entries"][number];
-type SearchPaletteItem = SuggestionItem & Readonly<{ hit: WindowSearchEntry }>;
 
-export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: SearchDialogProps) {
+type SearchPaletteItem = SuggestionItem &
+  (
+    | Readonly<{ kind: "hit"; hit: WindowSearchEntry }>
+    | Readonly<{
+        kind: "recent";
+        workspace: Workspace;
+        node: NodeId;
+        name: string;
+        tags: readonly string[];
+        isSupertag: boolean;
+      }>
+  );
+
+/** Resolves valid cross-workspace recently visited entries for an empty `Cmd+S` search query (aligned with reference `NX`). */
+export function resolveRecentSearchItems(
+  sessions: WorkspaceSessions,
+  recentNodes: readonly GlobalRecentNode[],
+  groupLabel: string,
+  untitledLabel: string,
+): readonly Extract<SearchPaletteItem, { kind: "recent" }>[] {
+  const items: Extract<SearchPaletteItem, { kind: "recent" }>[] = [];
+  const seen = new Set<string>();
+  for (const recent of recentNodes) {
+    const key = `${recent.workspaceId}:${recent.node}`;
+    if (seen.has(key)) {
+      continue;
+    }
+    const workspace = sessions.space.workspace(recent.workspaceId);
+    if (workspace === undefined) {
+      continue;
+    }
+    if (
+      sameAddress(recent.node, workspace.system.home) ||
+      sameAddress(recent.node, workspace.system.trash) ||
+      sameAddress(recent.node, workspace.system.schema) ||
+      sameAddress(recent.node, workspace.system.library) ||
+      !workspace.canNavigateTo(recent.node)
+    ) {
+      continue;
+    }
+    const header = workspace.readNodeHeader(recent.node);
+    if (header.isFieldDefinition) {
+      continue;
+    }
+    const name = plainText(header.name);
+    const tags = header.tags.map((tag) => plainText(tag.name)).filter((tag) => tag.trim() !== "");
+    seen.add(key);
+    items.push({
+      id: key,
+      label: name.trim() === "" ? untitledLabel : name,
+      group: groupLabel,
+      kind: "recent",
+      workspace,
+      node: recent.node,
+      name,
+      tags,
+      isSupertag: header.isSupertag,
+    });
+    if (items.length >= MAX_RECENT_RESULTS) {
+      break;
+    }
+  }
+  return items;
+}
+
+export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], onSelectNode }: SearchDialogProps) {
   const { t } = useI18n();
   const { scopeRegistry, ui, vimHost } = useCommandHost();
   const [query, setQuery] = useState("");
@@ -86,26 +155,29 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
     };
   }, [open, query, sessions]);
 
+  const isEmptyQuery = query.trim() === "";
   const current = response?.term === query ? response.value : undefined;
   const results = useMemo(() => current?.entries ?? [], [current]);
   const emptyKey = current?.unavailable
     ? "search.unavailable"
-    : query.trim() !== "" && (current === undefined || current.pending)
+    : !isEmptyQuery && (current === undefined || current.pending)
       ? "search.waiting"
       : "search.empty";
 
-  const items = useMemo<readonly SearchPaletteItem[]>(
-    () =>
-      results.map((entry) => ({
-        id: `${entry.workspace}:${entry.node}`,
-        label: entry.name.trim() === "" ? t("nav.untitled") : entry.name,
-        hit: entry,
-      })),
-    [results, t],
-  );
+  const items = useMemo<readonly SearchPaletteItem[]>(() => {
+    if (isEmptyQuery) {
+      return open ? resolveRecentSearchItems(sessions, recentNodes, t("search.recentGroup"), t("nav.untitled")) : [];
+    }
+    return results.map((entry) => ({
+      id: `${entry.workspace}:${entry.node}`,
+      label: entry.name.trim() === "" ? t("nav.untitled") : entry.name,
+      kind: "hit",
+      hit: entry,
+    }));
+  }, [isEmptyQuery, open, recentNodes, results, sessions, t]);
 
   const renderSearchHit = (item: SearchPaletteItem) => {
-    const entry = item.hit;
+    const entry = item.kind === "hit" ? item.hit : item;
     const rawName = entry.name.trim();
     const displayName = rawName === "" ? t("nav.untitled") : rawName;
     if (entry.isSupertag) {
@@ -143,6 +215,17 @@ export function SearchDialog({ open, onOpenChange, sessions, onSelectNode }: Sea
   };
 
   const choose = async (item: SearchPaletteItem) => {
+    if (item.kind === "recent") {
+      if (!item.workspace.canNavigateTo(item.node)) {
+        setSelectionStatus("gone");
+        return;
+      }
+      selectedHitRef.current = true;
+      onOpenChange(false);
+      onSelectNode(item.workspace, item.node);
+      requestAnimationFrame(() => void ui.focusMain());
+      return;
+    }
     opening.current?.abort();
     const selection = new AbortController();
     opening.current = selection;

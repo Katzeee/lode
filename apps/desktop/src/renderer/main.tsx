@@ -275,6 +275,7 @@ function DesktopShell() {
                   onOpenChange={setSearchOpen}
                   onSelectNode={selectNode}
                   open={searchOpen}
+                  recentNodes={nav.globalRecents}
                   sessions={sessions}
                 />
               )}

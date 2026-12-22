@@ -75,8 +75,7 @@ export function buildTagOptions(
     entries = result.entries;
     canCreate = result.canCreate;
   } else if (result?.status === "unavailable") {
-    const local = replica.readPublishedSupertags().filter((entry) => entry.name.toLowerCase().includes(normalized));
-    const suggested = replica.readTextTagSuggestions(host, local, 20);
+    const suggested = replica.readLocalTextTagSuggestions(host, query, 20);
     entries = suggested.entries;
     canCreate = suggested.canCreate && trimmed !== "";
   }

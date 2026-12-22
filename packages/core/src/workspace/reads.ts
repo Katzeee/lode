@@ -68,6 +68,7 @@ import {
 import {
   readInlineMentionSuggestions,
   readLocalInlineMentionSuggestions,
+  readLocalTextTagSuggestions,
   readPublishedFields,
   readPublishedSupertags,
   readRecentInlineMentionSuggestions,
@@ -318,6 +319,11 @@ export abstract class WorkspaceReads {
   /** Filters indexed candidates against one committed outline view before limiting the result. */
   readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
     return readTextTagSuggestions(this.committedGraph(), host, matches, limit);
+  }
+
+  /** Ranks local published supertags when the daemon search index is unavailable. */
+  readLocalTextTagSuggestions(host: NodeAddress, query: string, limit: number): TextTagSuggestions {
+    return readLocalTextTagSuggestions(this.committedGraph(), host, query, limit);
   }
 
   /** Ranks and filters indexed mention candidates against one committed outline view before limiting the result. */

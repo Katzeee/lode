@@ -2,14 +2,14 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, coversVersion, create, deleteOccurrence, editText, type DocId } from "@lode/core";
-import type { Response, SearchRequest, WorkspaceRequest } from "@lode/daemon/protocol";
+import { Workspace, coversVersion, create, deleteOccurrence, editText, type DocId, type NodeId } from "@lode/core";
+import type { Response, SearchRequest, SearchResult, WorkspaceRequest } from "@lode/daemon/protocol";
 import type { StoredSnapshot } from "@lode/store/snapshot";
 import type { Desktop, WorkspaceConnection } from "../bridge.ts";
 import { PERSISTENT_FAILURE_THRESHOLD, WorkspaceSession, type SaveStatus } from "./session.ts";
 import { WorkspaceSessions } from "./workspace-sessions.ts";
 
-function fakeDaemon() {
+function fakeDaemon(searchHandler?: (request: SearchRequest) => SearchResult) {
   const authority = Workspace.create(999n, { name: "SessionTest" });
   const stored: StoredSnapshot = {
     generation: 1,
@@ -25,7 +25,7 @@ function fakeDaemon() {
   const connection: WorkspaceConnection = {
     search: (_id, request) => {
       searchCalls.push(request);
-      return Promise.resolve({ status: "unavailable" });
+      return Promise.resolve(searchHandler ? searchHandler(request) : { status: "unavailable" });
     },
     cancelSearch() {},
     snapshot: () => stored,
@@ -195,6 +195,52 @@ test("WorkspaceSessions.searchMentions queries only the target workspace session
 
     const missing = await sessions.searchMentions("unmounted" as DocId, hostA, "Alice");
     deepStrictEqual(missing, { status: "unavailable" });
+  } finally {
+    sessions.forceClose();
+    daemonA.authority.close();
+    daemonB.authority.close();
+  }
+});
+
+test("WorkspaceSessions.searchNodes merges across mounted workspaces by unified rank before truncating to limit", async () => {
+  const daemonA = fakeDaemon(() => ({
+    status: "ready",
+    kind: "nodes",
+    version: daemonA.authority.version(),
+    entries: Array.from({ length: 16 }, (_, idx) => ({
+      node: `a-${String(idx).padStart(2, "0")}` as NodeId,
+      name: `Project ${idx}`,
+      tags: [],
+      isSupertag: false,
+      rank: { tier: 5, score: 8 - idx * 0.05 },
+    })),
+  }));
+  const daemonB = fakeDaemon(() => ({
+    status: "ready",
+    kind: "nodes",
+    version: daemonB.authority.version(),
+    entries: [
+      {
+        node: "b-exact" as NodeId,
+        name: "Project",
+        tags: [],
+        isSupertag: false,
+        rank: { tier: 6, score: 27 },
+      },
+    ],
+  }));
+  const desktop = {
+    workspace: (id: DocId) => Promise.resolve(id === daemonA.authority.id ? daemonA.connection : daemonB.connection),
+  } as unknown as Desktop;
+  const sessions = await WorkspaceSessions.open(desktop, daemonA.authority.id);
+  try {
+    await sessions.mount(daemonB.authority.id);
+    const merged = await sessions.searchNodes("Project", 16);
+    strictEqual(merged.entries.length, 16);
+    strictEqual(merged.entries[0]?.workspace, daemonB.authority.id);
+    strictEqual(merged.entries[0]?.node, "b-exact");
+    strictEqual(merged.entries[1]?.workspace, daemonA.authority.id);
+    strictEqual(merged.entries[1]?.node, "a-00");
   } finally {
     sessions.forceClose();
     daemonA.authority.close();

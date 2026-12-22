@@ -1,7 +1,15 @@
 // Purpose: Composes the single declarative Command Registry and resolves menu groups, Command Line search results, and direct execution.
 
 import type { IconGlyph } from "@cairn/ui";
+import type { MessageKey, Translator } from "../../i18n/index.ts";
 import { formatShortcut } from "../keybindings.ts";
+import {
+  formatSubcommandLabel,
+  renderLabelSpec,
+  scoreCommandCandidates,
+  specMessageKey,
+  type MatchedCommandAlias,
+} from "./command-search.ts";
 import { DEBUG_COMMANDS } from "./debug-commands.ts";
 import { DONE_AND_FIELD_COMMANDS } from "./done-commands.ts";
 import { FIELD_AND_SEARCH_COMMANDS } from "./field-search-commands.ts";
@@ -11,15 +19,10 @@ import { NAVIGATION_COMMANDS } from "./navigation-commands.ts";
 import { OUTLINE_COMMANDS } from "./outline-commands.ts";
 import { REFERENCE_COMMANDS } from "./reference-commands.ts";
 import { TAG_COMMANDS } from "./tag-commands.ts";
-import type {
-  CommandContext,
-  CommandDefinition,
-  CommandGroup,
-  CommandPlacement,
-  CommandSubItem,
-  RegistryCommandId,
-} from "./types.ts";
+import type { CommandContext, CommandDefinition, CommandGroup, CommandPlacement, RegistryCommandId } from "./types.ts";
 import { VIEW_COMMANDS } from "./view-commands.ts";
+
+export { renderLabelSpec, type MatchedCommandAlias };
 
 export const COMMAND_GROUPS: readonly CommandGroup[] = [
   "navigation",
@@ -56,6 +59,16 @@ export function isRegistryCommandId(id: string): id is RegistryCommandId {
   return BY_ID.has(id as RegistryCommandId);
 }
 
+export type ResolvedMenuSubItem = Readonly<{
+  id: string;
+  label: string;
+  icon?: IconGlyph;
+  checked?: boolean;
+  disabled?: boolean;
+  destructive?: boolean;
+  run: () => void;
+}>;
+
 export type ResolvedMenuItem =
   | Readonly<{
       kind: "item";
@@ -75,18 +88,25 @@ export type ResolvedMenuItem =
       label: string;
       icon?: IconGlyph;
       disabled: boolean;
-      items: readonly CommandSubItem[];
+      items: readonly ResolvedMenuSubItem[];
     }>;
 
 export type ResolvedCommandLineItem = Readonly<{
   id: string;
+  /** Stable action key recorded in local Command Line Frecency (free of dynamic offsets or entity IDs). */
+  frecencyKey: string;
   group: CommandGroup;
   label: string;
   icon?: IconGlyph;
   shortcut?: string;
   disabled: boolean;
   destructive: boolean;
+  tier: number;
   score: number;
+  /** UTF-16 character indices in `label` matched directly (literal/acronym hits). */
+  highlightPositions: readonly number[];
+  /** Secondary locale label or conceptual synonym that produced the winning match (rendered in muted parentheses). */
+  matchedAlias?: MatchedCommandAlias;
   run: () => void;
 }>;
 
@@ -115,7 +135,7 @@ export function resolveMenuGroups(
           kind: "item",
           id: item.id,
           group: def.group,
-          label: item.label,
+          label: renderLabelSpec(item.label, ctx.t),
           icon: item.icon,
           disabled: item.disabled === true,
           destructive: item.destructive === true,
@@ -123,13 +143,21 @@ export function resolveMenuGroups(
         });
       }
     } else if (def.subcommands !== undefined) {
-      const subItems = def.subcommands(ctx);
+      const subItems = def.subcommands(ctx).map<ResolvedMenuSubItem>((item) => ({
+        id: item.id,
+        label: renderLabelSpec(item.label, ctx.t),
+        icon: item.icon,
+        checked: item.checked,
+        disabled: item.disabled,
+        destructive: item.destructive,
+        run: item.run,
+      }));
       if (subItems.length > 0) {
         bucket.push({
           kind: "sub",
           id: def.id,
           group: def.group,
-          label: def.label(ctx),
+          label: renderLabelSpec(def.label(ctx), ctx.t),
           icon: resolveIcon(def, ctx),
           disabled: def.disabled?.(ctx) === true,
           items: subItems,
@@ -142,7 +170,7 @@ export function resolveMenuGroups(
         kind: "item",
         id: def.id,
         group: def.group,
-        label: def.label(ctx),
+        label: renderLabelSpec(def.label(ctx), ctx.t),
         icon: resolveIcon(def, ctx),
         shortcut,
         disabled: def.disabled?.(ctx) === true,
@@ -160,96 +188,117 @@ export function resolveMenuGroups(
   });
 }
 
-function matchScore(query: string, label: string, keywords: readonly string[]): number {
-  const q = query.trim().toLowerCase();
-  if (q === "") {
-    return 1;
-  }
-  const normalizedLabel = label.toLowerCase();
-  if (normalizedLabel === q) {
-    return 100;
-  }
-  if (normalizedLabel.startsWith(q)) {
-    return 80;
-  }
-  if (normalizedLabel.includes(q)) {
-    return 60;
-  }
-  if (keywords.some((kw) => kw.toLowerCase().includes(q))) {
-    return 50;
-  }
-  const terms = q.split(/\s+/).filter(Boolean);
-  const haystack = `${normalizedLabel} ${keywords.join(" ").toLowerCase()}`;
-  return terms.every((term) => haystack.includes(term)) ? 40 : 0;
-}
+/** Resolves flat, searchable commands for the Cmd+K Command Line across all loaded locales with fuzzy scoring and Frecency. */
+export function resolveCommandLineItems(
+  ctx: CommandContext,
+  query: string,
+  now: number = Date.now(),
+): ResolvedCommandLineItem[] {
+  const trimmed = query.trim();
+  const isQueryEmpty = trimmed === "";
+  const activeLocale = ctx.t.locale;
+  const results: { order: number; item: ResolvedCommandLineItem }[] = [];
+  let order = 0;
 
-/** Resolves flat, searchable commands for the Cmd+K Command Line, expanding dynamic subcommands. */
-export function resolveCommandLineItems(ctx: CommandContext, query: string): ResolvedCommandLineItem[] {
-  const results: ResolvedCommandLineItem[] = [];
+  const pushMatched = (
+    base: Omit<ResolvedCommandLineItem, "tier" | "score" | "highlightPositions" | "matchedAlias">,
+    renderForLocale: (t: Translator) => string,
+    synonymKeys: readonly MessageKey[],
+  ) => {
+    if (isQueryEmpty) {
+      results.push({ order: order++, item: { ...base, tier: 0, score: 1, highlightPositions: [] } });
+      return;
+    }
+    const match = scoreCommandCandidates(
+      trimmed,
+      activeLocale,
+      base.label,
+      renderForLocale,
+      synonymKeys,
+      base.frecencyKey,
+      now,
+    );
+    if (match !== undefined) {
+      results.push({
+        order: order++,
+        item: {
+          ...base,
+          tier: match.tier,
+          score: match.score,
+          highlightPositions: match.highlightPositions,
+          matchedAlias: match.matchedAlias,
+        },
+      });
+    }
+  };
+
   for (const def of COMMAND_REGISTRY) {
     if (!def.placements.includes("command-line") || !def.when(ctx)) {
       continue;
     }
-    const baseKeywords = def.keywords?.(ctx) ?? [];
     if (def.expandItems !== undefined) {
       for (const item of def.expandItems(ctx)) {
-        const score = matchScore(query, item.label, [...baseKeywords, ...(item.keywords ?? [])]);
-        if (score > 0) {
-          results.push({
+        pushMatched(
+          {
             id: item.id,
+            frecencyKey: item.frecencyKey ?? item.id,
             group: def.group,
-            label: item.label,
+            label: renderLabelSpec(item.label, ctx.t),
             icon: item.icon,
             disabled: item.disabled === true,
             destructive: item.destructive === true,
-            score,
             run: item.run,
-          });
-        }
+          },
+          (t) => renderLabelSpec(item.label, t),
+          [specMessageKey(item.label)],
+        );
       }
     } else if (def.subcommands !== undefined) {
-      const parentLabel = def.label(ctx);
+      const parentSpec = def.label(ctx);
+      const parentKey = specMessageKey(parentSpec);
       for (const item of def.subcommands(ctx)) {
-        const displayLabel =
-          item.label.includes(":") || item.label.startsWith(parentLabel) ? item.label : `${parentLabel}: ${item.label}`;
-        const score = matchScore(query, displayLabel, [parentLabel, ...baseKeywords, ...(item.keywords ?? [])]);
-        if (score > 0) {
-          results.push({
+        const itemKey = specMessageKey(item.label);
+        pushMatched(
+          {
             id: item.id,
+            frecencyKey: item.frecencyKey ?? item.id,
             group: def.group,
-            label: displayLabel,
+            label: formatSubcommandLabel(parentSpec, item.label, ctx.t),
             icon: item.icon ?? resolveIcon(def, ctx),
             disabled: item.disabled === true || def.disabled?.(ctx) === true,
             destructive: item.destructive === true,
-            score,
             run: item.run,
-          });
-        }
+          },
+          (t) => formatSubcommandLabel(parentSpec, item.label, t),
+          itemKey === parentKey ? [itemKey] : [itemKey, parentKey],
+        );
       }
     } else if (def.run !== undefined) {
-      const label = def.label(ctx);
-      const score = matchScore(query, label, baseKeywords);
-      if (score > 0) {
-        const run = def.run;
-        const shortcut = def.shortcutId === undefined ? undefined : formatShortcut(def.shortcutId) || undefined;
-        results.push({
+      const spec = def.label(ctx);
+      const run = def.run;
+      const shortcut = def.shortcutId === undefined ? undefined : formatShortcut(def.shortcutId) || undefined;
+      pushMatched(
+        {
           id: def.id,
+          frecencyKey: def.id,
           group: def.group,
-          label,
+          label: renderLabelSpec(spec, ctx.t),
           icon: resolveIcon(def, ctx),
           shortcut,
           disabled: def.disabled?.(ctx) === true,
           destructive: resolveDestructive(def, ctx),
-          score,
           run: () => run(ctx),
-        });
-      }
+        },
+        (t) => renderLabelSpec(spec, t),
+        [specMessageKey(spec)],
+      );
     }
   }
-  if (query.trim() !== "") {
-    results.sort((a, b) => b.score - a.score);
+
+  if (!isQueryEmpty) {
+    results.sort((a, b) => b.item.tier - a.item.tier || b.item.score - a.item.score || a.order - b.order);
   }
-  return results;
+  return results.map((entry) => entry.item);
 }
 
 /** Runs a registered command directly by ID if allowed and enabled in `ctx`. */

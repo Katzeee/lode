@@ -695,6 +695,19 @@ test("field helpers read checkbox, date, http url values and format validation m
     strictEqual(matchesNodePickerQuery(aliceItem, "alice"), true);
     strictEqual(matchesNodePickerQuery(aliceItem, "unrelated"), false);
 
+    // NodePicker reuses the unified text-search kernel for Chinese pinyin, acronyms, and diacritics.
+    const zhNode = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, zhNode, [{ insert: "创建字段" }]);
+    const zhItem = buildNodePickerItem(replica, zhNode, t);
+    strictEqual(matchesNodePickerQuery(zhItem, "cjzd"), true);
+    strictEqual(matchesNodePickerQuery(zhItem, "chuangjian"), true);
+
+    const cafeNode = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, cafeNode, [{ insert: "Café noir" }]);
+    const cafeItem = buildNodePickerItem(replica, cafeNode, t);
+    strictEqual(matchesNodePickerQuery(cafeItem, "cafe"), true);
+    strictEqual(matchesNodePickerQuery(cafeItem, "cn"), true);
+
     strictEqual(defaultViewToolbarVisible(replica, host, replica.readNodeView(host)), false);
     strictEqual(viewToolbarCapabilities("outline").displayColumns, false);
     strictEqual(viewToolbarCapabilities("table").displayColumns, true);

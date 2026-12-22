@@ -10,8 +10,7 @@ export const HOMEPAGE_COMMANDS: readonly CommandDefinition[] = [
     group: "navigation",
     placements: ["homepage-tab-menu", "command-line"],
     icon: ArrowUpRight,
-    label: (ctx) => ctx.t("homepage.openTabNode"),
-    keywords: () => ["open tab", "tab node", "打开标签页"],
+    label: () => "homepage.openTabNode",
     when: (ctx) => ctx.view?.homepage !== undefined,
     run: (ctx) => {
       if (ctx.view?.homepage !== undefined) {
@@ -24,8 +23,7 @@ export const HOMEPAGE_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["homepage-tab-menu", "command-line"],
     icon: ArrowLeft,
-    label: (ctx) => ctx.t("homepage.moveTabLeft"),
-    keywords: () => ["move tab left", "左移标签页"],
+    label: () => "homepage.moveTabLeft",
     when: (ctx) => ctx.view?.homepage !== undefined,
     disabled: (ctx) => ctx.closing || (ctx.view?.homepage?.tabIndex ?? 0) <= 0,
     run: (ctx) => {
@@ -40,8 +38,7 @@ export const HOMEPAGE_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["homepage-tab-menu", "command-line"],
     icon: ArrowRight,
-    label: (ctx) => ctx.t("homepage.moveTabRight"),
-    keywords: () => ["move tab right", "右移标签页"],
+    label: () => "homepage.moveTabRight",
     when: (ctx) => ctx.view?.homepage !== undefined,
     disabled: (ctx) => {
       const hp = ctx.view?.homepage;
@@ -59,8 +56,7 @@ export const HOMEPAGE_COMMANDS: readonly CommandDefinition[] = [
     group: "danger",
     placements: ["homepage-tab-menu", "command-line"],
     icon: Trash2,
-    label: (ctx) => ctx.t("homepage.removeTab"),
-    keywords: () => ["remove tab", "delete tab", "移除标签页"],
+    label: () => "homepage.removeTab",
     destructive: true,
     when: (ctx) => ctx.view?.homepage !== undefined,
     disabled: (ctx) => ctx.closing,

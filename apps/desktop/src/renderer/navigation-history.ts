@@ -20,6 +20,40 @@ const MAX_RECENT_NODES = 50;
 
 export type RecentNodesByWorkspace = Readonly<Record<string, readonly NodeId[]>>;
 
+export type GlobalRecentNode = Readonly<{
+  workspaceId: DocId;
+  node: NodeId;
+}>;
+
+/** Records a visited stored node at the front of the cross-workspace MRU list (skipping projected addresses). */
+export function recordGlobalRecentNode(
+  recents: readonly GlobalRecentNode[],
+  workspaceId: DocId,
+  node: NodeAddress,
+): readonly GlobalRecentNode[] {
+  if (isProjected(node)) {
+    return recents;
+  }
+  const head = recents[0];
+  if (head !== undefined && head.workspaceId === workspaceId && head.node === node) {
+    return recents;
+  }
+  return [
+    { workspaceId, node },
+    ...recents.filter((entry) => entry.workspaceId !== workspaceId || entry.node !== node),
+  ].slice(0, MAX_RECENT_NODES);
+}
+
+/** Returns cross-workspace MRU visited stored nodes excluding the currently open page. */
+export function globalRecentNodesExcluding(
+  recents: readonly GlobalRecentNode[],
+  exclude?: Readonly<{ workspaceId: DocId; node: NodeAddress }>,
+): readonly GlobalRecentNode[] {
+  return exclude === undefined || isProjected(exclude.node)
+    ? recents
+    : recents.filter((entry) => entry.workspaceId !== exclude.workspaceId || entry.node !== exclude.node);
+}
+
 /** Records a visited stored node at the front of its workspace's MRU list (skipping projected addresses). */
 export function recordRecentNode(
   recents: RecentNodesByWorkspace,

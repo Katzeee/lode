@@ -53,6 +53,7 @@ export type MessageCatalog = Readonly<{
       "search.opening": string;
       "search.gone": string;
       "search.openPending": string;
+      "search.recentGroup": string;
       "status.openingWorkspace": string;
       "recovery.errorTitle": string;
       "recovery.errorDescription": string;
@@ -280,4 +281,5 @@ export type MessageParams<K extends MessageKey> = MessageCatalog["strings"][K] e
   ? P
   : [];
 
-export type Translator = <K extends MessageKey>(key: K, ...params: MessageParams<K>) => string;
+export type Translator = (<K extends MessageKey>(key: K, ...params: MessageParams<K>) => string) &
+  Readonly<{ locale: Locale }>;

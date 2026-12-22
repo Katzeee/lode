@@ -25,15 +25,13 @@ function makeFieldVisibilityCommand(
   action: HideFieldAction,
   icon: typeof Eye,
   labelKey: "field.showAll" | "field.hideAll" | "field.showNonEmpty" | "field.resetHideState",
-  keywords: readonly string[],
 ): CommandDefinition {
   return {
     id,
     group: "fields",
     placements: ["command-line"],
     icon,
-    label: (ctx) => ctx.t(labelKey),
-    keywords: () => keywords,
+    label: () => labelKey,
     when: (ctx) => {
       const hf = ctx.target.hiddenFields;
       return hf !== undefined && canRunHideFieldStateAction(ctx.replica, hf.host, action);
@@ -53,8 +51,7 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
     group: "fields",
     placements: ["row-menu", "command-line"],
     icon: EyeOff,
-    label: (ctx) => ctx.t("field.hide"),
-    keywords: () => ["hide field", "hidden field", "隐藏字段"],
+    label: () => "field.hide",
     when: (ctx) => {
       const hf = ctx.target.hiddenFields;
       const row = singleOutlineRow(ctx);
@@ -72,26 +69,10 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
       }
     },
   },
-  makeFieldVisibilityCommand("field.showAll", "show-all", Eye, "field.showAll", [
-    "show all fields",
-    "hidden fields",
-    "显示所有字段",
-  ]),
-  makeFieldVisibilityCommand("field.hideAll", "hide-all", EyeOff, "field.hideAll", [
-    "hide all fields",
-    "hidden fields",
-    "隐藏所有字段",
-  ]),
-  makeFieldVisibilityCommand("field.showNonEmpty", "show-non-empty", Eye, "field.showNonEmpty", [
-    "show all non-empty fields",
-    "non-empty fields",
-    "显示所有非空字段",
-  ]),
-  makeFieldVisibilityCommand("field.resetHideState", "reset", RotateCcw, "field.resetHideState", [
-    "reset hide field state",
-    "reset hidden fields",
-    "重置字段隐藏状态",
-  ]),
+  makeFieldVisibilityCommand("field.showAll", "show-all", Eye, "field.showAll"),
+  makeFieldVisibilityCommand("field.hideAll", "hide-all", EyeOff, "field.hideAll"),
+  makeFieldVisibilityCommand("field.showNonEmpty", "show-non-empty", Eye, "field.showNonEmpty"),
+  makeFieldVisibilityCommand("field.resetHideState", "reset", RotateCcw, "field.resetHideState"),
   {
     id: "field.toggleHiddenSection",
     group: "fields",
@@ -103,17 +84,9 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
     label: (ctx) => {
       const target = nearestHiddenSectionForContext(ctx);
       return target !== undefined && target.commands.isHiddenSectionExpanded(target.sectionPathKey)
-        ? ctx.t("field.collapseHiddenSection")
-        : ctx.t("field.expandHiddenSection");
+        ? "field.collapseHiddenSection"
+        : "field.expandHiddenSection";
     },
-    keywords: () => [
-      "toggle hidden field section",
-      "expand hidden field section",
-      "collapse hidden field section",
-      "hidden fields",
-      "展开隐藏字段",
-      "收起隐藏字段",
-    ],
     // Matches the reference `u3e`: only available when `collapseHiddenFields` is enabled and an ancestor has hidden fields.
     when: (ctx) => readUiPreferences().collapseHiddenFields && nearestHiddenSectionForContext(ctx) !== undefined,
     run: (ctx) => {
@@ -128,17 +101,8 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
     group: "view",
     placements: ["command-line"],
     iconFor: () => (readUiPreferences().collapseHiddenFields ? Eye : EyeOff),
-    label: (ctx) =>
-      readUiPreferences().collapseHiddenFields
-        ? ctx.t("view.showHiddenFieldsInline")
-        : ctx.t("view.collapseHiddenFields"),
-    keywords: () => [
-      "collapse hidden fields",
-      "show hidden fields inline",
-      "hidden fields hairline",
-      "折叠隐藏字段",
-      "隐藏字段",
-    ],
+    label: () =>
+      readUiPreferences().collapseHiddenFields ? "view.showHiddenFieldsInline" : "view.collapseHiddenFields",
     when: () => true,
     run: () => {
       toggleCollapseHiddenFields();

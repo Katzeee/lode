@@ -1,10 +1,11 @@
-// Purpose: Renders the Cmd+K Command Line powered by Cairn CommandPalette and the unified Command Registry.
+// Purpose: Renders the Cmd+K Command Line with character-level match highlighting, cross-locale/synonym hints, and Frecency tracking.
 
-import { useEffect, useMemo, useState } from "react";
-import { CommandPalette, Icon, Kbd, type SuggestionItem } from "@cairn/ui";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
+import { CommandPalette, Icon, Kbd, Text, type SuggestionItem } from "@cairn/ui";
 import { Terminal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { MessageKey } from "../i18n/types.ts";
+import { recordCommandUse } from "./command-frecency.ts";
 import { resolveCommandLineItems, type ResolvedCommandLineItem } from "./commands/registry.ts";
 import type { CommandContext, CommandGroup } from "./commands/types.ts";
 
@@ -42,6 +43,35 @@ function describeTarget(ctx: CommandContext): string | undefined {
   return describe.kind === "page" ? ctx.t("commandLine.targetPage", name) : ctx.t("commandLine.targetSingle", name);
 }
 
+/** Splits `text` into contiguous normal and emphasized runs for matched UTF-16 character positions. */
+function renderHighlightedText(text: string, positions: readonly number[]): ReactNode {
+  if (positions.length === 0) {
+    return text;
+  }
+  const marked = new Set(positions);
+  const parts: ReactNode[] = [];
+  let start = 0;
+  while (start < text.length) {
+    const isHit = marked.has(start);
+    let end = start + 1;
+    while (end < text.length && marked.has(end) === isHit) {
+      end += 1;
+    }
+    const slice = text.slice(start, end);
+    parts.push(
+      isHit ? (
+        <Text as="span" key={start} weight="semibold">
+          {slice}
+        </Text>
+      ) : (
+        <Fragment key={start}>{slice}</Fragment>
+      ),
+    );
+    start = end;
+  }
+  return parts;
+}
+
 export function CommandLineDialog({ open, onOpenChange, onCommandExecuted, context }: CommandLineDialogProps) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -70,10 +100,40 @@ export function CommandLineDialog({ open, onOpenChange, onCommandExecuted, conte
 
   const targetContext = context === undefined ? undefined : describeTarget(context);
 
+  const renderCommandItem = (entry: PaletteCommandItem) => {
+    const { command } = entry;
+    return (
+      <>
+        {entry.leading === undefined ? null : (
+          <span aria-hidden className="cairn-SuggestionLeading" data-ui="suggestion-leading">
+            {entry.leading}
+          </span>
+        )}
+        <span className="cairn-SuggestionText">
+          <span className="cairn-SuggestionLabel">
+            {renderHighlightedText(command.label, command.highlightPositions)}
+            {command.matchedAlias !== undefined && (
+              <>
+                {" "}
+                <Text as="span" tone="muted">
+                  {"("}
+                  {renderHighlightedText(command.matchedAlias.text, command.matchedAlias.positions)}
+                  {")"}
+                </Text>
+              </>
+            )}
+          </span>
+        </span>
+        {entry.trailing === undefined ? null : <span className="cairn-SuggestionTrailing">{entry.trailing}</span>}
+      </>
+    );
+  };
+
   const runItem = (entry: PaletteCommandItem) => {
     if (entry.command.disabled) {
       return;
     }
+    recordCommandUse(entry.command.frecencyKey);
     onCommandExecuted?.();
     onOpenChange(false);
     // Defer execution one microtask so the palette closes cleanly before opening follow-up dialogs or popovers.
@@ -93,6 +153,7 @@ export function CommandLineDialog({ open, onOpenChange, onCommandExecuted, conte
       open={open}
       placeholder={t("commandLine.placeholder")}
       query={query}
+      renderItem={renderCommandItem}
       size="md"
     />
   );

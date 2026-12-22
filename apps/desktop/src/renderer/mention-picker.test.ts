@@ -221,6 +221,11 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
     deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "Al"), { kind: "existing", node: al });
     deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "BrandNew"), { kind: "create", name: "BrandNew" });
 
+    // Fast Enter on `@cjzd` while Daemon is in-flight resolves existing Chinese node `创建字段` instead of mis-creating `cjzd`.
+    const zhFieldNode = w.execute(create, home)!;
+    w.execute(editText, zhFieldNode, [{ insert: "创建字段" }]);
+    deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "cjzd"), { kind: "existing", node: zhFieldNode });
+
     // Backspace `pick @Ali` -> `pick @Al`, ArrowUp to Create then ArrowDown back to Alice (`selectedId === alice` == `defaultActiveId`):
     // Enter and Tab while loading MUST honor Cairn's explicit `selectedId` (Alice) instead of substituting `Al`.
     const retainedAfterBackspace = buildMentionOptions(w, host, home, "Al", undefined, [], tEn, undefined, [

@@ -50,6 +50,7 @@ export const zhCNMessages: MessageCatalog = {
     "search.opening": "正在打开节点…",
     "search.gone": "这个节点已无法打开。",
     "search.openPending": "这个节点仍在同步，请重试。",
+    "search.recentGroup": "最近查看",
     "status.openingWorkspace": "正在打开工作区…",
     "recovery.errorTitle": "无法保存更改",
     "recovery.errorDescription":
