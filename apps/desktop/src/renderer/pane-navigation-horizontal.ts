@@ -24,6 +24,29 @@ export function sideSlotRowKeyOf(model: PaneNavigationModel, siteKey: string | u
     : undefined;
 }
 
+/** Updates the Pane's active multi-row side-slot origin whenever focus moves anywhere in the Pane. */
+export function nextSideSlotRowMemory(
+  model: PaneNavigationModel,
+  nextSiteKey: string | undefined,
+  current: string | undefined,
+): string | undefined {
+  if (nextSiteKey === undefined) {
+    return undefined;
+  }
+  const direct = sideSlotRowKeyOf(model, nextSiteKey);
+  if (direct !== undefined) {
+    return direct;
+  }
+  if (current === undefined) {
+    return undefined;
+  }
+  const nextSite = model.sitesByKey.get(nextSiteKey);
+  const prevRow = model.sitesByKey.get(current);
+  return nextSite !== undefined && prevRow !== undefined && nextSite.hostRowPathKey === prevRow.hostRowPathKey
+    ? current
+    : undefined;
+}
+
 function resolvePreferredSideRow(
   model: PaneNavigationModel,
   target: PaneNavSite | undefined,
@@ -118,13 +141,19 @@ export function resolvePaneTabTarget(
   model: PaneNavigationModel,
   fromSiteKey: string,
   direction: "next" | "prev",
+  preferredSideRowKey?: string,
 ): PaneTabResolution | undefined {
   const site = model.sitesByKey.get(fromSiteKey);
   if (site === undefined) {
     return undefined;
   }
   if (site.kind === "aux" && site.aux.placement !== "side-slot") {
-    const neighbor = resolvePaneHorizontalSlot(model, fromSiteKey, direction === "next" ? "right" : "left");
+    const neighbor = resolvePaneHorizontalSlot(
+      model,
+      fromSiteKey,
+      direction === "next" ? "right" : "left",
+      preferredSideRowKey,
+    );
     return neighbor === undefined ? { kind: "consume" } : { kind: "site", site: neighbor };
   }
   const hostEntry = model.byPathKey.get(site.hostRowPathKey);
@@ -149,7 +178,8 @@ export function resolvePaneTabTarget(
       (candidate) => candidate.hostRowPathKey === site.hostRowPathKey && candidate.slot === effectiveSlot,
     );
     const target = currentIndex < 0 ? undefined : tableSites[currentIndex + (direction === "next" ? 1 : -1)];
-    return target === undefined ? { kind: "consume" } : { kind: "site", site: target };
+    const resolved = resolvePreferredSideRow(model, target, direction === "prev" ? preferredSideRowKey : undefined);
+    return resolved === undefined ? { kind: "consume" } : { kind: "site", site: resolved };
   }
 
   if (hostEntry.row.isHorizontalTuple) {
@@ -165,16 +195,22 @@ export function resolvePaneTabTarget(
       idx = tupleSlots.findIndex((candidate, i) => i > 0 && candidate.slot === effectiveSlot);
     }
     const target = idx < 0 ? undefined : tupleSlots[idx + (direction === "next" ? 1 : -1)];
-    if (target === undefined) {
+    const resolved = resolvePreferredSideRow(model, target, direction === "prev" ? preferredSideRowKey : undefined);
+    if (resolved === undefined) {
       return { kind: "consume" };
     }
-    return isLabel && direction === "next" && target.kind === "aux" && target.aux.kind === "placeholder"
+    return isLabel && direction === "next" && resolved.kind === "aux" && resolved.aux.kind === "placeholder"
       ? { kind: "create-field-value", hostRow: hostEntry.row }
-      : { kind: "site", site: target };
+      : { kind: "site", site: resolved };
   }
 
   if (site.slot.startsWith("tag:")) {
-    const neighbor = resolvePaneHorizontalSlot(model, fromSiteKey, direction === "next" ? "right" : "left");
+    const neighbor = resolvePaneHorizontalSlot(
+      model,
+      fromSiteKey,
+      direction === "next" ? "right" : "left",
+      preferredSideRowKey,
+    );
     return neighbor === undefined ? { kind: "consume" } : { kind: "site", site: neighbor };
   }
 

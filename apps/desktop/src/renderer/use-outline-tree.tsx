@@ -29,7 +29,6 @@ type Options = Readonly<{
   inSearchExpression?: boolean;
   suppressHiddenFields?: boolean;
   rootTupleMode?: "all" | "only" | "exclude";
-  createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
 }>;
 
 export function useOutlineTree({
@@ -45,7 +44,6 @@ export function useOutlineTree({
   inSearchExpression = false,
   suppressHiddenFields = false,
   rootTupleMode = "all",
-  createDraftNode,
 }: Options) {
   const host = useCommandHost();
   const pane = useNodeTreePane();
@@ -88,6 +86,8 @@ export function useOutlineTree({
     slot,
     inTable,
     tableColumns,
+    isSearch: viewItems?.isSearch === true,
+    primarySupertag: viewItems?.primarySupertag,
     visible,
     root,
     rootPath: stableRootPath,
@@ -113,9 +113,10 @@ export function useOutlineTree({
     visible,
     inTable,
     inTableCell,
+    isSearch: viewItems?.isSearch === true,
+    primarySupertag: viewItems?.primarySupertag,
     clearSelection: pane.clearSelection,
     onActivateSurface: pane.activatePane,
-    createDraftNode,
   });
 
   const executeRowCommand = useCallback(

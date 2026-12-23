@@ -4,8 +4,6 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 import {
   addBlankTableColumn,
   addressKey,
-  addTag,
-  create,
   sameAddress,
   setViewColumns,
   type NodeAddress,
@@ -189,16 +187,6 @@ export function NodeTableView({
     inTable: true,
     tableColumns: columns,
     rootTupleMode: excludeOwnFields ? "exclude" : "all",
-    createDraftNode:
-      queryTag === undefined
-        ? undefined
-        : () => {
-            const created = replica.execute(create, replica.system.home);
-            if (created !== undefined) {
-              replica.execute(addTag, [created], queryTag);
-            }
-            return created;
-          },
   });
 
   const parentPathKey = pathKeyOf(nodePath);

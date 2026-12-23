@@ -27,6 +27,7 @@ export function buildPaneNavRuntime(
     selection: OutlineSelection;
     getNavLane: () => PaneNavLane | undefined;
     setNavLane: (lane: PaneNavLane | undefined) => void;
+    getSideRow?: () => string | undefined;
     setFocusedPathKey: (pathKey: string) => void;
     clearSelection: () => void;
   }>,
@@ -41,6 +42,7 @@ export function buildPaneNavRuntime(
     selection: args.selection,
     getNavLane: args.getNavLane,
     setNavLane: args.setNavLane,
+    getSideRow: args.getSideRow,
     setFocusedPathKey: args.setFocusedPathKey,
     clearSelection: args.clearSelection,
     captureVerticalGoal: options.captureVerticalGoal,
@@ -155,6 +157,7 @@ export type PaneNavigationRuntime = Readonly<{
   selection: OutlineSelection;
   getNavLane: () => PaneNavLane | undefined;
   setNavLane: (lane: PaneNavLane | undefined) => void;
+  getSideRow?: () => string | undefined;
   setFocusedPathKey: (pathKey: string) => void;
   clearSelection: () => void;
   captureVerticalGoal: (range: LineRange) => void;
@@ -199,11 +202,15 @@ export function runPaneVerticalNavigation(
     rt.focusPath(target.pathKey, 0, undefined, { preserveGoal: true });
     return true;
   }
-  return rt.moveFocusVerticalPath(target.pathKey, direction, range, target.fallbackPathKey, {
+  const moved = rt.moveFocusVerticalPath(target.pathKey, direction, range, target.fallbackPathKey, {
     clampNormal: rt.isVimNormal,
     ignoreTargetX: target.crossedLane === true,
     verticalMode: rt.isVimNormal ? "logical" : "display",
   });
+  if (moved) {
+    rt.setFocusedPathKey(target.pathKey);
+  }
+  return moved;
 }
 
 export function runPaneHorizontalNavigation(
@@ -235,7 +242,7 @@ export function runPaneTabNavigation(
   fromPathKey: string,
   direction: "next" | "prev",
 ): boolean {
-  const resolution = resolvePaneTabTarget(rt.model, fromPathKey, direction);
+  const resolution = resolvePaneTabTarget(rt.model, fromPathKey, direction, rt.getSideRow?.());
   if (resolution === undefined) {
     return false;
   }

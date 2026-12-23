@@ -25,6 +25,10 @@ export type PaneViewSlice = Readonly<{
   visible: readonly TreeRow[];
   /** Ordered field column ids when this slice renders a Table view. */
   tableColumns?: readonly NodeId[];
+  /** True when this view renders live-search results rather than direct children of `root`. */
+  isSearch?: boolean;
+  /** Primary Supertag of a live-search view; new top-level rows are created in Home and tagged with this Supertag. */
+  primarySupertag?: NodeId;
   order: number;
 }>;
 

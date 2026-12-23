@@ -3,6 +3,9 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
+  addTag,
+  convertToSearch,
+  convertToSupertag,
   create,
   createTuple,
   createWithText,
@@ -24,11 +27,13 @@ import { lineDocument } from "./line-document.ts";
 import { EMPTY_SELECTION, toggleSelectedPath, type OutlineSelection } from "./outline-selection.ts";
 import {
   buildPaneNavigationModel,
+  nextSideSlotRowMemory,
   paneSlotSiteKey,
   type PaneAuxSite,
   type PaneNavigationModel,
   type PaneViewSlice,
 } from "./pane-navigation.ts";
+import { runPaneTabNavigation } from "./pane-navigation-actions.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
 import {
   readUiPreferences,
@@ -2532,8 +2537,13 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     const triggerKey = paneSlotSiteKey(ownerKey, "value:trigger");
 
     let focusedSiteKey: string = bobKey;
+    let sideRowMemory: string | undefined = bobKey;
     let caretHead = 0;
     let selection: OutlineSelection = EMPTY_SELECTION;
+    const recordFocus = (pathKey: string) => {
+      focusedSiteKey = pathKey;
+      sideRowMemory = nextSideSlotRowMemory(getModel(), pathKey, sideRowMemory);
+    };
 
     const getModel = (): PaneNavigationModel =>
       buildPaneNavigationModel(
@@ -2602,22 +2612,24 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
         selection = next;
       },
       getFocusedPathKey: () => focusedSiteKey,
-      setFocusedPathKey: (pathKey) => {
-        focusedSiteKey = pathKey;
+      setFocusedPathKey: recordFocus,
+      getSideRow: () => sideRowMemory,
+      setSideRow: (rowKey) => {
+        sideRowMemory = rowKey;
       },
       directFocus: (_node, offset, _end, pathKey) => {
         if (pathKey !== undefined) {
-          focusedSiteKey = pathKey;
+          recordFocus(pathKey);
         }
         caretHead = offset;
       },
       moveFocusVerticalPath: (pathKey) => {
-        focusedSiteKey = pathKey;
+        recordFocus(pathKey);
         caretHead = 0;
         return true;
       },
       focusPath: (pathKey, offset) => {
-        focusedSiteKey = pathKey;
+        recordFocus(pathKey);
         caretHead = offset;
       },
       setExpanded: () => undefined,
@@ -2657,8 +2669,45 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
 
     const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
+    const tab = (dir: "next" | "prev") =>
+      runPaneTabNavigation(
+        {
+          replica,
+          closing: false,
+          isTrashRoot: false,
+          isVimNormal: true,
+          model: getModel(),
+          selection,
+          getNavLane: () => undefined,
+          setNavLane: () => undefined,
+          getSideRow: () => sideRowMemory,
+          setFocusedPathKey: recordFocus,
+          clearSelection: () => {
+            selection = EMPTY_SELECTION;
+          },
+          captureVerticalGoal: () => undefined,
+          resetGoal: () => undefined,
+          directFocus: (_n, offset, _e, pathKey) => {
+            if (pathKey !== undefined) {
+              recordFocus(pathKey);
+            }
+            caretHead = offset;
+          },
+          focusPath: (pathKey, offset) => {
+            recordFocus(pathKey);
+            caretHead = offset;
+          },
+          moveFocusVerticalPath: (pathKey) => {
+            recordFocus(pathKey);
+            caretHead = 0;
+            return true;
+          },
+        },
+        focusedSiteKey,
+        dir,
+      );
 
-    // 1. Multi-value list field: on Bob, `$ l l h` crosses Bob -> Bob#Team -> shared trigger -> returns to Bob#Team (NOT Alice#Team).
+    // 1a. Pure Vim: on Bob, `$ l l h` crosses Bob -> Bob#Team -> shared trigger -> returns to Bob#Team (NOT Alice#Team).
     press("$");
     press("l");
     strictEqual(focusedSiteKey, bobTeamTagKey);
@@ -2668,6 +2717,34 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     strictEqual(focusedSiteKey, bobTeamTagKey);
     press("h");
     strictEqual(focusedSiteKey, bobKey);
+
+    // 1b. Mixed Tab + j + Tab + h: from Owner -> Tab (Alice) -> j (Bob) -> Tab (trigger) -> h MUST land on Bob#Team (never Alice#Team).
+    recordFocus(ownerKey);
+    strictEqual(tab("next"), true);
+    strictEqual(focusedSiteKey, aliceKey);
+    press("j");
+    strictEqual(focusedSiteKey, bobKey);
+    strictEqual(tab("next"), true);
+    strictEqual(focusedSiteKey, triggerKey);
+    press("h");
+    strictEqual(focusedSiteKey, bobTeamTagKey);
+    strictEqual(getModel().auxByKey.get(focusedSiteKey)?.anchorPathKey, bobKey);
+
+    // 1c. No stale Bob origin after moving back to Alice: Bob -> `$ l l` (trigger) -> focus Alice -> Tab (trigger) -> h MUST land on Alice#Team.
+    recordFocus(bobKey);
+    press("$");
+    press("l");
+    press("l");
+    strictEqual(focusedSiteKey, triggerKey);
+    strictEqual(tab("prev"), true);
+    strictEqual(focusedSiteKey, bobKey);
+    press("k");
+    strictEqual(focusedSiteKey, aliceKey);
+    strictEqual(tab("next"), true);
+    strictEqual(focusedSiteKey, triggerKey);
+    press("h");
+    strictEqual(focusedSiteKey, aliceTeamTagKey);
+    strictEqual(getModel().auxByKey.get(focusedSiteKey)?.anchorPathKey, aliceKey);
 
     // 2. Empty virtual draft `i`/`o` + `Esc` preserves prior `.` change (`x` on Note -> "ote").
     focusedSiteKey = siblingKey;
@@ -2738,6 +2815,196 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
       replica.readOutline(home).rows.map((r) => plainText(r.name)),
       ["Owner", "te"],
     );
+  } finally {
+    replica.close();
+  }
+});
+
+test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home (never untagged children of the search node) and untagged searches reject root openRow", () => {
+  const replica = Workspace.create(1n);
+  try {
+    const home = replica.system.home;
+    const projectTag = replica.execute(create, home);
+    ok(projectTag);
+    replica.execute(editText, projectTag, [{ insert: "Project" }]);
+    replica.execute(convertToSupertag, [projectTag]);
+
+    const searchNode = replica.execute(create, home);
+    ok(searchNode);
+    replica.execute(
+      convertToSearch,
+      { parent: home, node: searchNode },
+      [{ type: "supertag", tag: projectTag }],
+      "Projects",
+    );
+    replica.execute(setViewType, searchNode, "table");
+
+    const searchRootPath = [stableAddressKey(replica, searchNode)];
+    let focusedSiteKey: string | undefined;
+    let caretHead = 0;
+    let selection: OutlineSelection = EMPTY_SELECTION;
+
+    const getModel = (): PaneNavigationModel => {
+      const viewItems = replica.readViewItems(searchNode);
+      const visible = buildOutlineTree(replica, searchNode, new Map(), {
+        rootPath: searchRootPath,
+        viewItems,
+        defaultCollapseTopLevel: true,
+      }).visible;
+      return buildPaneNavigationModel([
+        {
+          viewId: "supertag-table",
+          rootPathKey: pathKeyOf(searchRootPath),
+          slot: "root",
+          inTable: true,
+          isSearch: viewItems.isSearch === true,
+          primarySupertag: viewItems.primarySupertag,
+          visible,
+          order: 0,
+        },
+      ]);
+    };
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: searchNode,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedSiteKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedSiteKey = pathKey;
+      },
+      directFocus: (_node, offset, _end, pathKey) => {
+        focusedSiteKey = pathKey;
+        caretHead = offset;
+      },
+      moveFocusVerticalPath: (pathKey) => {
+        focusedSiteKey = pathKey;
+        caretHead = 0;
+        return true;
+      },
+      focusPath: (pathKey, offset) => {
+        focusedSiteKey = pathKey;
+        caretHead = offset;
+      },
+      setExpanded: () => undefined,
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const activeText = (): VimTextSurface | undefined => {
+      const entry = focusedSiteKey === undefined ? undefined : getModel().byPathKey.get(focusedSiteKey);
+      if (entry === undefined) {
+        return undefined;
+      }
+      const row = entry.row;
+      return {
+        id: row.pathKey,
+        writable: true,
+        read: () => ({ text: plainText(row.line.name), anchor: caretHead, head: caretHead }),
+        setSelection: (_a, head) => {
+          caretHead = head;
+        },
+        replaceRange: () => false,
+      };
+    };
+
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
+
+    // 1. Materialize first row `"abc"` via virtual New row in `#Project` table (Home + `#Project` tag in 1 Undo group).
+    host.controller.forceMode("insert");
+    const closeUndo = replica.beginUndoGroup();
+    const firstProject = replica.execute((scope) => {
+      const created = createWithText(scope, home, [{ insert: "a" }]);
+      if (created !== undefined) {
+        addTag(scope, [created], projectTag);
+      }
+      return created;
+    });
+    ok(firstProject);
+    const firstKey = pathKeyOf(extendPath(searchRootPath, stableAddressKey(replica, firstProject)));
+    host.adoptMaterializedInsert({
+      targetId: firstKey,
+      initialText: "a",
+      closeUndoGroup: closeUndo,
+      recordCommand: { kind: "enter-insert", placement: "open-below", count: 1 },
+    });
+    focusedSiteKey = firstKey;
+    caretHead = 1;
+    host.onEditorFocus(activeText()!, outer);
+    replica.execute(editText, firstProject, [{ retain: 1 }, { insert: "bc" }]);
+    caretHead = 3;
+    press("Escape");
+    strictEqual(host.getMode(), "normal");
+
+    // 2. Press `.` on the Supertag table row: must create a second `#Project`-tagged node under Home (NOT an untagged child of `searchNode`).
+    press(".");
+    const searchDirectChildren = replica.readOutline(searchNode).rows.map((r) => plainText(r.name));
+    strictEqual(searchDirectChildren.includes("abc"), false);
+
+    const homeAbcRows = replica.readOutline(home).rows.filter((r) => plainText(r.name) === "abc");
+    strictEqual(homeAbcRows.length, 2);
+    for (const row of homeAbcRows) {
+      strictEqual(
+        row.tags.some((t) => t.node === projectTag),
+        true,
+      );
+    }
+
+    // 3. Single Undo removes repeated row; second Undo removes the entire first materialized row in 1 step.
+    press("u");
+    strictEqual(replica.readOutline(home).rows.filter((r) => plainText(r.name) === "abc").length, 1);
+    press("u");
+    strictEqual(replica.readOutline(home).rows.filter((r) => plainText(r.name) === "abc").length, 0);
+
+    // 4. Untagged search view (`primarySupertag === undefined`) rejects `o` instead of adding children to the search node.
+    const untaggedSearch = replica.execute(create, home);
+    ok(untaggedSearch);
+    replica.execute(convertToSearch, { parent: home, node: untaggedSearch }, [], "All");
+    const seeded = replica.execute(createWithText, home, [{ insert: "Existing" }]);
+    ok(seeded);
+    const untaggedRootPath = [stableAddressKey(replica, untaggedSearch)];
+    const untaggedRowKey = pathKeyOf(extendPath(untaggedRootPath, stableAddressKey(replica, seeded)));
+    const untaggedModel = buildPaneNavigationModel([
+      {
+        viewId: "untagged-search",
+        rootPathKey: pathKeyOf(untaggedRootPath),
+        slot: "root",
+        inTable: true,
+        isSearch: true,
+        primarySupertag: undefined,
+        visible: buildOutlineTree(replica, untaggedSearch, new Map(), {
+          rootPath: untaggedRootPath,
+          viewItems: replica.readViewItems(untaggedSearch),
+        }).visible,
+        order: 0,
+      },
+    ]);
+    const untaggedOuter = createPaneVimSurface({
+      replica,
+      paneRoot: untaggedSearch,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel: () => untaggedModel,
+      getSelection: () => EMPTY_SELECTION,
+      setSelection: () => undefined,
+      getFocusedPathKey: () => untaggedRowKey,
+      setFocusedPathKey: () => undefined,
+      directFocus: () => undefined,
+      moveFocusVerticalPath: () => false,
+      focusPath: () => undefined,
+      setExpanded: () => undefined,
+      history: () => false,
+    });
+    const beforeHomeCount = replica.readOutline(home).rows.length;
+    strictEqual(untaggedOuter.openRow?.("open-below", 1).applied, false);
+    strictEqual(replica.readOutline(home).rows.length, beforeHomeCount);
+    strictEqual(replica.readOutline(untaggedSearch).rows.length, 0);
   } finally {
     replica.close();
   }

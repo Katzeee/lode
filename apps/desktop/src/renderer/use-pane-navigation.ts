@@ -28,6 +28,8 @@ export function usePaneNavigation(
     selectionRef: MutableRefObject<OutlineSelection>;
     focusedPathKeyRef: MutableRefObject<string | undefined>;
     navLaneRef: MutableRefObject<PaneNavLane | undefined>;
+    sideRowRef: MutableRefObject<string | undefined>;
+    setFocusedPathKey: (pathKey: string | undefined) => void;
     setSelection: Dispatch<SetStateAction<OutlineSelection>>;
     clearRowSelection: () => void;
   }>,
@@ -40,6 +42,8 @@ export function usePaneNavigation(
     selectionRef,
     focusedPathKeyRef,
     navLaneRef,
+    sideRowRef,
+    setFocusedPathKey,
     setSelection,
     clearRowSelection,
   } = args;
@@ -57,10 +61,11 @@ export function usePaneNavigation(
         selection: selectionRef.current,
         getNavLane: () => navLaneRef.current,
         setNavLane: (lane) => void (navLaneRef.current = lane),
-        setFocusedPathKey: (pathKey) => void (focusedPathKeyRef.current = pathKey),
+        getSideRow: () => sideRowRef.current,
+        setFocusedPathKey,
         clearSelection: clearRowSelection,
       }),
-    [clearRowSelection, focusedPathKeyRef, navLaneRef, optionsRef, registry, selectionRef],
+    [clearRowSelection, navLaneRef, optionsRef, registry, selectionRef, setFocusedPathKey, sideRowRef],
   );
 
   const navigateVertical = useCallback(

@@ -1,12 +1,14 @@
 // Purpose: Executes atomic, single-step CRDT Vim item mutations (delete, change, yank, open row, join, paste) for any Pane surface.
 
 import {
+  addTag,
   create,
   createWithText,
   deleteOccurrences,
   editLineText,
   pasteOutlineRows,
   type NodeAddress,
+  type NodeId,
   type Workspace,
 } from "@lode/core";
 import { DEFAULT_VIM_REGISTER, type VimController, type VimExecutionOutcome } from "@cairn/input/vim";
@@ -14,6 +16,7 @@ import { clearSelection, hasSelection } from "./outline-selection.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
 import { runPaneShift } from "./vim-pane-shift.ts";
 import {
+  resolveOpenRowTarget,
   resolvePostDeleteTarget,
   resolveRowsForItemOperator,
   resolveRowsForVisualAction,
@@ -34,10 +37,14 @@ function createTextLineInScope(
   parent: NodeAddress,
   text: string,
   position?: number,
+  tag?: NodeId,
 ): NodeAddress | undefined {
-  return text.length > 0
-    ? createWithText(scope, parent, [{ insert: text }], position)
-    : create(scope, parent, position);
+  const created =
+    text.length > 0 ? createWithText(scope, parent, [{ insert: text }], position) : create(scope, parent, position);
+  if (created !== undefined && tag !== undefined) {
+    addTag(scope, [created], tag);
+  }
+  return created;
 }
 
 export function runPaneItemOperator(
@@ -159,20 +166,16 @@ export function runPaneOpenRow(
   count: number,
   replayText?: string,
 ): VimOuterExecutionOutcome {
-  const entry = focusedKey === undefined ? undefined : env.getModel().byPathKey.get(focusedKey);
-  if (entry === undefined) {
+  const target = resolveOpenRowTarget(env.replica, env.getModel(), focusedKey, placement);
+  if (target === undefined) {
     return { applied: false };
   }
-  const { row } = entry;
-  const openAsFirstChild = placement === "open-below" && row.expanded && row.hasVisibleChildren;
-  const parent = openAsFirstChild ? row.line.node : row.line.parent;
-  const parentPath = openAsFirstChild ? row.path : row.path.slice(0, -1);
-  const basePosition = openAsFirstChild ? 0 : placement === "open-above" ? row.siblingIndex : row.siblingIndex + 1;
   const text = replayText ?? "";
   const createdNodes = env.replica.execute((scope) => {
     const inserted: NodeAddress[] = [];
     for (let i = 0; i < Math.max(1, count); i++) {
-      const created = createTextLineInScope(scope, parent, text, basePosition + i);
+      const pos = target.basePos === undefined ? undefined : target.basePos + i;
+      const created = createTextLineInScope(scope, target.parent, text, pos, target.tag);
       if (created !== undefined) {
         inserted.push(created);
       }
@@ -183,7 +186,7 @@ export function runPaneOpenRow(
     return { applied: false };
   }
   const targetNode = createdNodes.at(-1)!;
-  const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(env.replica, targetNode)));
+  const targetPath = pathKeyOf(extendPath(target.parentPath, stableAddressKey(env.replica, targetNode)));
   env.setSelection(clearSelection(env.getSelection()));
   env.setFocusedPathKey(targetPath);
   const caret = replayText !== undefined && text.length > 0 ? lastGraphemeStartBefore(text, text.length) : 0;

@@ -14,6 +14,7 @@ import {
 export * from "./pane-navigation-types.ts";
 
 export {
+  nextSideSlotRowMemory,
   resolvePaneHorizontalSlot,
   resolvePaneLinearNeighbor,
   resolvePaneTabTarget,

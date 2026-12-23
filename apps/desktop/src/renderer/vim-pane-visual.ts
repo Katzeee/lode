@@ -25,6 +25,8 @@ export type PaneVimAdapterEnv = Readonly<{
   setFocusedPathKey: (pathKey: string) => void;
   getNavLane?: () => PaneNavLane | undefined;
   setNavLane?: (lane: PaneNavLane | undefined) => void;
+  getSideRow?: () => string | undefined;
+  setSideRow?: (rowKey: string | undefined) => void;
   captureVerticalGoal?: (range: LineRange) => void;
   getVerticalGoalTarget?: () => VimVerticalTarget | undefined;
   resetGoal?: () => void;
@@ -91,9 +93,10 @@ export function createPaneNavMemory(env: PaneVimAdapterEnv): PaneNavMemory {
       localLane = lane;
       env.setNavLane?.(lane);
     },
-    readSideRow: () => localSideRow,
+    readSideRow: () => (env.getSideRow !== undefined ? env.getSideRow() : localSideRow),
     writeSideRow: (rowKey) => {
       localSideRow = rowKey;
+      env.setSideRow?.(rowKey);
     },
     captureGoal,
     captureDisplayGoal: (goal) => {

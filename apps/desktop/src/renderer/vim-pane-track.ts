@@ -1,6 +1,6 @@
 // Purpose: Builds the Pane's single indexed PaneTrack over resolvePaneVerticalTarget and derives all Vim ranges, jumps, and post-delete focus targets from it.
 
-import type { Workspace } from "@lode/core";
+import type { NodeAddress, NodeId, Workspace } from "@lode/core";
 import type { VimAction } from "@cairn/input/vim";
 import { pruneSelection, resolveSelectedRows, type OutlineSelection } from "./outline-selection.ts";
 import { resolvePaneVerticalTarget, type PaneNavigationModel } from "./pane-navigation.ts";
@@ -256,4 +256,35 @@ export function resolvePostDeleteTarget(
   return fallbackHostKey !== undefined && !isDeleted(fallbackHostKey)
     ? model.byPathKey.get(fallbackHostKey)?.row
     : undefined;
+}
+
+/** Resolves parent, path, position, and optional Supertag for `o`/`O` row creation across normal and live-search views. */
+export function resolveOpenRowTarget(
+  replica: Workspace,
+  model: PaneNavigationModel,
+  focusedKey: string | undefined,
+  placement: "open-below" | "open-above",
+): Readonly<{ parent: NodeAddress; parentPath: readonly string[]; basePos?: number; tag?: NodeId }> | undefined {
+  const entry = focusedKey === undefined ? undefined : model.byPathKey.get(focusedKey);
+  if (entry === undefined) {
+    return undefined;
+  }
+  const { row } = entry;
+  const openAsFirstChild = placement === "open-below" && row.expanded && row.hasVisibleChildren;
+  const ownerSlice = model.slicesById.get(entry.viewId);
+  const isSearchRoot = !openAsFirstChild && ownerSlice?.isSearch === true && row.depth === 0;
+  const tag = isSearchRoot ? ownerSlice.primarySupertag : undefined;
+  if (isSearchRoot && tag === undefined) {
+    return undefined;
+  }
+  const parent = isSearchRoot ? replica.system.home : openAsFirstChild ? row.line.node : row.line.parent;
+  const parentPath = openAsFirstChild ? row.path : row.path.slice(0, -1);
+  const basePos = isSearchRoot
+    ? undefined
+    : openAsFirstChild
+      ? 0
+      : placement === "open-above"
+        ? row.siblingIndex
+        : row.siblingIndex + 1;
+  return { parent, parentPath, basePos, tag };
 }

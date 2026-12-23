@@ -167,9 +167,7 @@ export function PaneSiteHost({
           return;
         }
         if (site.kind === "checkbox" && event.key === " ") {
-          event.preventDefault();
-          event.stopPropagation();
-          activateControl();
+          // Let Base UI's native WAI-ARIA APG Space handler toggle the checkbox once on keydown+keyup.
           return;
         }
         if (cb.onRemove !== undefined && event.key === "x") {

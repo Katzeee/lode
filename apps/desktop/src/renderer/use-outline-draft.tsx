@@ -1,7 +1,7 @@
 // Purpose: Manages inline draft-node placeholders as first-class PaneAuxSites, materializing empty rows on first keystroke or Enter using pane-scoped pathKeys.
 
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import { create, createWithText, editText, sameAddress, type NodeAddress } from "@lode/core";
+import { addTag, create, createWithText, sameAddress, type NodeAddress, type NodeId } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
@@ -19,9 +19,10 @@ type Options = Readonly<{
   visible: readonly TreeRow[];
   inTable?: boolean;
   inTableCell?: boolean;
+  isSearch?: boolean;
+  primarySupertag?: NodeId;
   clearSelection: () => void;
   onActivateSurface: () => void;
-  createDraftNode?: (parent: NodeAddress) => NodeAddress | undefined;
 }>;
 
 export function useOutlineDraft({
@@ -29,20 +30,40 @@ export function useOutlineDraft({
   visible,
   inTable = false,
   inTableCell = false,
+  isSearch = false,
+  primarySupertag,
   clearSelection,
   onActivateSurface,
-  createDraftNode,
 }: Options) {
   const { t } = useI18n();
   const host = useCommandHost();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
 
-  const hasCustomFactoryFor = (parent: NodeAddress): boolean =>
-    createDraftNode !== undefined && sameAddress(parent, root);
+  const isSearchRoot = (parent: NodeAddress): boolean => isSearch && sameAddress(parent, root);
 
-  const spawnDraft = (parent: NodeAddress): NodeAddress | undefined =>
-    hasCustomFactoryFor(parent) ? createDraftNode!(parent) : replica.execute(create, parent);
+  const createDraftInRoot = (parent: NodeAddress, delta?: LineDelta[]): NodeAddress | undefined => {
+    if (isSearchRoot(parent)) {
+      if (primarySupertag === undefined) {
+        return undefined;
+      }
+      return replica.execute((scope) => {
+        const created =
+          delta !== undefined && delta.length > 0
+            ? createWithText(scope, replica.system.home, delta)
+            : create(scope, replica.system.home);
+        if (created !== undefined) {
+          addTag(scope, [created], primarySupertag);
+        }
+        return created;
+      });
+    }
+    return delta !== undefined && delta.length > 0
+      ? replica.execute(createWithText, parent, delta)
+      : replica.execute(create, parent);
+  };
+
+  const spawnDraft = (parent: NodeAddress): NodeAddress | undefined => createDraftInRoot(parent);
 
   const materializeDraft = (
     parent: NodeAddress,
@@ -60,15 +81,7 @@ export function useOutlineDraft({
       host.vimHost.onEditorBlur(draftFocusKey(pathKeyOf(parentPath)));
     }
     const closeUndoGroup = vimInsertActive ? replica.beginUndoGroup() : undefined;
-    let node: NodeAddress | undefined;
-    if (hasCustomFactoryFor(parent)) {
-      node = createDraftNode!(parent);
-      if (node !== undefined) {
-        replica.execute(editText, node, delta);
-      }
-    } else {
-      node = replica.execute(createWithText, parent, delta);
-    }
+    const node = createDraftInRoot(parent, delta);
     if (node !== undefined) {
       const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, node)));
       if (vimInsertActive) {
@@ -132,7 +145,7 @@ export function useOutlineDraft({
     interceptDraftTextInput(text, parent, parentPath, pane, {
       inTable,
       inTableCell,
-      hasCustomDraftFactory: hasCustomFactoryFor(parent),
+      hasCustomDraftFactory: isSearchRoot(parent),
     });
 
   const handlersRef = useRef({ actDraft, materializeDraft, activateDraftSurface, interceptDraftText });

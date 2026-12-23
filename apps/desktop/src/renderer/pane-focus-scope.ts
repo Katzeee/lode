@@ -211,6 +211,8 @@ export type PaneVimSurfaceHookArgs = Readonly<{
   setFocusedPathKey: (pathKey: string) => void;
   getNavLane: () => PaneNavLane | undefined;
   setNavLane: (lane: PaneNavLane | undefined) => void;
+  getSideRow?: () => string | undefined;
+  setSideRow?: (rowKey: string | undefined) => void;
   activateSite: (siteKey: string) => boolean;
 }>;
 
@@ -295,6 +297,8 @@ export function buildPaneVimSurfaceForHook(args: PaneVimSurfaceHookArgs): VimOut
     setFocusedPathKey: args.setFocusedPathKey,
     getNavLane: args.getNavLane,
     setNavLane: args.setNavLane,
+    getSideRow: args.getSideRow,
+    setSideRow: args.setSideRow,
     captureVerticalGoal: (range) => optionsRef.current.captureVerticalGoal(range),
     getVerticalGoalTarget: () => optionsRef.current.getVerticalGoalTarget(),
     resetGoal: () => optionsRef.current.resetGoal(),

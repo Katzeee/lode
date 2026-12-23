@@ -9,10 +9,10 @@ import {
 import { clearSelection, hasSelection } from "./outline-selection.ts";
 import {
   laneOfPaneSite,
+  nextSideSlotRowMemory,
   resolvePaneHorizontalSlot,
   resolvePaneTreeTarget,
   resolvePaneVerticalTarget,
-  sideSlotRowKeyOf,
   type PaneNavigationModel,
   type PaneNavLane,
 } from "./pane-navigation.ts";
@@ -63,16 +63,13 @@ export function runPaneHorizontalSlotMove(
     return false;
   }
   let cursor = live;
-  let rememberedSideRow = sideSlotRowKeyOf(model, cursor) ?? cb.readSideRow();
+  let rememberedSideRow = nextSideSlotRowMemory(model, cursor, cb.readSideRow());
   for (let step = 0; step < steps; step++) {
     const next = resolvePaneHorizontalSlot(model, cursor, direction, rememberedSideRow);
     if (next === undefined) {
       break;
     }
-    const nextSideRow = sideSlotRowKeyOf(model, next.siteKey);
-    if (nextSideRow !== undefined) {
-      rememberedSideRow = nextSideRow;
-    }
+    rememberedSideRow = nextSideSlotRowMemory(model, next.siteKey, rememberedSideRow);
     cursor = next.siteKey;
   }
   if (cursor === live) {
@@ -138,8 +135,7 @@ export function runPaneVerticalStepMove(
   }
   return cursor === live
     ? false
-    : (cb.writeSideRow(undefined),
-      cb.focusSiteVertical(model, cursor, fallbackKey, direction, caretOffset, verticalMode, caretX, crossedLane));
+    : cb.focusSiteVertical(model, cursor, fallbackKey, direction, caretOffset, verticalMode, caretX, crossedLane);
 }
 
 /** Steps `gj` / `gk` across adjacent Pane sites, consuming remaining counts inside newly entered wrapped editors. */
@@ -235,7 +231,7 @@ export function runPaneWordMove(
   if (hasSelection(cb.env.getSelection())) {
     cb.env.setSelection(clearSelection(cb.env.getSelection()));
   }
-  cb.writeSideRow(undefined);
+  cb.writeSideRow(nextSideSlotRowMemory(model, targetSite.siteKey, cb.readSideRow()));
   cb.writeLane(laneOfPaneSite(model, targetSite.siteKey));
   cb.env.setFocusedPathKey(targetSite.siteKey);
   cb.env.focusPath(targetSite.siteKey, res.offset, undefined, { clampNormal: true });
@@ -261,7 +257,6 @@ export function runPaneTreeMove(
   if (extend) {
     return cb.extendVisualToKey(model, target.pathKey);
   }
-  cb.writeSideRow(undefined);
   cb.writeLane(laneOfPaneSite(model, target.pathKey));
   return cb.focusSiteVertical(model, target.pathKey, undefined, motion === "next-sibling" ? "down" : "up", caretOffset);
 }

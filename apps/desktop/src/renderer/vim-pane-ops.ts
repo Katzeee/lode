@@ -3,7 +3,7 @@
 import type { NavDirection } from "@cairn/input";
 import type { VimFoldAction } from "@cairn/input/vim";
 import { clearSelection, hasSelection, selectSinglePath } from "./outline-selection.ts";
-import { laneOfPaneSite, type PaneNavigationModel } from "./pane-navigation.ts";
+import { laneOfPaneSite, nextSideSlotRowMemory, type PaneNavigationModel } from "./pane-navigation.ts";
 import { runPaneItemOperator, runPaneOpenRow, runPanePasteItems } from "./vim-pane-mutations.ts";
 import {
   createPaneNavMemory,
@@ -102,6 +102,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     clearIfSelected();
     nav.captureGoal(caretOffset, caretX);
     const col = nav.verticalGoalCol(caretOffset);
+    nav.writeSideRow(nextSideSlotRowMemory(model, targetKey, nav.readSideRow()));
     env.setFocusedPathKey(targetKey);
     if (model.sitesByKey.get(targetKey)?.kind === "aux") {
       env.focusPath(targetKey, 0, undefined, { preserveGoal: true });
@@ -133,7 +134,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     }
     clearIfSelected();
     nav.resetGoal();
-    nav.writeSideRow(undefined);
+    nav.writeSideRow(nextSideSlotRowMemory(model, targetRow.pathKey, nav.readSideRow()));
     nav.writeLane(laneOfPaneSite(model, targetRow.pathKey));
     env.setFocusedPathKey(targetRow.pathKey);
     env.focusPath(targetRow.pathKey, 0, undefined, { clampNormal: true });
