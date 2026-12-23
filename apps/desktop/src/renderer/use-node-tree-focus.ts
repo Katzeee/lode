@@ -8,6 +8,14 @@ import type { FocusFallback, LineRange } from "./line-editor.tsx";
 import type { VimVerticalTarget } from "./vim-surface.ts";
 import { stableAddressKey } from "./workspace-helpers.ts";
 
+export type PaneDraftSession = Readonly<{
+  parentPathKey: string;
+  /** Set once the first character creates the real CRDT node; the same draft LineEditor stays mounted until exit. */
+  materializedNode?: NodeAddress;
+  /** Materialization-invariant key of `materializedNode` used to deduplicate live view rows while editing. */
+  materializedKey?: string;
+}>;
+
 type Options = Readonly<{
   replica: Workspace;
   paneRoot: NodeAddress;
@@ -23,13 +31,14 @@ export function useNodeTreeFocus({
   hiddenFieldsVersion,
   clearInlineCompletion,
 }: Options) {
-  const [draftPathKey, setDraftPathKey] = useState<string>();
+  const [draftSession, setDraftSession] = useState<PaneDraftSession>();
   const [focusFlushTick, setFocusFlushTick] = useState(0);
   const pendingCommitRef = useRef(false);
   const focusController = useMemo(() => new FocusController(), [replica, paneRoot]);
   const focusSequence = useRef(0);
-  const draftPathKeyRef = useRef<string | undefined>(undefined);
-  draftPathKeyRef.current = draftPathKey;
+  const draftSessionRef = useRef<PaneDraftSession | undefined>(undefined);
+  draftSessionRef.current = draftSession;
+  const draftPathKey = draftSession?.parentPathKey;
   const goalColumn = useRef<{ x: number | undefined; column: number; stickyEnd?: boolean } | undefined>(undefined);
 
   const markPendingCommit = useCallback(() => {
@@ -37,7 +46,7 @@ export function useNodeTreeFocus({
   }, []);
 
   useEffect(() => {
-    setDraftPathKey(undefined);
+    setDraftSession(undefined);
     goalColumn.current = undefined;
     clearInlineCompletion();
   }, [clearInlineCompletion, replica, paneRoot]);
@@ -187,15 +196,21 @@ export function useNodeTreeFocus({
       }
       const key = draftFocusKey(parentPathKey);
       pendingCommitRef.current = true;
-      setDraftPathKey(parentPathKey);
+      setDraftSession({ parentPathKey });
       focusController.focusAfterCommit({ key, pathKey: key, offset: 0, sequence: ++focusSequence.current }, true);
     },
     [focusController],
   );
 
+  const setDraftMaterialized = useCallback((parentPathKey: string, node: NodeAddress, key: string) => {
+    setDraftSession((cur) =>
+      cur?.parentPathKey === parentPathKey ? { parentPathKey, materializedNode: node, materializedKey: key } : cur,
+    );
+  }, []);
+
   const clearDraft = useCallback(
     (options?: Readonly<{ restoreFocus?: boolean }>) => {
-      const prevParent = draftPathKeyRef.current;
+      const prevParent = draftSessionRef.current?.parentPathKey;
       if (prevParent !== undefined) {
         pendingCommitRef.current = true;
         if (options?.restoreFocus === true) {
@@ -203,13 +218,14 @@ export function useNodeTreeFocus({
           focusController.focusAfterCommit({ key, pathKey: key, offset: 0, sequence: ++focusSequence.current }, true);
         }
       }
-      setDraftPathKey(undefined);
+      setDraftSession(undefined);
     },
     [focusController],
   );
 
   return {
     focusController,
+    draftSession,
     draftPathKey,
     markPendingCommit,
     directFocus,
@@ -222,6 +238,7 @@ export function useNodeTreeFocus({
     captureVerticalGoal,
     getVerticalGoalTarget,
     activateDraft,
+    setDraftMaterialized,
     clearDraft,
   };
 }

@@ -123,12 +123,22 @@ export function resolvePaneHorizontalSlot(
     : undefined;
 }
 
-/** Resolves the previous or next focusable site in deterministic Pane reading order (used by normal/Insert boundary ← / →). */
+/** Resolves the previous or next focusable site in deterministic Pane reading order, honoring remembered multi-row side-slot origins when stepping left out of a shared `:trigger`. */
 export function resolvePaneLinearNeighbor(
   model: PaneNavigationModel,
   fromSiteKey: string,
   direction: "prev" | "next",
+  preferredSideRowKey?: string,
 ): PaneNavSite | undefined {
+  if (direction === "prev" && preferredSideRowKey !== undefined) {
+    const site = model.sitesByKey.get(fromSiteKey);
+    if (site?.kind === "aux" && site.slot.endsWith(":trigger")) {
+      const slotLeft = resolvePaneHorizontalSlot(model, fromSiteKey, "left", preferredSideRowKey);
+      if (slotLeft !== undefined) {
+        return slotLeft;
+      }
+    }
+  }
   const index = model.linearOrder.findIndex((site) => site.siteKey === fromSiteKey);
   return index < 0 ? undefined : model.linearOrder[index + (direction === "next" ? 1 : -1)];
 }

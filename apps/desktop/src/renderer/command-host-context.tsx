@@ -31,9 +31,10 @@ import {
   type ScopedDebugInspector,
 } from "./outline-overlays.tsx";
 import { SelectionToolbarProvider } from "./selection-toolbar-context.tsx";
+import type { ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
 import { useCommandLineOverlay } from "./use-command-line-overlay.ts";
+import { useDesktopKeyDispatcher } from "./use-desktop-key-dispatcher.ts";
 import { useDesktopVimHost } from "./use-desktop-vim.ts";
-import { useGlobalShortcuts } from "./use-global-shortcuts.ts";
 import { useInlineCompletionHost } from "./use-inline-completion-host.ts";
 import { useViewToolbarController, type ViewToolbarController } from "./view-toolbar-controller.ts";
 import { VimModeIndicator } from "./vim-mode-indicator.tsx";
@@ -52,14 +53,14 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const inlineHost = useInlineCompletionHost(activeWorkspace);
   const scopeRegistry = useMemo(() => new FocusScopeRegistry<SurfaceScopeData>(), []);
   const commandLine = useCommandLineOverlay(scopeRegistry);
-  const vimHost = useDesktopVimHost(
-    scopeRegistry,
+  const anyModalOpen =
     commandLine.open ||
-      addTag !== undefined ||
-      alias !== undefined ||
-      createSupertagReplica !== undefined ||
-      debugInspector !== undefined,
-  );
+    addTag !== undefined ||
+    alias !== undefined ||
+    createSupertagReplica !== undefined ||
+    debugInspector !== undefined;
+  const vimHost = useDesktopVimHost(scopeRegistry, anyModalOpen);
+  const textEditorTargetsRef = useRef(new WeakMap<HTMLElement, ActiveFocusTarget>());
   const pageTokenRef = useRef<symbol | undefined>(undefined);
   const pageHeaderRef = useRef<CommandTarget | undefined>(undefined);
   const pageViewRef = useRef<CommandViewContext | undefined>(undefined);
@@ -175,11 +176,37 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     [scopeRegistry],
   );
 
-  useGlobalShortcuts({
+  const registerTextEditorTarget = useCallback((dom: HTMLElement, target: ActiveFocusTarget) => {
+    textEditorTargetsRef.current.set(dom, target);
+    return () => {
+      if (textEditorTargetsRef.current.get(dom) === target) {
+        textEditorTargetsRef.current.delete(dom);
+      }
+    };
+  }, []);
+
+  const resolveFocusTarget = useCallback(
+    (domTarget: HTMLElement | null): ActiveFocusTarget | undefined => {
+      const editorDom = domTarget?.closest<HTMLElement>(".ProseMirror") ?? null;
+      if (editorDom !== null) {
+        const editorTarget = textEditorTargetsRef.current.get(editorDom);
+        if (editorTarget !== undefined) {
+          return editorTarget;
+        }
+      }
+      return scopeRegistry.findInActivePath((scope) => scope.data?.resolveTarget?.(domTarget));
+    },
+    [scopeRegistry],
+  );
+
+  useDesktopKeyDispatcher({
     sessions,
     activeWorkspace,
     closing,
+    anyModalOpen,
     scopeRegistry,
+    vimHost,
+    resolveFocusTarget,
     resolveActiveCommandTarget,
     buildContext,
     onToggleCommandLine: commandLine.toggle,
@@ -213,6 +240,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       ui,
       scopeRegistry,
       vimHost,
+      registerTextEditorTarget,
       hasActiveInlineCompletion,
       dismissInlineCompletion,
       inlineKeyHandlerRef: inlineHost.inlineKeyHandlerRef,
@@ -224,7 +252,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       clearInlineCompletion: inlineHost.clearInlineCompletion,
     }),
     // prettier-ignore
-    [buildContext, clearPageContext, dismissInlineCompletion, executeCommand, hasActiveInlineCompletion, inlineHost.clearInlineCompletion, inlineHost.handleInlineTrigger, inlineHost.inlineKeyHandlerRef, registerPageContext, scopeRegistry, ui, vimHost],
+    [buildContext, clearPageContext, dismissInlineCompletion, executeCommand, hasActiveInlineCompletion, inlineHost.clearInlineCompletion, inlineHost.handleInlineTrigger, inlineHost.inlineKeyHandlerRef, registerPageContext, registerTextEditorTarget, scopeRegistry, ui, vimHost],
   );
 
   return (

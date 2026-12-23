@@ -47,6 +47,7 @@ export type PaneVimAdapterEnv = Readonly<{
     options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
   ) => void;
   setExpanded: (pathKey: string, open: boolean) => void;
+  activateDraft?: (parentPathKey: string) => void;
   activateSite?: (siteKey: string) => boolean;
   history: (action: "undo" | "redo") => boolean;
 }>;

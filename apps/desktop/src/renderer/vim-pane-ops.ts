@@ -4,7 +4,8 @@ import type { NavDirection } from "@cairn/input";
 import type { VimFoldAction } from "@cairn/input/vim";
 import { clearSelection, hasSelection, selectSinglePath } from "./outline-selection.ts";
 import { laneOfPaneSite, nextSideSlotRowMemory, type PaneNavigationModel } from "./pane-navigation.ts";
-import { runPaneItemOperator, runPaneOpenRow, runPanePasteItems } from "./vim-pane-mutations.ts";
+import { runPaneItemOperator, runPanePasteItems } from "./vim-pane-mutations.ts";
+import { runPaneOpenRow } from "./vim-pane-open.ts";
 import {
   createPaneNavMemory,
   runPaneDisplayVerticalMove,
@@ -258,7 +259,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     openRow: (placement, count, replayText) =>
       isReadOnly()
         ? { applied: false }
-        : clearVisualOnApply(runPaneOpenRow(env, liveCaretKey(env.getModel()), placement, count, replayText)),
+        : clearVisualOnApply(runPaneOpenRow(env, liveSiteKey(env.getModel()), placement, count, replayText)),
     joinRows: (count) =>
       isReadOnly() ? { applied: false } : clearVisualOnApply(runPaneJoinRows(env, liveCaretKey(env.getModel()), count)),
     pasteItems: (action, controller, options) => {

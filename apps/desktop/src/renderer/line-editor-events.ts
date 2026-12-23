@@ -65,7 +65,6 @@ export type LineEditorProps = {
   onBlur?: () => void;
   onResetGoal?: () => void;
   onClearSelection?: () => void;
-  onKeyIntercept?: (event: KeyboardEvent) => boolean;
   onTextIntercept?: (text: string) => boolean;
   onInlineTrigger?: (
     editorId: symbol,

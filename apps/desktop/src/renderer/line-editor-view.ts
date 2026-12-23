@@ -23,8 +23,8 @@ import {
   type LineEditorProps,
 } from "./line-editor-events.ts";
 import {
+  createLineEditorFocusTarget,
   handleLineBeforeInput,
-  handleLineKeyDown,
   handleNonTextSelectionInput,
   isModifierRowSelectionMouseDown,
 } from "./line-shortcuts.ts";
@@ -215,8 +215,6 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
         keyCallbacks(active),
         currentRef.current.vim,
       ),
-    handleKeyDown: (active, event) =>
-      handleLineKeyDown(active, event, currentRef.current.props, ime, keyCallbacks(active), currentRef.current.vim),
     dispatchTransaction: (transaction) => {
       const before = view.state;
       if (transaction.docChanged && !currentRef.current.props.writable) {
@@ -264,7 +262,15 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
   lastRunsRef.current = initialRuns;
   lastAttributesRef.current = initialAttributes;
   editorRef.current = view;
+  const unregisterTarget = currentRef.current.vim?.registerTextEditorTarget(
+    view.dom,
+    createLineEditorFocusTarget(view, ime, keyCallbacks(view), () => ({
+      props: currentRef.current.props,
+      vim: currentRef.current.vim,
+    })),
+  );
   return () => {
+    unregisterTarget?.();
     pointer.clear();
     clearFlushTimer();
     currentRef.current.props.onInlineTrigger?.(editorId, undefined);

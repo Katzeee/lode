@@ -15,15 +15,19 @@ import { PaneSiteRegistry } from "./pane-navigation-actions.ts";
 import { nextSideSlotRowMemory, type PaneNavLane } from "./pane-navigation.ts";
 import {
   createPaneFocusScope,
-  dismissTextCaret,
   focusPaneContainer,
-  handlePaneRowMouseDown,
   reconcilePaneFocusAfterCommit,
   resolveInnermostFocusedRowPathKey,
   shouldClearPaneSelectionOnFocus,
 } from "./pane-focus-scope.ts";
 import { buildPaneRowsTarget, type PaneSelectionOptions } from "./pane-rows-target.ts";
-import { applyRowFocusSelection, reconcilePaneSelection, updateContextMenuAnchor } from "./pane-selection-range.ts";
+import {
+  applyRowFocusSelection,
+  dismissTextCaret,
+  handlePaneRowMouseDown,
+  reconcilePaneSelection,
+  updateContextMenuAnchor,
+} from "./pane-selection-range.ts";
 import { useOutlineMarquee } from "./use-outline-marquee.ts";
 import { usePaneNavigation } from "./use-pane-navigation.ts";
 import { capturePaneFocusAnchor, type PaneFocusAnchor } from "./vim-pane-track.ts";
@@ -256,8 +260,11 @@ export function usePaneSelection(options: PaneSelectionOptions) {
           getSideRow: () => sideRowRef.current,
           setSideRow: (rowKey) => void (sideRowRef.current = rowKey),
           activateSite: registry.activateSite,
+          getSiteHandlers: registry.getSiteHandlers,
           stepSelection: nav.stepSelection,
           navigateVertical: nav.navigateVertical,
+          navigateHorizontal: nav.navigateHorizontal,
+          navigateTab: nav.navigateTab,
           buildRowsTarget,
           copyRows: nav.copyRows,
           focusPane,
@@ -265,7 +272,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
         }),
       ),
     // prettier-ignore
-    [buildRowsTarget, clearRowSelection, focusPane, host, nav.copyRows, nav.navigateVertical, nav.stepSelection, options.isTrashRoot, paneRef, paneScopeId, recordFocusedPath, registry, replica],
+    [buildRowsTarget, clearRowSelection, focusPane, host, nav.copyRows, nav.navigateHorizontal, nav.navigateTab, nav.navigateVertical, nav.stepSelection, options.isTrashRoot, paneRef, paneRoot, paneScopeId, recordFocusedPath, registry, replica],
   );
 
   return useMemo(
@@ -276,7 +283,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       unregisterView: registry.unregisterView,
       syncAuxSite: registry.syncAuxSite,
       unregisterAuxSite: registry.unregisterAuxSite,
-      registerSiteActivator: registry.registerSiteActivator,
+      registerSiteHandlers: registry.registerSiteHandlers,
       resetNavMemory: nav.resetNavMemory,
       reconcileSelection,
       activatePane,

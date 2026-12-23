@@ -36,7 +36,6 @@ import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RowInteractionHandlers = Readonly<{
-  onKeyIntercept: (event: KeyboardEvent) => boolean;
   onInlineTrigger: (
     editorId: symbol,
     row: TreeRow,
@@ -174,7 +173,6 @@ export const OutlineRow = memo(function OutlineRowImpl({
               interactions.onInlineTrigger(editorId, row, trigger, anchor, dismiss)
           : undefined
       }
-      onKeyIntercept={interactions.onKeyIntercept}
       onTextIntercept={(text) => interceptRowTextInput(text, row, pane, { inTable, inTableCell })}
       onPasteRow={closing || isTrashRoot ? undefined : (item, options) => interactions.onPasteRow(row, item, options)}
       onResetGoal={pane.resetGoal}

@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import type { DocId, NodeAddress, NodeId, Workspace } from "@lode/core";
-import type { FocusScope, FocusScopeRegistry } from "@cairn/input";
+import type { FocusScope, FocusScopeRegistry, KeyContext, KeyEventLike } from "@cairn/input";
 import type { VimRegionDirection } from "@cairn/input/vim";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
@@ -15,7 +15,9 @@ import {
   type CommandViewContext,
   type RegistryCommandId,
 } from "./commands/types.ts";
+import type { ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
 import type { InlineTrigger } from "./inline-trigger.ts";
+import type { DesktopActionId } from "./keybindings.ts";
 import type { InlineAnchorRect, InlineCompletionAccepted } from "./use-inline-completion-host.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import type { DesktopVimHost } from "./vim-host.ts";
@@ -38,6 +40,9 @@ export type SurfaceScopeData = Readonly<{
   getView?: () => CommandViewContext | undefined;
   copySelectedRows?: (event: ClipboardEvent) => boolean;
   clearSelection?: () => void;
+  getKeyContext?: () => KeyContext;
+  resolveTarget?: (domTarget: HTMLElement | null) => ActiveFocusTarget | undefined;
+  handleAction?: (action: DesktopActionId, event: KeyEventLike) => boolean;
   vimSurface?: VimOuterSurface;
 }>;
 
@@ -45,6 +50,7 @@ export type CommandHostApi = Readonly<{
   ui: CommandUiActions;
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
   vimHost: DesktopVimHost;
+  registerTextEditorTarget: (dom: HTMLElement, target: ActiveFocusTarget) => () => void;
   hasActiveInlineCompletion: () => boolean;
   dismissInlineCompletion: () => boolean;
   inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
@@ -237,25 +243,16 @@ export function createScopedCommandUi(
   resolveReplica: () => Workspace | undefined,
   handlers: ScopedCommandUiHandlers,
 ): CommandUiActions {
+  const withReplica = (fn: (replica: Workspace) => void) => {
+    const replica = resolveReplica();
+    if (replica !== undefined) {
+      fn(replica);
+    }
+  };
   return {
-    openNode: (node) => {
-      const replica = resolveReplica();
-      if (replica !== undefined) {
-        handlers.getEnv().onOpenNode(replica, node);
-      }
-    },
-    openConfigure: (node) => {
-      const replica = resolveReplica();
-      if (replica !== undefined) {
-        handlers.getEnv().onOpenConfigure(replica, node);
-      }
-    },
-    openDebugInspector: (node) => {
-      const replica = resolveReplica();
-      if (replica !== undefined) {
-        handlers.openDebugInspector(replica, node);
-      }
-    },
+    openNode: (node) => withReplica((r) => handlers.getEnv().onOpenNode(r, node)),
+    openConfigure: (node) => withReplica((r) => handlers.getEnv().onOpenConfigure(r, node)),
+    openDebugInspector: (node) => withReplica((r) => handlers.openDebugInspector(r, node)),
     openToday: () => handlers.getEnv().onOpenToday(resolveReplica()),
     openSearch: () => handlers.getEnv().onOpenSearch(),
     openCommandLine: (target, view) => handlers.openCommandLine(target, resolveReplica(), view),
@@ -270,36 +267,11 @@ export function createScopedCommandUi(
     focusSidebar: () => focusScopeRegion(handlers.scopeRegistry, "sidebar"),
     focusMain: () => focusScopeRegion(handlers.scopeRegistry, "main"),
     focusNextRegion: () => focusNextScopeRegion(handlers.scopeRegistry),
-    openAddTag: (hosts) => {
-      const replica = resolveReplica();
-      if (replica !== undefined && hosts.length > 0) {
-        handlers.openAddTag(replica, hosts);
-      }
-    },
-    openAlias: (target) => {
-      const replica = resolveReplica();
-      if (replica !== undefined) {
-        handlers.openAlias(replica, target);
-      }
-    },
-    openCreateSupertag: () => {
-      const replica = resolveReplica();
-      if (replica !== undefined) {
-        handlers.openCreateSupertag(replica);
-      }
-    },
-    copyReference: (node, label) => {
-      const replica = resolveReplica();
-      if (replica !== undefined) {
-        handlers.copyReference(replica, node, label);
-      }
-    },
-    history: (action) => {
-      const replica = resolveReplica();
-      if (replica !== undefined) {
-        handlers.runHistory(replica, action, handlers.getEnv().closing);
-      }
-    },
+    openAddTag: (hosts) => withReplica((r) => hosts.length > 0 && handlers.openAddTag(r, hosts)),
+    openAlias: (target) => withReplica((r) => handlers.openAlias(r, target)),
+    openCreateSupertag: () => withReplica((r) => handlers.openCreateSupertag(r)),
+    copyReference: (node, label) => withReplica((r) => handlers.copyReference(r, node, label)),
+    history: (action) => withReplica((r) => handlers.runHistory(r, action, handlers.getEnv().closing)),
   };
 }
 

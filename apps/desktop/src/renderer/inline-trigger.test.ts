@@ -16,7 +16,11 @@ import {
   type InlineTriggerPolicy,
 } from "./inline-trigger.ts";
 import { lineDocument, lineSchema } from "./line-document.ts";
-import { handleLineBeforeInput, handleLineKeyDown } from "./line-shortcuts.ts";
+import { FocusScopeRegistry, KeymapDispatcher } from "@cairn/input";
+import { dispatchDesktopKeyDown, type KeyDispatchScopeData } from "./desktop-key-dispatcher.ts";
+import { DEFAULT_DESKTOP_KEYMAP } from "./keybindings.ts";
+import { createLineEditorFocusTarget, handleLineBeforeInput } from "./line-shortcuts.ts";
+import { DesktopVimHost } from "./vim-host.ts";
 import {
   claimInlineCompletionSession,
   nextInlineCompletionHostState,
@@ -443,7 +447,7 @@ test("intentional deviation: partial-selection # preserves text without tagging 
     let inputPrevented = false;
     let dismissedToolbar = 0;
     let openedSelectionTag = 0;
-    const fakeView = { state, composing: false } as unknown as EditorView;
+    const fakeView = { state, composing: false, endOfTextblock: () => true } as unknown as EditorView;
     const props = {
       runs: [],
       writable: true,
@@ -453,6 +457,7 @@ test("intentional deviation: partial-selection # preserves text without tagging 
     };
     const ime = { phase: "idle" as const, baseline: null, timer: undefined };
     const callbacks = {
+      editorId: Symbol("test"),
       flushComposition() {},
       dismissSelectionToolbar() {
         dismissedToolbar += 1;
@@ -470,7 +475,19 @@ test("intentional deviation: partial-selection # preserves text without tagging 
         keyPrevented = true;
       },
     } as unknown as KeyboardEvent;
-    const keyHandled = handleLineKeyDown(fakeView, fakeKeyDown, props, ime, callbacks);
+    const keyHandled =
+      dispatchDesktopKeyDown(fakeKeyDown, {
+        dispatcher: new KeymapDispatcher(DEFAULT_DESKTOP_KEYMAP),
+        platform: process.platform === "darwin" ? "mac" : "other",
+        vimHost: new DesktopVimHost({ enabled: false, onFocusRegion: () => false }),
+        scopeRegistry: new FocusScopeRegistry<KeyDispatchScopeData>(),
+        overlayOpen: false,
+        inNativeInput: false,
+        closing: false,
+        hasActiveWorkspace: true,
+        activeTarget: createLineEditorFocusTarget(fakeView, ime, callbacks, () => ({ props })),
+        dispatchGlobalCommand: () => false,
+      }) === "handled";
     const fakeBeforeInput = {
       inputType,
       data: "#",

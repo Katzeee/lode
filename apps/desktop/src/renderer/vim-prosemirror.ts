@@ -5,6 +5,7 @@ import { clampNormalOffset, type VimMode } from "@cairn/input/vim";
 import { Plugin, PluginKey, TextSelection, type EditorState } from "prosemirror-state";
 import { Decoration, DecorationSet, type EditorView } from "prosemirror-view";
 import type { SurfaceScopeData } from "./command-host-types.ts";
+import type { ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
 import type { DesktopVimHost } from "./vim-host.ts";
 import { graphemeEndAt, type VimTextSurface, type VimVerticalTarget } from "./vim-surface.ts";
 
@@ -13,6 +14,7 @@ export type LineEditorVimRuntime = Readonly<{
   vimMode: VimMode | undefined;
   vimCursorBlink: boolean;
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
+  registerTextEditorTarget: (dom: HTMLElement, target: ActiveFocusTarget) => () => void;
   hasActiveInlineCompletion: () => boolean;
   dismissInlineCompletion: () => boolean;
 }>;

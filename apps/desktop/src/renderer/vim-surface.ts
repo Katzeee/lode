@@ -64,6 +64,8 @@ export type VimOuterExecutionOutcome = VimExecutionOutcome &
   Readonly<{
     /** Exact occurrence pathKey that receives focus when an outer command opens or replaces a row into Insert mode. */
     targetEditorId?: string;
+    /** True when the command opened a virtual draft placeholder (nothing written to CRDT until first char). */
+    isDraft?: boolean;
   }>;
 
 export type VimOuterActionOptions = Readonly<{

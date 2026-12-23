@@ -48,6 +48,7 @@ export function LineEditor(props: LineEditorProps) {
           vimMode,
           vimCursorBlink,
           scopeRegistry: commandHost.scopeRegistry,
+          registerTextEditorTarget: commandHost.registerTextEditorTarget,
           hasActiveInlineCompletion: commandHost.hasActiveInlineCompletion,
           dismissInlineCompletion: commandHost.dismissInlineCompletion,
         };

@@ -1,14 +1,12 @@
 // Purpose: Executes atomic, single-step CRDT Vim item mutations (delete, change, yank, open row, join, paste) for any Pane surface.
 
 import {
-  addTag,
   create,
   createWithText,
   deleteOccurrences,
   editLineText,
   pasteOutlineRows,
   type NodeAddress,
-  type NodeId,
   type Workspace,
 } from "@lode/core";
 import { DEFAULT_VIM_REGISTER, type VimController, type VimExecutionOutcome } from "@cairn/input/vim";
@@ -16,7 +14,6 @@ import { clearSelection, hasSelection } from "./outline-selection.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
 import { runPaneShift } from "./vim-pane-shift.ts";
 import {
-  resolveOpenRowTarget,
   resolvePostDeleteTarget,
   resolveRowsForItemOperator,
   resolveRowsForVisualAction,
@@ -37,14 +34,10 @@ function createTextLineInScope(
   parent: NodeAddress,
   text: string,
   position?: number,
-  tag?: NodeId,
 ): NodeAddress | undefined {
-  const created =
-    text.length > 0 ? createWithText(scope, parent, [{ insert: text }], position) : create(scope, parent, position);
-  if (created !== undefined && tag !== undefined) {
-    addTag(scope, [created], tag);
-  }
-  return created;
+  return text.length > 0
+    ? createWithText(scope, parent, [{ insert: text }], position)
+    : create(scope, parent, position);
 }
 
 export function runPaneItemOperator(
@@ -159,41 +152,6 @@ export function runPaneItemOperator(
   return runPaneShift(env, model, topLevel, action.operator, repeats, visualLineCount);
 }
 
-export function runPaneOpenRow(
-  env: PaneVimAdapterEnv,
-  focusedKey: string | undefined,
-  placement: "open-below" | "open-above",
-  count: number,
-  replayText?: string,
-): VimOuterExecutionOutcome {
-  const target = resolveOpenRowTarget(env.replica, env.getModel(), focusedKey, placement);
-  if (target === undefined) {
-    return { applied: false };
-  }
-  const text = replayText ?? "";
-  const createdNodes = env.replica.execute((scope) => {
-    const inserted: NodeAddress[] = [];
-    for (let i = 0; i < Math.max(1, count); i++) {
-      const pos = target.basePos === undefined ? undefined : target.basePos + i;
-      const created = createTextLineInScope(scope, target.parent, text, pos, target.tag);
-      if (created !== undefined) {
-        inserted.push(created);
-      }
-    }
-    return inserted;
-  });
-  if (createdNodes.length === 0) {
-    return { applied: false };
-  }
-  const targetNode = createdNodes.at(-1)!;
-  const targetPath = pathKeyOf(extendPath(target.parentPath, stableAddressKey(env.replica, targetNode)));
-  env.setSelection(clearSelection(env.getSelection()));
-  env.setFocusedPathKey(targetPath);
-  const caret = replayText !== undefined && text.length > 0 ? lastGraphemeStartBefore(text, text.length) : 0;
-  env.directFocus(targetNode, caret, undefined, targetPath);
-  return { applied: true, targetEditorId: targetPath };
-}
-
 export function runPanePasteItems(
   env: PaneVimAdapterEnv,
   focusedKey: string | undefined,
@@ -248,6 +206,12 @@ export function runPanePasteItems(
     }
     const inserted: NodeAddress[] = [];
     let cursorPos = basePosition;
+    const append = (node: NodeAddress | undefined) => {
+      if (node !== undefined) {
+        inserted.push(node);
+        cursorPos++;
+      }
+    };
     for (let c = 0; c < Math.max(1, action.count); c++) {
       if (regEntry.kind === "items") {
         for (const item of regEntry.payload) {
@@ -259,23 +223,14 @@ export function runPanePasteItems(
           );
           if (pasted.length > 0) {
             for (const occ of pasted) {
-              inserted.push(occ.node);
-              cursorPos++;
+              append(occ.node);
             }
           } else {
-            const cloned = createTextLineInScope(scope, parent, item.text, cursorPos);
-            if (cloned !== undefined) {
-              inserted.push(cloned);
-              cursorPos++;
-            }
+            append(createTextLineInScope(scope, parent, item.text, cursorPos));
           }
         }
       } else {
-        const created = createTextLineInScope(scope, parent, regEntry.text, cursorPos);
-        if (created !== undefined) {
-          inserted.push(created);
-          cursorPos++;
-        }
+        append(createTextLineInScope(scope, parent, regEntry.text, cursorPos));
       }
     }
     return inserted;

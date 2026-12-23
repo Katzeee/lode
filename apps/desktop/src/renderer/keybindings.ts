@@ -1,9 +1,19 @@
-// Purpose: Declares the desktop shortcut table, platform-aware matcher, override resolution, and display formatting.
+// Purpose: Declares the unified conditional desktop keymap (global, format, outline, pane site, and sidebar actions) and shortcut formatting over @cairn/input ConditionalKeymap.
 
-import { matchesKeyChord, type KeyChord, type KeyEventLike, type KeyPlatform } from "@cairn/input";
+import {
+  ConditionalKeymap,
+  formatKeyChord,
+  formatKeySequence,
+  matchesKeyChord,
+  parseKeySequence,
+  type ConditionalKeyBinding,
+  type KeyChord,
+  type KeyContext,
+  type KeyEventLike,
+  type KeyPlatform,
+} from "@cairn/input";
 
 export type { KeyChord };
-export type KeybindingScope = "global" | "outline" | "format";
 export type KeybindingPlatform = KeyPlatform;
 
 export type CommandId =
@@ -46,144 +56,188 @@ export type CommandId =
   | "format.code"
   | "format.highlight";
 
-export type KeybindingDefinition = Readonly<{
-  command: CommandId;
-  scope: KeybindingScope;
-  all?: readonly KeyChord[];
-  mac?: readonly KeyChord[];
-  other?: readonly KeyChord[];
-}>;
+export type SurfaceActionId =
+  | "site.activate"
+  | "site.enterInsert"
+  | "site.remove"
+  | "pane.moveUp"
+  | "pane.moveDown"
+  | "pane.moveLeft"
+  | "pane.moveRight"
+  | "pane.tabNext"
+  | "pane.tabPrev"
+  | "sidebar.moveUp"
+  | "sidebar.moveDown"
+  | "sidebar.moveFirst"
+  | "sidebar.moveLast"
+  | "sidebar.expand"
+  | "sidebar.collapse"
+  | "sidebar.focusMain"
+  | "sidebar.activate"
+  | "sidebar.deleteNode"
+  | "input.passthrough"
+  | "input.noop";
 
-export type KeybindingOverrides = Readonly<Partial<Record<CommandId, readonly KeyChord[]>>>;
-
+export type DesktopActionId = CommandId | SurfaceActionId;
 export type KeyboardEventLike = KeyEventLike;
 
 export const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
 export const currentPlatform: KeybindingPlatform = isMac ? "mac" : "other";
 
-export const DEFAULT_KEYBINDINGS: readonly KeybindingDefinition[] = [
-  {
-    command: "command.openLine",
-    scope: "global",
-    all: [
-      { key: "k", mod: true },
-      { key: "p", mod: true, shift: true },
-    ],
-  },
-  { command: "nav.search", scope: "global", all: [{ key: "s", mod: true }] },
-  { command: "nav.today", scope: "global", all: [{ key: "d", ctrl: true, shift: true }] },
-  {
-    command: "nav.back",
-    scope: "global",
-    mac: [
-      { key: "[", mod: true },
-      { key: ",", mod: true },
-    ],
-    other: [
-      { key: "ArrowLeft", alt: true },
-      { key: ",", mod: true },
-    ],
-  },
-  {
-    command: "nav.forward",
-    scope: "global",
-    mac: [{ key: "]", mod: true }],
-    other: [{ key: "ArrowRight", alt: true }],
-  },
-  { command: "nav.focusSidebar", scope: "global", all: [{ key: "e", mod: true, shift: true }] },
-  { command: "nav.focusMain", scope: "global", all: [{ key: "m", mod: true, shift: true }] },
-  { command: "nav.focusNextRegion", scope: "global", all: [{ key: "F6" }] },
-  {
-    command: "nav.zoomIn",
-    scope: "outline",
-    mac: [{ key: ".", mod: true }],
-    other: [
-      { key: "ArrowRight", alt: true },
-      { key: ".", mod: true },
-    ],
-  },
-  {
-    command: "nav.zoomOut",
-    scope: "outline",
-    mac: [{ key: ",", mod: true }],
-    other: [
-      { key: "ArrowLeft", alt: true },
-      { key: ",", mod: true },
-    ],
-  },
-  { command: "outline.cycleDone", scope: "outline", all: [{ key: "Enter", mod: true }] },
-  { command: "outline.enter", scope: "outline", all: [{ key: "Enter" }, { key: "Enter", shift: true }] },
-  { command: "outline.escape", scope: "outline", all: [{ key: "Escape" }] },
-  { command: "outline.indent", scope: "outline", all: [{ key: "Tab" }] },
-  { command: "outline.outdent", scope: "outline", all: [{ key: "Tab", shift: true }] },
-  { command: "outline.deleteNode", scope: "outline", all: [{ key: "Backspace", mod: true, shift: true }] },
-  { command: "outline.backspaceStart", scope: "outline", all: [{ key: "Backspace" }] },
-  { command: "outline.deleteEnd", scope: "outline", all: [{ key: "Delete" }] },
-  {
-    command: "outline.moveRowUp",
-    scope: "outline",
-    all: [
-      { key: "ArrowUp", mod: true, shift: true },
-      { key: "ArrowUp", alt: true, shift: true },
-    ],
-  },
-  {
-    command: "outline.moveRowDown",
-    scope: "outline",
-    all: [
-      { key: "ArrowDown", mod: true, shift: true },
-      { key: "ArrowDown", alt: true, shift: true },
-    ],
-  },
-  { command: "outline.selectUp", scope: "outline", all: [{ key: "ArrowUp", shift: true }] },
-  { command: "outline.selectDown", scope: "outline", all: [{ key: "ArrowDown", shift: true }] },
-  { command: "outline.selectAll", scope: "outline", all: [{ key: "a", mod: true }] },
-  { command: "outline.collapse", scope: "outline", all: [{ key: "ArrowUp", mod: true }] },
-  { command: "outline.expand", scope: "outline", all: [{ key: "ArrowDown", mod: true }] },
-  { command: "outline.moveUp", scope: "outline", all: [{ key: "ArrowUp" }] },
-  { command: "outline.moveDown", scope: "outline", all: [{ key: "ArrowDown" }] },
-  { command: "outline.moveLeft", scope: "outline", all: [{ key: "ArrowLeft" }] },
-  { command: "outline.moveRight", scope: "outline", all: [{ key: "ArrowRight" }] },
-  { command: "outline.undo", scope: "outline", all: [{ key: "z", mod: true }] },
-  {
-    command: "outline.redo",
-    scope: "outline",
-    all: [
-      { key: "z", mod: true, shift: true },
-      { key: "y", mod: true },
-    ],
-  },
-  { command: "tag.add", scope: "outline", all: [{ key: "t", ctrl: true, shift: true }] },
-  { command: "format.bold", scope: "format", all: [{ key: "b", mod: true }] },
-  { command: "format.italic", scope: "format", all: [{ key: "i", mod: true }] },
-  { command: "format.underline", scope: "format", all: [{ key: "u", mod: true }] },
-  { command: "format.strike", scope: "format", all: [{ key: "x", mod: true, shift: true }] },
-  {
-    command: "format.code",
-    scope: "format",
-    all: [
-      { key: "e", mod: true },
-      { key: "`", code: "Backquote", mod: true },
-    ],
-  },
-  { command: "format.highlight", scope: "format", all: [{ key: "h", ctrl: true }] },
+const bind = (
+  key: string,
+  action: DesktopActionId,
+  when?: string,
+  platform?: KeyPlatform,
+): ConditionalKeyBinding<DesktopActionId> => ({
+  sequence: parseKeySequence(key),
+  action,
+  ...(when !== undefined ? { when } : {}),
+  ...(platform !== undefined ? { platform } : {}),
+  source: "builtin",
+});
+
+const TEXT = "focusTarget == text && !overlayOpen";
+const TEXT_OR_SELECTED =
+  "((focusTarget == text) || (focusRegion == main && focusTarget == none && hasSelection)) && !overlayOpen";
+const NON_TEXT_SITE = "focusRegion == main && focusTarget != text && focusTarget != none && !overlayOpen";
+const SIDEBAR_ITEM = "focusRegion == sidebar && focusTarget == sidebar-item && !overlayOpen";
+
+/** Single declarative built-in desktop keymap table covering global, editor, site, and sidebar contexts. */
+export const DEFAULT_KEYMAP_BINDINGS: readonly ConditionalKeyBinding<DesktopActionId>[] = [
+  // Global shortcuts (depth 0/1; command.openLine and nav.search remain active inside dialogs).
+  bind("mod-k", "command.openLine"),
+  bind("mod-shift-p", "command.openLine"),
+  bind("mod-s", "nav.search"),
+  bind("ctrl-shift-d", "nav.today", "!overlayOpen"),
+  bind("mod-[", "nav.back", "!overlayOpen", "mac"),
+  bind("mod-,", "nav.back", "!overlayOpen", "mac"),
+  bind("alt-left", "nav.back", "!overlayOpen", "other"),
+  bind("mod-,", "nav.back", "!overlayOpen", "other"),
+  bind("mod-]", "nav.forward", "!overlayOpen", "mac"),
+  bind("alt-right", "nav.forward", "!overlayOpen", "other"),
+  bind("mod-shift-e", "nav.focusSidebar", "!overlayOpen"),
+  bind("mod-shift-m", "nav.focusMain", "!overlayOpen"),
+  bind("f6", "nav.focusNextRegion", "!overlayOpen"),
+
+  // Inline formatting (text target, depth 3).
+  bind("mod-b", "format.bold", TEXT),
+  bind("mod-i", "format.italic", TEXT),
+  bind("mod-u", "format.underline", TEXT),
+  bind("mod-shift-x", "format.strike", TEXT),
+  bind("mod-e", "format.code", TEXT),
+  bind("mod-backquote", "format.code", TEXT),
+  bind("ctrl-h", "format.highlight", TEXT),
+
+  // Text-target zoom overrides global back/forward via deeper context (depth 3 > depth 1).
+  bind("mod-.", "nav.zoomIn", TEXT, "mac"),
+  bind("alt-right", "nav.zoomIn", TEXT, "other"),
+  bind("mod-.", "nav.zoomIn", TEXT, "other"),
+  bind("mod-,", "nav.zoomOut", TEXT, "mac"),
+  bind("alt-left", "nav.zoomOut", TEXT, "other"),
+  bind("mod-,", "nav.zoomOut", TEXT, "other"),
+
+  // Outline text & selection shortcuts.
+  bind("mod-enter", "outline.cycleDone", TEXT),
+  bind("enter", "outline.enter", `${TEXT} && !vimNormalOrVisual`),
+  bind("shift-enter", "outline.enter", `${TEXT} && !vimNormalOrVisual`),
+  bind("shift-enter", "input.noop", `${TEXT} && vimNormalOrVisual`),
+  bind("escape", "outline.escape", `${TEXT_OR_SELECTED} && !vimEnabled`),
+  bind("tab", "outline.indent", TEXT_OR_SELECTED),
+  bind("shift-tab", "outline.outdent", TEXT_OR_SELECTED),
+  bind("mod-shift-backspace", "outline.deleteNode", TEXT_OR_SELECTED),
+  bind(
+    "backspace",
+    "outline.backspaceStart",
+    `((focusTarget == text && !vimNormalOrVisual && (hasSelection || (textSelectionEmpty && textAtStart))) || (focusRegion == main && focusTarget == none && hasSelection && !vimNormalOrVisual)) && !overlayOpen`,
+  ),
+  bind("backspace", "input.noop", `${TEXT} && vimNormalOrVisual`),
+  bind(
+    "delete",
+    "outline.deleteEnd",
+    `((focusTarget == text && !vimNormalOrVisual && (hasSelection || (textSelectionEmpty && textAtEnd))) || (focusRegion == main && focusTarget == none && hasSelection && !vimNormalOrVisual)) && !overlayOpen`,
+  ),
+  bind("delete", "input.noop", `${TEXT} && vimNormalOrVisual`),
+  bind("mod-shift-up", "outline.moveRowUp", TEXT_OR_SELECTED),
+  bind("alt-shift-up", "outline.moveRowUp", TEXT_OR_SELECTED),
+  bind("mod-shift-down", "outline.moveRowDown", TEXT_OR_SELECTED),
+  bind("alt-shift-down", "outline.moveRowDown", TEXT_OR_SELECTED),
+  bind(
+    "shift-up",
+    "outline.selectUp",
+    `((focusTarget == text && (hasSelection || textAtTop)) || (focusRegion == main && focusTarget == none && hasSelection)) && !overlayOpen`,
+  ),
+  bind(
+    "shift-down",
+    "outline.selectDown",
+    `((focusTarget == text && (hasSelection || textAtBottom)) || (focusRegion == main && focusTarget == none && hasSelection)) && !overlayOpen`,
+  ),
+  bind(
+    "mod-a",
+    "outline.selectAll",
+    `((focusTarget == text && (hasSelection || textEmpty || textAllSelected)) || (focusRegion == main && focusTarget == none && hasSelection)) && !overlayOpen`,
+  ),
+  bind("mod-up", "outline.collapse", TEXT_OR_SELECTED),
+  bind("mod-down", "outline.expand", TEXT_OR_SELECTED),
+  bind(
+    "up",
+    "outline.moveUp",
+    `((focusTarget == text && (hasSelection || textAtTop)) || (focusRegion == main && focusTarget == none && hasSelection)) && !overlayOpen`,
+  ),
+  bind(
+    "down",
+    "outline.moveDown",
+    `((focusTarget == text && (hasSelection || textAtBottom)) || (focusRegion == main && focusTarget == none && hasSelection)) && !overlayOpen`,
+  ),
+  bind("left", "outline.moveLeft", `${TEXT} && !hasSelection && textSelectionEmpty && textAtStart`),
+  bind("right", "outline.moveRight", `${TEXT} && !hasSelection && textSelectionEmpty && textAtEnd`),
+  bind("ctrl-shift-t", "tag.add", TEXT_OR_SELECTED),
+
+  // Workspace history across main pane (text, aux site, or blurred) and sidebar.
+  bind("mod-z", "outline.undo", "(focusRegion == main || focusRegion == sidebar) && !overlayOpen"),
+  bind("mod-shift-z", "outline.redo", "(focusRegion == main || focusRegion == sidebar) && !overlayOpen"),
+  bind("mod-y", "outline.redo", "(focusRegion == main || focusRegion == sidebar) && !overlayOpen"),
+
+  // Non-text Pane auxiliary sites (checkboxes, tags, pickers, dates, drafts, field placeholders, reveal buttons).
+  bind("enter", "site.activate", `${NON_TEXT_SITE} && vimEnabled && vimMode == normal`),
+  bind("space", "input.passthrough", `${NON_TEXT_SITE} && focusTarget == checkbox && vimEnabled && vimMode == normal`),
+  bind("i", "site.enterInsert", `${NON_TEXT_SITE} && canEnterInsert && vimEnabled && vimMode == normal`),
+  bind("a", "site.enterInsert", `${NON_TEXT_SITE} && canEnterInsert && vimEnabled && vimMode == normal`),
+  bind("I", "site.enterInsert", `${NON_TEXT_SITE} && canEnterInsert && vimEnabled && vimMode == normal`),
+  bind("A", "site.enterInsert", `${NON_TEXT_SITE} && canEnterInsert && vimEnabled && vimMode == normal`),
+  bind("o", "site.enterInsert", `${NON_TEXT_SITE} && canEnterInsert && vimEnabled && vimMode == normal`),
+  bind("O", "site.enterInsert", `${NON_TEXT_SITE} && canEnterInsert && vimEnabled && vimMode == normal`),
+  bind("enter", "site.enterInsert", `${NON_TEXT_SITE} && canEnterInsert && vimEnabled && vimMode == normal`),
+  bind("x", "site.remove", `${NON_TEXT_SITE} && canRemove && vimEnabled && vimMode == normal`),
+  bind("backspace", "site.remove", `${NON_TEXT_SITE} && canRemove && !vimEnabled`),
+  bind("delete", "site.remove", `${NON_TEXT_SITE} && canRemove && !vimEnabled`),
+  bind("up", "pane.moveUp", NON_TEXT_SITE),
+  bind("down", "pane.moveDown", NON_TEXT_SITE),
+  bind("left", "pane.moveLeft", NON_TEXT_SITE),
+  bind("right", "pane.moveRight", NON_TEXT_SITE),
+  bind("tab", "pane.tabNext", NON_TEXT_SITE),
+  bind("shift-tab", "pane.tabPrev", NON_TEXT_SITE),
+
+  // Sidebar tree navigation and commands.
+  bind("down", "sidebar.moveDown", SIDEBAR_ITEM),
+  bind("up", "sidebar.moveUp", SIDEBAR_ITEM),
+  bind("home", "sidebar.moveFirst", SIDEBAR_ITEM),
+  bind("end", "sidebar.moveLast", SIDEBAR_ITEM),
+  bind("right", "sidebar.expand", SIDEBAR_ITEM),
+  bind("left", "sidebar.collapse", SIDEBAR_ITEM),
+  bind("escape", "sidebar.focusMain", `${SIDEBAR_ITEM} && !vimPending`),
+  bind("enter", "sidebar.activate", SIDEBAR_ITEM),
+  bind("mod-shift-backspace", "sidebar.deleteNode", SIDEBAR_ITEM),
 ];
 
-const BY_COMMAND: ReadonlyMap<CommandId, KeybindingDefinition> = new Map(
-  DEFAULT_KEYBINDINGS.map((definition) => [definition.command, definition]),
-);
+export const DEFAULT_DESKTOP_KEYMAP = new ConditionalKeymap<DesktopActionId>(DEFAULT_KEYMAP_BINDINGS);
 
-export function resolveChords(
-  command: CommandId,
-  platform: KeybindingPlatform = currentPlatform,
-  overrides?: KeybindingOverrides,
-): readonly KeyChord[] {
-  const custom = overrides?.[command];
-  if (custom !== undefined) {
-    return custom;
-  }
-  const definition = BY_COMMAND.get(command);
-  return definition === undefined ? [] : (definition[platform] ?? definition.all ?? []);
+export function buildDesktopKeymap(
+  userBindings: readonly ConditionalKeyBinding<DesktopActionId>[] = [],
+): ConditionalKeymap<DesktopActionId> {
+  return userBindings.length === 0
+    ? DEFAULT_DESKTOP_KEYMAP
+    : new ConditionalKeymap<DesktopActionId>([...DEFAULT_KEYMAP_BINDINGS, ...userBindings]);
 }
 
 export function matchesChord(
@@ -194,59 +248,26 @@ export function matchesChord(
   return matchesKeyChord(event, chord, platform);
 }
 
-export function matchCommand(
-  event: KeyboardEventLike,
-  scope: KeybindingScope,
-  options?: Readonly<{ platform?: KeybindingPlatform; overrides?: KeybindingOverrides }>,
-): CommandId | undefined {
-  const platform = options?.platform ?? currentPlatform;
-  for (const definition of DEFAULT_KEYBINDINGS) {
-    if (definition.scope !== scope) {
-      continue;
-    }
-    const chords = resolveChords(definition.command, platform, options?.overrides);
-    if (chords.some((chord) => matchesChord(event, chord, platform))) {
-      return definition.command;
-    }
-  }
-  return undefined;
+export function formatChord(chord: KeyChord, platform: KeybindingPlatform = currentPlatform): string {
+  return formatKeyChord(chord, platform);
 }
 
-const DISPLAY_KEY: Readonly<Record<string, string>> = {
-  ArrowLeft: "←",
-  ArrowRight: "→",
-  ArrowUp: "↑",
-  ArrowDown: "↓",
-  Backspace: "⌫",
-  Enter: "↵",
-  Escape: "Esc",
-};
+let activeKeymapProvider: () => ConditionalKeymap<DesktopActionId> = () => DEFAULT_DESKTOP_KEYMAP;
 
-export function formatChord(chord: KeyChord, platform: KeybindingPlatform = currentPlatform): string {
-  const mac = platform === "mac";
-  const parts: string[] = [];
-  if (chord.ctrl || (chord.mod && !mac)) {
-    parts.push(mac ? "⌃" : "Ctrl");
-  }
-  if (chord.alt) {
-    parts.push(mac ? "⌥" : "Alt");
-  }
-  if (chord.shift) {
-    parts.push(mac ? "⇧" : "Shift");
-  }
-  if (chord.meta || (chord.mod && mac)) {
-    parts.push(mac ? "⌘" : "Win");
-  }
-  const key = DISPLAY_KEY[chord.key] ?? (chord.key.length === 1 ? chord.key.toUpperCase() : chord.key);
-  parts.push(key);
-  return mac ? parts.join("") : parts.join(" ");
+/** Connects `formatShortcut` to the reactive user-keybindings keymap without circular imports. */
+export function registerActiveKeymapProvider(provider: () => ConditionalKeymap<DesktopActionId>): void {
+  activeKeymapProvider = provider;
 }
 
 export function formatShortcut(
-  command: CommandId,
+  action: DesktopActionId,
   platform: KeybindingPlatform = currentPlatform,
-  overrides?: KeybindingOverrides,
+  options?: Readonly<{ keymap?: ConditionalKeymap<DesktopActionId>; contextStack?: readonly KeyContext[] }>,
 ): string {
-  const primary = resolveChords(command, platform, overrides)[0];
-  return primary === undefined ? "" : formatChord(primary, platform);
+  const keymap = options?.keymap ?? activeKeymapProvider();
+  const bindings = keymap.bindingsForAction(action, platform, options?.contextStack);
+  // Prefer the first user binding if present, otherwise the first built-in binding (lowest registration order).
+  const userBinding = bindings.find((b) => b.source === "user");
+  const primary = userBinding ?? bindings.at(-1);
+  return primary === undefined ? "" : formatKeySequence(primary.sequence, platform);
 }

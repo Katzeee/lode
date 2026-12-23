@@ -16,7 +16,7 @@ import { useCommandHost } from "./command-host-context.tsx";
 import { PaneViewParentProvider } from "./focus-scope.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { TableFieldColumnHead, TableTitleHead } from "./node-table-header.tsx";
-import { useNodeTreePane } from "./node-tree-context.tsx";
+import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
 import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import type { ActionContext } from "./outline-actions.ts";
@@ -197,10 +197,11 @@ export function NodeTableView({
     if (createRowSignal > 0 && canAddRow) {
       activateDraftRef.current(parentPathKey);
       if (commandHost.vimHost.enabled) {
-        commandHost.vimHost.controller.forceMode("insert");
+        const outerSurface = commandHost.scopeRegistry.findInActivePath((scope) => scope.data?.vimSurface);
+        commandHost.vimHost.enterDraftInsert(draftFocusKey(parentPathKey), outerSurface);
       }
     }
-  }, [createRowSignal, canAddRow, commandHost.vimHost, parentPathKey]);
+  }, [createRowSignal, canAddRow, commandHost.scopeRegistry, commandHost.vimHost, parentPathKey]);
 
   const toggleColumn = (fieldId: NodeId, checked: boolean) => {
     const next = checked

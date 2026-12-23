@@ -52,7 +52,11 @@ import {
   type CompositionState,
   type LineEditorProps,
 } from "./line-editor-events.ts";
-import { handleLineKeyDown, type LineAction } from "./line-shortcuts.ts";
+import { FocusScopeRegistry, KeymapDispatcher } from "@cairn/input";
+import { dispatchDesktopKeyDown, type KeyDispatchScopeData } from "./desktop-key-dispatcher.ts";
+import { DEFAULT_DESKTOP_KEYMAP } from "./keybindings.ts";
+import { createLineEditorFocusTarget, type LineAction } from "./line-shortcuts.ts";
+import { DesktopVimHost } from "./vim-host.ts";
 import { buildNodePickerItem, filterAndRankNodePickerItems, matchesNodePickerQuery } from "./node-picker-data.ts";
 import { collectDiscoverableFields, viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
@@ -945,7 +949,25 @@ test("read-only field label routes row deletion and undo shortcuts while blockin
       ...init,
     }) as KeyboardEvent;
   const ime: CompositionState = { phase: "idle", baseline: null, timer: undefined };
-  const callbacks = { flushComposition: () => {}, dismissSelectionToolbar: () => {} };
+  const callbacks = { editorId: Symbol("test"), flushComposition: () => {}, dismissSelectionToolbar: () => {} };
+  const dispatcher = new KeymapDispatcher(DEFAULT_DESKTOP_KEYMAP);
+  const scopeRegistry = new FocusScopeRegistry<KeyDispatchScopeData>();
+  const vimHost = new DesktopVimHost({ enabled: false, onFocusRegion: () => false });
+  const platform = process.platform === "darwin" ? "mac" : "other";
+  const runLineKey = (view: EditorView, event: KeyboardEvent, props: LineEditorProps): boolean =>
+    dispatchDesktopKeyDown(event, {
+      dispatcher,
+      platform,
+      vimHost,
+      scopeRegistry,
+      overlayOpen: false,
+      inNativeInput: false,
+      closing: false,
+      hasActiveWorkspace: true,
+      regionScope: { id: "pane", data: { getKeyContext: () => ({ focusRegion: "main" }) } },
+      activeTarget: createLineEditorFocusTarget(view, ime, callbacks, () => ({ props })),
+      dispatchGlobalCommand: () => false,
+    }) === "handled";
 
   const dispatched: LineAction[] = [];
   const baseProps: LineEditorProps = {
@@ -960,51 +982,21 @@ test("read-only field label routes row deletion and undo shortcuts while blockin
   // Ctrl+Shift+Backspace (delete item) and Ctrl+Z (undo) still route on a read-only label.
   const mod = process.platform === "darwin" ? { metaKey: true } : { ctrlKey: true };
   strictEqual(
-    handleLineKeyDown(
-      makeView(3),
-      makeKey({ key: "Backspace", code: "Backspace", ...mod, shiftKey: true }),
-      baseProps,
-      ime,
-      callbacks,
-    ),
+    runLineKey(makeView(3), makeKey({ key: "Backspace", code: "Backspace", ...mod, shiftKey: true }), baseProps),
     true,
   );
-  strictEqual(
-    handleLineKeyDown(makeView(3), makeKey({ key: "z", code: "KeyZ", ...mod }), baseProps, ime, callbacks),
-    true,
-  );
+  strictEqual(runLineKey(makeView(3), makeKey({ key: "z", code: "KeyZ", ...mod }), baseProps), true);
 
   // With row selection active, Backspace and Delete route to selection deletion.
   const selectedProps: LineEditorProps = { ...baseProps, hasRowSelection: true };
-  strictEqual(
-    handleLineKeyDown(makeView(3), makeKey({ key: "Backspace", code: "Backspace" }), selectedProps, ime, callbacks),
-    true,
-  );
-  strictEqual(
-    handleLineKeyDown(makeView(3), makeKey({ key: "Delete", code: "Delete" }), selectedProps, ime, callbacks),
-    true,
-  );
+  strictEqual(runLineKey(makeView(3), makeKey({ key: "Backspace", code: "Backspace" }), selectedProps), true);
+  strictEqual(runLineKey(makeView(3), makeKey({ key: "Delete", code: "Delete" }), selectedProps), true);
   deepStrictEqual(dispatched, ["outline.deleteNode", "outline.undo", "outline.backspaceStart", "outline.deleteEnd"]);
 
   // Without row selection, caret-local Backspace at start, Delete at end, and Enter are blocked without dispatching.
   dispatched.length = 0;
-  strictEqual(
-    handleLineKeyDown(makeView(1), makeKey({ key: "Backspace", code: "Backspace" }), baseProps, ime, callbacks),
-    true,
-  );
-  strictEqual(
-    handleLineKeyDown(
-      makeView(doc.content.size - 1),
-      makeKey({ key: "Delete", code: "Delete" }),
-      baseProps,
-      ime,
-      callbacks,
-    ),
-    true,
-  );
-  strictEqual(
-    handleLineKeyDown(makeView(3), makeKey({ key: "Enter", code: "Enter" }), baseProps, ime, callbacks),
-    true,
-  );
+  strictEqual(runLineKey(makeView(1), makeKey({ key: "Backspace", code: "Backspace" }), baseProps), true);
+  strictEqual(runLineKey(makeView(doc.content.size - 1), makeKey({ key: "Delete", code: "Delete" }), baseProps), true);
+  strictEqual(runLineKey(makeView(3), makeKey({ key: "Enter", code: "Enter" }), baseProps), true);
   deepStrictEqual(dispatched, []);
 });

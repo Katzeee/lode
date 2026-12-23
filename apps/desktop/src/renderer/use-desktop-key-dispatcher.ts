@@ -1,8 +1,8 @@
-// Purpose: Runs the single global keydown and copy dispatcher, routing global commands and delegating active surface shortcuts through FocusScopeRegistry.
+// Purpose: Hosts the single capture-phase desktop window keydown & copy dispatcher over ConditionalKeymap, FocusScopeRegistry, and DesktopVimHost.
 
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import type { Workspace } from "@lode/core";
-import { isComposingEvent, type FocusScopeRegistry } from "@cairn/input";
+import { KeymapDispatcher, type FocusScopeRegistry } from "@cairn/input";
 import type { ResolvedScopeCommandTarget, SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand, isRegistryCommandId } from "./commands/registry.ts";
 import {
@@ -11,7 +11,10 @@ import {
   type CommandTarget,
   type CommandViewContext,
 } from "./commands/types.ts";
-import { matchCommand } from "./keybindings.ts";
+import { dispatchDesktopKeyDown, type ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
+import { currentPlatform, type DesktopActionId } from "./keybindings.ts";
+import { useActiveDesktopKeymap } from "./user-keybindings.ts";
+import type { DesktopVimHost } from "./vim-host.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 const INTERACTIVE_CONTROL_SELECTOR = [
@@ -51,7 +54,10 @@ type Options = Readonly<{
   sessions: WorkspaceSessions | undefined;
   activeWorkspace: Workspace | undefined;
   closing: boolean;
+  anyModalOpen: boolean;
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
+  vimHost: DesktopVimHost;
+  resolveFocusTarget: (domTarget: HTMLElement | null) => ActiveFocusTarget | undefined;
   resolveActiveCommandTarget: () => ResolvedScopeCommandTarget;
   buildContext: (
     target: CommandTarget,
@@ -62,66 +68,88 @@ type Options = Readonly<{
   onCloseCommandLine: () => void;
 }>;
 
-export function useGlobalShortcuts({
+export function useDesktopKeyDispatcher({
   sessions,
   activeWorkspace,
   closing,
+  anyModalOpen,
   scopeRegistry,
+  vimHost,
+  resolveFocusTarget,
   resolveActiveCommandTarget,
   buildContext,
   onToggleCommandLine,
   onCloseCommandLine,
 }: Options): void {
+  const activeKeymap = useActiveDesktopKeymap();
+  const dispatcher = useMemo(() => new KeymapDispatcher(activeKeymap), []);
+
+  useEffect(() => {
+    dispatcher.setKeymap(activeKeymap);
+  }, [activeKeymap, dispatcher]);
+
+  useEffect(() => {
+    if (anyModalOpen) {
+      dispatcher.reset();
+    }
+  }, [anyModalOpen, dispatcher]);
+
   useEffect(() => {
     if (sessions === undefined) {
       return;
     }
+    const onBlur = () => dispatcher.reset();
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || isComposingEvent(event)) {
-        return;
-      }
       const target = event.target instanceof HTMLElement ? event.target : null;
-      const inDialog = target?.closest('[role="dialog"]') !== null;
-      const inInput = target !== null && target.matches("input, textarea");
+      const inOverlayDom = target?.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null;
+      const inNativeInput = target !== null && target.matches("input, textarea");
+      const activeTarget = inOverlayDom || inNativeInput ? undefined : resolveFocusTarget(target);
+      const regionScope = scopeRegistry
+        .getActivePath()
+        .find((scope) => scope.layer !== "overlay" && scope.data !== undefined);
 
-      const globalCmd = matchCommand(event, "global");
-      if (globalCmd === "command.openLine") {
-        event.preventDefault();
-        onToggleCommandLine();
-        return;
-      }
-      if (globalCmd !== undefined && (!inDialog || globalCmd === "nav.search") && activeWorkspace !== undefined) {
-        if (globalCmd === "nav.search") {
+      const dispatchGlobalCommand = (action: DesktopActionId): boolean => {
+        if (action === "command.openLine") {
+          onToggleCommandLine();
+          return true;
+        }
+        if (activeWorkspace === undefined) {
+          return false;
+        }
+        if (action === "nav.search") {
           onCloseCommandLine();
         }
-        const resolved = resolveActiveCommandTarget();
-        const ctx = buildContext(resolved.target, resolved.replica, resolved.view);
-        if (isRegistryCommandId(globalCmd) && executeRegistryCommand(globalCmd, ctx)) {
-          event.preventDefault();
-        }
-        return;
-      }
-
-      if (closing || inDialog || inInput || activeWorkspace === undefined) {
-        return;
-      }
-
-      // Non-textbox focus (blurred selection, surface containers, or body) routes directly through
-      // the active FocusScopeRegistry chain, sharing the exact same scope handler as focused editors.
-      if (!isInteractiveControlTarget(target)) {
-        if (scopeRegistry.dispatchKeyDown(event)) {
-          event.preventDefault();
-          return;
-        }
-        const historyCmd = matchCommand(event, "outline");
-        if (historyCmd === "outline.undo" || historyCmd === "outline.redo") {
+        if (action === "outline.undo" || action === "outline.redo") {
           const historyReplica = scopeRegistry.findInActivePath((scope) => scope.data?.getReplica?.());
-          if (executeRegistryCommand(historyCmd, buildContext(GLOBAL_COMMAND_TARGET, historyReplica))) {
-            event.preventDefault();
-          }
+          return executeRegistryCommand(action, buildContext(GLOBAL_COMMAND_TARGET, historyReplica));
         }
+        if (!isRegistryCommandId(action)) {
+          return false;
+        }
+        const resolved = resolveActiveCommandTarget();
+        return executeRegistryCommand(action, buildContext(resolved.target, resolved.replica, resolved.view));
+      };
+
+      const outcome = dispatchDesktopKeyDown(event, {
+        dispatcher,
+        platform: currentPlatform,
+        vimHost,
+        scopeRegistry,
+        overlayOpen: anyModalOpen || inOverlayDom,
+        inNativeInput,
+        closing,
+        hasActiveWorkspace: activeWorkspace !== undefined,
+        activeTarget,
+        regionScope,
+        dispatchGlobalCommand,
+      });
+
+      if (outcome === "handled") {
+        event.preventDefault();
+        event.stopPropagation();
       }
     };
+
     const onCopy = (event: ClipboardEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null;
       if (
@@ -133,20 +161,27 @@ export function useGlobalShortcuts({
         scopeRegistry.findInActivePath((scope) => (scope.data?.copySelectedRows?.(event) === true ? true : undefined));
       }
     };
-    window.addEventListener("keydown", onKeyDown);
+
+    window.addEventListener("keydown", onKeyDown, true);
+    window.addEventListener("blur", onBlur);
     window.addEventListener("copy", onCopy);
     return () => {
-      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+      window.removeEventListener("blur", onBlur);
       window.removeEventListener("copy", onCopy);
     };
   }, [
     activeWorkspace,
+    anyModalOpen,
     buildContext,
     closing,
+    dispatcher,
     onCloseCommandLine,
     onToggleCommandLine,
     resolveActiveCommandTarget,
+    resolveFocusTarget,
     scopeRegistry,
     sessions,
+    vimHost,
   ]);
 }

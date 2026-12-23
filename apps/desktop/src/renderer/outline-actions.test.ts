@@ -26,7 +26,11 @@ import { executeRegistryCommand } from "./commands/registry.ts";
 import type { CommandContext, RegistryCommandId } from "./commands/types.ts";
 import { lineDocument, lineSchema } from "./line-document.ts";
 import type { CompositionState, LineEditorProps } from "./line-editor-events.ts";
-import { handleLineKeyDown } from "./line-shortcuts.ts";
+import { FocusScopeRegistry, KeymapDispatcher } from "@cairn/input";
+import { dispatchDesktopKeyDown, type KeyDispatchScopeData } from "./desktop-key-dispatcher.ts";
+import { DEFAULT_DESKTOP_KEYMAP } from "./keybindings.ts";
+import { createLineEditorFocusTarget } from "./line-shortcuts.ts";
+import { DesktopVimHost } from "./vim-host.ts";
 import { runDraftAction, runOutlineAction, runWorkspaceHistory, type ActionContext } from "./outline-actions.ts";
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
 import {
@@ -461,7 +465,25 @@ test("focused draft blocks undo/redo once window enters closing, while an open r
     } as KeyboardEvent;
     const redoKey = { ...undoKey, shiftKey: true } as KeyboardEvent;
     const ime: CompositionState = { phase: "idle", baseline: null, timer: undefined };
-    const callbacks = { flushComposition: () => {}, dismissSelectionToolbar: () => {} };
+    const callbacks = { editorId: Symbol("test"), flushComposition: () => {}, dismissSelectionToolbar: () => {} };
+    const dispatcher = new KeymapDispatcher(DEFAULT_DESKTOP_KEYMAP);
+    const scopeRegistry = new FocusScopeRegistry<KeyDispatchScopeData>();
+    const vimHost = new DesktopVimHost({ enabled: false, onFocusRegion: () => false });
+    const platform = process.platform === "darwin" ? "mac" : "other";
+    const runLineKey = (event: KeyboardEvent, props: LineEditorProps): boolean =>
+      dispatchDesktopKeyDown(event, {
+        dispatcher,
+        platform,
+        vimHost,
+        scopeRegistry,
+        overlayOpen: false,
+        inNativeInput: false,
+        closing,
+        hasActiveWorkspace: true,
+        regionScope: { id: "pane", data: { getKeyContext: () => ({ focusRegion: "main" }) } },
+        activeTarget: createLineEditorFocusTarget(view, ime, callbacks, () => ({ props })),
+        dispatchGlobalCommand: () => false,
+      }) === "handled";
 
     let closing = true;
     const draftProps = (): LineEditorProps => ({
@@ -482,8 +504,8 @@ test("focused draft blocks undo/redo once window enters closing, while an open r
     });
 
     // While closing, Undo/Redo on a focused draft are consumed without mutating the workspace.
-    strictEqual(handleLineKeyDown(view, undoKey, draftProps(), ime, callbacks), true);
-    strictEqual(handleLineKeyDown(view, redoKey, draftProps(), ime, callbacks), true);
+    strictEqual(runLineKey(undoKey, draftProps()), true);
+    strictEqual(runLineKey(redoKey, draftProps()), true);
     deepStrictEqual(workspace.version(), versionBeforeClose);
     deepStrictEqual(
       workspace.readOutline(home).rows.map((row) => plainText(row.name)),
@@ -503,12 +525,12 @@ test("focused draft blocks undo/redo once window enters closing, while an open r
         return false;
       },
     };
-    strictEqual(handleLineKeyDown(view, undoKey, readOnlyLabelProps, ime, callbacks), true);
+    strictEqual(runLineKey(undoKey, readOnlyLabelProps), true);
     deepStrictEqual(
       workspace.readOutline(home).rows.map((row) => plainText(row.name)),
       [""],
     );
-    strictEqual(handleLineKeyDown(view, redoKey, readOnlyLabelProps, ime, callbacks), true);
+    strictEqual(runLineKey(redoKey, readOnlyLabelProps), true);
     deepStrictEqual(
       workspace.readOutline(home).rows.map((row) => plainText(row.name)),
       ["Created"],

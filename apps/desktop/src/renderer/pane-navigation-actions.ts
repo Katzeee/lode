@@ -11,6 +11,7 @@ import {
   resolvePaneTabTarget,
   resolvePaneVerticalTarget,
   type PaneAuxSite,
+  type PaneAuxSiteKind,
   type PaneNavigationModel,
   type PaneNavLane,
 } from "./pane-navigation.ts";
@@ -84,10 +85,20 @@ export function selectAllRowsInPane(
   return selectAllInPane(current, model, key);
 }
 
+export type PaneSiteHandlers = Readonly<{
+  getKind: () => PaneAuxSiteKind;
+  isClosing: () => boolean;
+  canEnterInsert: () => boolean;
+  canRemove: () => boolean;
+  activate: () => boolean;
+  enterInsert: () => boolean;
+  remove: () => boolean;
+}>;
+
 export class PaneSiteRegistry {
   readonly views = new Map<string, RegisteredPaneView>();
   readonly auxSites = new Map<string, PaneAuxSite>();
-  readonly #activators = new Map<string, () => boolean>();
+  readonly #handlers = new Map<string, PaneSiteHandlers>();
   #nextOrder = 0;
 
   readonly syncView = (view: Omit<RegisteredPaneView, "order">): void => {
@@ -106,19 +117,21 @@ export class PaneSiteRegistry {
 
   readonly unregisterAuxSite = (siteKey: string): void => {
     this.auxSites.delete(siteKey);
-    this.#activators.delete(siteKey);
+    this.#handlers.delete(siteKey);
   };
 
-  readonly registerSiteActivator = (siteKey: string, activate: () => boolean): (() => void) => {
-    this.#activators.set(siteKey, activate);
+  readonly registerSiteHandlers = (siteKey: string, handlers: PaneSiteHandlers): (() => void) => {
+    this.#handlers.set(siteKey, handlers);
     return () => {
-      if (this.#activators.get(siteKey) === activate) {
-        this.#activators.delete(siteKey);
+      if (this.#handlers.get(siteKey) === handlers) {
+        this.#handlers.delete(siteKey);
       }
     };
   };
 
-  readonly activateSite = (siteKey: string): boolean => this.#activators.get(siteKey)?.() ?? false;
+  readonly getSiteHandlers = (siteKey: string): PaneSiteHandlers | undefined => this.#handlers.get(siteKey);
+
+  readonly activateSite = (siteKey: string): boolean => this.#handlers.get(siteKey)?.activate() ?? false;
 
   readonly getModel = (): PaneNavigationModel => buildOrderedPaneModel(this.views, this.auxSites);
 
@@ -218,7 +231,12 @@ export function runPaneHorizontalNavigation(
   fromPathKey: string,
   direction: "left" | "right",
 ): boolean {
-  const target = resolvePaneLinearNeighbor(rt.model, fromPathKey, direction === "left" ? "prev" : "next");
+  const target = resolvePaneLinearNeighbor(
+    rt.model,
+    fromPathKey,
+    direction === "left" ? "prev" : "next",
+    rt.getSideRow?.(),
+  );
   if (target === undefined) {
     return false;
   }

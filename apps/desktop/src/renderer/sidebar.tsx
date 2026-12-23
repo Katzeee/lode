@@ -117,7 +117,6 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
       handleRef={sidebarScope.handleRef}
       navRef={sidebarScope.navRef}
       onFocusCapture={sidebarScope.onFocusCapture}
-      onKeyDown={sidebarScope.onKeyDown}
       onOpenChange={sidebarScope.setNavOpen}
       open={sidebarScope.navOpen}
     >

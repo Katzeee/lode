@@ -1,8 +1,7 @@
 // Purpose: Pure keyboard navigation resolver for the sidebar tree and DOM item lookup helpers shared by WorkspaceSidebar.
 
-import type { KeyEventLike } from "@cairn/input";
 import type { RegistryCommandId } from "./commands/types.ts";
-import { matchCommand } from "./keybindings.ts";
+import type { DesktopActionId } from "./keybindings.ts";
 
 export type SidebarKeyState = Readonly<{
   index: number;
@@ -17,42 +16,36 @@ export type SidebarNavAction =
   | Readonly<{ kind: "toggleExpand"; expand: boolean }>
   | Readonly<{ kind: "focusParent" }>
   | Readonly<{ kind: "focusMain" }>
+  | Readonly<{ kind: "activate" }>
   | Readonly<{ kind: "executeCommand"; command: RegistryCommandId }>;
 
-/** Resolves keyboard navigation and shortcut commands inside the Sidebar region without DOM dependencies. */
-export function resolveSidebarKeyAction(event: KeyEventLike, state: SidebarKeyState): SidebarNavAction | undefined {
+/** Resolves a semantic DesktopActionId inside the Sidebar region without DOM dependencies. */
+export function resolveSidebarAction(action: DesktopActionId, state: SidebarKeyState): SidebarNavAction | undefined {
   const { index, count, expandable, expanded, hasParent } = state;
-  const unmodified = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
-  if (unmodified) {
-    switch (event.key) {
-      case "ArrowDown":
-        return index >= 0 && index + 1 < count ? { kind: "focusIndex", index: index + 1 } : undefined;
-      case "ArrowUp":
-        return index > 0 ? { kind: "focusIndex", index: index - 1 } : undefined;
-      case "Home":
-        return count > 0 ? { kind: "focusIndex", index: 0 } : undefined;
-      case "End":
-        return count > 0 ? { kind: "focusIndex", index: count - 1 } : undefined;
-      case "ArrowRight":
-        if (expandable && !expanded) {
-          return { kind: "toggleExpand", expand: true };
-        }
-        return expandable && expanded && index + 1 < count ? { kind: "focusIndex", index: index + 1 } : undefined;
-      case "ArrowLeft":
-        if (expandable && expanded) {
-          return { kind: "toggleExpand", expand: false };
-        }
-        return hasParent ? { kind: "focusParent" } : undefined;
-      case "Escape":
-        return { kind: "focusMain" };
-      default:
-        break;
-    }
-  }
-  const outlineCmd = matchCommand(event, "outline");
-  return outlineCmd === "outline.deleteNode" || outlineCmd === "outline.undo" || outlineCmd === "outline.redo"
-    ? { kind: "executeCommand", command: outlineCmd }
-    : undefined;
+  const resolvers: Partial<Record<DesktopActionId, () => SidebarNavAction | undefined>> = {
+    "sidebar.moveDown": () => (index >= 0 && index + 1 < count ? { kind: "focusIndex", index: index + 1 } : undefined),
+    "sidebar.moveUp": () => (index > 0 ? { kind: "focusIndex", index: index - 1 } : undefined),
+    "sidebar.moveFirst": () => (count > 0 ? { kind: "focusIndex", index: 0 } : undefined),
+    "sidebar.moveLast": () => (count > 0 ? { kind: "focusIndex", index: count - 1 } : undefined),
+    "sidebar.expand": () =>
+      expandable && !expanded
+        ? { kind: "toggleExpand", expand: true }
+        : expandable && expanded && index + 1 < count
+          ? { kind: "focusIndex", index: index + 1 }
+          : undefined,
+    "sidebar.collapse": () =>
+      expandable && expanded
+        ? { kind: "toggleExpand", expand: false }
+        : hasParent
+          ? { kind: "focusParent" }
+          : undefined,
+    "sidebar.focusMain": () => ({ kind: "focusMain" }),
+    "sidebar.activate": () => ({ kind: "activate" }),
+    "sidebar.deleteNode": () => ({ kind: "executeCommand", command: "outline.deleteNode" }),
+    "outline.undo": () => ({ kind: "executeCommand", command: "outline.undo" }),
+    "outline.redo": () => ({ kind: "executeCommand", command: "outline.redo" }),
+  };
+  return resolvers[action]?.();
 }
 
 const SIDEBAR_ITEM_SELECTOR =

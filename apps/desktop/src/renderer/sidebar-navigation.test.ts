@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { FocusScopeRegistry, type KeyEventLike } from "@cairn/input";
+import { FocusScopeRegistry, type KeyContext, type KeyEventLike } from "@cairn/input";
 import {
   focusNextScopeRegion,
   focusScopeRegion,
@@ -10,7 +10,20 @@ import {
   type SurfaceScopeData,
 } from "./command-host-types.ts";
 import { GLOBAL_COMMAND_TARGET, type CommandTarget } from "./commands/types.ts";
-import { resolveSidebarKeyAction } from "./sidebar-navigation.ts";
+import { DEFAULT_DESKTOP_KEYMAP } from "./keybindings.ts";
+import { resolveSidebarAction, type SidebarKeyState } from "./sidebar-navigation.ts";
+
+const SIDEBAR_STACK: readonly KeyContext[] = [
+  { workspace: true, overlayOpen: false, vimEnabled: false, vimPending: false },
+  { focusRegion: "sidebar" },
+  { focusTarget: "sidebar-item" },
+];
+
+function resolveSidebarKey(event: KeyEventLike, state: SidebarKeyState) {
+  const platform = process.platform === "darwin" ? "mac" : "other";
+  const match = DEFAULT_DESKTOP_KEYMAP.resolve([event], SIDEBAR_STACK, platform);
+  return match.status === "matched" ? resolveSidebarAction(match.action, state) : undefined;
+}
 
 const key = (k: string, mods: Partial<KeyEventLike> = {}): KeyEventLike => ({
   key: k,
@@ -24,7 +37,7 @@ const key = (k: string, mods: Partial<KeyEventLike> = {}): KeyEventLike => ({
 describe("Sidebar keyboard tree navigation", () => {
   it("moves vertically, jumps Home/End, expands/collapses or moves to parent/child on Left/Right, and returns to Main on Escape", () => {
     assert.deepEqual(
-      resolveSidebarKeyAction(key("ArrowDown"), {
+      resolveSidebarKey(key("ArrowDown"), {
         index: 0,
         count: 4,
         expandable: false,
@@ -34,7 +47,7 @@ describe("Sidebar keyboard tree navigation", () => {
       { kind: "focusIndex", index: 1 },
     );
     assert.equal(
-      resolveSidebarKeyAction(key("ArrowDown"), {
+      resolveSidebarKey(key("ArrowDown"), {
         index: 3,
         count: 4,
         expandable: false,
@@ -44,7 +57,7 @@ describe("Sidebar keyboard tree navigation", () => {
       undefined,
     );
     assert.deepEqual(
-      resolveSidebarKeyAction(key("ArrowUp"), {
+      resolveSidebarKey(key("ArrowUp"), {
         index: 2,
         count: 4,
         expandable: false,
@@ -54,7 +67,7 @@ describe("Sidebar keyboard tree navigation", () => {
       { kind: "focusIndex", index: 1 },
     );
     assert.deepEqual(
-      resolveSidebarKeyAction(key("Home"), {
+      resolveSidebarKey(key("Home"), {
         index: 3,
         count: 4,
         expandable: false,
@@ -64,12 +77,12 @@ describe("Sidebar keyboard tree navigation", () => {
       { kind: "focusIndex", index: 0 },
     );
     assert.deepEqual(
-      resolveSidebarKeyAction(key("End"), { index: 0, count: 4, expandable: false, expanded: false, hasParent: false }),
+      resolveSidebarKey(key("End"), { index: 0, count: 4, expandable: false, expanded: false, hasParent: false }),
       { kind: "focusIndex", index: 3 },
     );
     // ArrowRight expands a collapsed branch, then steps into its first child when already expanded.
     assert.deepEqual(
-      resolveSidebarKeyAction(key("ArrowRight"), {
+      resolveSidebarKey(key("ArrowRight"), {
         index: 1,
         count: 4,
         expandable: true,
@@ -79,7 +92,7 @@ describe("Sidebar keyboard tree navigation", () => {
       { kind: "toggleExpand", expand: true },
     );
     assert.deepEqual(
-      resolveSidebarKeyAction(key("ArrowRight"), {
+      resolveSidebarKey(key("ArrowRight"), {
         index: 1,
         count: 4,
         expandable: true,
@@ -90,7 +103,7 @@ describe("Sidebar keyboard tree navigation", () => {
     );
     // ArrowLeft collapses an expanded branch, or jumps to the parent branch when collapsed/leaf.
     assert.deepEqual(
-      resolveSidebarKeyAction(key("ArrowLeft"), {
+      resolveSidebarKey(key("ArrowLeft"), {
         index: 1,
         count: 4,
         expandable: true,
@@ -100,7 +113,7 @@ describe("Sidebar keyboard tree navigation", () => {
       { kind: "toggleExpand", expand: false },
     );
     assert.deepEqual(
-      resolveSidebarKeyAction(key("ArrowLeft"), {
+      resolveSidebarKey(key("ArrowLeft"), {
         index: 2,
         count: 4,
         expandable: false,
@@ -110,7 +123,7 @@ describe("Sidebar keyboard tree navigation", () => {
       { kind: "focusParent" },
     );
     assert.deepEqual(
-      resolveSidebarKeyAction(key("Escape"), {
+      resolveSidebarKey(key("Escape"), {
         index: 1,
         count: 4,
         expandable: false,
@@ -122,7 +135,7 @@ describe("Sidebar keyboard tree navigation", () => {
     // Mod+Shift+Backspace, Mod+Z, and Mod+Shift+Z route through the Command Registry on the sidebar workspace.
     const mod = process.platform === "darwin" ? { metaKey: true } : { ctrlKey: true };
     assert.deepEqual(
-      resolveSidebarKeyAction(key("Backspace", { ...mod, shiftKey: true }), {
+      resolveSidebarKey(key("Backspace", { ...mod, shiftKey: true }), {
         index: 1,
         count: 4,
         expandable: false,
@@ -132,7 +145,7 @@ describe("Sidebar keyboard tree navigation", () => {
       { kind: "executeCommand", command: "outline.deleteNode" },
     );
     assert.deepEqual(
-      resolveSidebarKeyAction(key("z", mod), {
+      resolveSidebarKey(key("z", mod), {
         index: 1,
         count: 4,
         expandable: false,
@@ -142,7 +155,7 @@ describe("Sidebar keyboard tree navigation", () => {
       { kind: "executeCommand", command: "outline.undo" },
     );
     assert.deepEqual(
-      resolveSidebarKeyAction(key("z", { ...mod, shiftKey: true }), {
+      resolveSidebarKey(key("z", { ...mod, shiftKey: true }), {
         index: 1,
         count: 4,
         expandable: false,

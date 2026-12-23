@@ -1,6 +1,6 @@
-// Purpose: Registers any non-row Pane auxiliary site (field controls, virtual drafts, hidden-field strips, optional-field menus, and supertag chips) with stable focus, single primary-action activation, and unified Vim/normal keyboard routing.
+// Purpose: Declaratively registers any non-row Pane auxiliary site (field controls, virtual drafts, hidden-field strips, optional-field menus, and supertag chips) with stable focus and semantic action handlers (zero component-level keydown branching).
 
-import { useLayoutEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { useCommandHost } from "./command-host-context.tsx";
 import { usePaneViewParent } from "./focus-scope.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
@@ -23,11 +23,11 @@ export type PaneSiteHostProps = Readonly<{
   delegatesFocus?: boolean;
   /** Optional custom focus handler (e.g. virtual draft auto-activating its LineEditor outside Vim Normal mode). */
   onFocusSite?: (focusDefault: () => void) => void;
-  /** Activates this site (`Enter` in Vim Normal, `Space`/`Enter` on standalone checkboxes, or native button activation). */
+  /** Semantic activation (`site.activate` in Vim Normal or native button click). */
   onActivate?: () => boolean | void;
-  /** Enters inline text insertion (`i`/`a`/`I`/`A`/`o`/`O`/`Enter` in Vim Normal on draft or field placeholder). */
+  /** Semantic inline text-insert entry (`site.enterInsert` on virtual draft or field placeholder). */
   onEnterInsert?: () => void;
-  /** Removes this item (`x` in Vim Normal, `Backspace`/`Delete` in non-Vim mode). */
+  /** Semantic item removal (`site.remove` via `x` in Vim Normal or `Backspace`/`Delete` in non-Vim mode). */
   onRemove?: () => void;
   children: ReactNode;
 }>;
@@ -45,34 +45,13 @@ export function PaneSiteHost({
 }: PaneSiteHostProps) {
   const host = useCommandHost();
   const pane = useNodeTreePane();
-  const {
-    syncAuxSite,
-    unregisterAuxSite,
-    registerSiteActivator,
-    focusController,
-    onSiteFocus,
-    navigateVertical,
-    navigateHorizontal,
-    navigateTab,
-  } = pane;
+  const { syncAuxSite, unregisterAuxSite, registerSiteHandlers, focusController, onSiteFocus } = pane;
   const wrapperRef = useRef<HTMLDivElement & HTMLSpanElement>(null);
-  const callbacksRef = useRef({ closing, onFocusSite, onActivate, onEnterInsert, onRemove });
-  callbacksRef.current = { closing, onFocusSite, onActivate, onEnterInsert, onRemove };
+  const stateRef = useRef({ kind: site.kind, closing, onFocusSite, onActivate, onEnterInsert, onRemove });
+  stateRef.current = { kind: site.kind, closing, onFocusSite, onActivate, onEnterInsert, onRemove };
   const { siteKey } = site;
 
   syncAuxSite(site);
-
-  const triggerEnterInsert = (): boolean => {
-    const cb = callbacksRef.current;
-    if (cb.closing || cb.onEnterInsert === undefined) {
-      return false;
-    }
-    cb.onEnterInsert();
-    if (host.vimHost.enabled) {
-      host.vimHost.controller.forceMode("insert");
-    }
-    return true;
-  };
 
   useLayoutEffect(() => {
     if (delegatesFocus) {
@@ -82,41 +61,62 @@ export function PaneSiteHost({
       wrapperRef.current?.querySelector<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR)?.focus();
     };
     return focusController.register(siteKey, undefined, () => {
-      if (callbacksRef.current.onFocusSite !== undefined) {
-        callbacksRef.current.onFocusSite(focusDefault);
+      if (stateRef.current.onFocusSite !== undefined) {
+        stateRef.current.onFocusSite(focusDefault);
         return;
       }
       focusDefault();
     });
   }, [delegatesFocus, focusController, siteKey]);
 
-  const activateControl = (): boolean => {
-    const cb = callbacksRef.current;
-    if (cb.closing) {
-      return false;
-    }
-    if (cb.onEnterInsert !== undefined) {
-      cb.onEnterInsert();
-      if (host.vimHost.enabled && host.vimHost.getState().pendingExecution === undefined) {
+  useLayoutEffect(() => {
+    const enterInsert = (): boolean => {
+      const current = stateRef.current;
+      if (current.closing || current.onEnterInsert === undefined) {
+        return false;
+      }
+      current.onEnterInsert();
+      if (host.vimHost.enabled && host.vimHost.getMode() !== "insert") {
         host.vimHost.controller.forceMode("insert");
       }
       return true;
-    }
-    if (cb.onActivate !== undefined) {
-      return cb.onActivate() !== false;
-    }
-    const target = wrapperRef.current?.querySelector<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR);
-    if (target === null || target === undefined) {
-      return false;
-    }
-    target.click();
-    return true;
-  };
-
-  useLayoutEffect(
-    () => registerSiteActivator(siteKey, activateControl),
-    [host.vimHost, registerSiteActivator, siteKey],
-  );
+    };
+    const activate = (): boolean => {
+      const current = stateRef.current;
+      if (current.closing) {
+        return false;
+      }
+      if (current.onEnterInsert !== undefined) {
+        return enterInsert();
+      }
+      if (current.onActivate !== undefined) {
+        return current.onActivate() !== false;
+      }
+      const target = wrapperRef.current?.querySelector<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR);
+      if (target === null || target === undefined) {
+        return false;
+      }
+      target.click();
+      return true;
+    };
+    const remove = (): boolean => {
+      const current = stateRef.current;
+      if (current.closing || current.onRemove === undefined) {
+        return false;
+      }
+      current.onRemove();
+      return true;
+    };
+    return registerSiteHandlers(siteKey, {
+      getKind: () => stateRef.current.kind,
+      isClosing: () => stateRef.current.closing,
+      canEnterInsert: () => !stateRef.current.closing && stateRef.current.onEnterInsert !== undefined,
+      canRemove: () => !stateRef.current.closing && stateRef.current.onRemove !== undefined,
+      activate,
+      enterInsert,
+      remove,
+    });
+  }, [host.vimHost, registerSiteHandlers, siteKey]);
 
   useLayoutEffect(
     () => () => {
@@ -132,97 +132,12 @@ export function PaneSiteHost({
     onSiteFocus(siteKey);
   };
 
-  const handleKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
-    if (event.defaultPrevented || event.nativeEvent.isComposing) {
-      return;
-    }
-    const target = event.target instanceof HTMLElement ? event.target : null;
-    if (target !== null && target.closest("[data-pane-site]") !== wrapperRef.current) {
-      return;
-    }
-    if (
-      target !== null &&
-      (target.matches('input, textarea, [role="textbox"]') ||
-        target.closest('[role="dialog"], [role="listbox"], [role="menu"]') !== null)
-    ) {
-      return;
-    }
-
-    const cb = callbacksRef.current;
-    const noMods = !event.ctrlKey && !event.metaKey && !event.altKey;
-    if (host.vimHost.enabled) {
-      if (!cb.closing && host.vimHost.getMode() === "normal" && noMods) {
-        if (
-          cb.onEnterInsert !== undefined &&
-          (event.key === "i" ||
-            event.key === "a" ||
-            event.key === "I" ||
-            event.key === "A" ||
-            event.key === "o" ||
-            event.key === "O")
-        ) {
-          event.preventDefault();
-          event.stopPropagation();
-          triggerEnterInsert();
-          return;
-        }
-        if (site.kind === "checkbox" && event.key === " ") {
-          // Let Base UI's native WAI-ARIA APG Space handler toggle the checkbox once on keydown+keyup.
-          return;
-        }
-        if (cb.onRemove !== undefined && event.key === "x") {
-          event.preventDefault();
-          event.stopPropagation();
-          cb.onRemove();
-          return;
-        }
-      }
-      const outerSurface = host.scopeRegistry.findInActivePath((scope) => scope.data?.vimSurface);
-      if (host.vimHost.handleKeyDown(event.nativeEvent, { outer: outerSurface })) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-    }
-
-    if (!noMods) {
-      return;
-    }
-    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-      if (navigateVertical(siteKey, event.key === "ArrowUp" ? "up" : "down", { start: 0, end: 0 })) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      return;
-    }
-    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      if (navigateHorizontal(siteKey, event.key === "ArrowLeft" ? "left" : "right")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      return;
-    }
-    if (event.key === "Tab") {
-      if (navigateTab(siteKey, event.shiftKey ? "prev" : "next")) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-      return;
-    }
-    if ((event.key === "Backspace" || event.key === "Delete") && cb.onRemove !== undefined && !cb.closing) {
-      event.preventDefault();
-      event.stopPropagation();
-      cb.onRemove();
-    }
-  };
-
   const Tag = inline ? "span" : "div";
   return (
     <Tag
       className={inline ? "lode-site-host-inline" : undefined}
       data-pane-site={siteKey}
       onFocusCapture={handleFocusCapture}
-      onKeyDownCapture={handleKeyDown}
       ref={wrapperRef}
     >
       {children}

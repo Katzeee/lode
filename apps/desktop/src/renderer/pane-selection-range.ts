@@ -1,7 +1,9 @@
 // Purpose: Pure Pane-scoped range walking, Shift+Arrow stepping, click selection, and reconciliation built on resolvePaneVerticalTarget.
 
+import type { MouseEvent as ReactMouseEvent } from "react";
 import type { Workspace } from "@lode/core";
 import { setItemSelection } from "@cairn/input";
+import type { FocusController } from "./focus-controller.ts";
 import {
   clearSelection,
   hasSelection,
@@ -206,6 +208,54 @@ export function updateContextMenuAnchor(current: OutlineSelection, pathKey: stri
 export function applyRowFocusSelection(current: OutlineSelection, pathKey: string): OutlineSelection {
   const paths = selectionPaths(current);
   return setCursor(paths.size > 0 && !paths.has(pathKey) ? clearSelection(current) : current, { itemKey: pathKey });
+}
+
+export function dismissTextCaret(): void {
+  if (document.activeElement instanceof HTMLElement && document.activeElement.closest('[role="textbox"]') !== null) {
+    document.activeElement.blur();
+  }
+  window.getSelection()?.removeAllRanges();
+}
+
+/** Handles left-button row mousedown, applying Shift/Cmd selection modifiers and activating the Pane. */
+export function handlePaneRowMouseDown(
+  args: Readonly<{
+    replica: Workspace;
+    model: PaneNavigationModel;
+    row: TreeRow;
+    event: ReactMouseEvent<HTMLDivElement>;
+    focusController: FocusController;
+    selection: OutlineSelection;
+    focusedPathKeyRef: { current: string | undefined };
+    activatePane: () => void;
+    setSelection: (next: OutlineSelection) => void;
+  }>,
+): void {
+  const { replica, model, row, event, focusController, selection, focusedPathKeyRef, activatePane, setSelection } =
+    args;
+  if (event.button !== 0) {
+    return;
+  }
+  if (event.target instanceof Element && event.target.closest("[data-outline-row]") !== event.currentTarget) {
+    return;
+  }
+  focusController.abortPending();
+  activatePane();
+  const shift = event.shiftKey;
+  const toggle = !shift && (event.metaKey || event.ctrlKey);
+  if (shift || toggle) {
+    event.preventDefault();
+    event.stopPropagation();
+    dismissTextCaret();
+  }
+  const next = resolveRowClickSelection(replica, model, selection, focusedPathKeyRef.current, row.pathKey, {
+    shift,
+    toggle,
+  });
+  if (next !== undefined) {
+    setSelection(next);
+  }
+  focusedPathKeyRef.current = row.pathKey;
 }
 
 export function selectAllInPane(

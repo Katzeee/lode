@@ -23,6 +23,7 @@ import { createTranslator } from "../i18n/index.ts";
 import { focusScopeRegionByDirection, type SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
 import { GLOBAL_COMMAND_TARGET, type CommandContext } from "./commands/types.ts";
+import { draftFocusKey } from "./focus-controller.ts";
 import { lineDocument } from "./line-document.ts";
 import { EMPTY_SELECTION, toggleSelectedPath, type OutlineSelection } from "./outline-selection.ts";
 import {
@@ -33,7 +34,7 @@ import {
   type PaneNavigationModel,
   type PaneViewSlice,
 } from "./pane-navigation.ts";
-import { runPaneTabNavigation } from "./pane-navigation-actions.ts";
+import { runPaneHorizontalNavigation, runPaneTabNavigation } from "./pane-navigation-actions.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
 import {
   readUiPreferences,
@@ -2746,52 +2747,87 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     strictEqual(focusedSiteKey, aliceTeamTagKey);
     strictEqual(getModel().auxByKey.get(focusedSiteKey)?.anchorPathKey, aliceKey);
 
-    // 2. Empty virtual draft `i`/`o` + `Esc` preserves prior `.` change (`x` on Note -> "ote").
-    focusedSiteKey = siblingKey;
+    // 1c. Linear ArrowLeft (`←`) leaving shared option trigger ALSO honors Pane's remembered sideRowRef (Tab Tab ← and l l l ← both return to Alice's #Team, never Bob's).
+    const moveHorizontal = (direction: "left" | "right") =>
+      runPaneHorizontalNavigation(
+        {
+          replica,
+          closing: false,
+          isTrashRoot: false,
+          isVimNormal: true,
+          model: getModel(),
+          selection,
+          getNavLane: () => undefined,
+          setNavLane: () => undefined,
+          getSideRow: () => sideRowMemory,
+          setFocusedPathKey: recordFocus,
+          clearSelection: () => {
+            selection = EMPTY_SELECTION;
+          },
+          captureVerticalGoal: () => undefined,
+          resetGoal: () => undefined,
+          directFocus: (_node, offset, _end, pathKey) => {
+            if (pathKey !== undefined) {
+              recordFocus(pathKey);
+            }
+            caretHead = offset;
+          },
+          focusPath: (pathKey, offset) => {
+            recordFocus(pathKey);
+            caretHead = offset;
+          },
+          moveFocusVerticalPath: () => false,
+        },
+        focusedSiteKey,
+        direction,
+      );
+    recordFocus(ownerKey);
+    strictEqual(tab("next"), true);
+    strictEqual(focusedSiteKey, aliceKey);
+    strictEqual(tab("next"), true);
+    strictEqual(focusedSiteKey, triggerKey);
+    strictEqual(moveHorizontal("left"), true);
+    strictEqual(focusedSiteKey, aliceTeamTagKey);
+    strictEqual(getModel().auxByKey.get(focusedSiteKey)?.anchorPathKey, aliceKey);
+
+    // 2. Empty virtual draft `enterDraftInsert` + `Esc` preserves prior `.` change (`x` on Note -> "ote").
+    recordFocus(siblingKey);
     caretHead = 0;
     press("x");
     strictEqual(plainText(replica.readNodeHeader(siblingNode).name), "ote");
-    host.controller.forceMode("insert");
-    host.handleKeyDown(key("Escape"), { outer });
-    strictEqual(host.getMode(), "normal");
-    press(".");
-    strictEqual(plainText(replica.readNodeHeader(siblingNode).name), "te");
-
-    // 3. Materialized virtual draft (`a`, then `b`, then `c`, `Esc`): `.` replays full `"abc"` and 1 Undo removes the entire row.
     const draftKey = `${pathKeyOf(rootPath)}/__draft__`;
-    host.controller.forceMode("insert");
+    host.enterDraftInsert(draftKey, outer);
+    let draftText = "";
     const draftSurface: VimTextSurface = {
       id: draftKey,
       writable: true,
-      read: () => ({ text: "", anchor: 0, head: 0 }),
+      read: () => ({ text: draftText, anchor: draftText.length, head: draftText.length }),
       setSelection: () => undefined,
       replaceRange: () => false,
     };
     host.onEditorFocus(draftSurface, outer);
-    // First keystroke `a` materializes real node in one undo group and hands off the InsertSession.
-    host.onEditorBlur(draftKey);
-    const closeUndo = replica.beginUndoGroup();
-    const createdNode = replica.execute(create, home);
-    ok(createdNode);
-    replica.execute(editText, createdNode, [{ insert: "a" }]);
-    const createdKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, createdNode)));
-    host.adoptMaterializedInsert({
-      targetId: createdKey,
-      initialText: "a",
-      closeUndoGroup: closeUndo,
-      recordCommand: { kind: "enter-insert", placement: "open-below", count: 1 },
-    });
-    host.onEditorBlur(draftKey); // late draft unmount blur must not settle the adopted real session
-    focusedSiteKey = createdKey;
-    caretHead = 1;
-    host.onEditorFocus(activeText()!, outer);
-    // Subsequent keystrokes `b`, `c` land in the SAME open undo group and tracked InsertSession.
-    replica.execute(editText, createdNode, [{ retain: 1 }, { insert: "b" }]);
-    caretHead = 2;
-    replica.execute(editText, createdNode, [{ retain: 2 }, { insert: "c" }]);
-    caretHead = 3;
-    press("Escape");
+    host.handleKeyDown(key("Escape"), { text: draftSurface, outer });
     strictEqual(host.getMode(), "normal");
+    press(".");
+    strictEqual(plainText(replica.readNodeHeader(siblingNode).name), "te");
+
+    // 3. Persistent non-unmounting virtual draft (`a`, then `b`, then `c`, `Esc` on the SAME draftKey editor):
+    // `.` replays full `"abc"` and 1 Undo removes the entire row without any cross-editor handoff hack.
+    host.enterDraftInsert(draftKey, outer);
+    draftText = "";
+    host.onEditorFocus(draftSurface, outer);
+    const createdNode = replica.execute(createWithText, home, [{ insert: "a" }]);
+    ok(createdNode);
+    draftText = "a";
+    replica.execute(editText, createdNode, [{ retain: 1 }, { insert: "b" }]);
+    draftText = "ab";
+    replica.execute(editText, createdNode, [{ retain: 2 }, { insert: "c" }]);
+    draftText = "abc";
+    host.handleKeyDown(key("Escape"), { text: draftSurface, outer });
+    strictEqual(host.getMode(), "normal");
+    const createdKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, createdNode)));
+    recordFocus(createdKey);
+    caretHead = 2;
     deepStrictEqual(
       replica.readOutline(home).rows.map((r) => plainText(r.name)),
       ["Owner", "te", "abc"],
@@ -2820,7 +2856,7 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
   }
 });
 
-test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home (never untagged children of the search node) and untagged searches reject root openRow", () => {
+test("Supertag/filtered search `o`/`O` activates persistent draft without mutating existing rows, deduplicates mid-typing, and rejects untagged & inline searches", () => {
   const replica = Workspace.create(1n);
   try {
     const home = replica.system.home;
@@ -2828,6 +2864,10 @@ test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home 
     ok(projectTag);
     replica.execute(editText, projectTag, [{ insert: "Project" }]);
     replica.execute(convertToSupertag, [projectTag]);
+
+    const taggedExisting = replica.execute(createWithText, home, [{ insert: "Tagged" }]);
+    ok(taggedExisting);
+    replica.execute(addTag, [taggedExisting], projectTag);
 
     const searchNode = replica.execute(create, home);
     ok(searchNode);
@@ -2840,9 +2880,14 @@ test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home 
     replica.execute(setViewType, searchNode, "table");
 
     const searchRootPath = [stableAddressKey(replica, searchNode)];
-    let focusedSiteKey: string | undefined;
+    const searchRootPathKey = pathKeyOf(searchRootPath);
+    const searchDraftKey = draftFocusKey(searchRootPathKey);
+    const taggedRowKey = pathKeyOf(extendPath(searchRootPath, stableAddressKey(replica, taggedExisting)));
+    let focusedSiteKey: string | undefined = taggedRowKey;
     let caretHead = 0;
     let selection: OutlineSelection = EMPTY_SELECTION;
+    let activeDraftParent: string | undefined;
+    let draftMaterialized: { node: NodeAddress; key: string } | undefined;
 
     const getModel = (): PaneNavigationModel => {
       const viewItems = replica.readViewItems(searchNode);
@@ -2850,19 +2895,34 @@ test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home 
         rootPath: searchRootPath,
         viewItems,
         defaultCollapseTopLevel: true,
+        excludeDraftNode:
+          activeDraftParent !== undefined && draftMaterialized !== undefined
+            ? { parentPathKey: activeDraftParent, nodeKey: draftMaterialized.key }
+            : undefined,
       }).visible;
-      return buildPaneNavigationModel([
-        {
-          viewId: "supertag-table",
-          rootPathKey: pathKeyOf(searchRootPath),
-          slot: "root",
-          inTable: true,
-          isSearch: viewItems.isSearch === true,
-          primarySupertag: viewItems.primarySupertag,
-          visible,
-          order: 0,
-        },
-      ]);
+      return buildPaneNavigationModel(
+        [
+          {
+            viewId: "supertag-table",
+            rootPathKey: searchRootPathKey,
+            slot: "root",
+            inTable: true,
+            isSearch: viewItems.isSearch === true,
+            primarySupertag: viewItems.primarySupertag,
+            visible,
+            order: 0,
+          },
+        ],
+        [
+          {
+            siteKey: searchDraftKey,
+            anchorPathKey: searchRootPathKey,
+            placement: "after-children",
+            kind: "draft",
+            order: 0,
+          },
+        ],
+      );
     };
 
     const outer = createPaneVimSurface({
@@ -2893,10 +2953,28 @@ test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home 
         caretHead = offset;
       },
       setExpanded: () => undefined,
+      activateDraft: (parentKey) => {
+        activeDraftParent = parentKey;
+        draftMaterialized = undefined;
+        focusedSiteKey = draftFocusKey(parentKey);
+      },
       history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
     });
 
     const activeText = (): VimTextSurface | undefined => {
+      if (focusedSiteKey === searchDraftKey && activeDraftParent !== undefined) {
+        return {
+          id: searchDraftKey,
+          writable: true,
+          read: () => {
+            const text =
+              draftMaterialized === undefined ? "" : plainText(replica.readNodeHeader(draftMaterialized.node).name);
+            return { text, anchor: text.length, head: text.length };
+          },
+          setSelection: () => undefined,
+          replaceRange: () => false,
+        };
+      }
       const entry = focusedSiteKey === undefined ? undefined : getModel().byPathKey.get(focusedSiteKey);
       if (entry === undefined) {
         return undefined;
@@ -2916,37 +2994,51 @@ test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home 
     const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
 
-    // 1. Materialize first row `"abc"` via virtual New row in `#Project` table (Home + `#Project` tag in 1 Undo group).
-    host.controller.forceMode("insert");
-    const closeUndo = replica.beginUndoGroup();
-    const firstProject = replica.execute((scope) => {
-      const created = createWithText(scope, home, [{ insert: "a" }]);
-      if (created !== undefined) {
-        addTag(scope, [created], projectTag);
-      }
-      return created;
-    });
-    ok(firstProject);
-    const firstKey = pathKeyOf(extendPath(searchRootPath, stableAddressKey(replica, firstProject)));
-    host.adoptMaterializedInsert({
-      targetId: firstKey,
-      initialText: "a",
-      closeUndoGroup: closeUndo,
-      recordCommand: { kind: "enter-insert", placement: "open-below", count: 1 },
-    });
-    focusedSiteKey = firstKey;
-    caretHead = 1;
+    // 1. Pressing `o` on existing `#Project` search row `Tagged` activates the mounted `New row` persistent draft
+    // (creating ZERO empty nodes and NEVER entering Insert on `Tagged`).
+    press("o");
+    strictEqual(host.getMode(), "insert");
+    strictEqual(focusedSiteKey, searchDraftKey);
+    strictEqual(activeDraftParent, searchRootPathKey);
+    strictEqual(plainText(replica.readNodeHeader(taggedExisting).name), "Tagged");
     host.onEditorFocus(activeText()!, outer);
-    replica.execute(editText, firstProject, [{ retain: 1 }, { insert: "bc" }]);
-    caretHead = 3;
+
+    // Typing `a`, `b`, `c` materializes a new `#Project` node in Home while keeping the same draft editor mounted
+    // and deduplicated from live search results until `Esc`.
+    const createdAbc = replica.execute((scope) => {
+      const node = createWithText(scope, home, [{ insert: "a" }]);
+      if (node !== undefined) {
+        addTag(scope, [node], projectTag);
+      }
+      return node;
+    });
+    ok(createdAbc);
+    draftMaterialized = { node: createdAbc, key: stableAddressKey(replica, createdAbc) };
+    // Deduplication hides the in-flight materialized row from the live list while the persistent draft stays mounted.
+    strictEqual(
+      getModel().all.some((e) => e.row.key === draftMaterialized!.key),
+      false,
+    );
+    replica.execute(editText, createdAbc, [{ retain: 1 }, { insert: "bc" }]);
     press("Escape");
     strictEqual(host.getMode(), "normal");
+    activeDraftParent = undefined;
+    draftMaterialized = undefined;
+    focusedSiteKey = pathKeyOf(extendPath(searchRootPath, stableAddressKey(replica, createdAbc)));
 
-    // 2. Press `.` on the Supertag table row: must create a second `#Project`-tagged node under Home (NOT an untagged child of `searchNode`).
+    // Existing row `Tagged` is completely untouched and `"abc"` is now visible in the table!
+    strictEqual(plainText(replica.readNodeHeader(taggedExisting).name), "Tagged");
+    strictEqual(getModel().byPathKey.has(focusedSiteKey), true);
+
+    // 2. Press `.` on the Supertag table row: creates a second `#Project`-tagged `"abc"` under Home (never under `searchNode`).
     press(".");
-    const searchDirectChildren = replica.readOutline(searchNode).rows.map((r) => plainText(r.name));
-    strictEqual(searchDirectChildren.includes("abc"), false);
-
+    strictEqual(
+      replica
+        .readOutline(searchNode)
+        .rows.map((r) => plainText(r.name))
+        .includes("abc"),
+      false,
+    );
     const homeAbcRows = replica.readOutline(home).rows.filter((r) => plainText(r.name) === "abc");
     strictEqual(homeAbcRows.length, 2);
     for (const row of homeAbcRows) {
@@ -2961,13 +3053,19 @@ test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home 
     strictEqual(replica.readOutline(home).rows.filter((r) => plainText(r.name) === "abc").length, 1);
     press("u");
     strictEqual(replica.readOutline(home).rows.filter((r) => plainText(r.name) === "abc").length, 0);
+    strictEqual(plainText(replica.readNodeHeader(taggedExisting).name), "Tagged");
 
-    // 4. Untagged search view (`primarySupertag === undefined`) rejects `o` instead of adding children to the search node.
+    // 4. Untagged search with a REAL non-empty matching query asserts the row exists first, then rejects `o`/`O`.
     const untaggedSearch = replica.execute(create, home);
     ok(untaggedSearch);
-    replica.execute(convertToSearch, { parent: home, node: untaggedSearch }, [], "All");
     const seeded = replica.execute(createWithText, home, [{ insert: "Existing" }]);
     ok(seeded);
+    replica.execute(
+      convertToSearch,
+      { parent: home, node: untaggedSearch },
+      [{ type: "text", text: "Existing" }],
+      "Matches Existing",
+    );
     const untaggedRootPath = [stableAddressKey(replica, untaggedSearch)];
     const untaggedRowKey = pathKeyOf(extendPath(untaggedRootPath, stableAddressKey(replica, seeded)));
     const untaggedModel = buildPaneNavigationModel([
@@ -2985,6 +3083,7 @@ test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home 
         order: 0,
       },
     ]);
+    strictEqual(untaggedModel.byPathKey.has(untaggedRowKey), true);
     const untaggedOuter = createPaneVimSurface({
       replica,
       paneRoot: untaggedSearch,
@@ -3003,8 +3102,58 @@ test("Supertag live-search table `o`/`O`/`.` repeat creates tagged rows in Home 
     });
     const beforeHomeCount = replica.readOutline(home).rows.length;
     strictEqual(untaggedOuter.openRow?.("open-below", 1).applied, false);
+    strictEqual(untaggedOuter.openRow?.("open-above", 1).applied, false);
     strictEqual(replica.readOutline(home).rows.length, beforeHomeCount);
     strictEqual(replica.readOutline(untaggedSearch).rows.length, 0);
+
+    // 5. Inline expanded outline search inside Home (`depth > 0`): per-TreeRow `searchList` rejects interactive `o`/`O`
+    // (no mounted draft) instead of writing new children directly under the search node!
+    const inlineOutlineSearch = replica.execute(create, home);
+    ok(inlineOutlineSearch);
+    replica.execute(
+      convertToSearch,
+      { parent: home, node: inlineOutlineSearch },
+      [{ type: "supertag", tag: projectTag }],
+      "Inline Projects",
+    );
+    const homeRootPath = [stableAddressKey(replica, home)];
+    const inlineSearchPathKey = pathKeyOf(extendPath(homeRootPath, stableAddressKey(replica, inlineOutlineSearch)));
+    const inlineTree = buildOutlineTree(replica, home, new Map([[inlineSearchPathKey, true]]), {
+      rootPath: homeRootPath,
+    });
+    const inlineTaggedRow = inlineTree.visible.find(
+      (r) => r.depth > 0 && r.pathKey.startsWith(`${inlineSearchPathKey}/`) && plainText(r.line.name) === "Tagged",
+    );
+    ok(inlineTaggedRow);
+    strictEqual(inlineTaggedRow.searchList?.primarySupertag, projectTag);
+    const inlineModel = buildPaneNavigationModel([
+      {
+        viewId: "home-outline",
+        rootPathKey: pathKeyOf(homeRootPath),
+        slot: "root",
+        inTable: false,
+        visible: inlineTree.visible,
+        order: 0,
+      },
+    ]);
+    const inlineOuter = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel: () => inlineModel,
+      getSelection: () => EMPTY_SELECTION,
+      setSelection: () => undefined,
+      getFocusedPathKey: () => inlineTaggedRow.pathKey,
+      setFocusedPathKey: () => undefined,
+      directFocus: () => undefined,
+      moveFocusVerticalPath: () => false,
+      focusPath: () => undefined,
+      setExpanded: () => undefined,
+      history: () => false,
+    });
+    strictEqual(inlineOuter.openRow?.("open-below", 1).applied, false);
+    strictEqual(replica.readOutline(inlineOutlineSearch).rows.length, 0);
   } finally {
     replica.close();
   }

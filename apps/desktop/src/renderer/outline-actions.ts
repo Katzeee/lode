@@ -9,10 +9,9 @@ import {
   type NodeAddress,
   type Workspace,
 } from "@lode/core";
-import type { KeyEventLike } from "@cairn/input";
 import { isRegistryCommandId } from "./commands/registry.ts";
 import type { RegistryCommandId } from "./commands/types.ts";
-import { matchCommand } from "./keybindings.ts";
+import type { DesktopActionId } from "./keybindings.ts";
 import type { LineAction, LineRange } from "./line-editor.tsx";
 import { hasSelection, type OutlineSelection } from "./outline-selection.ts";
 import {
@@ -131,28 +130,24 @@ export type SelectedRowsKeyDispatchOptions = Readonly<{
 }>;
 
 /**
- * Unified keyboard dispatcher when an outline/table surface owns an active item selection
- * (used identically by non-textbox FocusScope keydown and blurred selection recovery).
+ * Executes a resolved DesktopActionId when an outline/table surface owns an active item selection
+ * without textbox focus (blurred multi-selection).
  */
-export function dispatchSelectedRowsKeyDown(event: KeyEventLike, options: SelectedRowsKeyDispatchOptions): boolean {
+export function executeSelectedRowsAction(action: DesktopActionId, options: SelectedRowsKeyDispatchOptions): boolean {
   if (!options.hasSelection) {
     return false;
   }
-  const outlineCmd = matchCommand(event, "outline");
-  if (outlineCmd === undefined) {
-    return false;
+  if (action === "outline.selectUp" || action === "outline.selectDown") {
+    return options.stepSelection(action === "outline.selectUp" ? "up" : "down");
   }
-  if (outlineCmd === "outline.selectUp" || outlineCmd === "outline.selectDown") {
-    return options.stepSelection(outlineCmd === "outline.selectUp" ? "up" : "down");
-  }
-  if (outlineCmd === "outline.moveUp" || outlineCmd === "outline.moveDown") {
-    return options.moveFromSelection?.(outlineCmd === "outline.moveUp" ? "up" : "down") ?? false;
+  if (action === "outline.moveUp" || action === "outline.moveDown") {
+    return options.moveFromSelection?.(action === "outline.moveUp" ? "up" : "down") ?? false;
   }
   const mapped: RegistryCommandId | undefined =
-    outlineCmd === "outline.backspaceStart" || outlineCmd === "outline.deleteEnd"
+    action === "outline.backspaceStart" || action === "outline.deleteEnd"
       ? "outline.deleteNode"
-      : isRegistryCommandId(outlineCmd)
-        ? outlineCmd
+      : isRegistryCommandId(action)
+        ? action
         : undefined;
   return mapped !== undefined && options.executeSelectedCommand(mapped);
 }

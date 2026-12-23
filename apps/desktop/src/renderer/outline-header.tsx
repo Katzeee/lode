@@ -156,7 +156,6 @@ function EditablePageTitle({
                 )
             : undefined
         }
-        onKeyIntercept={(event) => commandHost.inlineKeyHandlerRef.current?.(event) ?? false}
         placeholder={t("nav.untitled")}
         runs={runs}
         writable={writable}

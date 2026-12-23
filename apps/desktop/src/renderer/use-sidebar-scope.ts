@@ -1,30 +1,24 @@
-// Purpose: Registers the Sidebar FocusScope with live targets, narrow-drawer open/exit coordination, delete focus handoff, and workspace-aware Undo/Redo.
+// Purpose: Registers the Sidebar FocusScope with live targets, narrow-drawer open/exit coordination, declarative KeyContext/action dispatch, and workspace-aware Undo/Redo.
 
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type FocusEvent as ReactFocusEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent } from "react";
 import type { Workspace } from "@lode/core";
 import type { AppShellNavigationHandle } from "@cairn/ui";
 import { useCommandHost } from "./command-host-context.tsx";
 import { GLOBAL_COMMAND_TARGET } from "./commands/types.ts";
+import type { ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
 import {
   findAdjacentSidebarItem,
   findDisclosureButton,
   findParentSidebarItem,
   querySidebarItems,
   queryWorkspaceSidebarItems,
-  resolveSidebarKeyAction,
+  resolveSidebarAction,
 } from "./sidebar-navigation.ts";
 import type { SidebarFocusedEntry, SidebarFocusReporter } from "./sidebar-tree.tsx";
 import { createDomSidebarVimSurface } from "./vim-sidebar-ops.ts";
 
 const SIDEBAR_SCOPE_ID = "region:sidebar";
+const SIDEBAR_ITEM_CLOSEST = "button.cairn-AppShellNavAction, button.cairn-AppShellNavRowMain";
 
 export function useSidebarScope() {
   const commandHost = useCommandHost();
@@ -122,6 +116,100 @@ export function useSidebarScope() {
     [commandHost, focusSidebarItem],
   );
 
+  const resolveSidebarTarget = useCallback(
+    (domTarget: HTMLElement | null): ActiveFocusTarget | undefined => {
+      if (domTarget === null || navRef.current === null || !navRef.current.contains(domTarget)) {
+        return undefined;
+      }
+      if (domTarget.closest('[role="menu"], [role="dialog"]') !== null) {
+        return undefined;
+      }
+      const item = domTarget.closest<HTMLElement>(SIDEBAR_ITEM_CLOSEST);
+      if (item === null) {
+        return undefined;
+      }
+      const readItemState = () => {
+        const items = querySidebarItems(navRef.current);
+        const index = items.indexOf(item);
+        const expandedAttr = item.closest<HTMLElement>(".cairn-AppShellNavNode")?.getAttribute("data-expanded");
+        return {
+          items,
+          state: {
+            index,
+            count: items.length,
+            expandable: expandedAttr !== null && expandedAttr !== undefined,
+            expanded: expandedAttr === "true",
+            hasParent: findParentSidebarItem(item) !== null,
+          },
+        };
+      };
+      return {
+        id: "sidebar-item",
+        getKeyContext: () => {
+          const { state } = readItemState();
+          return {
+            focusTarget: "sidebar-item",
+            expandable: state.expandable,
+            expanded: state.expanded,
+            hasParent: state.hasParent,
+          };
+        },
+        handleAction: (actionId) => {
+          const { items, state } = readItemState();
+          const resolved = resolveSidebarAction(actionId, state);
+          if (resolved === undefined) {
+            return false;
+          }
+          switch (resolved.kind) {
+            case "focusIndex":
+              items[resolved.index]?.focus();
+              return true;
+            case "toggleExpand":
+              findDisclosureButton(item)?.click();
+              return true;
+            case "focusParent":
+              findParentSidebarItem(item)?.focus();
+              return true;
+            case "focusMain":
+              commandHost.ui.focusMain();
+              return true;
+            case "activate":
+              item.click();
+              if (item.dataset.sidebarSearch !== "true") {
+                requestAnimationFrame(() => void commandHost.ui.focusMain());
+              }
+              return true;
+            case "executeCommand": {
+              const entry = focusedEntryRef.current;
+              if (resolved.command === "outline.undo" || resolved.command === "outline.redo") {
+                const historyReplica = entry?.replica ?? lastReplicaRef.current;
+                commandHost.executeCommand(resolved.command, GLOBAL_COMMAND_TARGET, historyReplica);
+                return true;
+              }
+              if (entry !== undefined) {
+                const nextNeighbor = findAdjacentSidebarItem(items, item);
+                fallbackNeighborRef.current = nextNeighbor;
+                if (commandHost.executeCommand(resolved.command, entry.getTarget(), entry.replica)) {
+                  requestAnimationFrame(() => {
+                    if (!item.isConnected) {
+                      if (nextNeighbor !== null && nextNeighbor.isConnected) {
+                        nextNeighbor.focus();
+                      } else {
+                        focusSidebarItem({ stayInCurrentWorkspace: true });
+                      }
+                    }
+                  });
+                }
+              }
+              return true;
+            }
+          }
+        },
+      };
+    },
+    [commandHost, focusSidebarItem],
+  );
+
   useEffect(
     () =>
       commandHost.scopeRegistry.register({
@@ -134,13 +222,15 @@ export function useSidebarScope() {
           region: "sidebar",
           focus: focusSidebar,
           exitOverlay,
+          getKeyContext: () => ({ focusRegion: "sidebar" }),
+          resolveTarget: resolveSidebarTarget,
           getTarget: () => (navRef.current?.inert ? undefined : focusedEntryRef.current?.getTarget()),
           getReplica: () =>
             navRef.current?.inert ? undefined : (focusedEntryRef.current?.replica ?? lastReplicaRef.current),
           vimSurface: sidebarVimSurface,
         },
       }),
-    [commandHost.scopeRegistry, exitOverlay, focusSidebar, sidebarVimSurface],
+    [commandHost.scopeRegistry, exitOverlay, focusSidebar, resolveSidebarTarget, sidebarVimSurface],
   );
 
   const focusReporter = useMemo<SidebarFocusReporter>(
@@ -155,8 +245,6 @@ export function useSidebarScope() {
         if (focusedEntryRef.current?.id === id) {
           focusedEntryRef.current = undefined;
         }
-        // If the focused sidebar node just unmounted (e.g. deleted), hand focus to its nearest neighbor
-        // instead of dropping focus to document.body.
         if (commandHost.scopeRegistry.getActiveId() !== SIDEBAR_SCOPE_ID) {
           return;
         }
@@ -180,7 +268,7 @@ export function useSidebarScope() {
         return;
       }
       commandHost.scopeRegistry.activate(SIDEBAR_SCOPE_ID);
-      const item = target.closest<HTMLElement>("button.cairn-AppShellNavAction, button.cairn-AppShellNavRowMain");
+      const item = target.closest<HTMLElement>(SIDEBAR_ITEM_CLOSEST);
       if (item !== null) {
         const items = querySidebarItems(navRef.current);
         lastFocusedItemRef.current = item;
@@ -197,87 +285,5 @@ export function useSidebarScope() {
     [commandHost.scopeRegistry],
   );
 
-  const onKeyDown = useCallback(
-    (event: ReactKeyboardEvent<HTMLElement>) => {
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      if (target === null || target.closest('[role="menu"], [role="dialog"]') !== null) {
-        return;
-      }
-      const items = querySidebarItems(navRef.current);
-      const item = target.closest<HTMLElement>("button.cairn-AppShellNavAction, button.cairn-AppShellNavRowMain");
-      if (item === null) {
-        return;
-      }
-      if (
-        commandHost.vimHost.enabled &&
-        commandHost.vimHost.handleKeyDown(event.nativeEvent, { outer: sidebarVimSurface })
-      ) {
-        event.preventDefault();
-        event.stopPropagation();
-        return;
-      }
-      if (event.key === "Enter" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-        if (item.dataset.sidebarSearch !== "true") {
-          requestAnimationFrame(() => void commandHost.ui.focusMain());
-        }
-        return;
-      }
-      const index = items.indexOf(item);
-      const nodeEl = item.closest<HTMLElement>(".cairn-AppShellNavNode");
-      const expandedAttr = nodeEl?.getAttribute("data-expanded");
-      const action = resolveSidebarKeyAction(event.nativeEvent, {
-        index,
-        count: items.length,
-        expandable: expandedAttr !== null && expandedAttr !== undefined,
-        expanded: expandedAttr === "true",
-        hasParent: findParentSidebarItem(item) !== null,
-      });
-      if (action === undefined) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      switch (action.kind) {
-        case "focusIndex":
-          items[action.index]?.focus();
-          break;
-        case "toggleExpand":
-          findDisclosureButton(item)?.click();
-          break;
-        case "focusParent":
-          findParentSidebarItem(item)?.focus();
-          break;
-        case "focusMain":
-          commandHost.ui.focusMain();
-          break;
-        case "executeCommand": {
-          const entry = focusedEntryRef.current;
-          if (action.command === "outline.undo" || action.command === "outline.redo") {
-            const historyReplica = entry?.replica ?? lastReplicaRef.current;
-            commandHost.executeCommand(action.command, GLOBAL_COMMAND_TARGET, historyReplica);
-            break;
-          }
-          if (entry !== undefined) {
-            const nextNeighbor = findAdjacentSidebarItem(items, item);
-            fallbackNeighborRef.current = nextNeighbor;
-            if (commandHost.executeCommand(action.command, entry.getTarget(), entry.replica)) {
-              requestAnimationFrame(() => {
-                if (!item.isConnected) {
-                  if (nextNeighbor !== null && nextNeighbor.isConnected) {
-                    nextNeighbor.focus();
-                  } else {
-                    focusSidebarItem({ stayInCurrentWorkspace: true });
-                  }
-                }
-              });
-            }
-          }
-          break;
-        }
-      }
-    },
-    [commandHost, focusSidebarItem, sidebarVimSurface],
-  );
-
-  return { navOpen, setNavOpen, navRef, handleRef, focusReporter, onFocusCapture, onKeyDown };
+  return { navOpen, setNavOpen, navRef, handleRef, focusReporter, onFocusCapture };
 }

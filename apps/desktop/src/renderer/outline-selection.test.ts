@@ -34,7 +34,7 @@ import {
   stepShiftSelection,
   toggleSelectedPath,
 } from "./outline-selection.ts";
-import { isInteractiveControlTarget } from "./use-global-shortcuts.ts";
+import { isInteractiveControlTarget } from "./use-desktop-key-dispatcher.ts";
 import { viewAccountFor } from "./node-view-helpers.ts";
 import { buildOutlineTree } from "./workspace-helpers.ts";
 
