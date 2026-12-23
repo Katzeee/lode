@@ -54,6 +54,12 @@ export function useOutlineDraft({
     if (closing || !delta.some((op) => "insert" in op && op.insert.length > 0)) {
       return;
     }
+    const insertedText = delta.map((op) => ("insert" in op ? op.insert : "")).join("");
+    const vimInsertActive = host.vimHost.enabled && host.vimHost.getMode() === "insert";
+    if (vimInsertActive) {
+      host.vimHost.onEditorBlur(draftFocusKey(pathKeyOf(parentPath)));
+    }
+    const closeUndoGroup = vimInsertActive ? replica.beginUndoGroup() : undefined;
     let node: NodeAddress | undefined;
     if (hasCustomFactoryFor(parent)) {
       node = createDraftNode!(parent);
@@ -64,6 +70,15 @@ export function useOutlineDraft({
       node = replica.execute(createWithText, parent, delta);
     }
     if (node !== undefined) {
+      const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, node)));
+      if (vimInsertActive) {
+        host.vimHost.adoptMaterializedInsert({
+          targetId: targetPath,
+          initialText: insertedText,
+          closeUndoGroup,
+          recordCommand: { kind: "enter-insert", placement: "open-below", count: 1 },
+        });
+      }
       const allowedTrigger =
         openInlineTrigger !== undefined &&
         (openInlineTrigger.kind === "tag"
@@ -72,8 +87,9 @@ export function useOutlineDraft({
           ? openInlineTrigger
           : undefined;
       pane.clearDraft();
-      const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, node)));
       pane.directFocus(node, caret, undefined, targetPath, undefined, allowedTrigger);
+    } else {
+      closeUndoGroup?.();
     }
   };
 

@@ -1,6 +1,6 @@
 // Purpose: Verifies cross-view desktop Vim integration (Outline, Table, Sidebar, TextEditable, CRDT single-step Undo, Visual repeat, `#/@` popup Escape ladder, read-only guards, and Ctrl+W region focus) without DOM.
 
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   create,
@@ -22,7 +22,13 @@ import { executeRegistryCommand, resolveCommandLineItems } from "./commands/regi
 import { GLOBAL_COMMAND_TARGET, type CommandContext } from "./commands/types.ts";
 import { lineDocument } from "./line-document.ts";
 import { EMPTY_SELECTION, toggleSelectedPath, type OutlineSelection } from "./outline-selection.ts";
-import { buildPaneNavigationModel, paneSlotSiteKey, type PaneAuxSite, type PaneViewSlice } from "./pane-navigation.ts";
+import {
+  buildPaneNavigationModel,
+  paneSlotSiteKey,
+  type PaneAuxSite,
+  type PaneNavigationModel,
+  type PaneViewSlice,
+} from "./pane-navigation.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
 import {
   readUiPreferences,
@@ -1842,7 +1848,7 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
   }
 });
 
-test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped display lines, Space stays reserved, Enter activates aux controls, and o/O opens virtual draft into Insert", () => {
+test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped display lines, Space stays reserved, and Enter activates aux controls", () => {
   const replica = Workspace.create(1n);
   try {
     const home = replica.system.home;
@@ -2006,7 +2012,7 @@ test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped displa
     press(" ");
     strictEqual(replica.readDoneState(plainRow).showCheckbox, false);
 
-    // `l` at end of `plainKey` steps onto `#tag`: `Space` is a no-op while `Enter` activates `#tag`; `h` returns, `j` lands on virtual `draft` where `Space` is a no-op, `Enter` activates it, and `o`/`O` enters Insert cleanly.
+    // `l` at end of `plainKey` steps onto `#tag`: `Space` is a no-op while `Enter` activates `#tag`; `h` returns, `j` lands on virtual `draft` where `Space` is a no-op and `Enter` activates it.
     caretHead = "Plain bullet".length - 1;
     press("l");
     strictEqual(focusedSiteKey, tagKey);
@@ -2022,16 +2028,6 @@ test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped displa
     deepStrictEqual(activatedSites, [tagKey]);
     press("Enter");
     deepStrictEqual(activatedSites, [tagKey, draftKey]);
-    press("o");
-    strictEqual(host.getMode(), "insert");
-    deepStrictEqual(activatedSites, [tagKey, draftKey, draftKey]);
-    press("Escape");
-    strictEqual(host.getMode(), "normal");
-    press("O");
-    strictEqual(host.getMode(), "insert");
-    deepStrictEqual(activatedSites, [tagKey, draftKey, draftKey, draftKey]);
-    press("Escape");
-    strictEqual(host.getMode(), "normal");
 
     // `gg` and `G` from a standalone spine `draft` aux site jump cleanly to the first and last data rows.
     press("g");
@@ -2505,6 +2501,243 @@ test("G from a table virtual New row jumps to outer TailNote regardless of entry
     // ...while `j G` from `Closed` lands on `TailNote` (outer Pane end), NEVER back on `Closed`.
     press("jG");
     strictEqual(focusedSiteKey, tailKey);
+  } finally {
+    replica.close();
+  }
+});
+
+test("multi-value field `$ l l h` returns to Bob's own tag, and materialized virtual draft shares one Undo and full `.` repeat without clobbering `.` on empty Esc", () => {
+  const replica = Workspace.create(1n);
+  try {
+    const home = replica.system.home;
+    const ownerTuple = replica.execute(createTuple, home, { name: "Owner" }, "Alice");
+    ok(ownerTuple);
+    const aliceNode = replica.readOutline(ownerTuple).rows[0]!.node;
+    const bobNode = replica.execute(create, ownerTuple);
+    ok(bobNode);
+    replica.execute(editText, bobNode, [{ insert: "Bob" }]);
+    const siblingNode = replica.execute(create, home);
+    ok(siblingNode);
+    replica.execute(editText, siblingNode, [{ insert: "Note" }]);
+
+    const rootPath = [stableAddressKey(replica, home)];
+    const ownerPath = extendPath(rootPath, stableAddressKey(replica, ownerTuple));
+    const ownerKey = pathKeyOf(ownerPath);
+    const aliceKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, aliceNode)));
+    const bobKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, bobNode)));
+    const siblingKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, siblingNode)));
+    const alicePersonTagKey = paneSlotSiteKey(aliceKey, "tag:person");
+    const aliceTeamTagKey = paneSlotSiteKey(aliceKey, "tag:team");
+    const bobTeamTagKey = paneSlotSiteKey(bobKey, "tag:team");
+    const triggerKey = paneSlotSiteKey(ownerKey, "value:trigger");
+
+    let focusedSiteKey: string = bobKey;
+    let caretHead = 0;
+    let selection: OutlineSelection = EMPTY_SELECTION;
+
+    const getModel = (): PaneNavigationModel =>
+      buildPaneNavigationModel(
+        [
+          {
+            viewId: "root",
+            rootPathKey: pathKeyOf(rootPath),
+            slot: "root",
+            inTable: false,
+            visible: buildOutlineTree(replica, home, new Map(), { rootPath }).visible,
+            order: 0,
+          },
+          {
+            viewId: "owner-val",
+            hostRowPathKey: ownerKey,
+            slot: "value",
+            inTable: false,
+            visible: buildOutlineTree(replica, ownerTuple, new Map(), { rootPath: ownerPath }).visible,
+            order: 1,
+          },
+        ],
+        [
+          {
+            siteKey: alicePersonTagKey,
+            anchorPathKey: aliceKey,
+            placement: "side-slot",
+            slot: "tag:person",
+            kind: "tag",
+            order: 0,
+          },
+          {
+            siteKey: aliceTeamTagKey,
+            anchorPathKey: aliceKey,
+            placement: "side-slot",
+            slot: "tag:team",
+            kind: "tag",
+            order: 1,
+          },
+          {
+            siteKey: bobTeamTagKey,
+            anchorPathKey: bobKey,
+            placement: "side-slot",
+            slot: "tag:team",
+            kind: "tag",
+            order: 0,
+          },
+          {
+            siteKey: triggerKey,
+            anchorPathKey: ownerKey,
+            placement: "side-slot",
+            slot: "value:trigger",
+            kind: "picker",
+            order: 2,
+          },
+        ],
+      );
+
+    const outer = createPaneVimSurface({
+      replica,
+      paneRoot: home,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel,
+      getSelection: () => selection,
+      setSelection: (next) => {
+        selection = next;
+      },
+      getFocusedPathKey: () => focusedSiteKey,
+      setFocusedPathKey: (pathKey) => {
+        focusedSiteKey = pathKey;
+      },
+      directFocus: (_node, offset, _end, pathKey) => {
+        if (pathKey !== undefined) {
+          focusedSiteKey = pathKey;
+        }
+        caretHead = offset;
+      },
+      moveFocusVerticalPath: (pathKey) => {
+        focusedSiteKey = pathKey;
+        caretHead = 0;
+        return true;
+      },
+      focusPath: (pathKey, offset) => {
+        focusedSiteKey = pathKey;
+        caretHead = offset;
+      },
+      setExpanded: () => undefined,
+      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const activeText = (): VimTextSurface | undefined => {
+      const entry = getModel().byPathKey.get(focusedSiteKey);
+      if (entry === undefined) {
+        return undefined;
+      }
+      const row = entry.row;
+      return {
+        id: row.pathKey,
+        writable: true,
+        read: () => ({ text: plainText(row.line.name), anchor: caretHead, head: caretHead }),
+        setSelection: (_a, head) => {
+          caretHead = head;
+        },
+        replaceRange: (from, to, insertText, nextCaret) => {
+          const delta: ({ retain: number } | { delete: number } | { insert: string })[] = [];
+          if (from > 0) {
+            delta.push({ retain: from });
+          }
+          if (to > from) {
+            delta.push({ delete: to - from });
+          }
+          if (insertText.length > 0) {
+            delta.push({ insert: insertText });
+          }
+          replica.execute(editText, row.line.node, delta);
+          caretHead = nextCaret;
+          return true;
+        },
+      };
+    };
+
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
+
+    // 1. Multi-value list field: on Bob, `$ l l h` crosses Bob -> Bob#Team -> shared trigger -> returns to Bob#Team (NOT Alice#Team).
+    press("$");
+    press("l");
+    strictEqual(focusedSiteKey, bobTeamTagKey);
+    press("l");
+    strictEqual(focusedSiteKey, triggerKey);
+    press("h");
+    strictEqual(focusedSiteKey, bobTeamTagKey);
+    press("h");
+    strictEqual(focusedSiteKey, bobKey);
+
+    // 2. Empty virtual draft `i`/`o` + `Esc` preserves prior `.` change (`x` on Note -> "ote").
+    focusedSiteKey = siblingKey;
+    caretHead = 0;
+    press("x");
+    strictEqual(plainText(replica.readNodeHeader(siblingNode).name), "ote");
+    host.controller.forceMode("insert");
+    host.handleKeyDown(key("Escape"), { outer });
+    strictEqual(host.getMode(), "normal");
+    press(".");
+    strictEqual(plainText(replica.readNodeHeader(siblingNode).name), "te");
+
+    // 3. Materialized virtual draft (`a`, then `b`, then `c`, `Esc`): `.` replays full `"abc"` and 1 Undo removes the entire row.
+    const draftKey = `${pathKeyOf(rootPath)}/__draft__`;
+    host.controller.forceMode("insert");
+    const draftSurface: VimTextSurface = {
+      id: draftKey,
+      writable: true,
+      read: () => ({ text: "", anchor: 0, head: 0 }),
+      setSelection: () => undefined,
+      replaceRange: () => false,
+    };
+    host.onEditorFocus(draftSurface, outer);
+    // First keystroke `a` materializes real node in one undo group and hands off the InsertSession.
+    host.onEditorBlur(draftKey);
+    const closeUndo = replica.beginUndoGroup();
+    const createdNode = replica.execute(create, home);
+    ok(createdNode);
+    replica.execute(editText, createdNode, [{ insert: "a" }]);
+    const createdKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, createdNode)));
+    host.adoptMaterializedInsert({
+      targetId: createdKey,
+      initialText: "a",
+      closeUndoGroup: closeUndo,
+      recordCommand: { kind: "enter-insert", placement: "open-below", count: 1 },
+    });
+    host.onEditorBlur(draftKey); // late draft unmount blur must not settle the adopted real session
+    focusedSiteKey = createdKey;
+    caretHead = 1;
+    host.onEditorFocus(activeText()!, outer);
+    // Subsequent keystrokes `b`, `c` land in the SAME open undo group and tracked InsertSession.
+    replica.execute(editText, createdNode, [{ retain: 1 }, { insert: "b" }]);
+    caretHead = 2;
+    replica.execute(editText, createdNode, [{ retain: 2 }, { insert: "c" }]);
+    caretHead = 3;
+    press("Escape");
+    strictEqual(host.getMode(), "normal");
+    deepStrictEqual(
+      replica.readOutline(home).rows.map((r) => plainText(r.name)),
+      ["Owner", "te", "abc"],
+    );
+
+    // `.` replays the complete `"abc"` row (never truncated to `"a"`).
+    press(".");
+    deepStrictEqual(
+      replica.readOutline(home).rows.map((r) => plainText(r.name)),
+      ["Owner", "te", "abc", "abc"],
+    );
+
+    // Undo once removes the replayed row; second Undo removes the ENTIRE materialized `"abc"` row in 1 step (never leaving `"a"`).
+    press("u");
+    deepStrictEqual(
+      replica.readOutline(home).rows.map((r) => plainText(r.name)),
+      ["Owner", "te", "abc"],
+    );
+    press("u");
+    deepStrictEqual(
+      replica.readOutline(home).rows.map((r) => plainText(r.name)),
+      ["Owner", "te"],
+    );
   } finally {
     replica.close();
   }

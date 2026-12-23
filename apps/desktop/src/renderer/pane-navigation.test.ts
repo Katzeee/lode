@@ -898,7 +898,8 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
     const statusKey = pathKeyOf(statusPath);
     const openKey = pathKeyOf(extendPath(statusPath, stableAddressKey(replica, status.value)));
 
-    const aliceTagKey = paneSlotSiteKey(aliceKey, "tag:person");
+    const alicePersonTagKey = paneSlotSiteKey(aliceKey, "tag:person");
+    const aliceTeamTagKey = paneSlotSiteKey(aliceKey, "tag:team");
     const bobTagKey = paneSlotSiteKey(bobKey, "tag:team");
     const triggerKey = paneSlotSiteKey(ownerKey, "value:trigger");
 
@@ -925,12 +926,20 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       ],
       [
         {
-          siteKey: aliceTagKey,
+          siteKey: alicePersonTagKey,
           anchorPathKey: aliceKey,
           placement: "side-slot",
           slot: "tag:person",
           kind: "tag",
           order: 0,
+        },
+        {
+          siteKey: aliceTeamTagKey,
+          anchorPathKey: aliceKey,
+          placement: "side-slot",
+          slot: "tag:team",
+          kind: "tag",
+          order: 1,
         },
         {
           siteKey: bobTagKey,
@@ -946,31 +955,34 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
           placement: "side-slot",
           slot: "value:trigger",
           kind: "picker",
-          order: 1,
+          order: 2,
         },
       ],
     );
 
-    // Forward/backward horizontal slots on first value row: Owner <-> Alice <-> #person <-> picker trigger.
+    // Forward/backward horizontal slots on first value row: Owner <-> Alice <-> #person <-> #team <-> picker trigger.
     assert.equal(resolvePaneHorizontalSlot(model, ownerKey, "right")?.siteKey, aliceKey);
-    assert.equal(resolvePaneHorizontalSlot(model, aliceKey, "right")?.siteKey, aliceTagKey);
-    assert.equal(resolvePaneHorizontalSlot(model, aliceTagKey, "right")?.siteKey, triggerKey);
+    assert.equal(resolvePaneHorizontalSlot(model, aliceKey, "right")?.siteKey, alicePersonTagKey);
+    assert.equal(resolvePaneHorizontalSlot(model, alicePersonTagKey, "right")?.siteKey, aliceTeamTagKey);
+    assert.equal(resolvePaneHorizontalSlot(model, aliceTeamTagKey, "right")?.siteKey, triggerKey);
     assert.equal(resolvePaneHorizontalSlot(model, triggerKey, "right"), undefined);
-    assert.equal(resolvePaneHorizontalSlot(model, triggerKey, "left")?.siteKey, aliceTagKey);
-    assert.equal(resolvePaneHorizontalSlot(model, aliceTagKey, "left")?.siteKey, aliceKey);
+    assert.equal(resolvePaneHorizontalSlot(model, triggerKey, "left")?.siteKey, aliceTeamTagKey);
+    assert.equal(resolvePaneHorizontalSlot(model, aliceTeamTagKey, "left")?.siteKey, alicePersonTagKey);
+    assert.equal(resolvePaneHorizontalSlot(model, alicePersonTagKey, "left")?.siteKey, aliceKey);
     assert.equal(resolvePaneHorizontalSlot(model, aliceKey, "left")?.siteKey, ownerKey);
 
-    // Second value row in a list field steps onto its own tag and out to the shared trigger / back to Owner.
+    // Second value row in a list field steps onto its own tag -> shared trigger -> returns to Bob's #team (never Alice's) when origin row is remembered.
     assert.equal(resolvePaneHorizontalSlot(model, bobKey, "right")?.siteKey, bobTagKey);
     assert.equal(resolvePaneHorizontalSlot(model, bobTagKey, "right")?.siteKey, triggerKey);
+    assert.equal(resolvePaneHorizontalSlot(model, triggerKey, "left", bobKey)?.siteKey, bobTagKey);
     assert.equal(resolvePaneHorizontalSlot(model, bobTagKey, "left")?.siteKey, bobKey);
     assert.equal(resolvePaneHorizontalSlot(model, bobKey, "left")?.siteKey, ownerKey);
 
     // Linear reading order includes value tags immediately after their owning value row.
-    assert.equal(resolvePaneLinearNeighbor(model, aliceKey, "next")?.siteKey, aliceTagKey);
-    assert.equal(resolvePaneLinearNeighbor(model, aliceTagKey, "prev")?.siteKey, aliceKey);
+    assert.equal(resolvePaneLinearNeighbor(model, aliceKey, "next")?.siteKey, alicePersonTagKey);
+    assert.equal(resolvePaneLinearNeighbor(model, alicePersonTagKey, "prev")?.siteKey, aliceKey);
 
-    // Tab skips value tags for crisp form-slot movement (Owner -> Alice -> trigger -> Shift+Tab -> Alice).
+    // Tab skips ALL value tags (including remaining tags when focused on #person) for crisp form-slot movement.
     assert.deepEqual(resolvePaneTabTarget(model, ownerKey, "next"), {
       kind: "site",
       site: model.sitesByKey.get(aliceKey)!,
@@ -983,20 +995,82 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       kind: "site",
       site: model.sitesByKey.get(aliceKey)!,
     });
-    // When already focused on a value tag, Tab steps forward to the trigger and Shift+Tab returns to Alice.
-    assert.deepEqual(resolvePaneTabTarget(model, aliceTagKey, "next"), {
+    assert.deepEqual(resolvePaneTabTarget(model, alicePersonTagKey, "next"), {
       kind: "site",
       site: model.sitesByKey.get(triggerKey)!,
     });
-    assert.deepEqual(resolvePaneTabTarget(model, aliceTagKey, "prev"), {
+    assert.deepEqual(resolvePaneTabTarget(model, alicePersonTagKey, "prev"), {
       kind: "site",
-      site: model.sitesByKey.get(aliceKey)!,
+      site: model.sitesByKey.get(ownerKey)!,
     });
 
     // Value tag preserves field-value vertical lane and `gp` climbs Alice#tag -> Alice -> Owner.
-    assert.deepEqual(laneOfPaneSite(model, aliceTagKey), { kind: "field-value" });
-    assert.equal(resolvePaneVerticalTarget(replica, model, aliceTagKey, "down")?.pathKey, openKey);
-    assert.equal(resolvePaneTreeTarget(model, aliceTagKey, "parent")?.pathKey, aliceKey);
-    assert.equal(resolvePaneTreeTarget(model, aliceTagKey, "parent", 2)?.pathKey, ownerKey);
+    assert.deepEqual(laneOfPaneSite(model, alicePersonTagKey), { kind: "field-value" });
+    assert.equal(resolvePaneVerticalTarget(replica, model, alicePersonTagKey, "down")?.pathKey, openKey);
+    assert.equal(resolvePaneTreeTarget(model, alicePersonTagKey, "parent")?.pathKey, aliceKey);
+    assert.equal(resolvePaneTreeTarget(model, alicePersonTagKey, "parent", 2)?.pathKey, ownerKey);
+
+    // Table cell value tag: Tab skips sibling tags to trigger, and `2gp` climbs Tag -> Value -> Table row in one command.
+    const grid = addNamed(replica, home, "Grid");
+    const tableRow = addNamed(replica, grid, "Row1");
+    const cellField = addFieldValue(replica, tableRow, { name: "Assignee" }, "Carol");
+    const gridPath = extendPath(rootPath, stableAddressKey(replica, grid));
+    const tableRowPath = extendPath(gridPath, stableAddressKey(replica, tableRow));
+    const tableRowKey = pathKeyOf(tableRowPath);
+    const cellTuplePath = extendPath(
+      extendPath(tableRowPath, `cell:${cellField.fieldDefId}`),
+      stableAddressKey(replica, cellField.tuple),
+    );
+    const carolKey = pathKeyOf(extendPath(cellTuplePath, stableAddressKey(replica, cellField.value)));
+    const carolTag1Key = paneSlotSiteKey(carolKey, "tag:person");
+    const carolTag2Key = paneSlotSiteKey(carolKey, "tag:team");
+    const cellTriggerKey = paneSlotSiteKey(tableRowKey, `cell:${cellField.fieldDefId}:trigger`);
+    const tableModel = buildPaneNavigationModel(
+      [
+        viewSlice("table", buildRows(replica, grid, gridPath), {
+          inTable: true,
+          tableColumns: [cellField.fieldDefId],
+          order: 0,
+        }),
+        viewSlice("cell-val", buildRows(replica, cellField.tuple, cellTuplePath), {
+          hostRowPathKey: tableRowKey,
+          slot: `cell:${cellField.fieldDefId}`,
+          inTable: true,
+          order: 1,
+        }),
+      ],
+      [
+        {
+          siteKey: carolTag1Key,
+          anchorPathKey: carolKey,
+          placement: "side-slot",
+          slot: "tag:person",
+          kind: "tag",
+          order: 0,
+        },
+        {
+          siteKey: carolTag2Key,
+          anchorPathKey: carolKey,
+          placement: "side-slot",
+          slot: "tag:team",
+          kind: "tag",
+          order: 1,
+        },
+        {
+          siteKey: cellTriggerKey,
+          anchorPathKey: tableRowKey,
+          placement: "side-slot",
+          slot: `cell:${cellField.fieldDefId}:trigger`,
+          kind: "picker",
+          order: 2,
+        },
+      ],
+    );
+    assert.deepEqual(resolvePaneTabTarget(tableModel, carolTag1Key, "next"), {
+      kind: "site",
+      site: tableModel.sitesByKey.get(cellTriggerKey)!,
+    });
+    assert.equal(resolvePaneTreeTarget(tableModel, carolTag1Key, "parent")?.pathKey, carolKey);
+    assert.equal(resolvePaneTreeTarget(tableModel, carolTag1Key, "parent", 2)?.pathKey, tableRowKey);
   });
 });

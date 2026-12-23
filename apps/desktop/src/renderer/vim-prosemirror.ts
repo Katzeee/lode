@@ -86,6 +86,10 @@ export function vimCursorPlugin(getMode: () => VimMode | undefined, shouldBlink:
           resetIdleBlink(view);
           return false;
         },
+        keydown(view) {
+          resetIdleBlink(view);
+          return false;
+        },
         blur(view) {
           clearIdle(view.dom);
           return false;

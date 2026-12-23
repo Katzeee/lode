@@ -52,6 +52,8 @@ export type PaneVimAdapterEnv = Readonly<{
 export type PaneNavMemory = Readonly<{
   readLane: () => PaneNavLane | undefined;
   writeLane: (lane: PaneNavLane | undefined) => void;
+  readSideRow: () => string | undefined;
+  writeSideRow: (rowKey: string | undefined) => void;
   captureGoal: (caretOffset: number | undefined, caretX?: number) => void;
   captureDisplayGoal: (goal: VimDisplayGoal | undefined) => VimVerticalTarget | undefined;
   getGoalTarget: () => VimVerticalTarget | undefined;
@@ -62,6 +64,7 @@ export type PaneNavMemory = Readonly<{
 
 export function createPaneNavMemory(env: PaneVimAdapterEnv): PaneNavMemory {
   let localLane: PaneNavLane | undefined;
+  let localSideRow: string | undefined;
   let localGoal: { column: number; x?: number; stickyEnd?: boolean } | undefined;
   const getGoalTarget = (): VimVerticalTarget | undefined => {
     if (env.getVerticalGoalTarget !== undefined) {
@@ -87,6 +90,10 @@ export function createPaneNavMemory(env: PaneVimAdapterEnv): PaneNavMemory {
     writeLane: (lane) => {
       localLane = lane;
       env.setNavLane?.(lane);
+    },
+    readSideRow: () => localSideRow,
+    writeSideRow: (rowKey) => {
+      localSideRow = rowKey;
     },
     captureGoal,
     captureDisplayGoal: (goal) => {

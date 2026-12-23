@@ -1,7 +1,14 @@
 // Purpose: Encapsulates the editor-bound Vim InsertSession lifecycle, net inserted-text diffing for `.` replay, and undo-group ownership.
 
-import { clampNormalOffset, type VimAction, type VimInputContext, type VimMode } from "@cairn/input/vim";
-import type { VimCharVisualRange, VimOuterSurface, VimTextSurface } from "./vim-surface.ts";
+import {
+  clampNormalOffset,
+  type VimAction,
+  type VimController,
+  type VimInputContext,
+  type VimMode,
+  type VimRepeatableCommand,
+} from "@cairn/input/vim";
+import type { VimCharVisualRange, VimItemRegisterPayload, VimOuterSurface, VimTextSurface } from "./vim-surface.ts";
 
 export type InsertBaseline = Readonly<{
   text: string;
@@ -11,10 +18,13 @@ export type InsertBaseline = Readonly<{
 export type InsertSession = {
   readonly editorId: string | symbol;
   readSnapshot: (() => Readonly<{ text: string; head: number }>) | undefined;
+  readonly fallbackText?: string;
   readonly baseline: InsertBaseline;
   readonly closeUndoGroup: (() => void) | undefined;
   /** True when opened by a Vim command (`i`/`a`/`o`/`O`/`cc`/`ciw`/`s`/`S`) that owns `.` replay capture. */
   readonly commitsDotRepeat: boolean;
+  /** Explicit repeatable command committed on settle when Insert began on a virtual draft and materialized mid-session. */
+  readonly recordCommand?: VimRepeatableCommand;
 };
 
 /** Computes the net text inserted between `baseline` and `currentText` (tolerant of mid-Insert caret movement). */
@@ -81,6 +91,26 @@ export function createContinuationInsertSession(
   };
 }
 
+export type MaterializedInsertArgs = Readonly<{
+  targetId: string | symbol;
+  initialText: string;
+  closeUndoGroup: (() => void) | undefined;
+  recordCommand?: VimRepeatableCommand;
+}>;
+
+/** Creates an InsertSession handed off from a materialized virtual draft so creation and typing share one Undo/repeat unit. */
+export function createMaterializedInsertSession(args: MaterializedInsertArgs): InsertSession {
+  return {
+    editorId: args.targetId,
+    readSnapshot: undefined,
+    fallbackText: args.initialText,
+    baseline: { text: "", caretStart: 0 },
+    closeUndoGroup: args.closeUndoGroup,
+    commitsDotRepeat: args.recordCommand !== undefined,
+    recordCommand: args.recordCommand,
+  };
+}
+
 /** Creates an InsertSession owned by a Vim command (`i`/`a`/`o`/`O`/`cc`/`ciw`/`s`/`S`) for `.` capture and undo grouping. */
 export function createCommandInsertSession(
   args: Readonly<{
@@ -139,13 +169,18 @@ export function isBlockedCrossNodeVisualMove(
 /** Settles an InsertSession, committing net inserted text for `.` replay and closing its undo group. */
 export function settleVimInsertSession(
   session: InsertSession | undefined,
-  commitInsertText: (inserted: string) => void,
+  controller: VimController<VimItemRegisterPayload>,
 ): void {
   if (session === undefined) {
     return;
   }
-  if (session.commitsDotRepeat && session.readSnapshot !== undefined) {
-    commitInsertText(computeInsertedText(session.baseline, session.readSnapshot().text));
+  const currentText = session.readSnapshot?.().text ?? session.fallbackText;
+  if (currentText !== undefined) {
+    if (session.recordCommand !== undefined) {
+      controller.recordChange(session.recordCommand, computeInsertedText(session.baseline, currentText));
+    } else if (session.commitsDotRepeat) {
+      controller.commitInsertText(computeInsertedText(session.baseline, currentText));
+    }
   }
   session.closeUndoGroup?.();
 }

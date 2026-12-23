@@ -201,29 +201,33 @@ export function handlePaneRowMouseDown(
   focusedPathKeyRef.current = row.pathKey;
 }
 
-export function createPaneFocusScope(
-  args: Readonly<{
+export type PaneVimSurfaceHookArgs = Readonly<{
+  optionsRef: { current: PaneSelectionOptions };
+  getModel: () => PaneNavigationModel;
+  getSelection: () => OutlineSelection;
+  setSelection: (next: OutlineSelection) => void;
+  getLiveFocusedPathKey: () => string | undefined;
+  getRememberedFocusedPathKey: () => string | undefined;
+  setFocusedPathKey: (pathKey: string) => void;
+  getNavLane: () => PaneNavLane | undefined;
+  setNavLane: (lane: PaneNavLane | undefined) => void;
+  activateSite: (siteKey: string) => boolean;
+}>;
+
+export type PaneFocusScopeArgs = PaneVimSurfaceHookArgs &
+  Readonly<{
     paneScopeId: string;
     host: CommandHostApi;
     replica: Workspace;
-    optionsRef: { current: PaneSelectionOptions };
-    getModel: () => PaneNavigationModel;
-    getSelection: () => OutlineSelection;
-    setSelection: (next: OutlineSelection) => void;
-    getLiveFocusedPathKey: () => string | undefined;
-    getRememberedFocusedPathKey: () => string | undefined;
-    setFocusedPathKey: (pathKey: string) => void;
-    getNavLane: () => PaneNavLane | undefined;
-    setNavLane: (lane: PaneNavLane | undefined) => void;
-    activateSite: (siteKey: string) => boolean;
     stepSelection: (fallbackPathKey: string, direction: "up" | "down") => boolean;
     navigateVertical: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
     clearSelection: () => void;
     buildRowsTarget: () => CommandTarget;
     copyRows: (event: ClipboardEvent) => boolean;
     focusPane: () => boolean;
-  }>,
-): FocusScope<SurfaceScopeData> {
+  }>;
+
+export function createPaneFocusScope(args: PaneFocusScopeArgs): FocusScope<SurfaceScopeData> {
   const vimSurface = buildPaneVimSurfaceForHook(args);
   const focusKey = () => {
     const sel = args.getSelection();
@@ -276,20 +280,7 @@ export function createPaneFocusScope(
 }
 
 /** Binds the Pane's live refs and callbacks to `createPaneVimSurface`. */
-export function buildPaneVimSurfaceForHook(
-  args: Readonly<{
-    optionsRef: { current: PaneSelectionOptions };
-    getModel: () => PaneNavigationModel;
-    getSelection: () => OutlineSelection;
-    setSelection: (next: OutlineSelection) => void;
-    getLiveFocusedPathKey: () => string | undefined;
-    getRememberedFocusedPathKey: () => string | undefined;
-    setFocusedPathKey: (pathKey: string) => void;
-    getNavLane: () => PaneNavLane | undefined;
-    setNavLane: (lane: PaneNavLane | undefined) => void;
-    activateSite: (siteKey: string) => boolean;
-  }>,
-): VimOuterSurface {
+export function buildPaneVimSurfaceForHook(args: PaneVimSurfaceHookArgs): VimOuterSurface {
   const { optionsRef } = args;
   return createPaneVimSurface({
     replica: optionsRef.current.replica,

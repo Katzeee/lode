@@ -12,6 +12,7 @@ import {
   resolvePaneHorizontalSlot,
   resolvePaneTreeTarget,
   resolvePaneVerticalTarget,
+  sideSlotRowKeyOf,
   type PaneNavigationModel,
   type PaneNavLane,
 } from "./pane-navigation.ts";
@@ -30,6 +31,8 @@ export type PaneVimNavCallbacks = Readonly<{
   env: PaneVimAdapterEnv;
   readLane: () => PaneNavLane | undefined;
   writeLane: (lane: PaneNavLane | undefined) => void;
+  readSideRow: () => string | undefined;
+  writeSideRow: (rowKey: string | undefined) => void;
   getGoalTarget: () => VimVerticalTarget | undefined;
   resetGoal: () => void;
   clearVisual: () => void;
@@ -60,10 +63,15 @@ export function runPaneHorizontalSlotMove(
     return false;
   }
   let cursor = live;
+  let rememberedSideRow = sideSlotRowKeyOf(model, cursor) ?? cb.readSideRow();
   for (let step = 0; step < steps; step++) {
-    const next = resolvePaneHorizontalSlot(model, cursor, direction);
+    const next = resolvePaneHorizontalSlot(model, cursor, direction, rememberedSideRow);
     if (next === undefined) {
       break;
+    }
+    const nextSideRow = sideSlotRowKeyOf(model, next.siteKey);
+    if (nextSideRow !== undefined) {
+      rememberedSideRow = nextSideRow;
     }
     cursor = next.siteKey;
   }
@@ -75,6 +83,7 @@ export function runPaneHorizontalSlotMove(
     cb.env.setSelection(clearSelection(cb.env.getSelection()));
   }
   cb.resetGoal();
+  cb.writeSideRow(rememberedSideRow);
   cb.writeLane(laneOfPaneSite(model, cursor));
   const targetSite = model.sitesByKey.get(cursor);
   let targetOffset = 0;
@@ -129,7 +138,8 @@ export function runPaneVerticalStepMove(
   }
   return cursor === live
     ? false
-    : cb.focusSiteVertical(model, cursor, fallbackKey, direction, caretOffset, verticalMode, caretX, crossedLane);
+    : (cb.writeSideRow(undefined),
+      cb.focusSiteVertical(model, cursor, fallbackKey, direction, caretOffset, verticalMode, caretX, crossedLane));
 }
 
 /** Steps `gj` / `gk` across adjacent Pane sites, consuming remaining counts inside newly entered wrapped editors. */
@@ -225,6 +235,7 @@ export function runPaneWordMove(
   if (hasSelection(cb.env.getSelection())) {
     cb.env.setSelection(clearSelection(cb.env.getSelection()));
   }
+  cb.writeSideRow(undefined);
   cb.writeLane(laneOfPaneSite(model, targetSite.siteKey));
   cb.env.setFocusedPathKey(targetSite.siteKey);
   cb.env.focusPath(targetSite.siteKey, res.offset, undefined, { clampNormal: true });
@@ -250,6 +261,7 @@ export function runPaneTreeMove(
   if (extend) {
     return cb.extendVisualToKey(model, target.pathKey);
   }
+  cb.writeSideRow(undefined);
   cb.writeLane(laneOfPaneSite(model, target.pathKey));
   return cb.focusSiteVertical(model, target.pathKey, undefined, motion === "next-sibling" ? "down" : "up", caretOffset);
 }

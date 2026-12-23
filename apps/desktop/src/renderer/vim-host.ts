@@ -13,12 +13,14 @@ import {
   buildVimInputContext,
   createCommandInsertSession,
   createContinuationInsertSession,
+  createMaterializedInsertSession,
   isBlockedCrossNodeVisualMove,
   isFreshLineInsertAction,
   isInsertEnteringAction,
   reconcileVimModeTransition,
   settleVimInsertSession,
   type InsertSession,
+  type MaterializedInsertArgs,
 } from "./vim-insert-session.ts";
 import type {
   VimCharVisualRange,
@@ -123,6 +125,16 @@ export class DesktopVimHost {
     this.#insertSession = createContinuationInsertSession(text, outer);
   }
 
+  /** Hands an in-flight virtual-draft Insert session over to the newly materialized real editor in one Undo/repeat unit. */
+  adoptMaterializedInsert(args: MaterializedInsertArgs): void {
+    if (!this.enabled || this.getMode() !== "insert") {
+      args.closeUndoGroup?.();
+      return;
+    }
+    this.#settleInsertSession();
+    this.#insertSession = createMaterializedInsertSession(args);
+  }
+
   /** Resets Visual / Operator-Pending through the mode gate and settles any foreign editor's InsertSession. */
   onPointerFocus(editorId: string | symbol, outer?: VimOuterSurface): void {
     if (!this.enabled) {
@@ -215,9 +227,7 @@ export class DesktopVimHost {
     reconcileVimModeTransition(prevMode, nextMode, {
       text,
       outer,
-      clearCharVisual: () => {
-        this.#charVisual = undefined;
-      },
+      clearCharVisual: () => void (this.#charVisual = undefined),
       settleInsertSession: () => this.#settleInsertSession(),
     });
   }
@@ -225,7 +235,7 @@ export class DesktopVimHost {
   #settleInsertSession(): void {
     const session = this.#insertSession;
     this.#insertSession = undefined;
-    settleVimInsertSession(session, (inserted) => this.controller.commitInsertText(inserted));
+    settleVimInsertSession(session, this.controller);
   }
 
   #runText(action: VimAction, text: VimTextSurface | undefined): VimExecutionOutcome {
@@ -304,11 +314,12 @@ export class DesktopVimHost {
           : this.#runText(action, text);
       case "paste": {
         const entry = this.controller.readRegister(action.register);
-        return entry === undefined
-          ? { applied: false }
-          : entry.kind === "items"
-            ? (outer?.pasteItems?.(action, this.controller, { fromVisualLine: false }) ?? { applied: false })
-            : this.#runText(action, text);
+        if (entry === undefined) {
+          return { applied: false };
+        }
+        return entry.kind === "items"
+          ? (outer?.pasteItems?.(action, this.controller, { fromVisualLine: false }) ?? { applied: false })
+          : this.#runText(action, text);
       }
       case "text-motion":
         return dispatchVimTextMotion(action, text, outer, () => this.#runText(action, text));
@@ -319,11 +330,9 @@ export class DesktopVimHost {
       case "dismiss-popup":
         return this.#runText(action, text);
       case "clear-selection":
-        if (this.#charVisual !== undefined) {
-          return this.#runText(action, text);
-        }
-        outer?.clearSelection();
-        return { applied: true };
+        return this.#charVisual !== undefined
+          ? this.#runText(action, text)
+          : (outer?.clearSelection(), { applied: true });
     }
   }
 }

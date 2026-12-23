@@ -1,21 +1,59 @@
 // Purpose: Resolves Pane-scoped horizontal-slot, linear reading-order, Tab/Shift+Tab, and Vim tree-structural navigation queries over PaneNavigationModel.
 
 import { parentPathPrefix } from "./outline-selection.ts";
-import type { PaneNavigationModel, PaneNavSite, PaneRowEntry, PaneTabResolution } from "./pane-navigation-types.ts";
+import {
+  effectivePaneSiteSlot,
+  type PaneNavigationModel,
+  type PaneNavSite,
+  type PaneRowEntry,
+  type PaneTabResolution,
+} from "./pane-navigation-types.ts";
 import { pathKeyOf } from "./workspace-helpers.ts";
+
+/** Returns the owning side-slot value row pathKey for a side-slot row or its inline Supertag chip, else `undefined`. */
+export function sideSlotRowKeyOf(model: PaneNavigationModel, siteKey: string | undefined): string | undefined {
+  const site = siteKey === undefined ? undefined : model.sitesByKey.get(siteKey);
+  if (site === undefined) {
+    return undefined;
+  }
+  if (site.kind === "row" && site.entry.spineIndex === undefined) {
+    return site.siteKey;
+  }
+  return site.kind === "aux" && site.slot.startsWith("tag:") && site.aux.anchorPathKey !== site.hostRowPathKey
+    ? site.aux.anchorPathKey
+    : undefined;
+}
+
+function resolvePreferredSideRow(
+  model: PaneNavigationModel,
+  target: PaneNavSite | undefined,
+  preferredSideRowKey: string | undefined,
+): PaneNavSite | undefined {
+  if (target?.kind !== "row" || target.entry.spineIndex !== undefined || preferredSideRowKey === undefined) {
+    return target;
+  }
+  const preferred = model.sitesByKey.get(preferredSideRowKey);
+  return preferred?.kind === "row" &&
+    preferred.hostRowPathKey === target.hostRowPathKey &&
+    preferred.slot === target.slot
+    ? preferred
+    : target;
+}
 
 function enterSideSlotSite(
   model: PaneNavigationModel,
   target: PaneNavSite | undefined,
   direction: "left" | "right",
+  preferredSideRowKey?: string,
 ): PaneNavSite | undefined {
-  if (direction === "left" && target?.kind === "row" && target.entry.spineIndex === undefined) {
-    const ownSlots = model.horizontalSlotsByHost.get(target.siteKey);
+  const resolved = resolvePreferredSideRow(model, target, preferredSideRowKey);
+  if (direction === "left" && resolved?.kind === "row" && resolved.entry.spineIndex === undefined) {
+    const ownSlots = model.horizontalSlotsByHost.get(resolved.siteKey);
     if (ownSlots !== undefined && ownSlots.length > 1) {
       return ownSlots.at(-1);
     }
   }
-  return target;
+  return resolved;
 }
 
 /** Resolves the adjacent horizontal slot on the SAME visual row (field label <-> value <-> value tags <-> trigger, table columns, trailing tags, or multi-button strips). */
@@ -23,18 +61,14 @@ export function resolvePaneHorizontalSlot(
   model: PaneNavigationModel,
   fromSiteKey: string,
   direction: "left" | "right",
+  preferredSideRowKey?: string,
 ): PaneNavSite | undefined {
   const site = model.sitesByKey.get(fromSiteKey);
   if (site === undefined) {
     return undefined;
   }
   const delta = direction === "right" ? 1 : -1;
-  const sideAnchorKey =
-    site.kind === "row" && site.entry.spineIndex === undefined
-      ? site.siteKey
-      : site.kind === "aux" && site.slot.startsWith("tag:") && site.aux.anchorPathKey !== site.hostRowPathKey
-        ? site.aux.anchorPathKey
-        : undefined;
+  const sideAnchorKey = sideSlotRowKeyOf(model, fromSiteKey);
   if (sideAnchorKey !== undefined) {
     const ownSlots = model.horizontalSlotsByHost.get(sideAnchorKey);
     if (ownSlots !== undefined && ownSlots.length > 1) {
@@ -62,7 +96,7 @@ export function resolvePaneHorizontalSlot(
   }
   const targetIndex = currentSlotIndex + delta;
   return targetIndex >= 0 && targetIndex < slots.length
-    ? enterSideSlotSite(model, slots[targetIndex], direction)
+    ? enterSideSlotSite(model, slots[targetIndex], direction, preferredSideRowKey)
     : undefined;
 }
 
@@ -89,7 +123,7 @@ export function resolvePaneTabTarget(
   if (site === undefined) {
     return undefined;
   }
-  if ((site.kind === "aux" && site.aux.placement !== "side-slot") || site.slot.startsWith("tag:")) {
+  if (site.kind === "aux" && site.aux.placement !== "side-slot") {
     const neighbor = resolvePaneHorizontalSlot(model, fromSiteKey, direction === "next" ? "right" : "left");
     return neighbor === undefined ? { kind: "consume" } : { kind: "site", site: neighbor };
   }
@@ -97,6 +131,7 @@ export function resolvePaneTabTarget(
   if (hostEntry === undefined) {
     return undefined;
   }
+  const effectiveSlot = effectivePaneSiteSlot(model, site);
 
   if (hostEntry.inTable) {
     const tableSlice = model.slicesById.get(hostEntry.viewId);
@@ -111,7 +146,7 @@ export function resolvePaneTabTarget(
       }
     }
     const currentIndex = tableSites.findIndex(
-      (candidate) => candidate.hostRowPathKey === site.hostRowPathKey && candidate.slot === site.slot,
+      (candidate) => candidate.hostRowPathKey === site.hostRowPathKey && candidate.slot === effectiveSlot,
     );
     const target = currentIndex < 0 ? undefined : tableSites[currentIndex + (direction === "next" ? 1 : -1)];
     return target === undefined ? { kind: "consume" } : { kind: "site", site: target };
@@ -127,7 +162,7 @@ export function resolvePaneTabTarget(
     );
     let idx = tupleSlots.findIndex((candidate) => candidate.siteKey === site.siteKey);
     if (idx < 0) {
-      idx = tupleSlots.findIndex((candidate, i) => i > 0 && candidate.slot === site.slot);
+      idx = tupleSlots.findIndex((candidate, i) => i > 0 && candidate.slot === effectiveSlot);
     }
     const target = idx < 0 ? undefined : tupleSlots[idx + (direction === "next" ? 1 : -1)];
     if (target === undefined) {
@@ -136,6 +171,11 @@ export function resolvePaneTabTarget(
     return isLabel && direction === "next" && target.kind === "aux" && target.aux.kind === "placeholder"
       ? { kind: "create-field-value", hostRow: hostEntry.row }
       : { kind: "site", site: target };
+  }
+
+  if (site.slot.startsWith("tag:")) {
+    const neighbor = resolvePaneHorizontalSlot(model, fromSiteKey, direction === "next" ? "right" : "left");
+    return neighbor === undefined ? { kind: "consume" } : { kind: "site", site: neighbor };
   }
 
   return undefined;
@@ -178,9 +218,13 @@ export function resolvePaneTreeTarget(
     }
     let currentEntry = model.byPathKey.get(currentKey);
     while (remaining > 0 && currentEntry !== undefined) {
-      const parentPathKey =
-        currentEntry.row.path.length > 2 ? pathKeyOf(currentEntry.row.path.slice(0, -1)) : currentEntry.hostRowPathKey;
-      const parentEntry = parentPathKey === undefined ? undefined : model.byPathKey.get(parentPathKey);
+      const structuralParent =
+        currentEntry.row.path.length > 2
+          ? model.byPathKey.get(pathKeyOf(currentEntry.row.path.slice(0, -1)))
+          : undefined;
+      const parentEntry =
+        structuralParent ??
+        (currentEntry.hostRowPathKey === undefined ? undefined : model.byPathKey.get(currentEntry.hostRowPathKey));
       if (parentEntry === undefined || parentEntry.pathKey === currentEntry.pathKey) {
         break;
       }

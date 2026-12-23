@@ -18,6 +18,7 @@ export {
   resolvePaneLinearNeighbor,
   resolvePaneTabTarget,
   resolvePaneTreeTarget,
+  sideSlotRowKeyOf,
 } from "./pane-navigation-horizontal.ts";
 export { resolvePaneVerticalTarget } from "./pane-navigation-queries.ts";
 

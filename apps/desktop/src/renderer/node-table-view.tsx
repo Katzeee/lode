@@ -14,6 +14,7 @@ import {
 } from "@lode/core";
 import { Outline, Table, Text } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
+import { useCommandHost } from "./command-host-context.tsx";
 import { PaneViewParentProvider } from "./focus-scope.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { TableFieldColumnHead, TableTitleHead } from "./node-table-header.tsx";
@@ -145,6 +146,7 @@ export function NodeTableView({
   createRowSignal = 0,
 }: NodeViewProps) {
   const { t } = useI18n();
+  const commandHost = useCommandHost();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
   const [focusColumnId, setFocusColumnId] = useState<NodeId>();
@@ -206,8 +208,11 @@ export function NodeTableView({
   useEffect(() => {
     if (createRowSignal > 0 && canAddRow) {
       activateDraftRef.current(parentPathKey);
+      if (commandHost.vimHost.enabled) {
+        commandHost.vimHost.controller.forceMode("insert");
+      }
     }
-  }, [createRowSignal, canAddRow, parentPathKey]);
+  }, [createRowSignal, canAddRow, commandHost.vimHost, parentPathKey]);
 
   const toggleColumn = (fieldId: NodeId, checked: boolean) => {
     const next = checked

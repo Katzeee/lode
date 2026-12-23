@@ -133,6 +133,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     }
     clearIfSelected();
     nav.resetGoal();
+    nav.writeSideRow(undefined);
     nav.writeLane(laneOfPaneSite(model, targetRow.pathKey));
     env.setFocusedPathKey(targetRow.pathKey);
     env.focusPath(targetRow.pathKey, 0, undefined, { clampNormal: true });
@@ -143,6 +144,8 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     env,
     readLane: nav.readLane,
     writeLane: nav.writeLane,
+    readSideRow: nav.readSideRow,
+    writeSideRow: nav.writeSideRow,
     getGoalTarget: nav.getGoalTarget,
     resetGoal: nav.resetGoal,
     clearVisual: () => void (visualSession = undefined),
@@ -254,7 +257,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     openRow: (placement, count, replayText) =>
       isReadOnly()
         ? { applied: false }
-        : clearVisualOnApply(runPaneOpenRow(env, liveSiteKey(env.getModel()), placement, count, replayText)),
+        : clearVisualOnApply(runPaneOpenRow(env, liveCaretKey(env.getModel()), placement, count, replayText)),
     joinRows: (count) =>
       isReadOnly() ? { applied: false } : clearVisualOnApply(runPaneJoinRows(env, liveCaretKey(env.getModel()), count)),
     pasteItems: (action, controller, options) => {

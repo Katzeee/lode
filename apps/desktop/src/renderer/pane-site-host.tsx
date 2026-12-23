@@ -154,7 +154,12 @@ export function PaneSiteHost({
       if (!cb.closing && host.vimHost.getMode() === "normal" && noMods) {
         if (
           cb.onEnterInsert !== undefined &&
-          (event.key === "i" || event.key === "a" || event.key === "I" || event.key === "A")
+          (event.key === "i" ||
+            event.key === "a" ||
+            event.key === "I" ||
+            event.key === "A" ||
+            event.key === "o" ||
+            event.key === "O")
         ) {
           event.preventDefault();
           event.stopPropagation();
@@ -219,7 +224,7 @@ export function PaneSiteHost({
       className={inline ? "lode-site-host-inline" : undefined}
       data-pane-site={siteKey}
       onFocusCapture={handleFocusCapture}
-      onKeyDown={handleKeyDown}
+      onKeyDownCapture={handleKeyDown}
       ref={wrapperRef}
     >
       {children}
