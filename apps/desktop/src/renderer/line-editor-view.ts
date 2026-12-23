@@ -90,7 +90,10 @@ export function mountLineEditorView(host: HTMLElement, refs: LineEditorRuntimeRe
       doc: initialDoc,
       plugins: [
         inlineSessionPlugin(() => currentRef.current.props.inlineTriggers),
-        vimCursorPlugin(() => currentRef.current.vim?.vimMode),
+        vimCursorPlugin(
+          () => currentRef.current.vim?.vimMode,
+          () => currentRef.current.vim?.vimCursorBlink !== false,
+        ),
       ],
     }),
     attributes: initialAttributes,

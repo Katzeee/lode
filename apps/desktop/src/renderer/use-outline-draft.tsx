@@ -1,6 +1,6 @@
 // Purpose: Manages inline draft-node placeholders as first-class PaneAuxSites, materializing empty rows on first keystroke or Enter using pane-scoped pathKeys.
 
-import { useCallback, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, type ReactNode } from "react";
 import { create, createWithText, editText, sameAddress, type NodeAddress } from "@lode/core";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
@@ -122,6 +122,25 @@ export function useOutlineDraft({
   const handlersRef = useRef({ actDraft, materializeDraft, activateDraftSurface, interceptDraftText });
   handlersRef.current = { actDraft, materializeDraft, activateDraftSurface, interceptDraftText };
 
+  useEffect(() => {
+    const activeParent = pane.draftPathKey;
+    if (activeParent === undefined) {
+      return;
+    }
+    const activeDraftKey = draftFocusKey(activeParent);
+    const collapseIfNormal = () => {
+      if (host.vimHost.enabled && host.vimHost.getMode() !== "insert") {
+        const stillFocusedHere =
+          typeof document !== "undefined" &&
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement.closest<HTMLElement>("[data-pane-site]")?.dataset.paneSite === activeDraftKey;
+        pane.clearDraft(stillFocusedHere ? { restoreFocus: true } : undefined);
+      }
+    };
+    collapseIfNormal();
+    return host.vimHost.subscribe(collapseIfNormal);
+  }, [host.vimHost, pane.clearDraft, pane.draftPathKey]);
+
   const renderPlaceholder = useCallback(
     (parent: NodeAddress, parentPath: NodePath, label?: string): ReactNode => {
       const parentPathKey = pathKeyOf(parentPath);
@@ -166,7 +185,7 @@ export function useOutlineDraft({
                   focusNodeKey={key}
                   focusPathKey={key}
                   inlineTriggers={{ tag: !closing, mention: !closing }}
-                  onBlur={pane.clearDraft}
+                  onBlur={() => pane.clearDraft()}
                   onFocus={() => handlersRef.current.activateDraftSurface(key)}
                   onPasteRow={closing ? undefined : (item) => pane.pasteInParent(parent, parentPath, item)}
                   onResetGoal={pane.resetGoal}
@@ -178,7 +197,16 @@ export function useOutlineDraft({
               }
             />
           ) : (
-            <Outline.Placeholder disabled={closing} label={label ?? t("outline.addNode")} onActivate={activateNow} />
+            <Outline.Placeholder
+              disabled={closing}
+              label={label ?? t("outline.addNode")}
+              onActivate={() => {
+                activateNow(false);
+                if (host.vimHost.enabled && host.vimHost.getState().pendingExecution === undefined) {
+                  host.vimHost.controller.forceMode("insert");
+                }
+              }}
+            />
           )}
         </PaneSiteHost>
       );

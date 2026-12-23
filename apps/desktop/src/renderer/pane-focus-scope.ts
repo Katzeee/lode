@@ -71,7 +71,10 @@ export function resolveInnermostFocusedRowPathKey(container: HTMLElement | null)
   return rowEl !== null && container.contains(rowEl) ? rowEl.dataset.outlineRow : undefined;
 }
 
-/** Focuses the preferred row textbox, first visible spine row, or first focusable control inside a Pane container. */
+const PANE_SITE_FOCUSABLE =
+  '[role="textbox"], button:not(:disabled):not([tabindex="-1"]), [role="checkbox"]:not([aria-disabled="true"]):not([tabindex="-1"]), [tabindex="0"]';
+
+/** Focuses the preferred site/row, first visible spine row, or first focusable control inside a Pane container. */
 export function focusPaneContainer(
   container: HTMLElement | null,
   preferredPathKey: string | undefined,
@@ -86,26 +89,34 @@ export function focusPaneContainer(
       return false;
     }
     el.focus();
-    if (document.activeElement === el || el.contains(document.activeElement)) {
+    const ok = document.activeElement === el || el.contains(document.activeElement);
+    if (ok) {
       onActivated();
-      return true;
     }
-    return false;
+    return ok;
   };
-  const tryFocusRow = (pathKey: string | undefined): boolean => {
-    if (pathKey === undefined) {
+  const tryFocusByAttr = (
+    selector: string,
+    keyName: "paneSite" | "outlineRow",
+    targetSelector: string,
+    key?: string,
+  ) => {
+    if (key === undefined) {
       return false;
     }
-    for (const el of container.querySelectorAll<HTMLElement>("[data-outline-row]")) {
-      if (el.dataset.outlineRow === pathKey) {
-        return focusAndConfirm(el.querySelector<HTMLElement>('[role="textbox"]'));
+    for (const el of container.querySelectorAll<HTMLElement>(selector)) {
+      if (el.dataset[keyName] === key) {
+        return focusAndConfirm(el.querySelector<HTMLElement>(targetSelector));
       }
     }
     return false;
   };
-  return tryFocusRow(preferredPathKey) || tryFocusRow(firstSpinePathKey)
-    ? true
-    : focusAndConfirm(container.querySelector<HTMLElement>('[role="textbox"], button:not(:disabled)'));
+  return (
+    tryFocusByAttr("[data-pane-site]", "paneSite", PANE_SITE_FOCUSABLE, preferredPathKey) ||
+    tryFocusByAttr("[data-outline-row]", "outlineRow", '[role="textbox"]', preferredPathKey) ||
+    tryFocusByAttr("[data-outline-row]", "outlineRow", '[role="textbox"]', firstSpinePathKey) ||
+    focusAndConfirm(container.querySelector<HTMLElement>('[role="textbox"], button:not(:disabled)'))
+  );
 }
 
 /** Reconciles the Pane's tracked focus anchor after rows update, recovering focus locally if the focused row unmounted. */

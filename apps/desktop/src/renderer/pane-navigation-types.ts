@@ -124,6 +124,11 @@ export const spinePosOf = (model: PaneNavigationModel, entry: PaneRowEntry): num
   entry.spineIndex ??
   (entry.hostRowPathKey === undefined ? undefined : model.byPathKey.get(entry.hostRowPathKey)?.spineIndex);
 
+export const effectivePaneSiteSlot = (model: PaneNavigationModel, site: PaneNavSite): PaneViewSlot | PaneAuxSlot =>
+  site.kind === "aux" && site.slot.startsWith("tag:")
+    ? (model.byPathKey.get(site.aux.anchorPathKey)?.slot ?? site.slot)
+    : site.slot;
+
 export function laneOfPaneSite(model: PaneNavigationModel, siteKey: string | undefined): PaneNavLane | undefined {
   if (siteKey === undefined) {
     return undefined;
@@ -132,10 +137,11 @@ export function laneOfPaneSite(model: PaneNavigationModel, siteKey: string | und
   if (site === undefined) {
     return undefined;
   }
-  if (site.slot === "value" || site.slot === "value:trigger") {
+  const effectiveSlot = effectivePaneSiteSlot(model, site);
+  if (effectiveSlot === "value" || effectiveSlot === "value:trigger") {
     return { kind: "field-value" };
   }
-  const fieldId = tableFieldIdOfSlot(site.slot);
+  const fieldId = tableFieldIdOfSlot(effectiveSlot);
   if (fieldId !== undefined) {
     const hostEntry = model.byPathKey.get(site.hostRowPathKey);
     if (hostEntry !== undefined) {

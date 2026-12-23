@@ -15,9 +15,17 @@ type FieldDatePopoverProps = Readonly<{
   hasValues: boolean;
   placeholder: string;
   closing: boolean;
+  onClose?: () => void;
 }>;
 
-export function FieldDatePopover({ replica, tupleAddress, hasValues, placeholder, closing }: FieldDatePopoverProps) {
+export function FieldDatePopover({
+  replica,
+  tupleAddress,
+  hasValues,
+  placeholder,
+  closing,
+  onClose,
+}: FieldDatePopoverProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const currentIso = useWorkspaceRead(replica, () => (open ? extractTupleDateIso(replica, tupleAddress) : ""), [
@@ -32,6 +40,7 @@ export function FieldDatePopover({ replica, tupleAddress, hasValues, placeholder
         replica.execute(setDateValue, firstRow.node, "");
       }
       setOpen(false);
+      onClose?.();
       return;
     }
     const target = firstRow?.node ?? replica.execute(create, tupleAddress);
@@ -39,10 +48,19 @@ export function FieldDatePopover({ replica, tupleAddress, hasValues, placeholder
       replica.execute(setDateValue, target, nextIso);
     }
     setOpen(false);
+    onClose?.();
   };
 
   return (
-    <Popover.Root onOpenChange={setOpen} open={open}>
+    <Popover.Root
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) {
+          onClose?.();
+        }
+      }}
+      open={open}
+    >
       <Popover.Trigger>
         {hasValues ? (
           <IconButton aria-label={t("field.pickDate")} disabled={closing} size="sm" variant="ghost">

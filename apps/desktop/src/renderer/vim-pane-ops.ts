@@ -254,7 +254,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
     openRow: (placement, count, replayText) =>
       isReadOnly()
         ? { applied: false }
-        : clearVisualOnApply(runPaneOpenRow(env, liveCaretKey(env.getModel()), placement, count, replayText)),
+        : clearVisualOnApply(runPaneOpenRow(env, liveSiteKey(env.getModel()), placement, count, replayText)),
     joinRows: (count) =>
       isReadOnly() ? { applied: false } : clearVisualOnApply(runPaneJoinRows(env, liveCaretKey(env.getModel()), count)),
     pasteItems: (action, controller, options) => {
@@ -274,7 +274,7 @@ export function createPaneVimSurface(env: PaneVimAdapterEnv): VimOuterSurface {
       );
     },
     fold: (foldAction: VimFoldAction): boolean => runPaneFold(env, liveCaretKey(env.getModel()), foldAction),
-    activate: (): boolean => runPaneActivate(env, liveSiteKey(env.getModel()), isReadOnly()),
+    activate: (): boolean => runPaneActivate(env, liveSiteKey(env.getModel())),
     history: (kind: "undo" | "redo", count: number): boolean =>
       !isReadOnly() && runPaneHistorySteps(env, liveCaretKey(env.getModel()), kind, count),
     beginUndoGroup: () => (isReadOnly() ? () => {} : env.replica.beginUndoGroup()),

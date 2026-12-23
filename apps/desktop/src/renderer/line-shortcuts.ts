@@ -159,9 +159,9 @@ export function handleLineKeyDown(
   if (action === undefined || props.act === undefined) {
     return false;
   }
-  // `writable` governs only this textbox's own text; structural/selection/history commands still
-  // route to `props.act` so each command enforces its own row and closing guards.
-  if (!props.writable && isTextEditAction(action, hasRowSelection)) {
+  // `writable` and Vim non-Insert modes guard caret-local text edits; structural/selection/history
+  // commands (e.g. Ctrl/Cmd+Enter `outline.cycleDone`) still route to `props.act`.
+  if ((!props.writable || vim?.vimHost.blocksTextInput() === true) && isTextEditAction(action, hasRowSelection)) {
     return true;
   }
   const { from, to, head } = active.state.selection;

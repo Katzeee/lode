@@ -193,12 +193,20 @@ export function useNodeTreeFocus({
     [focusController],
   );
 
-  const clearDraft = useCallback(() => {
-    if (draftPathKeyRef.current !== undefined) {
-      pendingCommitRef.current = true;
-    }
-    setDraftPathKey(undefined);
-  }, []);
+  const clearDraft = useCallback(
+    (options?: Readonly<{ restoreFocus?: boolean }>) => {
+      const prevParent = draftPathKeyRef.current;
+      if (prevParent !== undefined) {
+        pendingCommitRef.current = true;
+        if (options?.restoreFocus === true) {
+          const key = draftFocusKey(prevParent);
+          focusController.focusAfterCommit({ key, pathKey: key, offset: 0, sequence: ++focusSequence.current }, true);
+        }
+      }
+      setDraftPathKey(undefined);
+    },
+    [focusController],
+  );
 
   return {
     focusController,

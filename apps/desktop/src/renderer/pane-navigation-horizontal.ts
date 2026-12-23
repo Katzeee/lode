@@ -4,7 +4,21 @@ import { parentPathPrefix } from "./outline-selection.ts";
 import type { PaneNavigationModel, PaneNavSite, PaneRowEntry, PaneTabResolution } from "./pane-navigation-types.ts";
 import { pathKeyOf } from "./workspace-helpers.ts";
 
-/** Resolves the adjacent horizontal slot on the SAME visual row (field label <-> value, table columns, trailing tags, or multi-button strips). */
+function enterSideSlotSite(
+  model: PaneNavigationModel,
+  target: PaneNavSite | undefined,
+  direction: "left" | "right",
+): PaneNavSite | undefined {
+  if (direction === "left" && target?.kind === "row" && target.entry.spineIndex === undefined) {
+    const ownSlots = model.horizontalSlotsByHost.get(target.siteKey);
+    if (ownSlots !== undefined && ownSlots.length > 1) {
+      return ownSlots.at(-1);
+    }
+  }
+  return target;
+}
+
+/** Resolves the adjacent horizontal slot on the SAME visual row (field label <-> value <-> value tags <-> trigger, table columns, trailing tags, or multi-button strips). */
 export function resolvePaneHorizontalSlot(
   model: PaneNavigationModel,
   fromSiteKey: string,
@@ -14,19 +28,42 @@ export function resolvePaneHorizontalSlot(
   if (site === undefined) {
     return undefined;
   }
+  const delta = direction === "right" ? 1 : -1;
+  const sideAnchorKey =
+    site.kind === "row" && site.entry.spineIndex === undefined
+      ? site.siteKey
+      : site.kind === "aux" && site.slot.startsWith("tag:") && site.aux.anchorPathKey !== site.hostRowPathKey
+        ? site.aux.anchorPathKey
+        : undefined;
+  if (sideAnchorKey !== undefined) {
+    const ownSlots = model.horizontalSlotsByHost.get(sideAnchorKey);
+    if (ownSlots !== undefined && ownSlots.length > 1) {
+      const ownIndex = ownSlots.findIndex((candidate) => candidate.siteKey === site.siteKey);
+      if (ownIndex >= 0) {
+        const ownNext = ownSlots[ownIndex + delta];
+        if (ownNext !== undefined) {
+          return ownNext;
+        }
+      }
+    }
+  }
+
   const slots = model.horizontalSlotsByHost.get(site.hostRowPathKey);
   if (slots === undefined || slots.length <= 1) {
     return undefined;
   }
-  let currentSlotIndex = slots.findIndex((candidate) => candidate.siteKey === site.siteKey);
+  const hostSite = sideAnchorKey === undefined ? site : (model.sitesByKey.get(sideAnchorKey) ?? site);
+  let currentSlotIndex = slots.findIndex((candidate) => candidate.siteKey === hostSite.siteKey);
   if (currentSlotIndex < 0) {
-    currentSlotIndex = slots.findIndex((candidate, idx) => idx > 0 && candidate.slot === site.slot);
+    currentSlotIndex = slots.findIndex((candidate, idx) => idx > 0 && candidate.slot === hostSite.slot);
   }
   if (currentSlotIndex < 0) {
     return undefined;
   }
-  const targetIndex = currentSlotIndex + (direction === "right" ? 1 : -1);
-  return targetIndex >= 0 && targetIndex < slots.length ? slots[targetIndex] : undefined;
+  const targetIndex = currentSlotIndex + delta;
+  return targetIndex >= 0 && targetIndex < slots.length
+    ? enterSideSlotSite(model, slots[targetIndex], direction)
+    : undefined;
 }
 
 /** Resolves the previous or next focusable site in deterministic Pane reading order (used by normal/Insert boundary ← / →). */
@@ -121,7 +158,10 @@ export function resolvePaneTreeTarget(
     let currentKey: string = site.siteKey;
     let remaining = steps;
     if (site.kind === "aux") {
-      const parentKey = site.aux.placement === "side-slot" ? site.hostRowPathKey : site.aux.anchorPathKey;
+      const parentKey =
+        site.aux.placement === "side-slot" && !site.slot.startsWith("tag:")
+          ? site.hostRowPathKey
+          : site.aux.anchorPathKey;
       const host = model.byPathKey.get(parentKey);
       if (host === undefined) {
         return undefined;

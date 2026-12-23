@@ -167,6 +167,8 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "nav.focusNextRegion": "切换焦点区域",
   "view.enableVimMode": "启用 Vim 模式",
   "view.disableVimMode": "关闭 Vim 模式",
+  "view.enableVimCursorBlink": "启用 Vim 光标闪烁",
+  "view.disableVimCursorBlink": "关闭 Vim 光标闪烁",
   "vim.modeNormal": "NORMAL",
   "vim.modeInsert": "INSERT",
   "vim.modeVisual": "VISUAL",

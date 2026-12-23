@@ -2,6 +2,7 @@
 
 import type { NodeId, Workspace } from "@lode/core";
 import {
+  effectivePaneSiteSlot,
   laneOfPaneSite,
   paneSlotSiteKey,
   tableFieldIdOfSlot,
@@ -171,7 +172,8 @@ export function resolvePaneVerticalTarget(
     }
   }
 
-  const cellFieldId = tableFieldIdOfSlot(site.slot);
+  const effectiveSlot = effectivePaneSiteSlot(model, site);
+  const cellFieldId = tableFieldIdOfSlot(effectiveSlot);
   if (cellFieldId !== undefined) {
     const hostEntry = model.byPathKey.get(site.hostRowPathKey);
     const tableSlice = hostEntry === undefined ? undefined : model.slicesById.get(hostEntry.viewId);
@@ -198,7 +200,7 @@ export function resolvePaneVerticalTarget(
     }
     return nextSite.kind === "aux"
       ? { pathKey: nextSite.siteKey, isControl: true, crossedLane: true }
-      : resolveSpineEntryForLane(replica, model, nextSite.entry, effectiveLane, direction, site.slot);
+      : resolveSpineEntryForLane(replica, model, nextSite.entry, effectiveLane, direction, effectiveSlot);
   }
 
   const hostEntry =
@@ -206,5 +208,5 @@ export function resolvePaneVerticalTarget(
   const nextSpine = hostEntry?.spineIndex === undefined ? undefined : model.spine[hostEntry.spineIndex + step];
   return nextSpine === undefined
     ? undefined
-    : resolveSpineEntryForLane(replica, model, nextSpine, effectiveLane, direction, site.slot);
+    : resolveSpineEntryForLane(replica, model, nextSpine, effectiveLane, direction, effectiveSlot);
 }

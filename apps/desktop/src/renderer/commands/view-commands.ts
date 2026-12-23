@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { collectCandidateFields, viewAccountFor } from "../node-view-helpers.ts";
-import { readUiPreferences, toggleVimMode } from "../ui-preferences.ts";
+import { readUiPreferences, toggleVimCursorBlink, toggleVimMode } from "../ui-preferences.ts";
 import { defaultViewToolbarVisible, viewToolbarKey } from "../view-toolbar-controller.ts";
 import { plainText } from "../workspace-helpers.ts";
 import { singleOutlineRow, type CommandContext, type CommandDefinition, type CommandViewContext } from "./types.ts";
@@ -296,8 +296,15 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     icon: Keyboard,
     label: () => (readUiPreferences().vimMode ? "view.disableVimMode" : "view.enableVimMode"),
     when: () => true,
-    run: () => {
-      toggleVimMode();
-    },
+    run: () => void toggleVimMode(),
+  },
+  {
+    id: "view.toggleVimCursorBlink",
+    group: "view",
+    placements: ["command-line"],
+    icon: Keyboard,
+    label: () => (readUiPreferences().vimCursorBlink ? "view.disableVimCursorBlink" : "view.enableVimCursorBlink"),
+    when: () => readUiPreferences().vimMode,
+    run: () => void toggleVimCursorBlink(),
   },
 ];

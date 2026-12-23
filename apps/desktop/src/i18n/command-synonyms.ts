@@ -73,6 +73,8 @@ export const COMMAND_SYNONYMS: CommandSynonymTable = {
   "view.discardPersonal": { en: ["reset personal view"] },
   "view.enableVimMode": { en: ["modal", "normal mode", "keyboard"], "zh-CN": ["键盘模式"] },
   "view.disableVimMode": { en: ["modal", "normal mode", "keyboard"], "zh-CN": ["键盘模式"] },
+  "view.enableVimCursorBlink": { en: ["caret", "blink", "cursor"], "zh-CN": ["光标", "闪烁"] },
+  "view.disableVimCursorBlink": { en: ["caret", "blink", "cursor"], "zh-CN": ["光标", "闪烁"] },
   "homepage.removeTab": { en: ["delete tab"] },
   "debug.inspectNode": { en: ["inspect", "facts"], "zh-CN": ["检视"] },
   "debug.inspectField": { en: ["inspect field", "field definition"], "zh-CN": ["检视字段"] },

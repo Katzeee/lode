@@ -61,7 +61,7 @@ export type NodeTreePane = PaneEphemeralState &
     resetGoal: () => void;
     captureVerticalGoal: (range: LineRange) => void;
     activateDraft: (parentPathKey: string, options?: Readonly<{ preserveGoal?: boolean }>) => void;
-    clearDraft: () => void;
+    clearDraft: (options?: Readonly<{ restoreFocus?: boolean }>) => void;
     pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
     pasteAtRow: (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => void;
     handleInlineTrigger: (

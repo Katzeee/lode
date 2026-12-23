@@ -169,6 +169,8 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
   "nav.focusNextRegion": "Switch focus region",
   "view.enableVimMode": "Enable Vim mode",
   "view.disableVimMode": "Disable Vim mode",
+  "view.enableVimCursorBlink": "Enable Vim cursor blink",
+  "view.disableVimCursorBlink": "Disable Vim cursor blink",
   "vim.modeNormal": "NORMAL",
   "vim.modeInsert": "INSERT",
   "vim.modeVisual": "VISUAL",

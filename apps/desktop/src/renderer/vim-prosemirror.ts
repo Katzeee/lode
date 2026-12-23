@@ -11,12 +11,14 @@ import { graphemeEndAt, type VimTextSurface, type VimVerticalTarget } from "./vi
 export type LineEditorVimRuntime = Readonly<{
   vimHost: DesktopVimHost;
   vimMode: VimMode | undefined;
+  vimCursorBlink: boolean;
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
   hasActiveInlineCompletion: () => boolean;
   dismissInlineCompletion: () => boolean;
 }>;
 
 export const VIM_CURSOR_PLUGIN_KEY = new PluginKey("lode-vim-cursor");
+const VIM_CARET_IDLE_MS = 530;
 
 function buildBlockCaretDecorations(state: EditorState, hasFocus: boolean, mode: VimMode | undefined): DecorationSet {
   if ((mode !== "normal" && mode !== "operator-pending") || !hasFocus) {
@@ -45,20 +47,60 @@ function buildBlockCaretDecorations(state: EditorState, hasFocus: boolean, mode:
     : DecorationSet.create(doc, [Decoration.inline(fromPos, toPos, { class: caretClass })]);
 }
 
-/** ProseMirror plugin that paints a Patina-styled block caret on the focused LineEditor in Normal / Operator-Pending modes. */
-export function vimCursorPlugin(getMode: () => VimMode | undefined): Plugin {
+/** ProseMirror plugin that paints a Patina-styled block caret on the focused LineEditor and arms idle blinking in Normal mode. */
+export function vimCursorPlugin(getMode: () => VimMode | undefined, shouldBlink: () => boolean = () => true): Plugin {
   let currentView: EditorView | undefined;
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const clearIdle = (dom?: HTMLElement): void => {
+    if (idleTimer !== undefined) {
+      clearTimeout(idleTimer);
+      idleTimer = undefined;
+    }
+    const target = dom ?? currentView?.dom;
+    if (target !== undefined) {
+      delete target.dataset.vimCaretIdle;
+    }
+  };
+
+  const resetIdleBlink = (view: EditorView): void => {
+    clearIdle(view.dom);
+    if (view.hasFocus() && getMode() === "normal" && shouldBlink() && view.state.selection.empty) {
+      idleTimer = setTimeout(() => {
+        idleTimer = undefined;
+        if (currentView === view && view.hasFocus() && getMode() === "normal" && shouldBlink()) {
+          view.dom.dataset.vimCaretIdle = "true";
+        }
+      }, VIM_CARET_IDLE_MS);
+    }
+  };
+
   return new Plugin({
     key: VIM_CURSOR_PLUGIN_KEY,
     props: {
       decorations(state) {
         return buildBlockCaretDecorations(state, currentView?.hasFocus() === true, getMode());
       },
+      handleDOMEvents: {
+        focus(view) {
+          resetIdleBlink(view);
+          return false;
+        },
+        blur(view) {
+          clearIdle(view.dom);
+          return false;
+        },
+      },
     },
     view(editorView) {
       currentView = editorView;
+      resetIdleBlink(editorView);
       return {
+        update(view) {
+          resetIdleBlink(view);
+        },
         destroy() {
+          clearIdle(editorView.dom);
           currentView = undefined;
         },
       };

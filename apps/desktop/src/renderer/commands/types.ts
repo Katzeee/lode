@@ -65,6 +65,7 @@ export type RegistryCommandId =
   | "field.toggleHiddenSection"
   | "view.toggleCollapseHiddenFields"
   | "view.toggleVimMode"
+  | "view.toggleVimCursorBlink"
   | "search.convertToSearch"
   | "search.convertToPlain"
   | "search.toggleQueryEditor"

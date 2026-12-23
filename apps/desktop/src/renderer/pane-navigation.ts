@@ -11,26 +11,7 @@ import {
   type PaneViewSlice,
 } from "./pane-navigation-types.ts";
 
-export {
-  isSideSlot,
-  laneOfPaneSite,
-  paneSlotSiteKey,
-  spinePosOf,
-  type PaneAuxPlacement,
-  type PaneAuxSite,
-  type PaneAuxSiteKind,
-  type PaneAuxSlot,
-  type PaneNavigationModel,
-  type PaneNavLane,
-  type PaneNavSite,
-  type PaneRowEntry,
-  type PaneSideSlot,
-  type PaneTabResolution,
-  type PaneVerticalOptions,
-  type PaneVerticalTarget,
-  type PaneViewSlice,
-  type PaneViewSlot,
-} from "./pane-navigation-types.ts";
+export * from "./pane-navigation-types.ts";
 
 export {
   resolvePaneHorizontalSlot,
@@ -62,15 +43,14 @@ function collectOrderedSideSlots(
       ordered.push(slot);
     }
   };
-  const hasTrigger = (base: PaneSideSlot): boolean => hostSideAux.some((aux) => aux.slot === `${base}:trigger`);
   const addWithTrigger = (base: PaneSideSlot) => {
     add(base);
-    if (hasTrigger(base)) {
+    if (hostSideAux.some((aux) => aux.slot === `${base}:trigger`)) {
       add(`${base}:trigger`);
     }
   };
   for (const aux of hostSideAux) {
-    if (aux.slot !== undefined && aux.slot.startsWith("tag:")) {
+    if (aux.slot?.startsWith("tag:")) {
       add(aux.slot);
     }
   }
@@ -278,6 +258,25 @@ export function buildPaneNavigationModel(
         horizontalSlotsByHost.set(row.pathKey, horizontalSlots);
         emitStrips(row.pathKey, "before-children", slice.inTable);
       } else {
+        const valueTags: PaneNavSite[] = [];
+        for (const aux of hostSideAux) {
+          if (!aux.slot?.startsWith("tag:")) {
+            continue;
+          }
+          const auxSite: PaneNavSite = {
+            kind: "aux",
+            siteKey: aux.siteKey,
+            aux,
+            hostRowPathKey: rowSite.hostRowPathKey,
+            slot: aux.slot,
+            inTable: slice.inTable,
+          };
+          registerSite(auxSite);
+          valueTags.push(auxSite);
+        }
+        if (valueTags.length > 0) {
+          horizontalSlotsByHost.set(row.pathKey, [rowSite, ...valueTags]);
+        }
         for (const childSlice of sideSlices) {
           visitSlice(childSlice, true, false);
         }

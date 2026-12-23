@@ -880,4 +880,123 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
     assert.deepEqual(resolvePaneTabTarget(modelWithTrigger, ownerTriggerKey, "next"), { kind: "consume" });
     assert.deepEqual(laneOfPaneSite(modelWithTrigger, ownerTriggerKey), { kind: "field-value" });
   });
+
+  it("includes field-value and table-cell Supertag chips in horizontal/linear order while keeping Tab form-slot traversal", () => {
+    const replica = Workspace.create(1n);
+    const home = replica.system.home;
+    const owner = addFieldValue(replica, home, { name: "Owner" }, "Alice");
+    const bob = addNamed(replica, owner.tuple, "Bob");
+    const status = addFieldValue(replica, home, { name: "Status" }, "Open");
+
+    const rootPath = [stableAddressKey(replica, home)];
+    const rootKey = pathKeyOf(rootPath);
+    const ownerPath = extendPath(rootPath, stableAddressKey(replica, owner.tuple));
+    const ownerKey = pathKeyOf(ownerPath);
+    const aliceKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, owner.value)));
+    const bobKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, bob)));
+    const statusPath = extendPath(rootPath, stableAddressKey(replica, status.tuple));
+    const statusKey = pathKeyOf(statusPath);
+    const openKey = pathKeyOf(extendPath(statusPath, stableAddressKey(replica, status.value)));
+
+    const aliceTagKey = paneSlotSiteKey(aliceKey, "tag:person");
+    const bobTagKey = paneSlotSiteKey(bobKey, "tag:team");
+    const triggerKey = paneSlotSiteKey(ownerKey, "value:trigger");
+
+    const model = buildPaneNavigationModel(
+      [
+        {
+          viewId: "root",
+          rootPathKey: rootKey,
+          slot: "root",
+          inTable: false,
+          visible: buildRows(replica, home, rootPath),
+          order: 0,
+        },
+        viewSlice("owner-val", buildRows(replica, owner.tuple, ownerPath), {
+          hostRowPathKey: ownerKey,
+          slot: "value",
+          order: 1,
+        }),
+        viewSlice("status-val", buildRows(replica, status.tuple, statusPath), {
+          hostRowPathKey: statusKey,
+          slot: "value",
+          order: 2,
+        }),
+      ],
+      [
+        {
+          siteKey: aliceTagKey,
+          anchorPathKey: aliceKey,
+          placement: "side-slot",
+          slot: "tag:person",
+          kind: "tag",
+          order: 0,
+        },
+        {
+          siteKey: bobTagKey,
+          anchorPathKey: bobKey,
+          placement: "side-slot",
+          slot: "tag:team",
+          kind: "tag",
+          order: 0,
+        },
+        {
+          siteKey: triggerKey,
+          anchorPathKey: ownerKey,
+          placement: "side-slot",
+          slot: "value:trigger",
+          kind: "picker",
+          order: 1,
+        },
+      ],
+    );
+
+    // Forward/backward horizontal slots on first value row: Owner <-> Alice <-> #person <-> picker trigger.
+    assert.equal(resolvePaneHorizontalSlot(model, ownerKey, "right")?.siteKey, aliceKey);
+    assert.equal(resolvePaneHorizontalSlot(model, aliceKey, "right")?.siteKey, aliceTagKey);
+    assert.equal(resolvePaneHorizontalSlot(model, aliceTagKey, "right")?.siteKey, triggerKey);
+    assert.equal(resolvePaneHorizontalSlot(model, triggerKey, "right"), undefined);
+    assert.equal(resolvePaneHorizontalSlot(model, triggerKey, "left")?.siteKey, aliceTagKey);
+    assert.equal(resolvePaneHorizontalSlot(model, aliceTagKey, "left")?.siteKey, aliceKey);
+    assert.equal(resolvePaneHorizontalSlot(model, aliceKey, "left")?.siteKey, ownerKey);
+
+    // Second value row in a list field steps onto its own tag and out to the shared trigger / back to Owner.
+    assert.equal(resolvePaneHorizontalSlot(model, bobKey, "right")?.siteKey, bobTagKey);
+    assert.equal(resolvePaneHorizontalSlot(model, bobTagKey, "right")?.siteKey, triggerKey);
+    assert.equal(resolvePaneHorizontalSlot(model, bobTagKey, "left")?.siteKey, bobKey);
+    assert.equal(resolvePaneHorizontalSlot(model, bobKey, "left")?.siteKey, ownerKey);
+
+    // Linear reading order includes value tags immediately after their owning value row.
+    assert.equal(resolvePaneLinearNeighbor(model, aliceKey, "next")?.siteKey, aliceTagKey);
+    assert.equal(resolvePaneLinearNeighbor(model, aliceTagKey, "prev")?.siteKey, aliceKey);
+
+    // Tab skips value tags for crisp form-slot movement (Owner -> Alice -> trigger -> Shift+Tab -> Alice).
+    assert.deepEqual(resolvePaneTabTarget(model, ownerKey, "next"), {
+      kind: "site",
+      site: model.sitesByKey.get(aliceKey)!,
+    });
+    assert.deepEqual(resolvePaneTabTarget(model, aliceKey, "next"), {
+      kind: "site",
+      site: model.sitesByKey.get(triggerKey)!,
+    });
+    assert.deepEqual(resolvePaneTabTarget(model, triggerKey, "prev"), {
+      kind: "site",
+      site: model.sitesByKey.get(aliceKey)!,
+    });
+    // When already focused on a value tag, Tab steps forward to the trigger and Shift+Tab returns to Alice.
+    assert.deepEqual(resolvePaneTabTarget(model, aliceTagKey, "next"), {
+      kind: "site",
+      site: model.sitesByKey.get(triggerKey)!,
+    });
+    assert.deepEqual(resolvePaneTabTarget(model, aliceTagKey, "prev"), {
+      kind: "site",
+      site: model.sitesByKey.get(aliceKey)!,
+    });
+
+    // Value tag preserves field-value vertical lane and `gp` climbs Alice#tag -> Alice -> Owner.
+    assert.deepEqual(laneOfPaneSite(model, aliceTagKey), { kind: "field-value" });
+    assert.equal(resolvePaneVerticalTarget(replica, model, aliceTagKey, "down")?.pathKey, openKey);
+    assert.equal(resolvePaneTreeTarget(model, aliceTagKey, "parent")?.pathKey, aliceKey);
+    assert.equal(resolvePaneTreeTarget(model, aliceTagKey, "parent", 2)?.pathKey, ownerKey);
+  });
 });

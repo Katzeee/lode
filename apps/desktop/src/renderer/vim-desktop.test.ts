@@ -24,7 +24,14 @@ import { lineDocument } from "./line-document.ts";
 import { EMPTY_SELECTION, toggleSelectedPath, type OutlineSelection } from "./outline-selection.ts";
 import { buildPaneNavigationModel, paneSlotSiteKey, type PaneAuxSite, type PaneViewSlice } from "./pane-navigation.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
-import { readUiPreferences, resetUiPreferences, setVimMode, toggleVimMode } from "./ui-preferences.ts";
+import {
+  readUiPreferences,
+  resetUiPreferences,
+  setVimCursorBlink,
+  setVimMode,
+  toggleVimCursorBlink,
+  toggleVimMode,
+} from "./ui-preferences.ts";
 import type { ViewToolbarController } from "./view-toolbar-controller.ts";
 import { DesktopVimHost } from "./vim-host.ts";
 import { createPaneVimSurface } from "./vim-pane-ops.ts";
@@ -228,6 +235,7 @@ function createPaneHarness(
 test("Vim mode defaults to off with zero key interception and toggles cleanly via Command Registry and UI preferences", () => {
   resetUiPreferences();
   strictEqual(readUiPreferences().vimMode, false);
+  strictEqual(readUiPreferences().vimCursorBlink, true);
 
   const disabledHost = new DesktopVimHost({ enabled: false, onFocusRegion: () => false });
   for (const ch of ["j", "d", "i", "v", "Escape"]) {
@@ -270,6 +278,10 @@ test("Vim mode defaults to off with zero key interception and toggles cleanly vi
       beforeItems.some((item) => item.id === "view.toggleVimMode" && item.label === "Enable Vim mode"),
       true,
     );
+    strictEqual(
+      beforeItems.some((item) => item.id === "view.toggleVimCursorBlink"),
+      false,
+    );
     strictEqual(executeRegistryCommand("view.toggleVimMode", ctx), true);
     strictEqual(readUiPreferences().vimMode, true);
     const afterItems = resolveCommandLineItems(ctx, "vim");
@@ -277,15 +289,31 @@ test("Vim mode defaults to off with zero key interception and toggles cleanly vi
       afterItems.some((item) => item.id === "view.toggleVimMode" && item.label === "Disable Vim mode"),
       true,
     );
+    strictEqual(
+      afterItems.some((item) => item.id === "view.toggleVimCursorBlink" && item.label === "Disable Vim cursor blink"),
+      true,
+    );
+    strictEqual(executeRegistryCommand("view.toggleVimCursorBlink", ctx), true);
+    strictEqual(readUiPreferences().vimCursorBlink, false);
+    const blinkOffItems = resolveCommandLineItems(ctx, "vim");
+    strictEqual(
+      blinkOffItems.some((item) => item.id === "view.toggleVimCursorBlink" && item.label === "Enable Vim cursor blink"),
+      true,
+    );
   } finally {
     replica.close();
   }
 
+  toggleVimCursorBlink();
+  strictEqual(readUiPreferences().vimCursorBlink, true);
+  setVimCursorBlink(false);
+  strictEqual(readUiPreferences().vimCursorBlink, false);
   toggleVimMode();
   strictEqual(readUiPreferences().vimMode, false);
   setVimMode(true);
   strictEqual(readUiPreferences().vimMode, true);
   resetUiPreferences();
+  strictEqual(readUiPreferences().vimCursorBlink, true);
 });
 
 for (const viewKind of ["outline", "table"] as const) {
@@ -520,6 +548,7 @@ test("Sidebar spatial Vim navigation (j/k/h/l/gg/G/za/zc/dd/u) and Ctrl+W cross-
   ];
   let focusedIdx = 0;
   const deleted: string[] = [];
+  const activated: string[] = [];
   let undoCount = 0;
   let activeRegion: "sidebar" | "main" = "sidebar";
 
@@ -559,6 +588,14 @@ test("Sidebar spatial Vim navigation (j/k/h/l/gg/G/za/zc/dd/u) and Ctrl+W cross-
         return false;
       }
       cur.expanded = open;
+      return true;
+    },
+    activateCurrent: () => {
+      const cur = items[focusedIdx];
+      if (cur === undefined) {
+        return false;
+      }
+      activated.push(cur.id);
       return true;
     },
     deleteCurrent: () => {
@@ -633,6 +670,10 @@ test("Sidebar spatial Vim navigation (j/k/h/l/gg/G/za/zc/dd/u) and Ctrl+W cross-
   strictEqual(focusedIdx, 0);
   pressSidebar([key("u")]);
   strictEqual(undoCount, 1);
+
+  // `Enter` activates the focused Sidebar item; `Space` stays a clean Vim no-op (reserving Space for leader).
+  pressSidebar([key(" "), key("Enter")]);
+  deepStrictEqual(activated, ["today"]);
 
   // `Ctrl+W l` focuses Main pane and resets pending state; `Ctrl+W h` returns to Sidebar.
   pressSidebar([key("w", { ctrlKey: true }), key("l")]);
@@ -1801,7 +1842,7 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
   }
 });
 
-test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped display lines, and Space activates tasks and aux sites", () => {
+test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped display lines, Space stays reserved, Enter activates aux controls, and o/O opens virtual draft into Insert", () => {
   const replica = Workspace.create(1n);
   try {
     const home = replica.system.home;
@@ -1952,30 +1993,45 @@ test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped displa
     press("j");
     strictEqual(focusedSiteKey, plainKey);
 
-    // `Space` toggles task checkbox on task row, is a safe no-op on plain row, and activates focused aux sites (`#tag`, `draft`).
+    // `Space` stays a clean no-op on task and plain rows (reserving Space for leader); `Ctrl+Enter` passes through for `outline.cycleDone`; bare `Enter` on text rows moves down like Vim `<CR>`.
     focusedSiteKey = taskKey;
     strictEqual(replica.readDoneState(taskRow).isDone, false);
     press(" ");
-    strictEqual(replica.readDoneState(taskRow).isDone, true);
-    press(" ");
     strictEqual(replica.readDoneState(taskRow).isDone, false);
+    strictEqual(host.handleKeyDown(key("Enter", { ctrlKey: true }), { text: activeText(), outer }), false);
+    press("Enter");
+    strictEqual(focusedSiteKey, plainKey);
 
     focusedSiteKey = plainKey;
     press(" ");
     strictEqual(replica.readDoneState(plainRow).showCheckbox, false);
 
-    // `l` at end of `plainKey` steps onto `#tag`, `Space` activates it, `h` returns, `j` lands on virtual `draft`, `Space` activates it.
+    // `l` at end of `plainKey` steps onto `#tag`: `Space` is a no-op while `Enter` activates `#tag`; `h` returns, `j` lands on virtual `draft` where `Space` is a no-op, `Enter` activates it, and `o`/`O` enters Insert cleanly.
     caretHead = "Plain bullet".length - 1;
     press("l");
     strictEqual(focusedSiteKey, tagKey);
     press(" ");
+    deepStrictEqual(activatedSites, []);
+    press("Enter");
     deepStrictEqual(activatedSites, [tagKey]);
     press("h");
     strictEqual(focusedSiteKey, plainKey);
     press("j");
     strictEqual(focusedSiteKey, draftKey);
     press(" ");
+    deepStrictEqual(activatedSites, [tagKey]);
+    press("Enter");
     deepStrictEqual(activatedSites, [tagKey, draftKey]);
+    press("o");
+    strictEqual(host.getMode(), "insert");
+    deepStrictEqual(activatedSites, [tagKey, draftKey, draftKey]);
+    press("Escape");
+    strictEqual(host.getMode(), "normal");
+    press("O");
+    strictEqual(host.getMode(), "insert");
+    deepStrictEqual(activatedSites, [tagKey, draftKey, draftKey, draftKey]);
+    press("Escape");
+    strictEqual(host.getMode(), "normal");
 
     // `gg` and `G` from a standalone spine `draft` aux site jump cleanly to the first and last data rows.
     press("g");

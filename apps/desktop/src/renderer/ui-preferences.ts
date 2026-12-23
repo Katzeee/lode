@@ -1,4 +1,4 @@
-// Purpose: Stores lightweight local UI preferences (`collapseHiddenFields`, `vimMode`) with reactive React subscription and Node-safe fallback.
+// Purpose: Stores lightweight local UI preferences (`collapseHiddenFields`, `vimMode`, `vimCursorBlink`) with reactive React subscription and Node-safe fallback.
 
 import { useSyncExternalStore } from "react";
 
@@ -7,6 +7,8 @@ export type UiPreferences = Readonly<{
   collapseHiddenFields: boolean;
   /** Enables native Vim modal editing across Outline, Table, and Sidebar (default `false`). */
   vimMode: boolean;
+  /** Blinks the Vim Normal-mode block caret while idle (default `true`; respects `prefers-reduced-motion`). */
+  vimCursorBlink: boolean;
 }>;
 
 const STORAGE_KEY = "lode:ui-preferences:v1";
@@ -14,6 +16,7 @@ const STORAGE_KEY = "lode:ui-preferences:v1";
 const DEFAULT_PREFERENCES: UiPreferences = {
   collapseHiddenFields: false,
   vimMode: false,
+  vimCursorBlink: true,
 };
 
 let currentPreferences: UiPreferences = loadInitialPreferences();
@@ -37,6 +40,7 @@ function loadInitialPreferences(): UiPreferences {
     return {
       collapseHiddenFields: parsed?.collapseHiddenFields === true,
       vimMode: parsed?.vimMode === true,
+      vimCursorBlink: parsed?.vimCursorBlink !== false,
     };
   } catch {
     return DEFAULT_PREFERENCES;
@@ -54,7 +58,8 @@ function persistPreferences(next: UiPreferences): void {
 function updatePreferences(next: UiPreferences): void {
   if (
     next.collapseHiddenFields === currentPreferences.collapseHiddenFields &&
-    next.vimMode === currentPreferences.vimMode
+    next.vimMode === currentPreferences.vimMode &&
+    next.vimCursorBlink === currentPreferences.vimCursorBlink
   ) {
     return;
   }
@@ -83,6 +88,14 @@ export function setVimMode(enabled: boolean): void {
 
 export function toggleVimMode(): void {
   setVimMode(!currentPreferences.vimMode);
+}
+
+export function setVimCursorBlink(enabled: boolean): void {
+  updatePreferences({ ...currentPreferences, vimCursorBlink: enabled });
+}
+
+export function toggleVimCursorBlink(): void {
+  setVimCursorBlink(!currentPreferences.vimCursorBlink);
 }
 
 /** Resets preferences to defaults (used by deterministic unit tests). */

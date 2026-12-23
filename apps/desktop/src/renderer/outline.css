@@ -106,6 +106,34 @@
     calc(var(--cairn-border-width) * -1) 0 0 0 var(--cairn-color-primary),
     var(--cairn-border-width) 0 0 0 var(--cairn-color-primary);
 }
+.lode-line-editor
+  .ProseMirror[data-vim-mode="normal"][data-vim-caret-idle="true"]
+  .lode-vim-block-caret:not(.lode-vim-block-caret-pending) {
+  animation: lode-vim-caret-blink 1.06s steps(1, end) infinite;
+}
+@keyframes lode-vim-caret-blink {
+  0%,
+  50% {
+    background-color: transparent;
+    color: inherit;
+    box-shadow: none;
+  }
+  50.01%,
+  100% {
+    background-color: var(--cairn-color-primary);
+    color: var(--cairn-color-on-primary);
+    box-shadow:
+      calc(var(--cairn-border-width) * -1) 0 0 0 var(--cairn-color-primary),
+      var(--cairn-border-width) 0 0 0 var(--cairn-color-primary);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lode-line-editor
+    .ProseMirror[data-vim-mode="normal"][data-vim-caret-idle="true"]
+    .lode-vim-block-caret:not(.lode-vim-block-caret-pending) {
+    animation: none;
+  }
+}
 .lode-vim-block-caret-pending {
   border-radius: 0;
   background-color: transparent;

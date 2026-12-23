@@ -28,6 +28,7 @@ export type SidebarVimAdapterEnv = Readonly<{
   focusIndex: (index: number) => boolean;
   focusParent: () => boolean;
   setExpanded: (open: boolean) => boolean;
+  activateCurrent?: () => boolean;
   deleteCurrent: () => boolean;
   history: (action: "undo" | "redo") => boolean;
 }>;
@@ -96,6 +97,7 @@ export function createSidebarVimSurface(env: SidebarVimAdapterEnv): VimOuterSurf
           : state.hasParent && env.focusParent()
         : false;
     },
+    activate: (): boolean => env.activateCurrent?.() ?? false,
     history: (kind: "undo" | "redo", count: number): boolean => {
       let any = false;
       for (let i = 0; i < Math.max(1, count); i++) {
@@ -172,6 +174,17 @@ export function createDomSidebarVimSurface(refs: DomSidebarVimRefs): VimOuterSur
         return false;
       }
       btn.click();
+      return true;
+    },
+    activateCurrent: () => {
+      const item = activeItem();
+      if (item === null) {
+        return false;
+      }
+      item.click();
+      if (item.dataset.sidebarSearch !== "true") {
+        requestAnimationFrame(() => void refs.commandHost.ui.focusMain());
+      }
       return true;
     },
     deleteCurrent: () => {

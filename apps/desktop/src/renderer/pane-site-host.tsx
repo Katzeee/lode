@@ -23,9 +23,9 @@ export type PaneSiteHostProps = Readonly<{
   delegatesFocus?: boolean;
   /** Optional custom focus handler (e.g. virtual draft auto-activating its LineEditor outside Vim Normal mode). */
   onFocusSite?: (focusDefault: () => void) => void;
-  /** Activates this site (`Space` in Vim Normal or native button `Enter`). */
+  /** Activates this site (`Enter` in Vim Normal, `Space`/`Enter` on standalone checkboxes, or native button activation). */
   onActivate?: () => boolean | void;
-  /** Enters inline text insertion (`i`/`a`/`I`/`A`/`Enter`/`Space` in Vim Normal on draft or field placeholder). */
+  /** Enters inline text insertion (`i`/`a`/`I`/`A`/`o`/`O`/`Enter` in Vim Normal on draft or field placeholder). */
   onEnterInsert?: () => void;
   /** Removes this item (`x` in Vim Normal, `Backspace`/`Delete` in non-Vim mode). */
   onRemove?: () => void;
@@ -90,30 +90,31 @@ export function PaneSiteHost({
     });
   }, [delegatesFocus, focusController, siteKey]);
 
+  const activateControl = (): boolean => {
+    const cb = callbacksRef.current;
+    if (cb.closing) {
+      return false;
+    }
+    if (cb.onEnterInsert !== undefined) {
+      cb.onEnterInsert();
+      if (host.vimHost.enabled && host.vimHost.getState().pendingExecution === undefined) {
+        host.vimHost.controller.forceMode("insert");
+      }
+      return true;
+    }
+    if (cb.onActivate !== undefined) {
+      return cb.onActivate() !== false;
+    }
+    const target = wrapperRef.current?.querySelector<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR);
+    if (target === null || target === undefined) {
+      return false;
+    }
+    target.click();
+    return true;
+  };
+
   useLayoutEffect(
-    () =>
-      registerSiteActivator(siteKey, () => {
-        const cb = callbacksRef.current;
-        if (cb.closing) {
-          return false;
-        }
-        if (cb.onEnterInsert !== undefined) {
-          cb.onEnterInsert();
-          if (host.vimHost.enabled) {
-            host.vimHost.controller.forceMode("insert");
-          }
-          return true;
-        }
-        if (cb.onActivate !== undefined) {
-          return cb.onActivate() !== false;
-        }
-        const target = wrapperRef.current?.querySelector<HTMLElement>(FOCUSABLE_CONTROL_SELECTOR);
-        if (target === null || target === undefined) {
-          return false;
-        }
-        target.click();
-        return true;
-      }),
+    () => registerSiteActivator(siteKey, activateControl),
     [host.vimHost, registerSiteActivator, siteKey],
   );
 
@@ -153,11 +154,17 @@ export function PaneSiteHost({
       if (!cb.closing && host.vimHost.getMode() === "normal" && noMods) {
         if (
           cb.onEnterInsert !== undefined &&
-          (event.key === "i" || event.key === "a" || event.key === "I" || event.key === "A" || event.key === "Enter")
+          (event.key === "i" || event.key === "a" || event.key === "I" || event.key === "A")
         ) {
           event.preventDefault();
           event.stopPropagation();
           triggerEnterInsert();
+          return;
+        }
+        if (site.kind === "checkbox" && event.key === " ") {
+          event.preventDefault();
+          event.stopPropagation();
+          activateControl();
           return;
         }
         if (cb.onRemove !== undefined && event.key === "x") {

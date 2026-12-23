@@ -159,7 +159,17 @@ export function runPaneOpenRow(
   count: number,
   replayText?: string,
 ): VimOuterExecutionOutcome {
-  const entry = focusedKey === undefined ? undefined : env.getModel().byPathKey.get(focusedKey);
+  const model = env.getModel();
+  const auxSite = focusedKey === undefined ? undefined : model.auxByKey.get(focusedKey);
+  if (auxSite !== undefined && (auxSite.kind === "draft" || auxSite.kind === "placeholder")) {
+    if (replayText !== undefined) {
+      return { applied: false };
+    }
+    return env.activateSite?.(auxSite.siteKey) === true
+      ? { applied: true, targetEditorId: auxSite.siteKey }
+      : { applied: false };
+  }
+  const entry = focusedKey === undefined ? undefined : model.byPathKey.get(focusedKey);
   if (entry === undefined) {
     return { applied: false };
   }

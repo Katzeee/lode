@@ -42,6 +42,7 @@ type FieldOptionPickerProps = Readonly<{
   placeholder: string;
   closing: boolean;
   onAddEmptyValue: () => void;
+  onClose?: () => void;
 }>;
 
 export function FieldOptionPicker({
@@ -54,6 +55,7 @@ export function FieldOptionPicker({
   placeholder,
   closing,
   onAddEmptyValue,
+  onClose,
 }: FieldOptionPickerProps) {
   const { t } = useI18n();
   useJapaneseReaderRevision();
@@ -164,7 +166,12 @@ export function FieldOptionPicker({
       emptyLabel={t("field.noOptions")}
       items={entries}
       label={t("view.tablePickOption")}
-      onOpenChange={setOpen}
+      onOpenChange={(nextOpen) => {
+        setOpen(nextOpen);
+        if (!nextOpen) {
+          onClose?.();
+        }
+      }}
       onQueryChange={setQuery}
       onSelect={handleSelect}
       open={open}

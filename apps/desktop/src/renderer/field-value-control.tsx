@@ -1,5 +1,6 @@
 // Purpose: Renders the unified field value control shared by Outline horizontal tuples, Table cells, templates, and Search expressions, registering non-text controls as Pane navigation sites.
 
+import { useRef } from "react";
 import {
   addressKey,
   create,
@@ -20,8 +21,10 @@ import {
   type FieldValueContext,
 } from "./field-helpers.ts";
 import { FieldOptionPicker } from "./field-option-picker.tsx";
+import { usePaneViewParent } from "./focus-scope.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
+import { isSideSlot, paneSlotSiteKey } from "./pane-navigation.ts";
 import { PaneSideSlotHost } from "./pane-site-host.tsx";
 import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
@@ -43,6 +46,7 @@ export function FieldValueControl({
 }: FieldValueControlProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
+  const parentInfo = usePaneViewParent();
   const { replica } = pane;
 
   const tupleKey = addressKey(tupleAddress);
@@ -81,7 +85,23 @@ export function FieldValueControl({
   );
   const placeholder = fieldPlaceholderText(config, context, t);
   const hasValues = valueNodes.length > 0;
+  const hasValuesRef = useRef(hasValues);
+  hasValuesRef.current = hasValues;
   const isCheckboxControl = config.dataType === "checkbox" && context !== "search";
+
+  const restoreTriggerFocusIfDropped = () => {
+    const slot = parentInfo !== undefined && isSideSlot(parentInfo.slot) ? parentInfo.slot : undefined;
+    if (parentInfo === undefined || slot === undefined) {
+      return;
+    }
+    const hostRowPathKey = parentInfo.hostRowPathKey;
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body || document.activeElement === null) {
+        const targetSlot = hasValuesRef.current ? (`${slot}:trigger` as const) : slot;
+        pane.focusPath(paneSlotSiteKey(hostRowPathKey, targetSlot), 0);
+      }
+    });
+  };
 
   const addEmptyValue = () => {
     const created = replica.execute(create, tupleAddress);
@@ -137,6 +157,7 @@ export function FieldValueControl({
         context={context}
         fieldDefinition={fieldDefinition}
         onAddEmptyValue={addEmptyValue}
+        onClose={restoreTriggerFocusIfDropped}
         placeholder={placeholder}
         replica={replica}
         tupleAddress={tupleAddress}
@@ -162,6 +183,7 @@ export function FieldValueControl({
       <FieldDatePopover
         closing={closing}
         hasValues={hasValues}
+        onClose={restoreTriggerFocusIfDropped}
         placeholder={placeholder}
         replica={replica}
         tupleAddress={tupleAddress}

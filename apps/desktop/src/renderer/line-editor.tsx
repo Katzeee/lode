@@ -19,6 +19,7 @@ import {
 import { mountLineEditorView } from "./line-editor-view.ts";
 import { reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
+import { useUiPreferences } from "./ui-preferences.ts";
 import { stepProseMirrorWrappedVertical, VIM_CURSOR_PLUGIN_KEY, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
@@ -31,6 +32,7 @@ export function LineEditor(props: LineEditorProps) {
   const { t } = useI18n();
   const commandHost = useOptionalCommandHost();
   const selectionToolbar = useOptionalSelectionToolbar();
+  const { vimCursorBlink } = useUiPreferences();
   const vimMode = useSyncExternalStore(
     commandHost === undefined ? NOOP_SUBSCRIBE : (listener) => commandHost.vimHost.subscribe(listener),
     commandHost === undefined
@@ -44,6 +46,7 @@ export function LineEditor(props: LineEditorProps) {
       : {
           vimHost: commandHost.vimHost,
           vimMode,
+          vimCursorBlink,
           scopeRegistry: commandHost.scopeRegistry,
           hasActiveInlineCompletion: commandHost.hasActiveInlineCompletion,
           dismissInlineCompletion: commandHost.dismissInlineCompletion,
@@ -56,6 +59,7 @@ export function LineEditor(props: LineEditorProps) {
   const lastRuns = useRef<readonly OutlineNameRun[] | undefined>(undefined);
   const lastAttributes = useRef<Record<string, string> | undefined>(undefined);
   const lastVimMode = useRef(vimMode);
+  const lastVimCursorBlink = useRef(vimCursorBlink);
   const toolbarRef = useRef(selectionToolbar);
   toolbarRef.current = selectionToolbar;
   const current = useRef<{ props: LineEditorProps; nodeInputLabel: string; vim?: LineEditorVimRuntime }>({
@@ -111,8 +115,9 @@ export function LineEditor(props: LineEditorProps) {
       lastAttributes.current = nextAttributes;
       view.setProps({ attributes: nextAttributes });
     }
-    if (lastVimMode.current !== vimMode) {
+    if (lastVimMode.current !== vimMode || lastVimCursorBlink.current !== vimCursorBlink) {
       lastVimMode.current = vimMode;
+      lastVimCursorBlink.current = vimCursorBlink;
       if (view.hasFocus()) {
         view.dispatch(view.state.tr.setMeta(VIM_CURSOR_PLUGIN_KEY, true));
       }
@@ -134,6 +139,7 @@ export function LineEditor(props: LineEditorProps) {
     props.immediatePlaceholder,
     nodeInputLabel,
     vimMode,
+    vimCursorBlink,
   ]);
 
   useLayoutEffect(() => {
