@@ -14,6 +14,7 @@ import type { RegistryCommandId } from "./commands/types.ts";
 import type { DesktopActionId } from "./keybindings.ts";
 import type { LineAction, LineRange } from "./line-editor.tsx";
 import { hasSelection, type OutlineSelection } from "./outline-selection.ts";
+import type { PanePinnedEditRow } from "./use-node-tree-focus.ts";
 import {
   extendPath,
   pathKeyOf,
@@ -165,6 +166,7 @@ export type ActionContext = Readonly<{
   navigateTab?: (fromPathKey: string, direction: "next" | "prev") => boolean;
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
+  pinEditRow?: (row: PanePinnedEditRow) => void;
   executeCommand: (id: RegistryCommandId, row: TreeRow, range: LineRange) => boolean;
   onStepSelection?: (row: TreeRow, direction: "up" | "down") => void;
   onClearSelection?: () => void;
@@ -206,11 +208,21 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
         const isDirectChild = replica.readOutline(line.node).rows.some((entry) => sameAddress(entry.node, node));
         const isSibling =
           !isDirectChild && replica.readOutline(line.parent).rows.some((entry) => sameAddress(entry.node, node));
-        const targetPath = isDirectChild
-          ? pathKeyOf(extendPath(path, nodeKey))
-          : isSibling
-            ? pathKeyOf(extendPath(parentPath, nodeKey))
-            : undefined;
+        const targetParentPath = isDirectChild ? path : isSibling ? parentPath : undefined;
+        const targetPath =
+          targetParentPath === undefined ? undefined : pathKeyOf(extendPath(targetParentPath, nodeKey));
+        if (targetParentPath !== undefined && targetPath !== undefined) {
+          context.pinEditRow?.({
+            parentPathKey: pathKeyOf(targetParentPath),
+            owner: isDirectChild ? line.node : line.parent,
+            node,
+            nodeKey,
+            rowPathKey: targetPath,
+            recoveryKey: pathKey,
+            anchorRowKey: isSibling ? pathKey : undefined,
+            anchorSide: isSibling ? "after" : undefined,
+          });
+        }
         directFocus(node, 0, undefined, targetPath);
       }
       break;

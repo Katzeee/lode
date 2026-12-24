@@ -5,13 +5,11 @@ import { isProjected, type NodeAddress, type PasteOutlineOptions, type Workspace
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
-import type { FocusController } from "./focus-controller.ts";
-import type { InlineSession, InlineTrigger } from "./inline-trigger.ts";
-import type { FocusFallback, LineRange } from "./line-editor.tsx";
+import type { InlineTrigger } from "./inline-trigger.ts";
 import { runWorkspaceHistory } from "./outline-actions.ts";
 import { pasteClipboardRow } from "./reference-dialogs.tsx";
 import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
-import { useNodeTreeFocus, type PaneDraftOrigin } from "./use-node-tree-focus.ts";
+import { useNodeTreeFocus, type NodeTreeFocusController } from "./use-node-tree-focus.ts";
 import { usePaneEphemeralState, type PaneEphemeralState } from "./use-pane-ephemeral-state.ts";
 import { usePaneSelection, type PaneSelectionController } from "./use-pane-selection.ts";
 import {
@@ -27,44 +25,16 @@ export { draftFocusKey } from "./focus-controller.ts";
 
 export type NodeTreePane = PaneEphemeralState &
   PaneSelectionController &
+  Omit<
+    NodeTreeFocusController,
+    "markPendingCommit" | "setGoalStickyEnd" | "getVerticalGoalTarget" | "resolvePinnedRecoveryKey"
+  > &
   Readonly<{
     replica: Workspace;
     paneRoot: NodeAddress;
     closing: boolean;
     isTrashRoot: boolean;
     isSchemaRoot: boolean;
-    focusController: FocusController;
-    draftPathKey: string | undefined;
-    draftOrigin: PaneDraftOrigin | undefined;
-    directFocus: (
-      node: NodeAddress,
-      offset: number,
-      end?: number,
-      pathKey?: string,
-      fallback?: FocusFallback,
-      openInlineTrigger?: InlineSession,
-    ) => void;
-    focusPath: (
-      pathKey: string,
-      offset: number,
-      end?: number,
-      options?: Readonly<{ clampNormal?: boolean; preserveGoal?: boolean }>,
-    ) => void;
-    moveFocusVertical: (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => void;
-    moveFocusVerticalPath: (
-      pathKey: string,
-      direction: "up" | "down",
-      range: LineRange,
-      fallbackPathKey?: string,
-      options?: Readonly<{ clampNormal?: boolean; ignoreTargetX?: boolean; verticalMode?: "logical" | "display" }>,
-    ) => boolean;
-    needsCaretX: () => boolean;
-    resetGoal: () => void;
-    captureVerticalGoal: (range: LineRange) => void;
-    activateDraft: (parentPathKey: string, options?: Readonly<{ preserveGoal?: boolean }>) => void;
-    setDraftOrigin: (origin: PaneDraftOrigin) => void;
-    clearDraftOrigin: (nextFocusedPathKey?: string) => void;
-    clearDraft: (options?: Readonly<{ restoreFocus?: boolean }>) => void;
     pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
     pasteAtRow: (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => void;
     handleInlineTrigger: (
@@ -253,8 +223,9 @@ export function NodeTreeProvider({
     setGoalStickyEnd: focus.setGoalStickyEnd,
     setExpanded: ephemeral.setExpanded,
     activateDraft: focus.activateDraft,
-    clearDraftOrigin: focus.clearDraftOrigin,
-    resolveDraftRecoveryKey: focus.resolveDraftRecoveryKey,
+    pinEditRow: focus.setPinnedEditRow,
+    clearPinnedEditRow: focus.clearPinnedEditRow,
+    resolvePinnedRecoveryKey: focus.resolvePinnedRecoveryKey,
     setQueryEditorOpen: ephemeral.setQueryEditorOpen,
     toggleQueryEditor: ephemeral.toggleQueryEditor,
     pasteAtRow,
@@ -275,7 +246,7 @@ export function NodeTreeProvider({
       ...paneSel,
       focusController: focus.focusController,
       draftPathKey: focus.draftPathKey,
-      draftOrigin: focus.draftOrigin,
+      pinnedEditRow: focus.pinnedEditRow,
       directFocus: focus.directFocus,
       focusPath: focus.focusPath,
       moveFocusVertical: focus.moveFocusVertical,
@@ -284,8 +255,8 @@ export function NodeTreeProvider({
       resetGoal: paneSel.resetNavMemory,
       captureVerticalGoal: focus.captureVerticalGoal,
       activateDraft: focus.activateDraft,
-      setDraftOrigin: focus.setDraftOrigin,
-      clearDraftOrigin: focus.clearDraftOrigin,
+      setPinnedEditRow: focus.setPinnedEditRow,
+      clearPinnedEditRow: focus.clearPinnedEditRow,
       clearDraft: focus.clearDraft,
       pasteInParent,
       pasteAtRow,
@@ -302,7 +273,31 @@ export function NodeTreeProvider({
 
   return (
     <NodeTreePaneContext.Provider value={value}>
-      <div className="lode-pane-root" ref={paneRef}>
+      <div
+        className="lode-pane-root"
+        onBlurCapture={(event) => {
+          const next = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
+          if (
+            next !== null &&
+            (paneRef.current?.contains(next) === true ||
+              next.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null)
+          ) {
+            return;
+          }
+          queueMicrotask(() => {
+            const active = typeof document === "undefined" ? null : document.activeElement;
+            if (
+              active instanceof HTMLElement &&
+              (paneRef.current?.contains(active) === true ||
+                active.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null)
+            ) {
+              return;
+            }
+            focus.clearPinnedEditRow();
+          });
+        }}
+        ref={paneRef}
+      >
         {children}
       </div>
     </NodeTreePaneContext.Provider>

@@ -323,7 +323,8 @@ test("dispatchDesktopKeyDown unifies Checkbox Space passthrough/Enter activate, 
   strictEqual(run(keyEvent({ key: "k", ctrlKey: true }), undefined, { inNativeControl: true }), "handled");
   deepStrictEqual(executed, ["global:command.openLine"]);
 
-  // 8. Unknown command validation rejects invalid IDs, and overriding `mod-s` hides the shadowed label from `nav.search`.
+  // 8. Unknown command validation rejects invalid IDs, and overriding `mod-s` (or platform-equivalent `ctrl-s`/`cmd-s`)
+  // hides the shadowed label from `nav.search`.
   const invalidErrors = setUserKeybindings([
     { key: "mod-s", command: "nav.focusSidebar" },
     { key: "mod-q", command: "not.a.real.command" as DesktopActionId },
@@ -331,5 +332,15 @@ test("dispatchDesktopKeyDown unifies Checkbox Space passthrough/Enter activate, 
   strictEqual(invalidErrors.length, 1);
   strictEqual(formatShortcut("nav.search", "other"), "");
   strictEqual(formatShortcut("nav.focusSidebar", "other"), "Ctrl S");
+
+  deepStrictEqual(setUserKeybindings([{ key: "ctrl-s", command: "nav.focusSidebar" }]), []);
+  strictEqual(formatShortcut("nav.search", "other"), "");
+  strictEqual(formatShortcut("nav.focusSidebar", "other"), "Ctrl S");
+  strictEqual(formatShortcut("nav.search", "mac"), "⌘S");
+
+  deepStrictEqual(setUserKeybindings([{ key: "cmd-s", command: "nav.focusSidebar" }]), []);
+  strictEqual(formatShortcut("nav.search", "mac"), "");
+  strictEqual(formatShortcut("nav.focusSidebar", "mac"), "⌘S");
+  strictEqual(formatShortcut("nav.search", "other"), "Ctrl S");
   resetUserKeybindings();
 });

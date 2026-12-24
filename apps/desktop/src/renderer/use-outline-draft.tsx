@@ -95,13 +95,13 @@ export function useOutlineDraft({
     const targetPath = pathKeyOf(extendPath(parentPath, nodeKey));
     const searchDraft = isSearchRoot(parent);
     host.vimHost.rebindInsertTarget(draftKey, targetPath);
-    pane.setDraftOrigin({
+    pane.setPinnedEditRow({
       parentPathKey,
       owner: searchDraft ? replica.system.home : parent,
       node: created,
       nodeKey,
       rowPathKey: targetPath,
-      isSearch: searchDraft,
+      recoveryKey: draftKey,
     });
     const allowedTrigger =
       openInlineTrigger !== undefined &&

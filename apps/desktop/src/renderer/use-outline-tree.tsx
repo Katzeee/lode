@@ -56,7 +56,7 @@ export function useOutlineTree({
   const rootAddrKey = addressKey(root);
   const rootPathKey = pathKeyOf(rootPath);
   const stableRootPath = useMemo(() => rootPath, [rootPathKey]);
-  const pinnedRow = rootTupleMode !== "only" && pane.draftOrigin?.isSearch === true ? pane.draftOrigin : undefined;
+  const pinnedRow = rootTupleMode !== "only" ? pane.pinnedEditRow : undefined;
   const { roots, hiddenRoots, visible, showsChildInput } = useWorkspaceRead(
     replica,
     () => {
@@ -75,7 +75,7 @@ export function useOutlineTree({
       return applyTreeReconcile(prevTreeRef, replica, built);
     },
     // prettier-ignore
-    [rootAddrKey, rootPathKey, expandedByPath, hiddenFields, hiddenFieldsVersion, suppressHiddenFields, rootTupleMode, inSearchExpression, viewItems, isTrashRoot, defaultCollapseTopLevel, excludeFieldDefinitions, pinnedRow?.parentPathKey, pinnedRow?.nodeKey],
+    [rootAddrKey, rootPathKey, expandedByPath, hiddenFields, hiddenFieldsVersion, suppressHiddenFields, rootTupleMode, inSearchExpression, viewItems, isTrashRoot, defaultCollapseTopLevel, excludeFieldDefinitions, pinnedRow?.parentPathKey, pinnedRow?.nodeKey, pinnedRow?.anchorRowKey, pinnedRow?.anchorSide],
   );
   const visibleIndex = useMemo(() => new Map(visible.map((row, index) => [row.pathKey, index])), [visible]);
 
@@ -143,6 +143,7 @@ export function useOutlineTree({
       navigateTab: pane.navigateTab,
       resetGoal: pane.resetGoal,
       setExpanded: pane.setExpanded,
+      pinEditRow: pane.setPinnedEditRow,
       executeCommand: executeRowCommand,
       onStepSelection: (row, direction) => void pane.stepSelection(row.pathKey, direction),
       onClearSelection: pane.clearSelection,

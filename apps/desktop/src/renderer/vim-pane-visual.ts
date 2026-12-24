@@ -7,6 +7,7 @@ import type { LineRange } from "./line-editor.tsx";
 import type { OutlineSelection } from "./outline-selection.ts";
 import type { PaneNavigationModel, PaneNavLane } from "./pane-navigation.ts";
 import { selectPaneRange } from "./pane-selection-range.ts";
+import type { PanePinnedEditRow } from "./use-node-tree-focus.ts";
 import { clampTrackIndex, resolvePaneTrack, type PaneTrack } from "./vim-pane-track.ts";
 import type { VimDisplayGoal, VimVerticalTarget } from "./vim-surface.ts";
 
@@ -48,6 +49,7 @@ export type PaneVimAdapterEnv = Readonly<{
   ) => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   activateDraft?: (parentPathKey: string) => void;
+  pinEditRow?: (row: PanePinnedEditRow) => void;
   activateSite?: (siteKey: string) => boolean;
   history: (action: "undo" | "redo") => boolean;
 }>;

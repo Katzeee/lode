@@ -119,7 +119,7 @@ export function reconcilePaneFocusAfterCommit(
     isPaneActive: boolean;
     focusedPathKeyRef: { current: string | undefined };
     lastFocusAnchorRef: { current: PaneFocusAnchor | undefined };
-    resolveDraftRecoveryKey?: (vanishedPathKey: string | undefined) => string | undefined;
+    resolvePinnedRecoveryKey?: (vanishedPathKey: string | undefined) => string | undefined;
     focusPath: (pathKey: string, offset: number, end?: number) => void;
   }>,
 ): void {
@@ -130,12 +130,12 @@ export function reconcilePaneFocusAfterCommit(
     isPaneActive,
     focusedPathKeyRef,
     lastFocusAnchorRef,
-    resolveDraftRecoveryKey,
+    resolvePinnedRecoveryKey,
     focusPath,
   } = args;
   const liveDomKey = resolveInnermostFocusedRowPathKey(container);
   if (liveDomKey !== undefined && model.sitesByKey.has(liveDomKey)) {
-    resolveDraftRecoveryKey?.(undefined);
+    resolvePinnedRecoveryKey?.(undefined);
     focusedPathKeyRef.current = liveDomKey;
     if (model.byPathKey.has(liveDomKey)) {
       lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, liveDomKey);
@@ -144,7 +144,7 @@ export function reconcilePaneFocusAfterCommit(
   }
   const trackedKey = focusedPathKeyRef.current;
   if (trackedKey !== undefined && model.sitesByKey.has(trackedKey)) {
-    resolveDraftRecoveryKey?.(undefined);
+    resolvePinnedRecoveryKey?.(undefined);
     if (model.byPathKey.has(trackedKey)) {
       lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, trackedKey);
     }
@@ -154,10 +154,10 @@ export function reconcilePaneFocusAfterCommit(
     return;
   }
   const droppedToBody = typeof document !== "undefined" && document.activeElement === document.body;
-  const draftRecovery = droppedToBody && isPaneActive ? resolveDraftRecoveryKey?.(trackedKey) : undefined;
+  const pinnedRecovery = droppedToBody && isPaneActive ? resolvePinnedRecoveryKey?.(trackedKey) : undefined;
   const recovered =
-    draftRecovery !== undefined && model.sitesByKey.has(draftRecovery)
-      ? draftRecovery
+    pinnedRecovery !== undefined && model.sitesByKey.has(pinnedRecovery)
+      ? pinnedRecovery
       : droppedToBody && isPaneActive
         ? resolvePaneFocusRecovery(replica, model, lastFocusAnchorRef.current)
         : undefined;
@@ -288,6 +288,7 @@ export function buildPaneVimSurfaceForHook(args: PaneVimSurfaceHookArgs): VimOut
     focusPath: (pathKey, offset, end, opts) => opt().focusPath(pathKey, offset, end, opts),
     setExpanded: (pathKey, open) => opt().setExpanded(pathKey, open),
     activateDraft: (parentPathKey) => opt().activateDraft?.(parentPathKey),
+    pinEditRow: (row) => opt().pinEditRow?.(row),
     activateSite: args.activateSite,
     history: (action) => opt().history(action),
   });

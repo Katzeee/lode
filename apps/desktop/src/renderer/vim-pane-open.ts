@@ -1,6 +1,6 @@
 // Purpose: Resolves and executes Vim `o`/`O` row creation across normal outlines, top-level searches, Supertag tables, and inline expanded searches.
 
-import { addTag, create, createWithText, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
+import { addTag, create, createWithText, sameAddress, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
 import { draftFocusKey } from "./focus-controller.ts";
 import { clearSelection } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
@@ -9,7 +9,14 @@ import { lastGraphemeStartBefore, type VimOuterExecutionOutcome } from "./vim-su
 import { extendPath, pathKeyOf, stableAddressKey } from "./workspace-helpers.ts";
 
 export type OpenRowTarget =
-  | Readonly<{ kind: "normal"; parent: NodeAddress; parentPath: readonly string[]; basePos?: number }>
+  | Readonly<{
+      kind: "normal";
+      parent: NodeAddress;
+      parentPath: readonly string[];
+      basePos?: number;
+      anchorRowKey?: string;
+      anchorSide?: "before" | "after";
+    }>
   | Readonly<{
       kind: "search";
       parent: NodeAddress;
@@ -42,8 +49,21 @@ export function resolveOpenRowTarget(
   }
   const parent = openAsFirstChild ? row.line.node : row.line.parent;
   const parentPath = openAsFirstChild ? row.path : row.path.slice(0, -1);
-  const basePos = openAsFirstChild ? 0 : placement === "open-above" ? row.siblingIndex : row.siblingIndex + 1;
-  return { kind: "normal", parent, parentPath, basePos };
+  // Resolve insertion position in the parent's unfiltered child list so filtered views preserve real CRDT sibling order.
+  let basePos = 0;
+  if (!openAsFirstChild) {
+    const realIndex = replica.readOutline(parent).rows.findIndex((r) => sameAddress(r.node, row.line.node));
+    const anchorIndex = realIndex >= 0 ? realIndex : row.siblingIndex;
+    basePos = placement === "open-above" ? anchorIndex : anchorIndex + 1;
+  }
+  return {
+    kind: "normal",
+    parent,
+    parentPath,
+    basePos,
+    anchorRowKey: openAsFirstChild ? row.children[0]?.pathKey : focusedKey,
+    anchorSide: openAsFirstChild || placement === "open-above" ? "before" : "after",
+  };
 }
 
 export function runPaneOpenRow(
@@ -105,7 +125,20 @@ export function runPaneOpenRow(
   if (targetNode === undefined) {
     return { applied: false };
   }
-  const targetPath = pathKeyOf(extendPath(target.parentPath, stableAddressKey(env.replica, targetNode)));
+  const targetNodeKey = stableAddressKey(env.replica, targetNode);
+  const targetPath = pathKeyOf(extendPath(target.parentPath, targetNodeKey));
+  if (target.kind === "normal" && replayText === undefined) {
+    env.pinEditRow?.({
+      parentPathKey: pathKeyOf(target.parentPath),
+      owner: target.parent,
+      node: targetNode,
+      nodeKey: targetNodeKey,
+      rowPathKey: targetPath,
+      recoveryKey: focusedKey,
+      anchorRowKey: target.anchorRowKey,
+      anchorSide: target.anchorSide,
+    });
+  }
   env.setSelection(clearSelection(env.getSelection()));
   env.setFocusedPathKey(targetPath);
   const caret = replayText !== undefined && text.length > 0 ? lastGraphemeStartBefore(text, text.length) : 0;

@@ -16,6 +16,7 @@ import {
   type OutlineSelection,
 } from "./outline-selection.ts";
 import { isSideSlot, type PaneNavigationModel, type PaneViewSlice } from "./pane-navigation.ts";
+import type { PanePinnedEditRow } from "./use-node-tree-focus.ts";
 import type { VimVerticalTarget } from "./vim-surface.ts";
 import { pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
@@ -57,8 +58,9 @@ export type PaneSelectionOptions = Readonly<{
   setGoalStickyEnd: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   activateDraft?: (parentPathKey: string) => void;
-  clearDraftOrigin?: (nextFocusedPathKey?: string) => void;
-  resolveDraftRecoveryKey?: (vanishedPathKey: string | undefined) => string | undefined;
+  pinEditRow?: (row: PanePinnedEditRow) => void;
+  clearPinnedEditRow?: (nextFocusedPathKey?: string) => void;
+  resolvePinnedRecoveryKey?: (vanishedPathKey: string | undefined) => string | undefined;
   setQueryEditorOpen: (pathKey: string, open: boolean) => void;
   toggleQueryEditor: (pathKey: string) => void;
   pasteAtRow: (row: TreeRow) => void;
@@ -85,8 +87,9 @@ export type BuildPaneRowsTargetEnv = Readonly<{
   resetGoal: () => void;
   setExpanded: (pathKey: string, open: boolean) => void;
   activateDraft?: (parentPathKey: string) => void;
-  clearDraftOrigin?: (nextFocusedPathKey?: string) => void;
-  resolveDraftRecoveryKey?: (vanishedPathKey: string | undefined) => string | undefined;
+  pinEditRow?: (row: PanePinnedEditRow) => void;
+  clearPinnedEditRow?: (nextFocusedPathKey?: string) => void;
+  resolvePinnedRecoveryKey?: (vanishedPathKey: string | undefined) => string | undefined;
   setQueryEditorOpen: (pathKey: string, open: boolean) => void;
   toggleQueryEditor: (pathKey: string) => void;
   onRestoreFromTrash: (node: NodeAddress) => void;

@@ -13,6 +13,7 @@ import {
   editText,
   editLineText,
   setSearchExpression,
+  setViewFilters,
   setViewType,
   Workspace,
   type NodeAddress,
@@ -3307,6 +3308,100 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     rebindHost.handleKeyDown(key("Escape"), { text: stubRealText, outer: stubOuter });
     strictEqual(closedGroups, 1);
     strictEqual(rebindHost.getState().lastChange?.insertedText, "hello");
+
+    // 9. Filtered NORMAL view (`setViewFilters` with text `"Found"`): BOTH `New row`/`New node` materialization
+    // AND Vim `o`/`O` on `Found` pin the newly created child as a real TreeRow under the normal parent at its
+    // anchor position, deduplicate once matched, and drop immediately on Undo.
+    const normalFiltered = replica.execute(createWithText, home, [{ insert: "FilteredNormalTable" }]);
+    ok(normalFiltered);
+    const hiddenBefore = replica.execute(createWithText, normalFiltered, [{ insert: "HiddenBefore" }]);
+    const foundChild = replica.execute(createWithText, normalFiltered, [{ insert: "Found" }]);
+    ok(hiddenBefore && foundChild);
+    replica.execute(setViewType, normalFiltered, "table");
+    replica.execute(setViewFilters, normalFiltered, [{ type: "text", query: "Found" }]);
+
+    const normRootPath = [stableAddressKey(replica, normalFiltered)];
+    const normRootKey = pathKeyOf(normRootPath);
+    const foundRowKey = pathKeyOf(extendPath(normRootPath, stableAddressKey(replica, foundChild)));
+    let activePin:
+      | {
+          parentPathKey: string;
+          owner: NodeAddress;
+          node: NodeAddress;
+          nodeKey: string;
+          rowPathKey: string;
+          recoveryKey?: string;
+          anchorRowKey?: string;
+          anchorSide?: "before" | "after";
+        }
+      | undefined;
+    let normFocusedKey: string | undefined = foundRowKey;
+
+    const getNormModel = (): PaneNavigationModel => {
+      const viewItems = replica.readViewItems(normalFiltered);
+      const visible = buildOutlineTree(replica, normalFiltered, new Map(), {
+        rootPath: normRootPath,
+        viewItems,
+        defaultCollapseTopLevel: true,
+        pinnedRow: activePin,
+      }).visible;
+      return buildPaneNavigationModel([
+        {
+          viewId: "normal-filtered-table",
+          rootPathKey: normRootKey,
+          slot: "root",
+          inTable: true,
+          visible,
+          order: 0,
+        },
+      ]);
+    };
+
+    const normOuter = createPaneVimSurface({
+      replica,
+      paneRoot: normalFiltered,
+      isTrashRoot: false,
+      closing: () => false,
+      getModel: getNormModel,
+      getSelection: () => EMPTY_SELECTION,
+      setSelection: () => undefined,
+      getFocusedPathKey: () => normFocusedKey,
+      setFocusedPathKey: (k) => void (normFocusedKey = k),
+      directFocus: (_n, _o, _e, p) => void (normFocusedKey = p),
+      moveFocusVerticalPath: () => false,
+      focusPath: (p) => void (normFocusedKey = p),
+      setExpanded: () => undefined,
+      pinEditRow: (pin) => void (activePin = pin),
+      history: (a) => (a === "undo" ? replica.undo() : replica.redo()),
+    });
+
+    const normHost = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    normHost.handleKeyDown(key("o"), { outer: normOuter });
+    strictEqual(normHost.getMode(), "insert");
+    ok(activePin, "o on a filtered normal view must pin the newly created child row");
+    strictEqual(activePin.anchorRowKey, foundRowKey);
+    strictEqual(activePin.anchorSide, "after");
+    // The newly created empty child is immediately mounted as a real OutlineRow right after `Found`!
+    const afterOpenRows = getNormModel().all.map((e) => e.row);
+    strictEqual(afterOpenRows.length, 2);
+    strictEqual(plainText(afterOpenRows[0]!.line.name), "Found");
+    strictEqual(afterOpenRows[1]!.pathKey, activePin.rowPathKey);
+    strictEqual(afterOpenRows[1]!.line.canDelete, true);
+    // And in the real CRDT child list, it was inserted right after `Found` (index 2, after HiddenBefore & Found)!
+    const realChildrenAfterO = replica.readOutline(normalFiltered).rows;
+    strictEqual(realChildrenAfterO.length, 3);
+    strictEqual(plainText(realChildrenAfterO[0]!.name), "HiddenBefore");
+    strictEqual(plainText(realChildrenAfterO[1]!.name), "Found");
+    strictEqual(realChildrenAfterO[2]!.node, activePin.node);
+    // Typing `FoundTwo` edits the new node (leaving `Found` untouched) and deduplicates automatically!
+    replica.execute(editText, activePin.node, [{ insert: "FoundTwo" }]);
+    strictEqual(getNormModel().all.length, 2);
+    strictEqual(plainText(replica.readNodeHeader(foundChild).name), "Found");
+    // Single Undo removes the new node completely and drops it from pinnedRow immediately.
+    normHost.handleKeyDown(key("Escape"), { outer: normOuter });
+    activePin = undefined;
+    ok(replica.undo());
+    strictEqual(replica.readOutline(normalFiltered).rows.length, 2);
   } finally {
     replica.close();
   }

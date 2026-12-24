@@ -1,7 +1,6 @@
 // Purpose: Builds materialization-invariant path-keyed outline trees (with filtered/sorted/search views, inline custom views, and table-column tuple filtering) and reads text runs.
 
 import {
-  addressKey,
   isProjected,
   sameAddress,
   type EffectiveNodeView,
@@ -14,6 +13,9 @@ import {
 } from "@lode/core";
 import type { HiddenFieldItem, HiddenFieldsController } from "./hidden-fields-state.ts";
 import { viewAccountFor } from "./node-view-helpers.ts";
+import { insertPinnedRow, viewItemRows, type PinnedOutlineRow } from "./outline-tree-rows.ts";
+
+export type { PinnedOutlineRow } from "./outline-tree-rows.ts";
 
 /**
  * Materialization-invariant identity for a node address in Desktop UI state (`pathKey`, selection,
@@ -77,8 +79,8 @@ export type BuildOutlineOptions = Readonly<{
   defaultCollapseTopLevel?: boolean;
   /** Tuple definitions already shown as columns in an enclosing Table are omitted from depth-0 expanded children. */
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
-  /** Pins a freshly materialized search-draft row under `parentPathKey` until its initial edit session ends so filtered views keep a real `OutlineRow` mounted. */
-  pinnedRow?: Readonly<{ parentPathKey: string; owner: NodeAddress; node: NodeAddress; nodeKey: string }>;
+  /** Pins a freshly created editing row under `parentPathKey` so any filtered view (normal or search) keeps a real `OutlineRow` mounted until editing ends. */
+  pinnedRow?: PinnedOutlineRow;
 }>;
 
 function isViewEligibleNode(replica: Workspace, line: OutlineRow, isTrashRoot: boolean): boolean {
@@ -87,42 +89,6 @@ function isViewEligibleNode(replica: Workspace, line: OutlineRow, isTrashRoot: b
     line.kind !== "tuple" &&
     !sameAddress(line.node, replica.system.schema) &&
     !sameAddress(line.node, replica.system.trash)
-  );
-}
-
-function buildSearchResultRow(
-  replica: Workspace,
-  parent: NodeAddress,
-  address: NodeAddress,
-  link: OutlineRow["link"],
-): OutlineRow {
-  const header = replica.readNodeHeader(address);
-  const sub = replica.readOutline(address);
-  const isSearch = header.kind === "search";
-  return {
-    parent,
-    node: address,
-    link,
-    ...header,
-    canEditName: header.canEditName && (!header.isFieldDefinition || link === "original"),
-    kind: isSearch ? "search" : undefined,
-    definition: undefined,
-    hasChildren: sub.rows.length > 0 || sub.input !== undefined || isSearch,
-    canBecomeTuple: false,
-    offersChildInput: !isSearch && sub.offersChildInput,
-    canDelete: false,
-    canPromote: false,
-    canSetAlias: false,
-    hasAlias: false,
-  };
-}
-
-function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeViewItems): OutlineRow[] {
-  const childByKey = new Map(replica.readOutline(parent).rows.map((row) => [addressKey(row.node), row]));
-  return viewItems.items.map(
-    (item) =>
-      (item.source === "child" ? childByKey.get(addressKey(item.address)) : undefined) ??
-      buildSearchResultRow(replica, parent, item.address, item.link),
   );
 }
 
@@ -205,12 +171,9 @@ export function buildOutlineTree(
     const curParentPathKey = pathKeyOf(parentPath);
     const withPinnedLines =
       pinnedRow !== undefined &&
-      level.isSearch &&
       !(depth === 0 && rootTupleMode === "only") &&
-      pinnedRow.parentPathKey === curParentPathKey &&
-      !scopedLines.some((line) => stableAddressKey(replica, line.node) === pinnedRow.nodeKey) &&
-      replica.readOutline(pinnedRow.owner).rows.some((row) => sameAddress(row.node, pinnedRow.node))
-        ? [...scopedLines, buildSearchResultRow(replica, parent, pinnedRow.node, "original")]
+      pinnedRow.parentPathKey === curParentPathKey
+        ? insertPinnedRow(replica, parent, parentPath, scopedLines, pinnedRow)
         : scopedLines;
     const skipHiddenPartition = depth === 0 && rootTupleMode === "exclude";
     const partitioned =
