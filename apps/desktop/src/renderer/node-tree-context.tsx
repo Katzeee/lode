@@ -1,12 +1,13 @@
 // Purpose: Provides pane-scoped node UI state (path-keyed expansion, FocusController, unified Pane selection & vertical navigation, drafts, and reference paste).
 
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
 import { isProjected, type NodeAddress, type PasteOutlineOptions, type Workspace } from "@lode/core";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { InlineTrigger } from "./inline-trigger.ts";
 import { runWorkspaceHistory } from "./outline-actions.ts";
+import { PaneFocusArbiter } from "./pane-focus-arbiter.tsx";
 import { pasteClipboardRow } from "./reference-dialogs.tsx";
 import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
 import { useNodeTreeFocus, type NodeTreeFocusController } from "./use-node-tree-focus.ts";
@@ -27,9 +28,9 @@ export type NodeTreePane = PaneEphemeralState &
   PaneSelectionController &
   Omit<
     NodeTreeFocusController,
-    | "commitTick"
     | "markPendingCommit"
     | "consumePendingCommit"
+    | "subscribeFlush"
     | "setGoalStickyEnd"
     | "getVerticalGoalTarget"
     | "resolvePinnedRecoveryKey"
@@ -238,25 +239,6 @@ export function NodeTreeProvider({
     history,
   });
 
-  // Single Pane-level post-commit focus arbiter: runs AFTER all descendant views and LineEditors
-  // register. Explicit command-requested focus (`flushPending`) always wins over fallback recovery.
-  useLayoutEffect(() => {
-    focus.consumePendingCommit();
-    const flushed = focus.focusController.flushPending();
-    if (!flushed && !focus.focusController.hasPending) {
-      paneSel.reconcileFocus();
-    }
-  }, [
-    ephemeral.expandedByPath,
-    ephemeral.hiddenFieldsVersion,
-    focus.commitTick,
-    focus.consumePendingCommit,
-    focus.draftPathKey,
-    focus.focusController,
-    focus.pinnedEditRow,
-    paneSel.reconcileFocus,
-  ]);
-
   const value: NodeTreePane = useMemo(
     () => ({
       replica,
@@ -302,6 +284,16 @@ export function NodeTreeProvider({
         ref={paneRef}
       >
         {children}
+        <PaneFocusArbiter
+          consumePendingCommit={focus.consumePendingCommit}
+          draftPathKey={focus.draftPathKey}
+          expandedByPath={ephemeral.expandedByPath}
+          hiddenFieldsVersion={ephemeral.hiddenFieldsVersion}
+          pinnedEditRow={focus.pinnedEditRow}
+          reconcileFocus={paneSel.reconcileFocus}
+          replica={replica}
+          subscribeFlush={focus.subscribeFlush}
+        />
       </div>
     </NodeTreePaneContext.Provider>
   );

@@ -13,10 +13,10 @@ import {
 } from "./outline-selection.ts";
 import { PaneSiteRegistry } from "./pane-navigation-actions.ts";
 import { nextSideSlotRowMemory, type PaneNavLane } from "./pane-navigation.ts";
+import { flushAndReconcilePaneFocus } from "./pane-focus-arbiter.tsx";
 import {
   createPaneFocusScope,
   focusPaneContainer,
-  reconcilePaneFocusAfterCommit,
   resolveInnermostFocusedRowPathKey,
   shouldClearPaneSelectionOnFocus,
 } from "./pane-focus-scope.ts";
@@ -74,10 +74,11 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     });
   }, [registry]);
 
-  /** Runs ONCE at the Pane root after all child views & editors commit and after command focus flushing. */
+  /** Runs ONCE at the Pane tail after all child views & editors commit. */
   const reconcileFocus = useCallback(() => {
-    reconcilePaneFocusAfterCommit({
+    flushAndReconcilePaneFocus({
       replica,
+      focusController,
       model: registry.getModel(),
       container: paneRef.current,
       isPaneActive: host.scopeRegistry.getActivePath()[0]?.id === paneScopeId,
@@ -86,15 +87,19 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       resolvePinnedRecoveryKey: (vanishedKey) => optionsRef.current.resolvePinnedRecoveryKey?.(vanishedKey),
       focusPath: (pathKey, offset, end) => optionsRef.current.focusPath(pathKey, offset, end),
     });
-  }, [host.scopeRegistry, paneRef, paneScopeId, registry, replica]);
+  }, [focusController, host.scopeRegistry, paneRef, paneScopeId, registry, replica]);
 
-  useEffect(() => {
-    setSelection(EMPTY_SELECTION);
+  const clearFocus = useCallback(() => {
     focusedPathKeyRef.current = undefined;
     lastFocusAnchorRef.current = undefined;
     navLaneRef.current = undefined;
     sideRowRef.current = undefined;
-  }, [replica, paneRoot]);
+  }, []);
+
+  useEffect(() => {
+    setSelection(EMPTY_SELECTION);
+    clearFocus();
+  }, [clearFocus, replica, paneRoot]);
 
   const selectionActive = hasSelection(selection);
   useEffect(() => {
@@ -112,12 +117,6 @@ export function usePaneSelection(options: PaneSelectionOptions) {
 
   const activatePane = useCallback(() => host.scopeRegistry.activate(paneScopeId), [host.scopeRegistry, paneScopeId]);
   const clearRowSelection = useCallback(() => setSelection((cur) => clearSelection(cur)), []);
-  const clearFocus = useCallback(() => {
-    focusedPathKeyRef.current = undefined;
-    lastFocusAnchorRef.current = undefined;
-    navLaneRef.current = undefined;
-    sideRowRef.current = undefined;
-  }, []);
   const selectSingle = useCallback((pathKey: string) => {
     setSelection((cur) => selectSinglePath(pathKey, cur));
     focusedPathKeyRef.current = pathKey;

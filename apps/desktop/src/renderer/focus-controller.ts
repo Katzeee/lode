@@ -93,8 +93,12 @@ export class FocusController {
     return false;
   }
 
-  /** Applies any queued focus target once React has committed mounted/updated editors. */
-  flushPending(): boolean {
+  /**
+   * Applies any queued focus target once React has committed mounted/updated editors.
+   * When `isReachable` is supplied and returns `false` for an unmounted request, the stale request is
+   * dropped so Pane-level fallback recovery can immediately restore focus to a surviving neighbor.
+   */
+  flushPending(isReachable?: (request: Focus) => boolean): boolean {
     if (this.#pending === undefined) {
       return false;
     }
@@ -118,6 +122,9 @@ export class FocusController {
         this.#dispatch(fallbackTarget, fallbackRequest);
         return true;
       }
+    }
+    if (isReachable !== undefined && !isReachable(request)) {
+      this.#pending = undefined;
     }
     return false;
   }

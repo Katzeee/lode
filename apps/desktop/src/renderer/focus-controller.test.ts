@@ -104,4 +104,20 @@ test("flushPending falls back to fallback target only when the primary value tar
   strictEqual(valueSeen.length, 1);
   strictEqual(valueSeen[0]!.pathKey, "home/tuple/val");
   strictEqual(labelSeen.length, 1);
+
+  // An unmounted pending target whose `isReachable` returns false (e.g. a task filtered out by
+  // "Only incomplete") is dropped immediately on flush, while a still-reachable target stays queued.
+  controller.focusAfterCommit(req("home/hidden-done", "hidden-done", 0, 3), true);
+  strictEqual(
+    controller.flushPending(() => false),
+    false,
+  );
+  strictEqual(controller.hasPending, false);
+
+  controller.focusAfterCommit(req("home/lazy-row", "lazy-row", 0, 4), true);
+  strictEqual(
+    controller.flushPending(() => true),
+    false,
+  );
+  strictEqual(controller.hasPending, true);
 });

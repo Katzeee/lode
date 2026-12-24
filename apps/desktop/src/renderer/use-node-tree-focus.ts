@@ -27,8 +27,8 @@ type Options = Readonly<{
 export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineCompletion }: Options) {
   const [draftPathKey, setDraftPathKey] = useState<string>();
   const [pinnedEditRow, setPinnedEditRowState] = useState<PanePinnedEditRow>();
-  const [commitTick, setCommitTick] = useState(0);
   const pendingCommitRef = useRef(false);
+  const flushListenersRef = useRef(new Set<() => void>());
   const focusController = useMemo(() => new FocusController(), [replica, paneRoot]);
   const focusSequence = useRef(0);
   const draftPathKeyRef = useRef<string | undefined>(undefined);
@@ -46,6 +46,14 @@ export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineComple
     pendingCommitRef.current = false;
   }, []);
 
+  const subscribeFlush = useCallback((listener: () => void) => {
+    const listeners = flushListenersRef.current;
+    listeners.add(listener);
+    return () => {
+      listeners.delete(listener);
+    };
+  }, []);
+
   useEffect(() => {
     setDraftPathKey(undefined);
     setPinnedEditRowState(undefined);
@@ -54,16 +62,9 @@ export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineComple
     clearInlineCompletion();
   }, [clearInlineCompletion, replica, paneRoot]);
 
-  // Bump `commitTick` on every workspace mutation so the Pane root runs its single post-commit
-  // focus flush + recovery layout effect AFTER every child view and LineEditor has registered.
-  useEffect(
-    () =>
-      replica.subscribeChanges(() => {
-        pendingCommitRef.current = true;
-        setCommitTick((tick) => tick + 1);
-      }),
-    [replica],
-  );
+  // Ref-only subscription so workspace keystrokes never re-render NodeTreeProvider; the leaf
+  // `<PaneFocusArbiter>` subscribes separately to flush pending focus after child commits.
+  useEffect(() => replica.subscribeChanges(() => void (pendingCommitRef.current = true)), [replica]);
 
   const needsCaretX = useCallback(() => goalColumn.current === undefined, []);
   const resetGoal = useCallback((): void => {
@@ -111,7 +112,9 @@ export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineComple
         wait,
       );
       if (wait) {
-        setCommitTick((tick) => tick + 1);
+        for (const listener of flushListenersRef.current) {
+          listener();
+        }
       }
     },
     [focusController, replica],
@@ -294,28 +297,32 @@ export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineComple
     return vimHost.subscribe(reconcileOnNormal);
   }, [clearDraft, draftPathKey, pinnedEditRow, vimHost]);
 
-  return {
-    focusController,
-    draftPathKey,
-    pinnedEditRow,
-    commitTick,
-    markPendingCommit,
-    consumePendingCommit,
-    directFocus,
-    focusPath,
-    moveFocusVertical,
-    moveFocusVerticalPath,
-    needsCaretX,
-    resetGoal,
-    setGoalStickyEnd,
-    captureVerticalGoal,
-    getVerticalGoalTarget,
-    activateDraft,
-    setPinnedEditRow,
-    clearPinnedEditRow,
-    resolvePinnedRecoveryKey,
-    clearDraft,
-  };
+  return useMemo(
+    () => ({
+      focusController,
+      draftPathKey,
+      pinnedEditRow,
+      markPendingCommit,
+      consumePendingCommit,
+      subscribeFlush,
+      directFocus,
+      focusPath,
+      moveFocusVertical,
+      moveFocusVerticalPath,
+      needsCaretX,
+      resetGoal,
+      setGoalStickyEnd,
+      captureVerticalGoal,
+      getVerticalGoalTarget,
+      activateDraft,
+      setPinnedEditRow,
+      clearPinnedEditRow,
+      resolvePinnedRecoveryKey,
+      clearDraft,
+    }),
+    // prettier-ignore
+    [activateDraft, captureVerticalGoal, clearDraft, clearPinnedEditRow, consumePendingCommit, directFocus, draftPathKey, focusController, focusPath, getVerticalGoalTarget, markPendingCommit, moveFocusVertical, moveFocusVerticalPath, needsCaretX, pinnedEditRow, resetGoal, resolvePinnedRecoveryKey, setGoalStickyEnd, setPinnedEditRow, subscribeFlush],
+  );
 }
 
 export type NodeTreeFocusController = ReturnType<typeof useNodeTreeFocus>;
