@@ -686,3 +686,41 @@ test("outline.moveLeft/moveRight delegate to navigateHorizontal and Tab/Shift+Ta
     workspace.close();
   }
 });
+
+test("outline.enter pins newly created sibling before or after anchor according to actual CRDT insertion order", () => {
+  const workspace = Workspace.create(1n, { name: "EnterPinSide" });
+  try {
+    const { home } = workspace.system;
+    const found = workspace.execute(create, home)!;
+    workspace.execute(editText, found, [{ insert: "Found" }]);
+
+    const pinned: { anchorRowKey?: string; anchorSide?: "before" | "after" }[] = [];
+    const snap1 = createContext(workspace, home);
+    const foundRow1 = snap1.visible.find((r) => r.line.node === found)!;
+    runOutlineAction(
+      "outline.enter",
+      foundRow1,
+      { start: 0, end: 0 },
+      {
+        ...snap1.context,
+        pinEditRow: (p) => void pinned.push({ anchorRowKey: p.anchorRowKey, anchorSide: p.anchorSide }),
+      },
+    );
+    deepStrictEqual(pinned[0], { anchorRowKey: foundRow1.pathKey, anchorSide: "before" });
+
+    const snap2 = createContext(workspace, home);
+    const foundRow2 = snap2.visible.find((r) => r.line.node === found)!;
+    runOutlineAction(
+      "outline.enter",
+      foundRow2,
+      { start: 5, end: 5 },
+      {
+        ...snap2.context,
+        pinEditRow: (p) => void pinned.push({ anchorRowKey: p.anchorRowKey, anchorSide: p.anchorSide }),
+      },
+    );
+    deepStrictEqual(pinned[1], { anchorRowKey: foundRow2.pathKey, anchorSide: "after" });
+  } finally {
+    workspace.close();
+  }
+});

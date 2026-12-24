@@ -1,6 +1,6 @@
 // Purpose: Provides pane-scoped node UI state (path-keyed expansion, FocusController, unified Pane selection & vertical navigation, drafts, and reference paste).
 
-import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { isProjected, type NodeAddress, type PasteOutlineOptions, type Workspace } from "@lode/core";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
@@ -27,7 +27,12 @@ export type NodeTreePane = PaneEphemeralState &
   PaneSelectionController &
   Omit<
     NodeTreeFocusController,
-    "markPendingCommit" | "setGoalStickyEnd" | "getVerticalGoalTarget" | "resolvePinnedRecoveryKey"
+    | "commitTick"
+    | "markPendingCommit"
+    | "consumePendingCommit"
+    | "setGoalStickyEnd"
+    | "getVerticalGoalTarget"
+    | "resolvePinnedRecoveryKey"
   > &
   Readonly<{
     replica: Workspace;
@@ -97,8 +102,6 @@ export function NodeTreeProvider({
     replica,
     paneRoot,
     vimHost: host.vimHost,
-    expandedByPath: ephemeral.expandedByPath,
-    hiddenFieldsVersion: ephemeral.hiddenFieldsVersion,
     clearInlineCompletion: host.clearInlineCompletion,
   });
   markPendingRef.current = focus.markPendingCommit;
@@ -235,6 +238,25 @@ export function NodeTreeProvider({
     history,
   });
 
+  // Single Pane-level post-commit focus arbiter: runs AFTER all descendant views and LineEditors
+  // register. Explicit command-requested focus (`flushPending`) always wins over fallback recovery.
+  useLayoutEffect(() => {
+    focus.consumePendingCommit();
+    const flushed = focus.focusController.flushPending();
+    if (!flushed && !focus.focusController.hasPending) {
+      paneSel.reconcileFocus();
+    }
+  }, [
+    ephemeral.expandedByPath,
+    ephemeral.hiddenFieldsVersion,
+    focus.commitTick,
+    focus.consumePendingCommit,
+    focus.draftPathKey,
+    focus.focusController,
+    focus.pinnedEditRow,
+    paneSel.reconcileFocus,
+  ]);
+
   const value: NodeTreePane = useMemo(
     () => ({
       replica,
@@ -244,20 +266,8 @@ export function NodeTreeProvider({
       isSchemaRoot,
       ...ephemeral,
       ...paneSel,
-      focusController: focus.focusController,
-      draftPathKey: focus.draftPathKey,
-      pinnedEditRow: focus.pinnedEditRow,
-      directFocus: focus.directFocus,
-      focusPath: focus.focusPath,
-      moveFocusVertical: focus.moveFocusVertical,
-      moveFocusVerticalPath: focus.moveFocusVerticalPath,
-      needsCaretX: focus.needsCaretX,
+      ...focus,
       resetGoal: paneSel.resetNavMemory,
-      captureVerticalGoal: focus.captureVerticalGoal,
-      activateDraft: focus.activateDraft,
-      setPinnedEditRow: focus.setPinnedEditRow,
-      clearPinnedEditRow: focus.clearPinnedEditRow,
-      clearDraft: focus.clearDraft,
       pasteInParent,
       pasteAtRow,
       handleInlineTrigger,
@@ -271,29 +281,22 @@ export function NodeTreeProvider({
     [closing, ephemeral, focus, handleInlineTrigger, history, isSchemaRoot, isTrashRoot, paneRoot, paneSel, pasteAtRow, pasteInParent, replica, stableOpenConfigure, stableOpenNode, stableRestoreFromTrash, stableZoomOut],
   );
 
+  const staysInPaneOrOverlay = (el: EventTarget | null): boolean =>
+    el instanceof HTMLElement &&
+    (paneRef.current?.contains(el) === true || el.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null);
+
   return (
     <NodeTreePaneContext.Provider value={value}>
       <div
         className="lode-pane-root"
         onBlurCapture={(event) => {
-          const next = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
-          if (
-            next !== null &&
-            (paneRef.current?.contains(next) === true ||
-              next.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null)
-          ) {
+          if (staysInPaneOrOverlay(event.relatedTarget)) {
             return;
           }
           queueMicrotask(() => {
-            const active = typeof document === "undefined" ? null : document.activeElement;
-            if (
-              active instanceof HTMLElement &&
-              (paneRef.current?.contains(active) === true ||
-                active.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null)
-            ) {
-              return;
+            if (typeof document === "undefined" || !staysInPaneOrOverlay(document.activeElement)) {
+              focus.clearPinnedEditRow();
             }
-            focus.clearPinnedEditRow();
           });
         }}
         ref={paneRef}

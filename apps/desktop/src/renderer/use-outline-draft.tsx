@@ -74,23 +74,16 @@ export function useOutlineDraft({
     });
   };
 
-  /** Materializes the first character into a real CRDT node and hands off immediately to its real OutlineRow. */
-  const materializeDraft = (
+  /** Hands off a newly created CRDT node (`materializeDraft` or empty draft `Enter`) to its real OutlineRow. */
+  const handoffCreatedNode = (
     parent: NodeAddress,
     parentPath: NodePath,
-    delta: LineDelta[],
+    created: NodeAddress,
     caret: number,
     openInlineTrigger?: InlineSession,
   ) => {
-    if (closing || !delta.some((op) => "insert" in op && op.insert.length > 0)) {
-      return;
-    }
     const parentPathKey = pathKeyOf(parentPath);
     const draftKey = draftFocusKey(parentPathKey);
-    const created = createDraftInRoot(parent, delta);
-    if (created === undefined) {
-      return;
-    }
     const nodeKey = stableAddressKey(replica, created);
     const targetPath = pathKeyOf(extendPath(parentPath, nodeKey));
     const searchDraft = isSearchRoot(parent);
@@ -121,9 +114,36 @@ export function useOutlineDraft({
     );
   };
 
+  /** Materializes the first character into a real CRDT node and hands off immediately to its real OutlineRow. */
+  const materializeDraft = (
+    parent: NodeAddress,
+    parentPath: NodePath,
+    delta: LineDelta[],
+    caret: number,
+    openInlineTrigger?: InlineSession,
+  ) => {
+    if (closing || !delta.some((op) => "insert" in op && op.insert.length > 0)) {
+      return;
+    }
+    const created = createDraftInRoot(parent, delta);
+    if (created !== undefined) {
+      handoffCreatedNode(parent, parentPath, created, caret, openInlineTrigger);
+    }
+  };
+
   const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction): boolean => {
     const parentPathKey = pathKeyOf(parentPath);
     const key = draftFocusKey(parentPathKey);
+    if (action === "outline.enter") {
+      if (closing || isSearchRoot(parent) || replica.readNodeHeader(parent).kind === "search") {
+        return true;
+      }
+      const created = createDraftInRoot(parent);
+      if (created !== undefined) {
+        handoffCreatedNode(parent, parentPath, created, 0);
+      }
+      return true;
+    }
     if (action === "outline.escape") {
       pane.clearDraft({ restoreFocus: true });
       return true;

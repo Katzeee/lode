@@ -55,9 +55,12 @@ test("abortPending cancels a queued target on manual focus while ignoring focus 
   strictEqual(controller.focusNow(req("home/a", "a", 2, 1)), true);
   deepStrictEqual(seen, [req("home/a", "a", 2, 1)]);
 
-  // Pending focus to an unmounted row is cancelled if the user manually focuses elsewhere first.
+  // Pending focus to an unmounted row reports `hasPending === true` until claimed or cancelled.
+  strictEqual(controller.hasPending, false);
   controller.focusAfterCommit(req("home/b", "b", 0, 2), true);
+  strictEqual(controller.hasPending, true);
   controller.abortPending();
+  strictEqual(controller.hasPending, false);
   controller.register("home/b", "b", (focus) => seen.push(focus));
   deepStrictEqual(seen, [req("home/a", "a", 2, 1)]);
 });

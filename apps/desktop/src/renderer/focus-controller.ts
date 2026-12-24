@@ -68,6 +68,10 @@ export class FocusController {
     };
   }
 
+  get hasPending(): boolean {
+    return this.#pending !== undefined;
+  }
+
   /** Immediately focuses an already-mounted target without triggering React re-renders. */
   focusNow(request: Focus): boolean {
     const target = this.#resolve(request);

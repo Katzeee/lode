@@ -206,12 +206,15 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       if (node !== undefined) {
         const nodeKey = stableAddressKey(replica, node);
         const isDirectChild = replica.readOutline(line.node).rows.some((entry) => sameAddress(entry.node, node));
-        const isSibling =
-          !isDirectChild && replica.readOutline(line.parent).rows.some((entry) => sameAddress(entry.node, node));
+        const parentRows = isDirectChild ? undefined : replica.readOutline(line.parent).rows;
+        const newIdx = parentRows?.findIndex((entry) => sameAddress(entry.node, node)) ?? -1;
+        const anchorIdx = parentRows?.findIndex((entry) => sameAddress(entry.node, line.node)) ?? -1;
+        const isSibling = !isDirectChild && newIdx >= 0;
         const targetParentPath = isDirectChild ? path : isSibling ? parentPath : undefined;
         const targetPath =
           targetParentPath === undefined ? undefined : pathKeyOf(extendPath(targetParentPath, nodeKey));
         if (targetParentPath !== undefined && targetPath !== undefined) {
+          const insertBefore = isDirectChild || (isSibling && anchorIdx >= 0 && newIdx < anchorIdx);
           context.pinEditRow?.({
             parentPathKey: pathKeyOf(targetParentPath),
             owner: isDirectChild ? line.node : line.parent,
@@ -219,8 +222,8 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
             nodeKey,
             rowPathKey: targetPath,
             recoveryKey: pathKey,
-            anchorRowKey: isSibling ? pathKey : undefined,
-            anchorSide: isSibling ? "after" : undefined,
+            anchorRowKey: isDirectChild ? row.children[0]?.pathKey : isSibling ? pathKey : undefined,
+            anchorSide: insertBefore ? "before" : isSibling ? "after" : undefined,
           });
         }
         directFocus(node, 0, undefined, targetPath);

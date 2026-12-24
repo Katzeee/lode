@@ -1,6 +1,6 @@
 // Purpose: Manages pane-scoped imperative focus scheduling, goal-column vertical navigation, and inline draft activation.
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { NodeAddress, Workspace } from "@lode/core";
 import { draftFocusKey, FocusController, leafKeyOf } from "./focus-controller.ts";
 import type { InlineSession } from "./inline-trigger.ts";
@@ -21,22 +21,13 @@ type Options = Readonly<{
   replica: Workspace;
   paneRoot: NodeAddress;
   vimHost: DesktopVimHost;
-  expandedByPath: ReadonlyMap<string, boolean>;
-  hiddenFieldsVersion: number;
   clearInlineCompletion: () => void;
 }>;
 
-export function useNodeTreeFocus({
-  replica,
-  paneRoot,
-  vimHost,
-  expandedByPath,
-  hiddenFieldsVersion,
-  clearInlineCompletion,
-}: Options) {
+export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineCompletion }: Options) {
   const [draftPathKey, setDraftPathKey] = useState<string>();
   const [pinnedEditRow, setPinnedEditRowState] = useState<PanePinnedEditRow>();
-  const [focusFlushTick, setFocusFlushTick] = useState(0);
+  const [commitTick, setCommitTick] = useState(0);
   const pendingCommitRef = useRef(false);
   const focusController = useMemo(() => new FocusController(), [replica, paneRoot]);
   const focusSequence = useRef(0);
@@ -51,6 +42,10 @@ export function useNodeTreeFocus({
     pendingCommitRef.current = true;
   }, []);
 
+  const consumePendingCommit = useCallback(() => {
+    pendingCommitRef.current = false;
+  }, []);
+
   useEffect(() => {
     setDraftPathKey(undefined);
     setPinnedEditRowState(undefined);
@@ -59,12 +54,16 @@ export function useNodeTreeFocus({
     clearInlineCompletion();
   }, [clearInlineCompletion, replica, paneRoot]);
 
-  useEffect(() => replica.subscribeChanges(() => void (pendingCommitRef.current = true)), [replica]);
-
-  useLayoutEffect(() => {
-    pendingCommitRef.current = false;
-    focusController.flushPending();
-  }, [focusFlushTick, draftPathKey, pinnedEditRow, expandedByPath, hiddenFieldsVersion, focusController]);
+  // Bump `commitTick` on every workspace mutation so the Pane root runs its single post-commit
+  // focus flush + recovery layout effect AFTER every child view and LineEditor has registered.
+  useEffect(
+    () =>
+      replica.subscribeChanges(() => {
+        pendingCommitRef.current = true;
+        setCommitTick((tick) => tick + 1);
+      }),
+    [replica],
+  );
 
   const needsCaretX = useCallback(() => goalColumn.current === undefined, []);
   const resetGoal = useCallback((): void => {
@@ -112,7 +111,7 @@ export function useNodeTreeFocus({
         wait,
       );
       if (wait) {
-        setFocusFlushTick((tick) => tick + 1);
+        setCommitTick((tick) => tick + 1);
       }
     },
     [focusController, replica],
@@ -299,7 +298,9 @@ export function useNodeTreeFocus({
     focusController,
     draftPathKey,
     pinnedEditRow,
+    commitTick,
     markPendingCommit,
+    consumePendingCommit,
     directFocus,
     focusPath,
     moveFocusVertical,

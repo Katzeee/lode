@@ -72,9 +72,13 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       }
       return next.selection;
     });
+  }, [registry]);
+
+  /** Runs ONCE at the Pane root after all child views & editors commit and after command focus flushing. */
+  const reconcileFocus = useCallback(() => {
     reconcilePaneFocusAfterCommit({
       replica,
-      model,
+      model: registry.getModel(),
       container: paneRef.current,
       isPaneActive: host.scopeRegistry.getActivePath()[0]?.id === paneScopeId,
       focusedPathKeyRef,
@@ -289,6 +293,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       registerSiteHandlers: registry.registerSiteHandlers,
       resetNavMemory: nav.resetNavMemory,
       reconcileSelection,
+      reconcileFocus,
       activatePane,
       clearSelection: clearRowSelection,
       clearFocus,
@@ -307,7 +312,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       onViewRootMouseDown,
     }),
     // prettier-ignore
-    [activatePane, buildMenuTarget, buildRowsTarget, clearFocus, clearRowSelection, nav, onContextMenuOpenChange, onRowFocus, onRowMouseDown, onSiteFocus, onViewRootMouseDown, paneScopeId, reconcileSelection, registry, retainSelectionPaths, selection],
+    [activatePane, buildMenuTarget, buildRowsTarget, clearFocus, clearRowSelection, nav, onContextMenuOpenChange, onRowFocus, onRowMouseDown, onSiteFocus, onViewRootMouseDown, paneScopeId, reconcileFocus, reconcileSelection, registry, retainSelectionPaths, selection],
   );
 }
 
