@@ -12,6 +12,7 @@ import {
   cycleDoneState,
   editText,
   editLineText,
+  setSearchExpression,
   setViewType,
   Workspace,
   type NodeAddress,
@@ -36,6 +37,7 @@ import {
 } from "./pane-navigation.ts";
 import { runPaneHorizontalNavigation, runPaneTabNavigation } from "./pane-navigation-actions.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
+import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import {
   readUiPreferences,
   resetUiPreferences,
@@ -2895,9 +2897,14 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
         rootPath: searchRootPath,
         viewItems,
         defaultCollapseTopLevel: true,
-        excludeDraftNode:
-          activeDraftParent !== undefined && draftMaterialized !== undefined
-            ? { parentPathKey: activeDraftParent, nodeKey: draftMaterialized.key }
+        pinnedRow:
+          draftMaterialized !== undefined
+            ? {
+                parentPathKey: searchRootPathKey,
+                owner: home,
+                node: draftMaterialized.node,
+                nodeKey: draftMaterialized.key,
+              }
             : undefined,
       }).visible;
       return buildPaneNavigationModel(
@@ -3003,8 +3010,8 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     strictEqual(plainText(replica.readNodeHeader(taggedExisting).name), "Tagged");
     host.onEditorFocus(activeText()!, outer);
 
-    // Typing `a`, `b`, `c` materializes a new `#Project` node in Home while keeping the same draft editor mounted
-    // and deduplicated from live search results until `Esc`.
+    // Typing `a`, `b`, `c` materializes a new `#Project` node in Home, immediately rebinds InsertSession to the
+    // real OutlineRow, and deduplicates cleanly inside the table.
     const createdAbc = replica.execute((scope) => {
       const node = createWithText(scope, home, [{ insert: "a" }]);
       if (node !== undefined) {
@@ -3013,18 +3020,19 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       return node;
     });
     ok(createdAbc);
-    draftMaterialized = { node: createdAbc, key: stableAddressKey(replica, createdAbc) };
-    // Deduplication hides the in-flight materialized row from the live list while the persistent draft stays mounted.
-    strictEqual(
-      getModel().all.some((e) => e.row.key === draftMaterialized!.key),
-      false,
-    );
+    const createdKey = stableAddressKey(replica, createdAbc);
+    const createdPathKey = pathKeyOf(extendPath(searchRootPath, createdKey));
+    draftMaterialized = { node: createdAbc, key: createdKey };
+    host.rebindInsertTarget(searchDraftKey, createdPathKey);
+    activeDraftParent = undefined;
+    focusedSiteKey = createdPathKey;
+    host.onEditorBlur(searchDraftKey);
+    host.onEditorFocus(activeText()!, outer);
+    strictEqual(getModel().all.filter((e) => e.row.key === createdKey).length, 1);
     replica.execute(editText, createdAbc, [{ retain: 1 }, { insert: "bc" }]);
     press("Escape");
     strictEqual(host.getMode(), "normal");
-    activeDraftParent = undefined;
     draftMaterialized = undefined;
-    focusedSiteKey = pathKeyOf(extendPath(searchRootPath, stableAddressKey(replica, createdAbc)));
 
     // Existing row `Tagged` is completely untouched and `"abc"` is now visible in the table!
     strictEqual(plainText(replica.readNodeHeader(taggedExisting).name), "Tagged");
@@ -3154,6 +3162,151 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     });
     strictEqual(inlineOuter.openRow?.("open-below", 1).applied, false);
     strictEqual(replica.readOutline(inlineOutlineSearch).rows.length, 0);
+
+    // 6. Pinned transient search row (`pinnedRow`): renders as a real TreeRow while filtered out,
+    // deduplicates automatically once it matches, and disappears immediately on `replica.undo()`.
+    const filteredSearch = replica.execute(create, home);
+    ok(filteredSearch);
+    replica.execute(
+      convertToSearch,
+      { parent: home, node: filteredSearch },
+      [
+        { type: "supertag", tag: projectTag },
+        { type: "text", text: "Found" },
+      ],
+      "Filtered Projects",
+    );
+    const filteredRootPath = [stableAddressKey(replica, filteredSearch)];
+    const filteredRootKey = pathKeyOf(filteredRootPath);
+    const draftCreated = replica.execute((scope) => {
+      const node = createWithText(scope, home, [{ insert: "F" }]);
+      if (node !== undefined) {
+        addTag(scope, [node], projectTag);
+      }
+      return node;
+    });
+    ok(draftCreated);
+    const draftNodeKey = stableAddressKey(replica, draftCreated);
+    const pinnedRow = {
+      parentPathKey: filteredRootKey,
+      owner: home,
+      node: draftCreated,
+      nodeKey: draftNodeKey,
+    };
+    const pinnedBeforeMatch = buildOutlineTree(replica, filteredSearch, new Map(), {
+      rootPath: filteredRootPath,
+      viewItems: replica.readViewItems(filteredSearch),
+      pinnedRow,
+    });
+    strictEqual(
+      pinnedBeforeMatch.visible.filter((r) => r.key === draftNodeKey).length,
+      1,
+      "filtered-out draft node must stay mounted as one real TreeRow via pinnedRow",
+    );
+    replica.execute(editText, draftCreated, [{ retain: 1 }, { insert: "oundTwo" }]);
+    const pinnedAfterMatch = buildOutlineTree(replica, filteredSearch, new Map(), {
+      rootPath: filteredRootPath,
+      viewItems: replica.readViewItems(filteredSearch),
+      pinnedRow,
+    });
+    strictEqual(
+      pinnedAfterMatch.visible.filter((r) => r.key === draftNodeKey).length,
+      1,
+      "matching draft node must deduplicate automatically without unmounting",
+    );
+    // Undoing back past creation removes the node from `home`, so `pinnedRow` drops it immediately!
+    ok(replica.undo());
+    ok(replica.undo());
+    const afterUndoPinned = buildOutlineTree(replica, filteredSearch, new Map(), {
+      rootPath: filteredRootPath,
+      viewItems: replica.readViewItems(filteredSearch),
+      pinnedRow,
+    });
+    strictEqual(
+      afterUndoPinned.visible.filter((r) => r.key === draftNodeKey).length,
+      0,
+      "undone draft node must disappear from pinnedRow immediately",
+    );
+
+    // 7. `reconcileTreeRows` invalidates cached TreeRow when search query primarySupertag changes (Alpha -> Beta)
+    // on the exact same result row, so subsequent `o` / `.` writes Beta instead of stale Alpha.
+    const alphaTag = replica.execute(createWithText, home, [{ insert: "AlphaTag" }]);
+    const betaTag = replica.execute(createWithText, home, [{ insert: "BetaTag" }]);
+    ok(alphaTag && betaTag);
+    replica.execute(convertToSupertag, [alphaTag]);
+    replica.execute(convertToSupertag, [betaTag]);
+    const dualNode = replica.execute(createWithText, home, [{ insert: "DualItem" }]);
+    ok(dualNode);
+    replica.execute(addTag, [dualNode], alphaTag);
+    replica.execute(addTag, [dualNode], betaTag);
+    const mutableSearch = replica.execute(create, home);
+    ok(mutableSearch);
+    replica.execute(
+      convertToSearch,
+      { parent: home, node: mutableSearch },
+      [{ type: "supertag", tag: alphaTag }],
+      "Switchable Search",
+    );
+    const mutRootPath = [stableAddressKey(replica, mutableSearch)];
+    const cacheRef: { current: ReconcileCache | undefined } = { current: undefined };
+    const firstSnap = applyTreeReconcile(
+      cacheRef,
+      replica,
+      buildOutlineTree(replica, mutableSearch, new Map(), {
+        rootPath: mutRootPath,
+        viewItems: replica.readViewItems(mutableSearch),
+      }),
+    );
+    strictEqual(firstSnap.visible[0]?.searchList?.primarySupertag, alphaTag);
+    replica.execute(setSearchExpression, mutableSearch, [{ type: "supertag", tag: betaTag }]);
+    const secondSnap = applyTreeReconcile(
+      cacheRef,
+      replica,
+      buildOutlineTree(replica, mutableSearch, new Map(), {
+        rootPath: mutRootPath,
+        viewItems: replica.readViewItems(mutableSearch),
+      }),
+    );
+    strictEqual(
+      secondSnap.visible[0]?.searchList?.primarySupertag,
+      betaTag,
+      "TreeRow reconciliation must update searchList.primarySupertag when query changes",
+    );
+
+    // 8. `rebindInsertTarget` keeps a single Undo group and `.` capture across draft -> real OutlineRow handoff.
+    const rebindHost = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    let closedGroups = 0;
+    const stubOuter = {
+      readOnly: false,
+      hasSelection: () => false,
+      clearSelection: () => undefined,
+      moveSpatial: () => false,
+      gotoLine: () => false,
+      enterVisualLine: () => false,
+      swapVisualAnchor: () => false,
+      runItemOperator: () => ({ applied: false }),
+      beginUndoGroup: () => () => {
+        closedGroups++;
+      },
+    };
+    rebindHost.enterDraftInsert("draft:root", stubOuter);
+    rebindHost.rebindInsertTarget("draft:root", "root/real-1");
+    // Unmounting the draft editor after rebind must NOT settle the InsertSession prematurely.
+    rebindHost.onEditorBlur("draft:root");
+    strictEqual(closedGroups, 0);
+    const realText = "hello";
+    const stubRealText: VimTextSurface = {
+      id: "root/real-1",
+      writable: true,
+      read: () => ({ text: realText, anchor: realText.length, head: realText.length }),
+      setSelection: () => undefined,
+      replaceRange: () => false,
+    };
+    rebindHost.onEditorFocus(stubRealText, stubOuter);
+    strictEqual(closedGroups, 0);
+    rebindHost.handleKeyDown(key("Escape"), { text: stubRealText, outer: stubOuter });
+    strictEqual(closedGroups, 1);
+    strictEqual(rebindHost.getState().lastChange?.insertedText, "hello");
   } finally {
     replica.close();
   }

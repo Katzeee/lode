@@ -98,12 +98,14 @@ export function useDesktopKeyDispatcher({
     if (sessions === undefined) {
       return;
     }
-    const onBlur = () => dispatcher.reset();
+    const onResetSequence = () => dispatcher.reset();
     const onKeyDown = (event: KeyboardEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null;
       const inOverlayDom = target?.closest('[role="dialog"], [role="menu"], [role="listbox"]') !== null;
       const inNativeInput = target !== null && target.matches("input, textarea");
       const activeTarget = inOverlayDom || inNativeInput ? undefined : resolveFocusTarget(target);
+      const inNativeControl =
+        activeTarget === undefined && !inOverlayDom && !inNativeInput && isInteractiveControlTarget(target);
       const regionScope = scopeRegistry
         .getActivePath()
         .find((scope) => scope.layer !== "overlay" && scope.data !== undefined);
@@ -137,6 +139,7 @@ export function useDesktopKeyDispatcher({
         scopeRegistry,
         overlayOpen: anyModalOpen || inOverlayDom,
         inNativeInput,
+        inNativeControl,
         closing,
         hasActiveWorkspace: activeWorkspace !== undefined,
         activeTarget,
@@ -163,11 +166,15 @@ export function useDesktopKeyDispatcher({
     };
 
     window.addEventListener("keydown", onKeyDown, true);
-    window.addEventListener("blur", onBlur);
+    window.addEventListener("blur", onResetSequence);
+    window.addEventListener("focusin", onResetSequence, true);
+    window.addEventListener("pointerdown", onResetSequence, true);
     window.addEventListener("copy", onCopy);
     return () => {
       window.removeEventListener("keydown", onKeyDown, true);
-      window.removeEventListener("blur", onBlur);
+      window.removeEventListener("blur", onResetSequence);
+      window.removeEventListener("focusin", onResetSequence, true);
+      window.removeEventListener("pointerdown", onResetSequence, true);
       window.removeEventListener("copy", onCopy);
     };
   }, [

@@ -24,6 +24,7 @@ import {
 } from "./keybindings.ts";
 import {
   compileUserKeybindings,
+  getActiveDesktopKeymap,
   resetUserKeybindings,
   setUserKeybindings,
   validateUserKeybinding,
@@ -170,7 +171,7 @@ test("dispatchDesktopKeyDown unifies Checkbox Space passthrough/Enter activate, 
 
   const checkboxTarget: ActiveFocusTarget = {
     id: "cb:1",
-    getKeyContext: () => ({ focusTarget: "checkbox", canEnterInsert: false, canRemove: false }),
+    getKeyContext: () => ({ paneSite: true, focusTarget: "checkbox", canEnterInsert: false, canRemove: false }),
     handleAction: (action) => {
       if (action === "site.activate") {
         executed.push("checkbox:activate");
@@ -208,7 +209,7 @@ test("dispatchDesktopKeyDown unifies Checkbox Space passthrough/Enter activate, 
   const run = (
     event: KeyEventLike,
     activeTarget: ActiveFocusTarget | undefined,
-    overrides: Partial<{ overlayOpen: boolean; inNativeInput: boolean }> = {},
+    overrides: Partial<{ overlayOpen: boolean; inNativeInput: boolean; inNativeControl: boolean; now: number }> = {},
   ) =>
     dispatchDesktopKeyDown(event, {
       dispatcher,
@@ -217,9 +218,11 @@ test("dispatchDesktopKeyDown unifies Checkbox Space passthrough/Enter activate, 
       scopeRegistry,
       overlayOpen: overrides.overlayOpen ?? false,
       inNativeInput: overrides.inNativeInput ?? false,
+      inNativeControl: overrides.inNativeControl ?? false,
       closing: false,
       hasActiveWorkspace: true,
       activeTarget,
+      now: overrides.now,
       dispatchGlobalCommand: (action) => {
         executed.push(`global:${action}`);
         return true;
@@ -263,4 +266,70 @@ test("dispatchDesktopKeyDown unifies Checkbox Space passthrough/Enter activate, 
   strictEqual(inspected.focusRegion, "main");
   strictEqual(inspected.focusTarget, "checkbox");
   strictEqual(inspected.vimMode, "normal");
+
+  // 6. Cross-target multi-chord sequence isolation: starting `space z` on Row A, then switching focus to Row B
+  // within the timeout window MUST cancel the pending prefix instead of deleting Row B!
+  const crossErrors = setUserKeybindings([
+    { key: "space z", command: "outline.deleteNode", when: "vimEnabled && vimMode == normal && focusTarget == text" },
+  ]);
+  deepStrictEqual(crossErrors, []);
+  dispatcher.setKeymap(getActiveDesktopKeymap());
+  const rowBTarget: ActiveFocusTarget = {
+    ...textTarget,
+    id: "text:row-b",
+    handleAction: (action) => {
+      executed.push(`rowB:${action}`);
+      return true;
+    },
+  };
+  executed.length = 0;
+  strictEqual(run(keyEvent({ key: " " }), textTarget, { now: 1000 }), "handled");
+  strictEqual(dispatcher.hasPending, true);
+  // After focus switches to Row B, `space` prefix is cancelled; `z` is resolved fresh as Vim's `z` prefix, never `outline.deleteNode`.
+  strictEqual(run(keyEvent({ key: "z" }), rowBTarget, { now: 1355 }), "handled");
+  deepStrictEqual(executed, []);
+  strictEqual(dispatcher.hasPending, false);
+  strictEqual(vimHost.getState().pendingPrefix, "z");
+  vimHost.controller.resetPending();
+
+  // 7. Unregistered native interactive controls (e.g. `Create new` button) keep native Enter/Space passthrough
+  // without being stolen by Vim's outer pane fallback, while still honoring workspace global shortcuts.
+  let outerActivateCalls = 0;
+  scopeRegistry.register({
+    id: "pane:1",
+    data: {
+      getKeyContext: () => ({ focusRegion: "main", hasSelection: false }),
+      vimSurface: {
+        readOnly: false,
+        hasSelection: () => false,
+        clearSelection: () => undefined,
+        moveSpatial: () => false,
+        gotoLine: () => false,
+        enterVisualLine: () => false,
+        swapVisualAnchor: () => false,
+        runItemOperator: () => ({ applied: false }),
+        activate: () => {
+          outerActivateCalls++;
+          return true;
+        },
+      },
+    },
+  });
+  scopeRegistry.activate("pane:1");
+  executed.length = 0;
+  strictEqual(run(keyEvent({ key: "Enter" }), undefined, { inNativeControl: true }), "passthrough");
+  strictEqual(run(keyEvent({ key: " " }), undefined, { inNativeControl: true }), "passthrough");
+  strictEqual(outerActivateCalls, 0);
+  strictEqual(run(keyEvent({ key: "k", ctrlKey: true }), undefined, { inNativeControl: true }), "handled");
+  deepStrictEqual(executed, ["global:command.openLine"]);
+
+  // 8. Unknown command validation rejects invalid IDs, and overriding `mod-s` hides the shadowed label from `nav.search`.
+  const invalidErrors = setUserKeybindings([
+    { key: "mod-s", command: "nav.focusSidebar" },
+    { key: "mod-q", command: "not.a.real.command" as DesktopActionId },
+  ]);
+  strictEqual(invalidErrors.length, 1);
+  strictEqual(formatShortcut("nav.search", "other"), "");
+  strictEqual(formatShortcut("nav.focusSidebar", "other"), "Ctrl S");
+  resetUserKeybindings();
 });

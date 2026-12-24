@@ -77,8 +77,8 @@ export type BuildOutlineOptions = Readonly<{
   defaultCollapseTopLevel?: boolean;
   /** Tuple definitions already shown as columns in an enclosing Table are omitted from depth-0 expanded children. */
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
-  /** Deduplicates an in-flight materialized draft node under `parentPathKey` while the persistent draft editor stays mounted. */
-  excludeDraftNode?: Readonly<{ parentPathKey: string; nodeKey: string }>;
+  /** Pins a freshly materialized search-draft row under `parentPathKey` until its initial edit session ends so filtered views keep a real `OutlineRow` mounted. */
+  pinnedRow?: Readonly<{ parentPathKey: string; owner: NodeAddress; node: NodeAddress; nodeKey: string }>;
 }>;
 
 function isViewEligibleNode(replica: Workspace, line: OutlineRow, isTrashRoot: boolean): boolean {
@@ -90,53 +90,54 @@ function isViewEligibleNode(replica: Workspace, line: OutlineRow, isTrashRoot: b
   );
 }
 
-function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeViewItems): OutlineRow[] {
-  const outline = replica.readOutline(parent);
-  const childByKey = new Map(outline.rows.map((row) => [addressKey(row.node), row]));
-  return viewItems.items.map((item) => {
-    const existing = item.source === "child" ? childByKey.get(addressKey(item.address)) : undefined;
-    if (existing !== undefined) {
-      return existing;
-    }
-    const header = replica.readNodeHeader(item.address);
-    const sub = replica.readOutline(item.address);
-    const isSearch = header.kind === "search";
-    return {
-      parent,
-      node: item.address,
-      link: item.link,
-      ...header,
-      canEditName: header.canEditName && (!header.isFieldDefinition || item.link === "original"),
-      kind: isSearch ? "search" : undefined,
-      definition: undefined,
-      hasChildren: sub.rows.length > 0 || sub.input !== undefined || isSearch,
-      canBecomeTuple: false,
-      offersChildInput: !isSearch && sub.offersChildInput,
-      canDelete: false,
-      canPromote: false,
-      canSetAlias: false,
-      hasAlias: false,
-    };
-  });
+function buildSearchResultRow(
+  replica: Workspace,
+  parent: NodeAddress,
+  address: NodeAddress,
+  link: OutlineRow["link"],
+): OutlineRow {
+  const header = replica.readNodeHeader(address);
+  const sub = replica.readOutline(address);
+  const isSearch = header.kind === "search";
+  return {
+    parent,
+    node: address,
+    link,
+    ...header,
+    canEditName: header.canEditName && (!header.isFieldDefinition || link === "original"),
+    kind: isSearch ? "search" : undefined,
+    definition: undefined,
+    hasChildren: sub.rows.length > 0 || sub.input !== undefined || isSearch,
+    canBecomeTuple: false,
+    offersChildInput: !isSearch && sub.offersChildInput,
+    canDelete: false,
+    canPromote: false,
+    canSetAlias: false,
+    hasAlias: false,
+  };
 }
 
-function isExcludedColumnTuple(
+function viewItemRows(replica: Workspace, parent: NodeAddress, viewItems: NodeViewItems): OutlineRow[] {
+  const childByKey = new Map(replica.readOutline(parent).rows.map((row) => [addressKey(row.node), row]));
+  return viewItems.items.map(
+    (item) =>
+      (item.source === "child" ? childByKey.get(addressKey(item.address)) : undefined) ??
+      buildSearchResultRow(replica, parent, item.address, item.link),
+  );
+}
+
+const isExcludedColumnTuple = (
   definition: NodeAddress | undefined,
   excluded: ReadonlySet<NodeId> | undefined,
-): boolean {
-  return definition !== undefined && !isProjected(definition) && excluded?.has(definition) === true;
-}
+): boolean => definition !== undefined && !isProjected(definition) && excluded?.has(definition) === true;
 
-function filterDisplayedColumnTuples(
+const filterDisplayedColumnTuples = (
   rows: readonly OutlineRow[],
-  excludeFieldDefinitions: ReadonlySet<NodeId> | undefined,
-): readonly OutlineRow[] {
-  return excludeFieldDefinitions === undefined || excludeFieldDefinitions.size === 0
+  excluded: ReadonlySet<NodeId> | undefined,
+): readonly OutlineRow[] =>
+  excluded === undefined || excluded.size === 0
     ? rows
-    : rows.filter(
-        (child) => child.kind !== "tuple" || !isExcludedColumnTuple(child.definition, excludeFieldDefinitions),
-      );
-}
+    : rows.filter((child) => child.kind !== "tuple" || !isExcludedColumnTuple(child.definition, excluded));
 
 type LevelInputPolicy = Readonly<{
   offersChildInput: boolean;
@@ -181,7 +182,7 @@ export function buildOutlineTree(
     rootTupleMode = "all",
     defaultCollapseTopLevel = false,
     excludeFieldDefinitions,
-    excludeDraftNode,
+    pinnedRow,
   } = options;
   const accountId = "accountId" in options ? options.accountId : viewAccountFor(replica);
   const visible: TreeRow[] = [];
@@ -202,15 +203,20 @@ export function buildOutlineTree(
           : rawLines.filter((line) => !(line.kind === "tuple" && line.definition !== undefined));
     const showsChildInput = showsTrailingChildInput(replica, level, depth === 0, scopedLines);
     const curParentPathKey = pathKeyOf(parentPath);
-    const dedupedLines =
-      excludeDraftNode !== undefined && excludeDraftNode.parentPathKey === curParentPathKey
-        ? scopedLines.filter((line) => stableAddressKey(replica, line.node) !== excludeDraftNode.nodeKey)
+    const withPinnedLines =
+      pinnedRow !== undefined &&
+      level.isSearch &&
+      !(depth === 0 && rootTupleMode === "only") &&
+      pinnedRow.parentPathKey === curParentPathKey &&
+      !scopedLines.some((line) => stableAddressKey(replica, line.node) === pinnedRow.nodeKey) &&
+      replica.readOutline(pinnedRow.owner).rows.some((row) => sameAddress(row.node, pinnedRow.node))
+        ? [...scopedLines, buildSearchResultRow(replica, parent, pinnedRow.node, "original")]
         : scopedLines;
     const skipHiddenPartition = depth === 0 && rootTupleMode === "exclude";
     const partitioned =
       hiddenFields === undefined || skipHiddenPartition
-        ? { visibleLines: dedupedLines, hiddenItems: [] as readonly HiddenFieldItem[] }
-        : hiddenFields.partitionLines(replica, parent, parentPath, dedupedLines, {
+        ? { visibleLines: withPinnedLines, hiddenItems: [] as readonly HiddenFieldItem[] }
+        : hiddenFields.partitionLines(replica, parent, parentPath, withPinnedLines, {
             isTrashRoot,
             inSearchExpression,
           });

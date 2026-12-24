@@ -100,7 +100,7 @@ const bind = (
 const TEXT = "focusTarget == text && !overlayOpen";
 const TEXT_OR_SELECTED =
   "((focusTarget == text) || (focusRegion == main && focusTarget == none && hasSelection)) && !overlayOpen";
-const NON_TEXT_SITE = "focusRegion == main && focusTarget != text && focusTarget != none && !overlayOpen";
+const NON_TEXT_SITE = "focusRegion == main && paneSite && !overlayOpen";
 const SIDEBAR_ITEM = "focusRegion == sidebar && focusTarget == sidebar-item && !overlayOpen";
 
 /** Single declarative built-in desktop keymap table covering global, editor, site, and sidebar contexts. */
@@ -231,6 +231,17 @@ export const DEFAULT_KEYMAP_BINDINGS: readonly ConditionalKeyBinding<DesktopActi
 ];
 
 export const DEFAULT_DESKTOP_KEYMAP = new ConditionalKeymap<DesktopActionId>(DEFAULT_KEYMAP_BINDINGS);
+
+/** Complete set of valid desktop action IDs derived from the declarative default keymap. */
+export const KNOWN_DESKTOP_ACTION_IDS: ReadonlySet<string> = new Set(
+  DEFAULT_KEYMAP_BINDINGS.map((binding) => binding.action).filter(
+    (action): action is DesktopActionId => action !== null,
+  ),
+);
+
+export function isDesktopActionId(value: string): value is DesktopActionId {
+  return KNOWN_DESKTOP_ACTION_IDS.has(value);
+}
 
 export function buildDesktopKeymap(
   userBindings: readonly ConditionalKeyBinding<DesktopActionId>[] = [],

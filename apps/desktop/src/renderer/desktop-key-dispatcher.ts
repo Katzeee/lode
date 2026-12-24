@@ -41,6 +41,8 @@ export type DesktopKeyDispatchEnv<TScopeData extends KeyDispatchScopeData = KeyD
   scopeRegistry: FocusScopeRegistry<TScopeData>;
   overlayOpen: boolean;
   inNativeInput: boolean;
+  /** True when DOM focus is on an unregistered native interactive control (e.g. toolbar `<button>`) that owns its own activation keys. */
+  inNativeControl?: boolean;
   closing: boolean;
   hasActiveWorkspace: boolean;
   activeTarget?: ActiveFocusTarget;
@@ -76,7 +78,10 @@ function isVimGrammarPending(vimHost: DesktopVimHost): boolean {
 
 /** Builds the live outermost-to-innermost `[workspace, region, target]` KeyContext stack for keymap resolution and debugging. */
 export function buildDesktopKeyContextStack<TScopeData extends KeyDispatchScopeData>(
-  env: Pick<DesktopKeyDispatchEnv<TScopeData>, "vimHost" | "overlayOpen" | "closing" | "activeTarget" | "regionScope">,
+  env: Pick<
+    DesktopKeyDispatchEnv<TScopeData>,
+    "vimHost" | "overlayOpen" | "inNativeControl" | "closing" | "activeTarget" | "regionScope"
+  >,
 ): readonly KeyContext[] {
   const vimEnabled = env.vimHost.enabled;
   const vimMode = vimEnabled ? env.vimHost.getMode() : "normal";
@@ -92,13 +97,18 @@ export function buildDesktopKeyContextStack<TScopeData extends KeyDispatchScopeD
     vimPending,
   };
   const regionCtx: KeyContext = env.regionScope?.data?.getKeyContext?.() ?? {};
-  const targetCtx: KeyContext = env.activeTarget?.getKeyContext() ?? { focusTarget: "none" };
+  const targetCtx: KeyContext = env.activeTarget?.getKeyContext() ?? {
+    focusTarget: env.inNativeControl === true ? "native-control" : "none",
+  };
   return [workspaceCtx, regionCtx, targetCtx];
 }
 
 /** Returns a flat snapshot of all currently active context keys (useful for key-context inspection & tests). */
 export function inspectDesktopKeyContext<TScopeData extends KeyDispatchScopeData>(
-  env: Pick<DesktopKeyDispatchEnv<TScopeData>, "vimHost" | "overlayOpen" | "closing" | "activeTarget" | "regionScope">,
+  env: Pick<
+    DesktopKeyDispatchEnv<TScopeData>,
+    "vimHost" | "overlayOpen" | "inNativeControl" | "closing" | "activeTarget" | "regionScope"
+  >,
 ): Readonly<Record<string, KeyContextValue>> {
   return mergeKeyContexts(buildDesktopKeyContextStack(env));
 }
@@ -181,7 +191,8 @@ export function dispatchDesktopKeyDown<TScopeData extends KeyDispatchScopeData>(
     }
   }
 
-  const match = env.dispatcher.dispatch(event, contextStack, env.platform, env.now);
+  const sequenceOrigin = `${regionScope?.id ?? ""}:${env.activeTarget === undefined ? (env.inNativeControl === true ? "native-control" : "none") : String(env.activeTarget.id)}`;
+  const match = env.dispatcher.dispatch(event, contextStack, env.platform, env.now, sequenceOrigin);
   if (match.status === "pending") {
     return "handled";
   }
@@ -206,7 +217,13 @@ export function dispatchDesktopKeyDown<TScopeData extends KeyDispatchScopeData>(
     return "passthrough";
   }
 
-  if (env.vimHost.enabled && env.vimHost.handleKeyDown(event, { text: textSurface, outer: outerSurface })) {
+  // Unregistered native interactive controls (e.g. toolbar buttons like `Create new`) own their native
+  // Enter/Space activation and must not fall through to the Pane's Vim outer surface.
+  if (
+    env.vimHost.enabled &&
+    (env.activeTarget !== undefined || env.inNativeControl !== true) &&
+    env.vimHost.handleKeyDown(event, { text: textSurface, outer: outerSurface })
+  ) {
     return "handled";
   }
 

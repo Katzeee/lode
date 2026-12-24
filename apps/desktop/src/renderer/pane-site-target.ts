@@ -41,6 +41,7 @@ export function resolvePaneSiteTarget(
   return {
     id: siteKey,
     getKeyContext: () => ({
+      paneSite: true,
       focusTarget: handlers.getKind(),
       canEnterInsert: handlers.canEnterInsert(),
       canRemove: handlers.canRemove(),

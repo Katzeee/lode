@@ -118,9 +118,12 @@ export class DesktopVimHost {
     this.#insertSession = createContinuationInsertSession(text, outer);
   }
 
-  /** Enters Insert mode bound to a persistent virtual draft `<LineEditor>` with one Undo group and `.` capture. */
+  /** Enters Insert mode bound to a virtual draft `<LineEditor>` with one Undo group and `.` capture. */
   enterDraftInsert(draftEditorId: string, outer?: VimOuterSurface): void {
     if (!this.enabled || outer?.readOnly === true) {
+      return;
+    }
+    if (this.getMode() === "insert" && this.#insertSession?.editorId === draftEditorId) {
       return;
     }
     this.#settleInsertSession();
@@ -135,6 +138,15 @@ export class DesktopVimHost {
       closeUndoGroup,
       isDraft: true,
     });
+  }
+
+  /** Rebinds an active draft InsertSession onto the real `OutlineRow` editor mounted on first keystroke without closing its Undo group. */
+  rebindInsertTarget(fromEditorId: string | symbol, toEditorId: string | symbol): void {
+    if (this.enabled && this.getMode() === "insert" && this.#insertSession?.editorId === fromEditorId) {
+      this.#insertSession.editorId = toEditorId;
+      this.#insertSession.readSnapshot = undefined;
+      this.#insertSession.isDraft = false;
+    }
   }
 
   /** Resets Visual / Operator-Pending through the mode gate and settles any foreign editor's InsertSession. */

@@ -119,12 +119,23 @@ export function reconcilePaneFocusAfterCommit(
     isPaneActive: boolean;
     focusedPathKeyRef: { current: string | undefined };
     lastFocusAnchorRef: { current: PaneFocusAnchor | undefined };
+    resolveDraftRecoveryKey?: (vanishedPathKey: string | undefined) => string | undefined;
     focusPath: (pathKey: string, offset: number, end?: number) => void;
   }>,
 ): void {
-  const { replica, model, container, isPaneActive, focusedPathKeyRef, lastFocusAnchorRef, focusPath } = args;
+  const {
+    replica,
+    model,
+    container,
+    isPaneActive,
+    focusedPathKeyRef,
+    lastFocusAnchorRef,
+    resolveDraftRecoveryKey,
+    focusPath,
+  } = args;
   const liveDomKey = resolveInnermostFocusedRowPathKey(container);
   if (liveDomKey !== undefined && model.sitesByKey.has(liveDomKey)) {
+    resolveDraftRecoveryKey?.(undefined);
     focusedPathKeyRef.current = liveDomKey;
     if (model.byPathKey.has(liveDomKey)) {
       lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, liveDomKey);
@@ -133,6 +144,7 @@ export function reconcilePaneFocusAfterCommit(
   }
   const trackedKey = focusedPathKeyRef.current;
   if (trackedKey !== undefined && model.sitesByKey.has(trackedKey)) {
+    resolveDraftRecoveryKey?.(undefined);
     if (model.byPathKey.has(trackedKey)) {
       lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, trackedKey);
     }
@@ -142,8 +154,13 @@ export function reconcilePaneFocusAfterCommit(
     return;
   }
   const droppedToBody = typeof document !== "undefined" && document.activeElement === document.body;
+  const draftRecovery = droppedToBody && isPaneActive ? resolveDraftRecoveryKey?.(trackedKey) : undefined;
   const recovered =
-    droppedToBody && isPaneActive ? resolvePaneFocusRecovery(replica, model, lastFocusAnchorRef.current) : undefined;
+    draftRecovery !== undefined && model.sitesByKey.has(draftRecovery)
+      ? draftRecovery
+      : droppedToBody && isPaneActive
+        ? resolvePaneFocusRecovery(replica, model, lastFocusAnchorRef.current)
+        : undefined;
   focusedPathKeyRef.current = recovered;
   lastFocusAnchorRef.current = recovered === undefined ? undefined : capturePaneFocusAnchor(replica, model, recovered);
   if (recovered !== undefined) {

@@ -56,10 +56,7 @@ export function useOutlineTree({
   const rootAddrKey = addressKey(root);
   const rootPathKey = pathKeyOf(rootPath);
   const stableRootPath = useMemo(() => rootPath, [rootPathKey]);
-  const excludeDraftNode =
-    pane.draftSession?.materializedKey === undefined
-      ? undefined
-      : { parentPathKey: pane.draftSession.parentPathKey, nodeKey: pane.draftSession.materializedKey };
+  const pinnedRow = rootTupleMode !== "only" && pane.draftOrigin?.isSearch === true ? pane.draftOrigin : undefined;
   const { roots, hiddenRoots, visible, showsChildInput } = useWorkspaceRead(
     replica,
     () => {
@@ -73,12 +70,12 @@ export function useOutlineTree({
         rootTupleMode,
         defaultCollapseTopLevel,
         excludeFieldDefinitions,
-        excludeDraftNode,
+        pinnedRow,
       });
       return applyTreeReconcile(prevTreeRef, replica, built);
     },
     // prettier-ignore
-    [rootAddrKey, rootPathKey, expandedByPath, hiddenFields, hiddenFieldsVersion, suppressHiddenFields, rootTupleMode, inSearchExpression, viewItems, isTrashRoot, defaultCollapseTopLevel, excludeFieldDefinitions, excludeDraftNode?.parentPathKey, excludeDraftNode?.nodeKey],
+    [rootAddrKey, rootPathKey, expandedByPath, hiddenFields, hiddenFieldsVersion, suppressHiddenFields, rootTupleMode, inSearchExpression, viewItems, isTrashRoot, defaultCollapseTopLevel, excludeFieldDefinitions, pinnedRow?.parentPathKey, pinnedRow?.nodeKey],
   );
   const visibleIndex = useMemo(() => new Map(visible.map((row, index) => [row.pathKey, index])), [visible]);
 

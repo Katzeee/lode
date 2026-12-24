@@ -8,7 +8,12 @@ import {
   type ConditionalKeymap,
   type KeyPlatform,
 } from "@cairn/input";
-import { buildDesktopKeymap, registerActiveKeymapProvider, type DesktopActionId } from "./keybindings.ts";
+import {
+  buildDesktopKeymap,
+  isDesktopActionId,
+  registerActiveKeymapProvider,
+  type DesktopActionId,
+} from "./keybindings.ts";
 
 export type UserKeybindingEntry = Readonly<{
   /** Space-separated chord sequence (e.g. `"space e"`, `"space f f"`, `"mod-b"`). */
@@ -31,6 +36,9 @@ function getBrowserStorage(): Storage | undefined {
 }
 
 export function validateUserKeybinding(entry: UserKeybindingEntry): ValidatedUserKeybinding {
+  if (entry.command !== null && !isDesktopActionId(entry.command)) {
+    return { ok: false, error: `Unknown command '${String(entry.command)}'` };
+  }
   const seq = tryParseKeySequence(entry.key);
   if (!seq.ok) {
     return { ok: false, error: `Invalid key '${entry.key}': ${seq.error}` };

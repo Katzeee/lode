@@ -11,7 +11,7 @@ import type { FocusFallback, LineRange } from "./line-editor.tsx";
 import { runWorkspaceHistory } from "./outline-actions.ts";
 import { pasteClipboardRow } from "./reference-dialogs.tsx";
 import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
-import { useNodeTreeFocus, type PaneDraftSession } from "./use-node-tree-focus.ts";
+import { useNodeTreeFocus, type PaneDraftOrigin } from "./use-node-tree-focus.ts";
 import { usePaneEphemeralState, type PaneEphemeralState } from "./use-pane-ephemeral-state.ts";
 import { usePaneSelection, type PaneSelectionController } from "./use-pane-selection.ts";
 import {
@@ -34,8 +34,8 @@ export type NodeTreePane = PaneEphemeralState &
     isTrashRoot: boolean;
     isSchemaRoot: boolean;
     focusController: FocusController;
-    draftSession: PaneDraftSession | undefined;
     draftPathKey: string | undefined;
+    draftOrigin: PaneDraftOrigin | undefined;
     directFocus: (
       node: NodeAddress,
       offset: number,
@@ -62,7 +62,8 @@ export type NodeTreePane = PaneEphemeralState &
     resetGoal: () => void;
     captureVerticalGoal: (range: LineRange) => void;
     activateDraft: (parentPathKey: string, options?: Readonly<{ preserveGoal?: boolean }>) => void;
-    setDraftMaterialized: (parentPathKey: string, node: NodeAddress, key: string) => void;
+    setDraftOrigin: (origin: PaneDraftOrigin) => void;
+    clearDraftOrigin: (nextFocusedPathKey?: string) => void;
     clearDraft: (options?: Readonly<{ restoreFocus?: boolean }>) => void;
     pasteInParent: (parent: NodeAddress, parentPath: NodePath, item?: OutlineClipboard) => void;
     pasteAtRow: (row: TreeRow, item?: OutlineClipboard, options?: PasteOutlineOptions) => void;
@@ -125,6 +126,7 @@ export function NodeTreeProvider({
   const focus = useNodeTreeFocus({
     replica,
     paneRoot,
+    vimHost: host.vimHost,
     expandedByPath: ephemeral.expandedByPath,
     hiddenFieldsVersion: ephemeral.hiddenFieldsVersion,
     clearInlineCompletion: host.clearInlineCompletion,
@@ -251,6 +253,8 @@ export function NodeTreeProvider({
     setGoalStickyEnd: focus.setGoalStickyEnd,
     setExpanded: ephemeral.setExpanded,
     activateDraft: focus.activateDraft,
+    clearDraftOrigin: focus.clearDraftOrigin,
+    resolveDraftRecoveryKey: focus.resolveDraftRecoveryKey,
     setQueryEditorOpen: ephemeral.setQueryEditorOpen,
     toggleQueryEditor: ephemeral.toggleQueryEditor,
     pasteAtRow,
@@ -270,8 +274,8 @@ export function NodeTreeProvider({
       ...ephemeral,
       ...paneSel,
       focusController: focus.focusController,
-      draftSession: focus.draftSession,
       draftPathKey: focus.draftPathKey,
+      draftOrigin: focus.draftOrigin,
       directFocus: focus.directFocus,
       focusPath: focus.focusPath,
       moveFocusVertical: focus.moveFocusVertical,
@@ -280,7 +284,8 @@ export function NodeTreeProvider({
       resetGoal: paneSel.resetNavMemory,
       captureVerticalGoal: focus.captureVerticalGoal,
       activateDraft: focus.activateDraft,
-      setDraftMaterialized: focus.setDraftMaterialized,
+      setDraftOrigin: focus.setDraftOrigin,
+      clearDraftOrigin: focus.clearDraftOrigin,
       clearDraft: focus.clearDraft,
       pasteInParent,
       pasteAtRow,

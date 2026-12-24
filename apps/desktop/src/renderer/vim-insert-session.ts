@@ -24,14 +24,14 @@ export type InsertBaseline = Readonly<{
 }>;
 
 export type InsertSession = {
-  readonly editorId: string | symbol;
+  editorId: string | symbol;
   readSnapshot: (() => Readonly<{ text: string; head: number }>) | undefined;
   readonly baseline: InsertBaseline;
   readonly closeUndoGroup: (() => void) | undefined;
   /** True when opened by a Vim command (`i`/`a`/`o`/`O`/`cc`/`ciw`/`s`/`S`) that owns `.` replay capture. */
   readonly commitsDotRepeat: boolean;
   /** True when Insert began on an unmaterialized virtual draft (empty exit discards `.` change). */
-  readonly isDraft?: boolean;
+  isDraft?: boolean;
 };
 
 /** Computes the net text inserted between `baseline` and `currentText` (tolerant of mid-Insert caret movement). */

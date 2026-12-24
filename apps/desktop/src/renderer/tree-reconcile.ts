@@ -116,6 +116,16 @@ function sameViewItems(a: NodeViewItems | undefined, b: NodeViewItems | undefine
   return true;
 }
 
+function sameSearchList(a: TreeRow["searchList"], b: TreeRow["searchList"]): boolean {
+  return (
+    a === b ||
+    (a !== undefined &&
+      b !== undefined &&
+      a.primarySupertag === b.primarySupertag &&
+      a.parentPathKey === b.parentPathKey)
+  );
+}
+
 function sameChildren(a: readonly TreeRow[], b: readonly TreeRow[]): boolean {
   if (a.length !== b.length) {
     return false;
@@ -181,6 +191,7 @@ export function reconcileTreeRows(
         prev.expanded === candidate.expanded &&
         sameEffectiveNodeView(prev.nodeView, candidate.nodeView) &&
         sameViewItems(prev.viewItems, candidate.viewItems) &&
+        sameSearchList(prev.searchList, candidate.searchList) &&
         sameLinePresentation(prev.line, candidate.line) &&
         sameHiddenFields(prev.hiddenFields, candidate.hiddenFields) &&
         sameChildren(prev.children, candidate.children)

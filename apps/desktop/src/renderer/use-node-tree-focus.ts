@@ -5,20 +5,24 @@ import type { NodeAddress, Workspace } from "@lode/core";
 import { draftFocusKey, FocusController, leafKeyOf } from "./focus-controller.ts";
 import type { InlineSession } from "./inline-trigger.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
+import type { DesktopVimHost } from "./vim-host.ts";
 import type { VimVerticalTarget } from "./vim-surface.ts";
 import { stableAddressKey } from "./workspace-helpers.ts";
 
-export type PaneDraftSession = Readonly<{
+/** Tracks a freshly materialized draft row during its initial edit session for filtered-view pinning and Undo/Esc focus recovery. */
+export type PaneDraftOrigin = Readonly<{
   parentPathKey: string;
-  /** Set once the first character creates the real CRDT node; the same draft LineEditor stays mounted until exit. */
-  materializedNode?: NodeAddress;
-  /** Materialization-invariant key of `materializedNode` used to deduplicate live view rows while editing. */
-  materializedKey?: string;
+  owner: NodeAddress;
+  node: NodeAddress;
+  nodeKey: string;
+  rowPathKey: string;
+  isSearch: boolean;
 }>;
 
 type Options = Readonly<{
   replica: Workspace;
   paneRoot: NodeAddress;
+  vimHost: DesktopVimHost;
   expandedByPath: ReadonlyMap<string, boolean>;
   hiddenFieldsVersion: number;
   clearInlineCompletion: () => void;
@@ -27,18 +31,22 @@ type Options = Readonly<{
 export function useNodeTreeFocus({
   replica,
   paneRoot,
+  vimHost,
   expandedByPath,
   hiddenFieldsVersion,
   clearInlineCompletion,
 }: Options) {
-  const [draftSession, setDraftSession] = useState<PaneDraftSession>();
+  const [draftPathKey, setDraftPathKey] = useState<string>();
+  const [draftOrigin, setDraftOriginState] = useState<PaneDraftOrigin>();
   const [focusFlushTick, setFocusFlushTick] = useState(0);
   const pendingCommitRef = useRef(false);
   const focusController = useMemo(() => new FocusController(), [replica, paneRoot]);
   const focusSequence = useRef(0);
-  const draftSessionRef = useRef<PaneDraftSession | undefined>(undefined);
-  draftSessionRef.current = draftSession;
-  const draftPathKey = draftSession?.parentPathKey;
+  const draftPathKeyRef = useRef<string | undefined>(undefined);
+  draftPathKeyRef.current = draftPathKey;
+  const draftOriginRef = useRef<PaneDraftOrigin | undefined>(undefined);
+  draftOriginRef.current = draftOrigin;
+  const recentlyClearedOriginRef = useRef<PaneDraftOrigin | undefined>(undefined);
   const goalColumn = useRef<{ x: number | undefined; column: number; stickyEnd?: boolean } | undefined>(undefined);
 
   const markPendingCommit = useCallback(() => {
@@ -46,7 +54,9 @@ export function useNodeTreeFocus({
   }, []);
 
   useEffect(() => {
-    setDraftSession(undefined);
+    setDraftPathKey(undefined);
+    setDraftOriginState(undefined);
+    recentlyClearedOriginRef.current = undefined;
     goalColumn.current = undefined;
     clearInlineCompletion();
   }, [clearInlineCompletion, replica, paneRoot]);
@@ -56,7 +66,7 @@ export function useNodeTreeFocus({
   useLayoutEffect(() => {
     pendingCommitRef.current = false;
     focusController.flushPending();
-  }, [focusFlushTick, draftPathKey, expandedByPath, hiddenFieldsVersion, focusController]);
+  }, [focusFlushTick, draftPathKey, draftOrigin, expandedByPath, hiddenFieldsVersion, focusController]);
 
   const needsCaretX = useCallback(() => goalColumn.current === undefined, []);
   const resetGoal = useCallback(() => void (goalColumn.current = undefined), []);
@@ -196,21 +206,15 @@ export function useNodeTreeFocus({
       }
       const key = draftFocusKey(parentPathKey);
       pendingCommitRef.current = true;
-      setDraftSession({ parentPathKey });
+      setDraftPathKey(parentPathKey);
       focusController.focusAfterCommit({ key, pathKey: key, offset: 0, sequence: ++focusSequence.current }, true);
     },
     [focusController],
   );
 
-  const setDraftMaterialized = useCallback((parentPathKey: string, node: NodeAddress, key: string) => {
-    setDraftSession((cur) =>
-      cur?.parentPathKey === parentPathKey ? { parentPathKey, materializedNode: node, materializedKey: key } : cur,
-    );
-  }, []);
-
   const clearDraft = useCallback(
     (options?: Readonly<{ restoreFocus?: boolean }>) => {
-      const prevParent = draftSessionRef.current?.parentPathKey;
+      const prevParent = draftPathKeyRef.current;
       if (prevParent !== undefined) {
         pendingCommitRef.current = true;
         if (options?.restoreFocus === true) {
@@ -218,15 +222,82 @@ export function useNodeTreeFocus({
           focusController.focusAfterCommit({ key, pathKey: key, offset: 0, sequence: ++focusSequence.current }, true);
         }
       }
-      setDraftSession(undefined);
+      setDraftPathKey(undefined);
     },
     [focusController],
   );
 
+  const setDraftOrigin = useCallback((origin: PaneDraftOrigin) => {
+    recentlyClearedOriginRef.current = undefined;
+    draftOriginRef.current = origin;
+    setDraftOriginState(origin);
+  }, []);
+
+  const clearDraftOrigin = useCallback((nextFocusedPathKey?: string) => {
+    const active = draftOriginRef.current;
+    if (active === undefined || active.rowPathKey === nextFocusedPathKey) {
+      return;
+    }
+    recentlyClearedOriginRef.current = active;
+    draftOriginRef.current = undefined;
+    setDraftOriginState(undefined);
+  }, []);
+
+  const resolveDraftRecoveryKey = useCallback((vanishedPathKey: string | undefined): string | undefined => {
+    if (vanishedPathKey === undefined) {
+      recentlyClearedOriginRef.current = undefined;
+      return undefined;
+    }
+    const candidate =
+      draftOriginRef.current?.rowPathKey === vanishedPathKey
+        ? draftOriginRef.current
+        : recentlyClearedOriginRef.current?.rowPathKey === vanishedPathKey
+          ? recentlyClearedOriginRef.current
+          : undefined;
+    recentlyClearedOriginRef.current = undefined;
+    if (candidate === undefined) {
+      return undefined;
+    }
+    if (draftOriginRef.current?.rowPathKey === vanishedPathKey) {
+      draftOriginRef.current = undefined;
+      setDraftOriginState(undefined);
+    }
+    return draftFocusKey(candidate.parentPathKey);
+  }, []);
+
+  // Single pane-scoped Vim exit-to-Normal observer: collapses any empty draft placeholder and unpins
+  // transient filtered-search draft rows once Insert ends (preventing nested views from racing each other).
+  useEffect(() => {
+    if (draftPathKey === undefined && draftOrigin === undefined) {
+      return;
+    }
+    const reconcileOnNormal = () => {
+      if (!vimHost.enabled || vimHost.getMode() === "insert") {
+        return;
+      }
+      const activeParent = draftPathKeyRef.current;
+      if (activeParent !== undefined) {
+        const activeDraftKey = draftFocusKey(activeParent);
+        const stillFocusedHere =
+          typeof document !== "undefined" &&
+          document.activeElement instanceof HTMLElement &&
+          document.activeElement.closest<HTMLElement>("[data-pane-site]")?.dataset.paneSite === activeDraftKey;
+        clearDraft(stillFocusedHere ? { restoreFocus: true } : undefined);
+      }
+      if (draftOriginRef.current !== undefined) {
+        recentlyClearedOriginRef.current = draftOriginRef.current;
+        draftOriginRef.current = undefined;
+        setDraftOriginState(undefined);
+      }
+    };
+    reconcileOnNormal();
+    return vimHost.subscribe(reconcileOnNormal);
+  }, [clearDraft, draftOrigin, draftPathKey, vimHost]);
+
   return {
     focusController,
-    draftSession,
     draftPathKey,
+    draftOrigin,
     markPendingCommit,
     directFocus,
     focusPath,
@@ -238,7 +309,9 @@ export function useNodeTreeFocus({
     captureVerticalGoal,
     getVerticalGoalTarget,
     activateDraft,
-    setDraftMaterialized,
+    setDraftOrigin,
+    clearDraftOrigin,
+    resolveDraftRecoveryKey,
     clearDraft,
   };
 }

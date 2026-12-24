@@ -79,6 +79,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       isPaneActive: host.scopeRegistry.getActivePath()[0]?.id === paneScopeId,
       focusedPathKeyRef,
       lastFocusAnchorRef,
+      resolveDraftRecoveryKey: (vanishedKey) => optionsRef.current.resolveDraftRecoveryKey?.(vanishedKey),
       focusPath: (pathKey, offset, end) => optionsRef.current.focusPath(pathKey, offset, end),
     });
   }, [host.scopeRegistry, paneRef, paneScopeId, registry, replica]);
@@ -181,6 +182,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   const onRowFocus = useCallback(
     (row: TreeRow) => {
       focusController.abortPending();
+      optionsRef.current.clearDraftOrigin?.(row.pathKey);
       setSelection((cur) => applyRowFocusSelection(cur, row.pathKey));
       recordFocusedPath(row.pathKey);
       lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, registry.getModel(), row.pathKey);
@@ -191,6 +193,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   const onSiteFocus = useCallback(
     (siteKey: string) => {
       focusController.abortPending();
+      optionsRef.current.clearDraftOrigin?.(siteKey);
       setSelection((cur) => applyRowFocusSelection(cur, siteKey));
       recordFocusedPath(siteKey);
       const model = registry.getModel();
