@@ -4,11 +4,11 @@ import type { AppErrorPayload, AppMethod, AppMethodMap, CommandOrigin } from "@l
 import type { DocId, NodeAddress, RankedSearchEntry, SearchEntry, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
 import type { Lease } from "@lode/store";
 
-export const protocolVersion = 3;
-export const DAEMON_BUILD = "0.1.0-kernel.1";
+export const protocolVersion = 4;
+export const DAEMON_BUILD = "0.1.0-kernel.2";
 
-export type DaemonCapability = "sync" | "search" | "app" | "events" | "stream";
-export const DAEMON_CAPABILITIES: readonly DaemonCapability[] = ["sync", "search", "app", "events", "stream"];
+export type DaemonCapability = "sync" | "search" | "app" | "events" | "stream" | "dryRun";
+export const DAEMON_CAPABILITIES: readonly DaemonCapability[] = ["sync", "search", "app", "events", "stream", "dryRun"];
 
 export type MountedWorkspace = Readonly<{ id: DocId; directory: string }>;
 export type Mount = { type: "mount"; directory: string; create?: { name: string } };
@@ -26,6 +26,8 @@ export type Shutdown = { type: "shutdown" };
 export type DaemonInfo = Readonly<{
   protocol: number;
   build: string;
+  ticket: string;
+  generation: number;
   pid: number;
   profile: string;
   capabilities: readonly DaemonCapability[];
@@ -69,10 +71,12 @@ export type AppRequest<M extends AppMethod = AppMethod> = {
   type: "app";
   id: string;
   requestId?: string;
+  sessionId?: string;
   workspace: DocId;
   origin?: CommandOrigin;
   method: M;
   params: AppMethodMap[M]["params"];
+  dryRun?: boolean;
   stream?: boolean;
   chunkSize?: number;
 };
@@ -101,11 +105,24 @@ export type AppChunkResponse = {
   version?: WorkspaceVersion;
 };
 
-export type SubscribeRequest = { type: "subscribe"; workspace?: DocId };
+export type SubscribeRequest = {
+  type: "subscribe";
+  workspace?: DocId;
+  sessionId?: string;
+  excludeSelf?: boolean;
+};
 export type UnsubscribeRequest = { type: "unsubscribe"; workspace?: DocId };
 
+export type UndoStateSummary = Readonly<{ canUndo: boolean; canRedo: boolean }>;
+
 export type DaemonEvent =
-  | Readonly<{ kind: "workspaceChanged"; workspace: DocId; version: WorkspaceVersion }>
+  | Readonly<{
+      kind: "workspaceChanged";
+      workspace: DocId;
+      version: WorkspaceVersion;
+      undoState?: UndoStateSummary;
+      sourceSessionId?: string;
+    }>
   | Readonly<{ kind: "workspaceMounted"; workspace: MountedWorkspace }>;
 
 export type EventNotification = { type: "event"; event: DaemonEvent };

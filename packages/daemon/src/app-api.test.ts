@@ -1,7 +1,7 @@
 // Purpose: Verifies daemon App API, single-load open, requestId idempotency, append-failure reload, Sync+App concurrency, events, streaming, and runtime handshake/mismatch.
 
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,8 +10,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Workspace, create, editText } from "@lode/core";
 import { databasePath, latestSnapshot } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
+import { defaultDaemonSpawn } from "./node-spawn.ts";
 import { DAEMON_BUILD, protocolVersion, type DaemonEvent, type MountedWorkspace, type Opened } from "./protocol.ts";
-import { DaemonVersionMismatchError, ensureDaemon, probeDaemon, stopDaemon } from "./runtime.ts";
+import { DaemonVersionMismatchError, connectDaemon, ensureDaemon, probeDaemon, stopDaemon } from "./runtime.ts";
 import { serve } from "./serve.ts";
 import { WorkspaceHost } from "./workspace-host.ts";
 
@@ -388,20 +389,33 @@ test(
     const profile = realpathSync(mkdtempSync(join(tmpdir(), "lode-runtime-")));
     try {
       strictEqual(await probeDaemon(profile), undefined);
-      const started = await ensureDaemon({ profile, idleMs: 60_000 });
+      const started = await ensureDaemon({ profile, idleMs: 60_000, spawn: defaultDaemonSpawn });
       strictEqual(started.profile, profile);
       strictEqual(started.info.protocol, protocolVersion);
       strictEqual(started.info.build, DAEMON_BUILD);
+      ok(started.info.ticket.length > 0);
+      strictEqual(started.info.generation, 1);
 
       // Mismatched expected build with restartOnMismatch: false throws clear DaemonVersionMismatchError.
       await rejects(
-        ensureDaemon({ profile, expectedBuild: "9.9.9-other", restartOnMismatch: false }),
+        ensureDaemon({
+          profile,
+          expectedBuild: "9.9.9-other",
+          restartOnMismatch: false,
+          spawn: defaultDaemonSpawn,
+        }),
         (error: unknown) => error instanceof DaemonVersionMismatchError,
       );
 
-      // Second ensureDaemon reuses the same running daemon PID (no duplicate daemon).
-      const reused = await ensureDaemon({ profile, idleMs: 60_000 });
-      strictEqual(reused.info.pid, started.info.pid);
+      // Second connectDaemon reuses the same running daemon PID and ticket in one handshake.
+      const reused = await connectDaemon({ profile, idleMs: 60_000, spawn: defaultDaemonSpawn });
+      try {
+        strictEqual(reused.info.pid, started.info.pid);
+        strictEqual(reused.info.ticket, started.info.ticket);
+        strictEqual(reused.info.generation, 1);
+      } finally {
+        reused.connection.close();
+      }
 
       // Graceful stop tears down daemon cleanly.
       strictEqual(await stopDaemon(profile), true);
@@ -439,20 +453,147 @@ test(
         idleMs: 60_000,
         expectedBuild: DAEMON_BUILD,
         restartOnMismatch: true,
+        spawn: defaultDaemonSpawn,
       });
       strictEqual(upgraded.info.build, DAEMON_BUILD);
       ok(upgraded.info.pid !== old.info.pid);
+      ok(upgraded.info.ticket !== old.info.ticket);
+      strictEqual(upgraded.info.generation, old.info.generation + 1);
 
       // Kill the running daemon (simulating crash) and verify ensureDaemon recovers cleanly.
       process.kill(upgraded.info.pid, "SIGKILL");
       for (let attempt = 0; attempt < 40 && (await probeDaemon(profile, { timeoutMs: 200 })) !== undefined; attempt++) {
         await delay(50);
       }
-      const recovered = await ensureDaemon({ profile, idleMs: 60_000 });
+      const recovered = await ensureDaemon({ profile, idleMs: 60_000, spawn: defaultDaemonSpawn });
       ok(recovered.info.pid !== upgraded.info.pid);
+      strictEqual(recovered.info.generation, upgraded.info.generation + 1);
       strictEqual(await stopDaemon(profile), true);
     } finally {
       await stopDaemon(profile).catch(() => {});
+      rmSync(profile, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "DaemonConnection multiplexes concurrent App calls, keeps workspace lock out of workspace dir, and supports dryRun + echo suppression",
+  { timeout: 15_000 },
+  async () => {
+    const profile = realpathSync(mkdtempSync(join(tmpdir(), "lode-mux-")));
+    const wsDir = join(profile, "ws");
+    mkdirSync(wsDir);
+    const daemon = serve(profile, { idleMs: 100 });
+    const sockets: DaemonConnection[] = [];
+    const open = async () => {
+      for (let attempt = 0; attempt < 50; attempt++) {
+        try {
+          const c = await DaemonConnection.connect(profile);
+          sockets.push(c);
+          return c;
+        } catch {
+          await delay(20);
+        }
+      }
+      throw new Error("Timed out connecting to daemon");
+    };
+    try {
+      const conn = await open();
+      const observer = await open();
+      const mounted = await conn.request({ type: "mount", directory: wsDir, create: { name: "MuxTest" } });
+      ok(mounted.type === "mounted");
+      const wsId = mounted.workspace.id;
+
+      // Workspace directory stays clean: writer lock lives in OS local state, never inside synced wsDir.
+      strictEqual(existsSync(join(wsDir, "writer.lock")), false);
+
+      // Subscribe conn with excludeSelf for session "gui-1", and observer without excludeSelf.
+      const selfEvents: DaemonEvent[] = [];
+      const observerEvents: DaemonEvent[] = [];
+      conn.onEvent((event) => selfEvents.push(event));
+      observer.onEvent((event) => observerEvents.push(event));
+      await conn.request({ type: "subscribe", workspace: wsId, sessionId: "gui-1", excludeSelf: true });
+      await observer.request({ type: "subscribe", workspace: wsId });
+
+      // Dry-run does not mutate or emit workspaceChanged.
+      const dry = await conn.request({
+        type: "app",
+        id: "dry-1",
+        workspace: wsId,
+        method: "add",
+        params: { text: "Never Written" },
+        dryRun: true,
+      });
+      ok(dry.type === "appResult" && dry.ok);
+      strictEqual((dry.data as { dryRun: boolean; wouldApply: boolean }).dryRun, true);
+      strictEqual((dry.data as { wouldApply: boolean }).wouldApply, true);
+
+      // Fire 6 concurrent App API calls over the single DaemonConnection!
+      const parallel = await Promise.all([
+        conn.request({
+          type: "app",
+          id: "mux-1",
+          sessionId: "gui-1",
+          origin: "user",
+          workspace: wsId,
+          method: "add",
+          params: { text: "Item 1" },
+        }),
+        conn.request({
+          type: "app",
+          id: "mux-2",
+          sessionId: "gui-1",
+          origin: "user",
+          workspace: wsId,
+          method: "add",
+          params: { text: "Item 2" },
+        }),
+        conn.request({
+          type: "app",
+          id: "mux-3",
+          workspace: wsId,
+          method: "show",
+          params: { target: "home", depth: 1 },
+        }),
+        conn.request({
+          type: "app",
+          id: "mux-4",
+          sessionId: "cli-2",
+          workspace: wsId,
+          method: "add",
+          params: { text: "Item 3" },
+        }),
+        conn.request({
+          type: "app",
+          id: "mux-5",
+          workspace: wsId,
+          method: "tag.list",
+          params: {},
+        }),
+        conn.request({
+          type: "app",
+          id: "mux-6",
+          workspace: wsId,
+          method: "field.list",
+          params: {},
+        }),
+      ]);
+      for (const res of parallel) {
+        ok(res.type === "appResult" && res.ok);
+      }
+
+      await delay(50);
+      // Observer saw all 3 mutations (from gui-1 x2 + cli-2 x1) with undoState attached.
+      const observerChanges = observerEvents.filter((e) => e.kind === "workspaceChanged");
+      strictEqual(observerChanges.length, 3);
+      ok(observerChanges.some((e) => e.undoState?.canUndo === true));
+      // conn excluded its own "gui-1" echoes and received only the "cli-2" change.
+      const selfChanges = selfEvents.filter((e) => e.kind === "workspaceChanged");
+      strictEqual(selfChanges.length, 1);
+      strictEqual(selfChanges[0]?.sourceSessionId, "cli-2");
+    } finally {
+      sockets.forEach((s) => s.close());
+      await daemon;
       rmSync(profile, { recursive: true, force: true });
     }
   },

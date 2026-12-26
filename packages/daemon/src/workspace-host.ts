@@ -4,7 +4,7 @@ import { realpathSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import type { DocId } from "@lode/core";
 import { readStoredWorkspaceOnce, type StoredWorkspacePayload } from "@lode/store/snapshot";
-import { lock } from "./lock.ts";
+import { lockWorkspace, type LockHandle } from "./lock.ts";
 import { catalogDatabasePath } from "./profile.ts";
 import type { DaemonEvent, MountedWorkspace, Mount } from "./protocol.ts";
 import { Authority } from "./replica.ts";
@@ -14,10 +14,11 @@ export type HostedWorkspace = {
   workspace: MountedWorkspace;
   authority: Authority;
   search: SearchService;
-  unlock: () => void;
+  lock: LockHandle;
 };
 
 export class WorkspaceHost {
+  readonly generation: number;
   readonly #catalog: DatabaseSync;
   readonly #hosted = new Map<DocId, HostedWorkspace>();
   readonly #searchWorker: SearchWorkerFile;
@@ -29,8 +30,14 @@ export class WorkspaceHost {
     const catalog = new DatabaseSync(catalogDatabasePath(profile));
     try {
       catalog.exec(
-        "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, directory TEXT UNIQUE NOT NULL) STRICT",
+        "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, directory TEXT UNIQUE NOT NULL) STRICT;" +
+          "CREATE TABLE IF NOT EXISTS daemon_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) STRICT;",
       );
+      const row = catalog.prepare("SELECT value FROM daemon_meta WHERE key = 'generation'").get() as
+        { value: number } | undefined;
+      const nextGeneration = (row?.value ?? 0) + 1;
+      catalog.prepare("INSERT OR REPLACE INTO daemon_meta (key, value) VALUES ('generation', ?)").run(nextGeneration);
+      this.generation = nextGeneration;
     } catch (error) {
       catalog.close();
       throw error;
@@ -62,7 +69,7 @@ export class WorkspaceHost {
 
   async close(compact: boolean): Promise<void> {
     const failures: unknown[] = [];
-    for (const { authority, search, unlock } of this.#hosted.values()) {
+    for (const { authority, search, lock } of this.#hosted.values()) {
       try {
         await search.close();
       } catch (error) {
@@ -81,7 +88,7 @@ export class WorkspaceHost {
         failures.push(error);
       }
       try {
-        unlock();
+        lock.release();
       } catch (error) {
         failures.push(error);
       }
@@ -93,7 +100,7 @@ export class WorkspaceHost {
   }
 
   #open(directory: string, create?: Mount["create"], expected?: DocId): HostedWorkspace {
-    const unlock = lock(directory, "writer.lock");
+    const lock = lockWorkspace(directory);
     let authority: Authority | undefined;
     let search: SearchService | undefined;
     try {
@@ -113,13 +120,20 @@ export class WorkspaceHost {
       authority = new Authority(
         directory,
         create,
-        (version) => {
+        ({ version, undoState, sourceSessionId }) => {
           search?.refresh();
           if (workspaceId !== undefined) {
-            this.#onEvent?.({ kind: "workspaceChanged", workspace: workspaceId, version });
+            this.#onEvent?.({
+              kind: "workspaceChanged",
+              workspace: workspaceId,
+              version,
+              undoState,
+              ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
+            });
           }
         },
         preloaded,
+        () => lock.assertActive(),
       );
       const { id } = authority.store;
       workspaceId = id;
@@ -130,7 +144,7 @@ export class WorkspaceHost {
       this.#catalog.prepare("INSERT OR REPLACE INTO workspaces (id, directory) VALUES (?, ?)").run(id, directory);
       // Search worker starts lazily on first search query so opening large workspaces never blocks.
       search = new SearchService(this.#searchWorker, directory, id, authority);
-      const hosted: HostedWorkspace = { workspace, authority, search, unlock };
+      const hosted: HostedWorkspace = { workspace, authority, search, lock };
       this.#hosted.set(id, hosted);
       this.#onEvent?.({ kind: "workspaceMounted", workspace });
       return hosted;
@@ -138,7 +152,7 @@ export class WorkspaceHost {
       try {
         authority?.close();
       } finally {
-        unlock();
+        lock.release();
       }
       throw error;
     }

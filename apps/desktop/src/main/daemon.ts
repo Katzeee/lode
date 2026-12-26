@@ -1,28 +1,8 @@
-// Purpose: Runs the profile daemon in Electron's standalone Node mode with signal cleanup and configurable idle timeout.
+// Purpose: Runs the profile daemon in Electron's standalone Node mode using the shared daemon process runner.
 
 import { join } from "node:path";
-import { parseArgs } from "node:util";
-import { serve } from "@lode/daemon/serve";
+import { runDaemonProcess } from "@lode/daemon/run";
 
-const { positionals, values } = parseArgs({
-  args: process.argv.slice(2),
-  allowPositionals: true,
-  options: { "idle-ms": { type: "string" } },
-});
-
-const profile = positionals[0];
-if (profile === undefined) {
-  throw new Error("A daemon profile directory is required");
-}
-const idleRaw = values["idle-ms"] ?? process.env.LODE_DAEMON_IDLE_MS;
-const idleMs =
-  idleRaw !== undefined && idleRaw !== "" && Number.isFinite(Number(idleRaw)) ? Number(idleRaw) : undefined;
-
-void serve(profile, {
-  idleMs,
+runDaemonProcess(process.argv.slice(2), {
   searchWorkerFile: join(__dirname, "search-worker.cjs"),
-  handleSignals: true,
-}).catch((error: unknown) => {
-  process.stderr.write(`${String(error)}\n`);
-  process.exitCode = 1;
 });

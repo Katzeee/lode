@@ -1,5 +1,6 @@
 // Purpose: Serves one local endpoint per profile for Sync, Search, Handshake, Events, and App API requests.
 
+import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
@@ -7,7 +8,7 @@ import type { Lease } from "@lode/store";
 import { handleAppRequest } from "./app-dispatch.ts";
 import { daemonEndpoint } from "./endpoint.ts";
 import { receive, send } from "./framing.ts";
-import { lock } from "./lock.ts";
+import { lockProfile } from "./lock.ts";
 import { DAEMON_BUILD, DAEMON_CAPABILITIES, protocolVersion, type Request, type Response } from "./protocol.ts";
 import type { Authority } from "./replica.ts";
 import {
@@ -28,7 +29,8 @@ export type ServeOptions = Readonly<{
 
 export async function serve(profile: string, options: ServeOptions = {}): Promise<void> {
   profile = realpathSync(profile);
-  const unlock = lock(profile, "daemon.lock");
+  const profileLock = lockProfile(profile);
+  const ticket = randomUUID();
   try {
     const endpoint = daemonEndpoint(profile);
     if (process.platform !== "win32") {
@@ -46,6 +48,7 @@ export async function serve(profile: string, options: ServeOptions = {}): Promis
       await listen({
         endpoint,
         profile,
+        ticket,
         host,
         subscribers,
         idleMs: options.idleMs ?? 30_000,
@@ -57,13 +60,14 @@ export async function serve(profile: string, options: ServeOptions = {}): Promis
       await host.close(clean);
     }
   } finally {
-    unlock();
+    profileLock.release();
   }
 }
 
 type ListenConfig = Readonly<{
   endpoint: string;
   profile: string;
+  ticket: string;
   host: WorkspaceHost;
   subscribers: SubscriberMap;
   idleMs: number;
@@ -72,7 +76,7 @@ type ListenConfig = Readonly<{
 }>;
 
 async function listen(config: ListenConfig): Promise<void> {
-  const { endpoint, profile, host, subscribers, idleMs, build, handleSignals } = config;
+  const { endpoint, profile, ticket, host, subscribers, idleMs, build, handleSignals } = config;
   const startedAt = Date.now();
   const sockets = new Set<Socket>();
   const done = Promise.withResolvers<void>();
@@ -150,6 +154,8 @@ async function listen(config: ListenConfig): Promise<void> {
               info: {
                 protocol: protocolVersion,
                 build,
+                ticket,
+                generation: host.generation,
                 pid: process.pid,
                 profile,
                 capabilities: DAEMON_CAPABILITIES,
@@ -165,7 +171,11 @@ async function listen(config: ListenConfig): Promise<void> {
             setImmediate(stop);
             return;
           case "subscribe":
-            addSubscriber(subscribers, socket, message.workspace);
+            addSubscriber(subscribers, socket, {
+              workspace: message.workspace,
+              sessionId: message.sessionId,
+              excludeSelf: message.excludeSelf,
+            });
             response = { type: "subscribed" };
             break;
           case "unsubscribe":

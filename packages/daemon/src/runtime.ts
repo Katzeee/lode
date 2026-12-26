@@ -1,10 +1,7 @@
-// Purpose: Manages profile daemon discovery, protocol/build handshake, standalone Node spawning, and graceful stop.
+// Purpose: Manages profile daemon discovery, single-connection handshake, protocol/build negotiation, spawning, and stop.
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
-import { fileURLToPath } from "node:url";
 import { DaemonConnection } from "./client.ts";
 import { resolveProfile } from "./profile.ts";
 import { DAEMON_BUILD, protocolVersion, type DaemonInfo } from "./protocol.ts";
@@ -29,6 +26,12 @@ export type EnsureDaemonOptions = Readonly<{
   spawn?: (profile: string, idleMs: number) => DaemonSpawnSpec;
 }>;
 
+export type ConnectedDaemon = Readonly<{
+  profile: string;
+  connection: DaemonConnection;
+  info: DaemonInfo;
+}>;
+
 export class DaemonVersionMismatchError extends Error {
   readonly expectedProtocol: number;
   readonly actualProtocol: number;
@@ -49,32 +52,6 @@ export class DaemonVersionMismatchError extends Error {
 }
 
 const inFlightStarts = new Map<string, Promise<DaemonInfo>>();
-
-export function defaultDaemonSpawn(profile: string, idleMs: number): DaemonSpawnSpec {
-  const entry = resolveDaemonEntry();
-  return {
-    command: process.execPath,
-    args: [entry, profile, "--idle-ms", String(idleMs)],
-    env: process.env,
-  };
-}
-
-function resolveDaemonEntry(): string {
-  const baseUrl = import.meta.url;
-  if (typeof baseUrl === "string" && baseUrl !== "") {
-    const sibling = fileURLToPath(new URL("./daemon-entry.ts", baseUrl));
-    if (existsSync(sibling)) {
-      return sibling;
-    }
-    const req = createRequire(baseUrl);
-    try {
-      return req.resolve("@lode/daemon/entry");
-    } catch {
-      return createRequire(req.resolve("@lode/client")).resolve("@lode/daemon/entry");
-    }
-  }
-  return createRequire(process.cwd()).resolve("@lode/daemon/entry");
-}
 
 /** Connects to an already-running daemon and performs handshake, returning the live socket and info. */
 export async function connectExistingDaemon(
@@ -157,26 +134,38 @@ function isCompatible(info: DaemonInfo, expectedProtocol: number, expectedBuild?
   return info.protocol === expectedProtocol && (expectedBuild === undefined || info.build === expectedBuild);
 }
 
-/** Ensures a compatible profile daemon is running, spawning and handshaking when absent. */
-export async function ensureDaemon(
-  options: EnsureDaemonOptions = {},
-): Promise<Readonly<{ profile: string; info: DaemonInfo }>> {
+/**
+ * Single connection & lifecycle entry point: connects to a compatible running daemon in one handshake,
+ * or spawns/restarts it according to protocol/build policy and returns an open socket + DaemonInfo.
+ */
+export async function connectDaemon(options: EnsureDaemonOptions = {}): Promise<ConnectedDaemon> {
   const profile = resolveProfile(options.profile);
   const expectedProtocol = options.expectedProtocol ?? protocolVersion;
   const expectedBuild = options.expectedBuild;
   const restartOnMismatch = options.restartOnMismatch ?? true;
 
-  const existing = await probeDaemon(profile);
+  const existing = await connectExistingDaemon(profile);
   if (existing !== undefined) {
-    if (isCompatible(existing, expectedProtocol, expectedBuild)) {
-      return { profile, info: existing };
+    if (isCompatible(existing.info, expectedProtocol, expectedBuild)) {
+      return { profile, connection: existing.connection, info: existing.info };
     }
+    existing.connection.close();
     if (!restartOnMismatch) {
-      throw new DaemonVersionMismatchError(expectedProtocol, existing.protocol, existing.build, expectedBuild);
+      throw new DaemonVersionMismatchError(
+        expectedProtocol,
+        existing.info.protocol,
+        existing.info.build,
+        expectedBuild,
+      );
     }
     const stopped = await stopDaemon(profile);
     if (!stopped) {
-      throw new DaemonVersionMismatchError(expectedProtocol, existing.protocol, existing.build, expectedBuild);
+      throw new DaemonVersionMismatchError(
+        expectedProtocol,
+        existing.info.protocol,
+        existing.info.build,
+        expectedBuild,
+      );
     }
   }
 
@@ -187,8 +176,31 @@ export async function ensureDaemon(
     });
     inFlightStarts.set(profile, starting);
   }
-  const info = await starting;
-  return { profile, info };
+  await starting;
+
+  const connected = await connectExistingDaemon(profile, { timeoutMs: 2500 });
+  if (connected === undefined) {
+    throw new Error("Lode daemon became unavailable right after startup");
+  }
+  if (!isCompatible(connected.info, expectedProtocol, expectedBuild)) {
+    connected.connection.close();
+    throw new DaemonVersionMismatchError(
+      expectedProtocol,
+      connected.info.protocol,
+      connected.info.build,
+      expectedBuild,
+    );
+  }
+  return { profile, connection: connected.connection, info: connected.info };
+}
+
+/** Ensures a compatible profile daemon is running, returning its profile and DaemonInfo. */
+export async function ensureDaemon(
+  options: EnsureDaemonOptions = {},
+): Promise<Readonly<{ profile: string; info: DaemonInfo }>> {
+  const connected = await connectDaemon(options);
+  connected.connection.close();
+  return { profile: connected.profile, info: connected.info };
 }
 
 async function startAndHandshake(
@@ -203,7 +215,7 @@ async function startAndHandshake(
     (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : DEFAULT_DAEMON_START_TIMEOUT_MS);
   const envIdle = Number(process.env.LODE_DAEMON_IDLE_MS);
   const idleMs = options.idleMs ?? (Number.isFinite(envIdle) && envIdle >= 0 ? envIdle : DEFAULT_CLI_IDLE_MS);
-  const spec = (options.spawn ?? defaultDaemonSpawn)(profile, idleMs);
+  const spec = resolveSpawnSpec(options.spawn, profile, idleMs);
 
   let exited = false;
   let exitCode: number | null = null;
@@ -257,4 +269,21 @@ async function startAndHandshake(
     await delay(waitMs);
     waitMs = Math.min(waitMs * 2, 100);
   }
+}
+
+function resolveSpawnSpec(spawnOption: EnsureDaemonOptions["spawn"], profile: string, idleMs: number): DaemonSpawnSpec {
+  if (spawnOption !== undefined) {
+    return spawnOption(profile, idleMs);
+  }
+  const entry = process.env.LODE_DAEMON_ENTRY?.trim();
+  if (entry !== undefined && entry !== "") {
+    return {
+      command: process.execPath,
+      args: [entry, profile, "--idle-ms", String(idleMs)],
+      env: process.env,
+    };
+  }
+  throw new Error(
+    "Cannot spawn Lode daemon without a spawn handler or LODE_DAEMON_ENTRY (use @lode/daemon/spawn in Node).",
+  );
 }

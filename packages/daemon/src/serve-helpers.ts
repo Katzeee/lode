@@ -1,21 +1,35 @@
-// Purpose: Manages event subscriptions, event broadcasting, and read-only query socket completion for the daemon server.
+// Purpose: Manages event subscriptions, echo-filtered event broadcasting, and read-only query socket completion.
 
 import type { Socket } from "node:net";
 import type { DocId } from "@lode/core";
 import { send } from "./framing.ts";
 import type { DaemonEvent, Response } from "./protocol.ts";
 
-export type SubscriberMap = Map<Socket, Set<DocId> | "all">;
+export type SubscriberState = {
+  filter: Set<DocId> | "all";
+  sessionId?: string;
+  excludeSelf: boolean;
+};
+
+export type SubscriberMap = Map<Socket, SubscriberState>;
 
 export function broadcastDaemonEvent(subscribers: SubscriberMap, event: DaemonEvent): void {
-  for (const [subscriber, filter] of subscribers) {
+  for (const [subscriber, state] of subscribers) {
     if (subscriber.destroyed || !subscriber.writable) {
       subscribers.delete(subscriber);
       continue;
     }
+    if (
+      event.kind === "workspaceChanged" &&
+      state.excludeSelf &&
+      state.sessionId !== undefined &&
+      event.sourceSessionId === state.sessionId
+    ) {
+      continue;
+    }
     const matches =
-      filter === "all" ||
-      (event.kind === "workspaceChanged" ? filter.has(event.workspace) : filter.has(event.workspace.id));
+      state.filter === "all" ||
+      (event.kind === "workspaceChanged" ? state.filter.has(event.workspace) : state.filter.has(event.workspace.id));
     if (matches) {
       try {
         send(subscriber, { type: "event", event });
@@ -27,17 +41,25 @@ export function broadcastDaemonEvent(subscribers: SubscriberMap, event: DaemonEv
   }
 }
 
-export function addSubscriber(subscribers: SubscriberMap, socket: Socket, workspace?: DocId): void {
-  if (workspace === undefined) {
-    subscribers.set(socket, "all");
+export function addSubscriber(
+  subscribers: SubscriberMap,
+  socket: Socket,
+  options: Readonly<{ workspace?: DocId; sessionId?: string; excludeSelf?: boolean }>,
+): void {
+  const existing = subscribers.get(socket);
+  const sessionId = options.sessionId ?? existing?.sessionId;
+  const excludeSelf = options.excludeSelf ?? existing?.excludeSelf ?? false;
+  if (options.workspace === undefined) {
+    subscribers.set(socket, { filter: "all", sessionId, excludeSelf });
     return;
   }
-  const current = subscribers.get(socket);
-  if (current !== "all") {
-    const next = current ?? new Set<DocId>();
-    next.add(workspace);
-    subscribers.set(socket, next);
+  if (existing?.filter === "all") {
+    subscribers.set(socket, { filter: "all", sessionId, excludeSelf });
+    return;
   }
+  const next = existing?.filter ?? new Set<DocId>();
+  next.add(options.workspace);
+  subscribers.set(socket, { filter: next, sessionId, excludeSelf });
 }
 
 export function removeSubscriber(subscribers: SubscriberMap, socket: Socket, workspace?: DocId): void {
@@ -46,9 +68,9 @@ export function removeSubscriber(subscribers: SubscriberMap, socket: Socket, wor
     return;
   }
   const current = subscribers.get(socket);
-  if (current instanceof Set) {
-    current.delete(workspace);
-    if (current.size === 0) {
+  if (current !== undefined && current.filter instanceof Set) {
+    current.filter.delete(workspace);
+    if (current.filter.size === 0) {
       subscribers.delete(socket);
     }
   }

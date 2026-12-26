@@ -8,8 +8,10 @@
     "./entry": "./src/daemon-entry.ts",
     "./profile": "./src/profile.ts",
     "./protocol": "./src/protocol.ts",
+    "./run": "./src/run-process.ts",
     "./runtime": "./src/runtime.ts",
-    "./serve": "./src/serve.ts"
+    "./serve": "./src/serve.ts",
+    "./spawn": "./src/node-spawn.ts"
   },
   "dependencies": {
     "@lode/app": "workspace:*",

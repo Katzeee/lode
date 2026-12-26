@@ -18,6 +18,7 @@ import {
 import { WorkspaceStore, type Lease } from "@lode/store";
 import type { StoredWorkspacePayload } from "@lode/store/snapshot";
 import { decodeImportBlobMeta, VersionVector } from "loro-crdt";
+import type { UndoStateSummary } from "./protocol.ts";
 
 const authorityPeer = 0xffff_ffff_ffff_fffen;
 const authorityPeerKey: `${bigint}` = `${authorityPeer}`;
@@ -25,9 +26,17 @@ const MAX_IDEMPOTENCY_ENTRIES = 2048;
 
 type CachedAppOutcome = Readonly<{ result: unknown; version: WorkspaceVersion }>;
 
+export type CommitNotification = Readonly<{
+  version: WorkspaceVersion;
+  undoState: UndoStateSummary;
+  sourceSessionId?: string;
+}>;
+
 export type ExecuteAppRequest<T> = Readonly<{
   requestId?: string;
+  sessionId?: string;
   mutating: boolean;
+  dryRun?: boolean;
   run: (workspace: Workspace) => Promise<T> | T;
 }>;
 
@@ -35,23 +44,28 @@ export class Authority {
   readonly store: WorkspaceStore;
   readonly active = new Set<string>();
   #replica: Workspace;
-  readonly #onCommit: (version: WorkspaceVersion) => void;
+  readonly #onCommit: (notification: CommitNotification) => void;
+  readonly #assertOwnership: () => void;
   readonly #idempotency = new Map<string, CachedAppOutcome>();
+  #writeChain: Promise<void> = Promise.resolve();
   #maintenance: NodeJS.Immediate | undefined;
 
   constructor(
     directory: string,
     create: { name: string } | undefined,
-    onCommit: (version: WorkspaceVersion) => void,
+    onCommit: (notification: CommitNotification) => void,
     preloaded?: StoredWorkspacePayload,
+    assertOwnership: () => void = () => {},
   ) {
     this.#onCommit = onCommit;
+    this.#assertOwnership = assertOwnership;
     let replica: Workspace | undefined;
     if (preloaded !== undefined && create === undefined) {
       // Open and validate the hot replica BEFORE opening store.sqlite read-write so corrupt files stay untouched.
       replica = openAuthorityReplica(preloaded.stored.snapshot, preloaded.updates);
     }
     try {
+      this.#assertOwnership();
       this.store = new WorkspaceStore(
         directory,
         create && (() => Workspace.create(authorityPeer, { name: create.name })),
@@ -74,6 +88,10 @@ export class Authority {
     return this.#replica.version();
   }
 
+  undoState(): UndoStateSummary {
+    return { canUndo: this.#replica.canUndo(), canRedo: this.#replica.canRedo() };
+  }
+
   pull(since: WorkspaceVersion, version: WorkspaceVersion): WorkspaceUpdate | undefined {
     const update = this.#replica.exportUpdates(since);
     const from = VersionVector.decode(since.version);
@@ -88,6 +106,7 @@ export class Authority {
   }
 
   push(lease: Lease, update: WorkspaceUpdate): void {
+    this.#assertOwnership();
     const peer: `${number}` = `${lease.peer}`;
     const histories = this.version().histories;
     const before = histories[peer]?.end ?? 0;
@@ -102,6 +121,7 @@ export class Authority {
       version = this.version();
       const history = version.histories[peer];
       if (history !== undefined && history.end > before) {
+        this.#assertOwnership();
         this.store.append(update, lease, history);
         committed = true;
       }
@@ -110,7 +130,7 @@ export class Authority {
       throw error;
     }
     if (committed && version !== undefined) {
-      this.#onCommit(version);
+      this.#onCommit({ version, undoState: this.undoState() });
       this.#maintenance ??= setImmediate(() => this.#maintain());
     }
   }
@@ -120,45 +140,59 @@ export class Authority {
    * Persists any local writes to `store.sqlite` before acknowledging, reloads from disk if commit
    * or persistence fails, and deduplicates retries by `requestId`.
    */
-  async executeApp<T>({ requestId, mutating, run }: ExecuteAppRequest<T>): Promise<{
+  async executeApp<T>({ requestId, sessionId, mutating, dryRun, run }: ExecuteAppRequest<T>): Promise<{
     result: T;
     version: WorkspaceVersion;
   }> {
-    if (requestId !== undefined) {
-      const cached = this.#idempotency.get(requestId);
-      if (cached !== undefined) {
-        return { result: cached.result as T, version: cached.version };
-      }
+    if (!mutating || dryRun) {
+      const result = await run(this.#replica);
+      return { result, version: this.#replica.version() };
     }
-    const before = this.#replica.version();
-    const beforeEnd = before.histories[authorityPeerKey]?.end ?? 0;
-    let committed = false;
-    let result: T;
-    let after: WorkspaceVersion;
+    const previous = this.#writeChain;
+    const gate = Promise.withResolvers<void>();
+    this.#writeChain = gate.promise;
+    await previous;
     try {
-      result = await run(this.#replica);
-      after = this.#replica.version();
-      const afterEnd = after.histories[authorityPeerKey]?.end ?? 0;
-      if (afterEnd > beforeEnd) {
-        const update = this.#replica.exportUpdates(before);
-        this.store.appendAuthority(update);
-        committed = true;
+      if (requestId !== undefined) {
+        const cached = this.#idempotency.get(requestId);
+        if (cached !== undefined) {
+          return { result: cached.result as T, version: cached.version };
+        }
       }
-    } catch (error) {
-      const currentEnd = this.#safeAuthorityCounter();
-      if (mutating || currentEnd !== beforeEnd) {
-        this.#reloadReplica();
+      this.#assertOwnership();
+      const before = this.#replica.version();
+      const beforeEnd = before.histories[authorityPeerKey]?.end ?? 0;
+      let committed = false;
+      let result: T;
+      let after: WorkspaceVersion;
+      try {
+        result = await run(this.#replica);
+        after = this.#replica.version();
+        const afterEnd = after.histories[authorityPeerKey]?.end ?? 0;
+        if (afterEnd > beforeEnd) {
+          this.#assertOwnership();
+          const update = this.#replica.exportUpdates(before);
+          this.store.appendAuthority(update);
+          committed = true;
+        }
+      } catch (error) {
+        const currentEnd = this.#safeAuthorityCounter();
+        if (currentEnd !== beforeEnd) {
+          this.#reloadReplica();
+        }
+        throw error;
       }
-      throw error;
+      if (requestId !== undefined) {
+        this.#rememberIdempotency(requestId, { result, version: after });
+      }
+      if (committed) {
+        this.#onCommit({ version: after, undoState: this.undoState(), sourceSessionId: sessionId });
+        this.#maintenance ??= setImmediate(() => this.#maintain());
+      }
+      return { result, version: after };
+    } finally {
+      gate.resolve();
     }
-    if (requestId !== undefined) {
-      this.#rememberIdempotency(requestId, { result, version: after });
-    }
-    if (committed) {
-      this.#onCommit(after);
-      this.#maintenance ??= setImmediate(() => this.#maintain());
-    }
-    return { result, version: after };
   }
 
   changedSearchIndexNodes(since: WorkspaceVersion): NodeChanges | undefined {
@@ -231,6 +265,7 @@ export class Authority {
   }
 
   compact(): void {
+    this.#assertOwnership();
     this.store.compact(this.#replica);
   }
 
@@ -257,7 +292,7 @@ function openAuthorityReplica(snapshot: WorkspaceSnapshot, updates: readonly Wor
     latest !== undefined && latest.sessions.length > 0
       ? { session: latest.sessions.at(-1)!.id, counter: latest.end }
       : undefined;
-  // writer.lock guarantees single-process ownership for authorityPeer on this workspace directory.
+  // OS local-state writer lock guarantees single-process ownership for authorityPeer on this workspace directory.
   const leaseAuthority: PeerLeaseAuthority = () => ({
     previous,
     close() {},
