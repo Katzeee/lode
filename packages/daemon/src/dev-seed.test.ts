@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { editText, isProjected, Workspace, type NodeAddress, type OutlineNameRun } from "@lode/core";
 import { latestSnapshot } from "@lode/store/snapshot";
 import { readSeedOutlinePreset, seedWorkspace } from "./dev-seed.ts";
+import { ensureNodeJapaneseKanjiReader } from "./japanese-reader.ts";
 import { SearchIndex } from "./search-index.ts";
 
 test("the development seed reopens the current copy and starts a distinct workspace on request", async () => {
@@ -35,7 +36,7 @@ test("the development seed reopens the current copy and starts a distinct worksp
       });
       strictEqual(workspace.usesPersonalViews(), false);
       verifyTemplateScenarios(workspace);
-      verifyReleaseScenarios(workspace);
+      await verifyReleaseScenarios(workspace);
       verifyJournalScenarios(workspace);
 
       // Verify companion multi-editor shared workspace for Personal View testing.
@@ -117,7 +118,7 @@ function verifyTemplateScenarios(workspace: Workspace): void {
   child(workspace, edited.node, "补充备注");
 }
 
-function verifyReleaseScenarios(workspace: Workspace): void {
+async function verifyReleaseScenarios(workspace: Workspace): Promise<void> {
   const { home, trash } = workspace.system;
   const draft = child(workspace, home, "草稿");
   const live = child(workspace, home, "发布说明");
@@ -142,8 +143,12 @@ function verifyReleaseScenarios(workspace: Workspace): void {
 
   const index = new SearchIndex(":memory:");
   try {
-    index.advance(workspace);
-    const search = (query: string) => index.search(workspace, { type: "searchNodes", query, limit: 50 });
+    const records = [...workspace.searchIndexNodes()].map((node) => ({
+      node,
+      record: workspace.readSearchIndexRecord(node),
+    }));
+    await index.commitPreparedBatchAsync(workspace.version(), true, records, new Map(), ensureNodeJapaneseKanjiReader);
+    const search = (query: string) => index.searchNodesStandalone({ type: "searchNodes", query, limit: 50 });
     deepStrictEqual(new Set(search("发布说明").map(({ node }) => node)), new Set([live.node, original.node]));
     deepStrictEqual(
       search("Release").map(({ node }) => node),

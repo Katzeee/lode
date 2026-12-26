@@ -5,8 +5,9 @@ import { parentPort, workerData } from "node:worker_threads";
 import type { ChangeChannel, DocId, ExpandedSearchCandidate, NodeId, SearchEntry, WorkspaceVersion } from "@lode/core";
 import { ensureNodeJapaneseKanjiReader } from "./japanese-reader.ts";
 import type { SearchRequest, SearchResult } from "./protocol.ts";
+import { isCorruptSqliteError } from "./search-helpers.ts";
 import { SearchIndex } from "./search-index.ts";
-import { isCorruptSqliteError, type PreparedNodeRecord } from "./search-schema.ts";
+import type { PreparedNodeRecord } from "./search-schema.ts";
 
 export type SearchWorkerRequest =
   | { kind: "init" }

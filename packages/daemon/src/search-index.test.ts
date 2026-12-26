@@ -1,4 +1,4 @@
-// Purpose: Checks that rewriting parent support does not recompute sibling search records.
+// Purpose: Checks single-track replica-free SearchIndex incremental invalidation, staged atomic rebuilds, and multi-script ranking parity.
 
 import { deepStrictEqual, equal, ok, rejects } from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -18,11 +18,86 @@ import {
   setDateValue,
   toggleDone,
   toggleShowCheckbox,
+  type NodeId,
 } from "@lode/core";
 import { ensureNodeJapaneseKanjiReader } from "./japanese-reader.ts";
+import type { SearchRequest } from "./protocol.ts";
 import { SearchIndex } from "./search-index.ts";
+import type { PreparedNodeRecord } from "./search-schema.ts";
 
-test("inserting under a tagged parent leaves existing sibling index records untouched", (t) => {
+/** Syncs a Workspace into a replica-free SearchIndex using the exact production worker contract. */
+async function syncIndex(
+  workspace: Workspace,
+  index: SearchIndex,
+  ensureKanjiReader: () => Promise<boolean> = () => Promise.resolve(true),
+): Promise<void> {
+  const version = workspace.version();
+  const cursor = index.cursorVersion();
+  let changed = undefined;
+  if (cursor !== undefined) {
+    try {
+      changed = workspace.changedSearchIndexNodes(cursor);
+    } catch {
+      changed = undefined;
+    }
+  }
+  const supportByNode = new Map<NodeId, number>();
+  const readSupport = (node: NodeId): number => {
+    const cached = supportByNode.get(node);
+    if (cached !== undefined) {
+      return cached;
+    }
+    const value = Number(workspace.readSearchIndexSupport(node));
+    supportByNode.set(node, value);
+    return value;
+  };
+  let nodes: Iterable<NodeId>;
+  let fullRebuild: boolean;
+  if (changed === undefined) {
+    fullRebuild = true;
+    nodes = workspace.searchIndexNodes();
+  } else {
+    fullRebuild = false;
+    const changeEntries = [...changed.entries()].map(([node, channels]) => [node, [...channels]] as const);
+    for (const [source, channels] of changeEntries) {
+      if (channels.includes("support")) {
+        readSupport(source);
+      }
+    }
+    nodes = index.resolveAffected(changeEntries, supportByNode);
+  }
+  const records: PreparedNodeRecord[] = [];
+  for (const node of nodes) {
+    const record = workspace.readSearchIndexRecord(node);
+    for (const [source, channels] of record.dependencies) {
+      if (source !== node && channels.has("support")) {
+        readSupport(source);
+      }
+    }
+    records.push({ node, record });
+  }
+  await index.commitPreparedBatchAsync(version, fullRebuild, records, supportByNode, ensureKanjiReader);
+}
+
+function queryTags(workspace: Workspace, index: SearchIndex, request: Extract<SearchRequest, { type: "searchTags" }>) {
+  return workspace.readTextTagSuggestions(request.host, index.recallTagCandidates(request), request.limit ?? 30);
+}
+
+function queryMentions(
+  workspace: Workspace,
+  index: SearchIndex,
+  request: Extract<SearchRequest, { type: "searchMentions" }>,
+) {
+  return workspace.readInlineMentionSuggestions(
+    request.host,
+    request.query,
+    index.recallMentionCandidates(request),
+    request.limit ?? 30,
+    request.parent,
+  );
+}
+
+test("inserting under a tagged parent leaves existing sibling index records untouched", async (t) => {
   const workspace = Workspace.create(1n);
   const incremental = new SearchIndex(":memory:");
   const rebuilt = new SearchIndex(":memory:");
@@ -35,20 +110,20 @@ test("inserting under a tagged parent leaves existing sibling index records unto
       return node;
     };
     const siblings = new Set(Array.from({ length: 32 }, child));
-    incremental.advance(workspace);
+    await syncIndex(workspace, incremental);
     child();
     const read = t.mock.method(workspace, "readSearchIndexRecord");
-    incremental.advance(workspace);
+    await syncIndex(workspace, incremental);
     deepStrictEqual(
       read.mock.calls.map(({ arguments: [node] }) => node).filter((node) => siblings.has(node)),
       [],
     );
 
-    rebuilt.advance(workspace);
+    await syncIndex(workspace, rebuilt);
     const query = { type: "searchNodes", query: "Sibling", limit: 100 } as const;
     const matchingNodes = (index: SearchIndex) =>
       index
-        .search(workspace, query)
+        .searchNodesStandalone(query)
         .map(({ node }) => node)
         .sort();
     deepStrictEqual(matchingNodes(incremental), matchingNodes(rebuilt));
@@ -59,7 +134,52 @@ test("inserting under a tagged parent leaves existing sibling index records unto
   }
 });
 
-test("suggestMentions ranks exact/prefix/substring/tag matches, escapes LIKE wildcards, and filters ineligible nodes before limit", () => {
+test("aborting a streamed staged rebuild keeps the existing live index intact and queryable", async () => {
+  const w = Workspace.create(1n);
+  const index = new SearchIndex(":memory:");
+  try {
+    const first = w.execute(create, w.system.home)!;
+    w.execute(editText, first, [{ insert: "Alpha Stable" }]);
+    await syncIndex(w, index);
+
+    // Begin a streamed rebuild, write partial staging data, then abort before swap.
+    index.beginStreamedRebuild();
+    const second = w.execute(create, w.system.home)!;
+    w.execute(editText, second, [{ insert: "Beta Uncommitted" }]);
+    await index.writeStreamedRebuildChunkAsync(
+      [{ node: second, record: w.readSearchIndexRecord(second) }],
+      new Map(),
+      () => Promise.resolve(true),
+    );
+    index.abortStreamedRebuild();
+
+    // Live index still serves Alpha Stable and never exposes Beta Uncommitted.
+    const hits = index.searchNodesStandalone({ type: "searchNodes", query: "Alpha", limit: 10 });
+    deepStrictEqual(
+      hits.map((entry) => entry.node),
+      [first],
+    );
+    deepStrictEqual(index.searchNodesStandalone({ type: "searchNodes", query: "Beta", limit: 10 }), []);
+
+    // Completing a streamed rebuild atomically swaps in both nodes.
+    index.beginStreamedRebuild();
+    const allRecords: PreparedNodeRecord[] = [...w.searchIndexNodes()].map((node) => ({
+      node,
+      record: w.readSearchIndexRecord(node),
+    }));
+    await index.writeStreamedRebuildChunkAsync(allRecords, new Map(), () => Promise.resolve(true));
+    index.finishStreamedRebuild(w.version());
+    deepStrictEqual(
+      index.searchNodesStandalone({ type: "searchNodes", query: "Beta", limit: 10 }).map((entry) => entry.node),
+      [second],
+    );
+  } finally {
+    index.close();
+    w.close();
+  }
+});
+
+test("suggestMentions ranks exact/prefix/substring/tag matches, escapes LIKE wildcards, and filters ineligible nodes before limit", async () => {
   const w = Workspace.create(1n);
   const index = new SearchIndex(":memory:");
   try {
@@ -84,24 +204,21 @@ test("suggestMentions ranks exact/prefix/substring/tag matches, escapes LIKE wil
     const otherPct = w.execute(create, home)!;
     w.execute(editText, otherPct, [{ insert: "1000x_raw" }]);
 
-    index.advance(w);
+    await syncIndex(w, index);
 
-    // Empty query returns no FTS entries and canCreate=false.
-    deepStrictEqual(index.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "   " }), {
+    deepStrictEqual(queryMentions(w, index, { type: "searchMentions", host, parent: home, query: "   " }), {
       entries: [],
       canCreate: false,
     });
 
-    // Ranked ordering skips host self-match and yields exact -> shorter prefix -> longer prefix -> word-boundary prefix -> mid-word substring.
-    const top = index.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "al", limit: 5 });
+    const top = queryMentions(w, index, { type: "searchMentions", host, parent: home, query: "al", limit: 5 });
     equal(top.canCreate, true);
     deepStrictEqual(
       top.entries.map((entry) => entry.node),
       [exact, prefix, alphaTag, `${alphaTag}:homepage:default`, substring],
     );
 
-    // Literal punctuation characters (% and _) are matched without SQL wildcard expansion.
-    const wildcard = index.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "100%_", limit: 5 });
+    const wildcard = queryMentions(w, index, { type: "searchMentions", host, parent: home, query: "100%_", limit: 5 });
     deepStrictEqual(
       wildcard.entries.map((entry) => entry.node),
       [pct],
@@ -112,14 +229,13 @@ test("suggestMentions ranks exact/prefix/substring/tag matches, escapes LIKE wil
   }
 });
 
-test("suggestMentions matches local fallback ordering across Unicode case folding, NFD accents, Cyrillic, equal-length ties, and field definitions", () => {
+test("suggestMentions matches local fallback ordering across Unicode case folding, NFD accents, Cyrillic, equal-length ties, and field definitions", async () => {
   const w = Workspace.create(1n);
   const index = new SearchIndex(":memory:");
   try {
     const { home, library } = w.system;
     const host = w.execute(create, home)!;
 
-    // Create 30 lowercase prefix rows before the uppercase exact match so rowid order would otherwise push it past limit=30.
     for (let i = 0; i < 30; i++) {
       const node = w.execute(create, library)!;
       w.execute(editText, node, [{ insert: `école ${i}` }]);
@@ -129,7 +245,6 @@ test("suggestMentions matches local fallback ordering across Unicode case foldin
     const exactDecomposedAccent = w.execute(create, library)!;
     w.execute(editText, exactDecomposedAccent, [{ insert: "E\u0301cole" }]);
 
-    // Cyrillic exact match behind 30 lowercase prefix rows.
     for (let i = 0; i < 30; i++) {
       const node = w.execute(create, library)!;
       w.execute(editText, node, [{ insert: `привет ${i}` }]);
@@ -137,21 +252,18 @@ test("suggestMentions matches local fallback ordering across Unicode case foldin
     const exactCyrillic = w.execute(create, library)!;
     w.execute(editText, exactCyrillic, [{ insert: "Привет" }]);
 
-    // Equal-length same-tier prefix ties to verify deterministic NodeId tie-breaking (independent of SQLite rowid).
-    const tieNames = ["Tie A", "Tie B", "Tie C", "Tie D", "Tie E"];
-    for (const label of tieNames) {
+    for (const label of ["Tie A", "Tie B", "Tie C", "Tie D", "Tie E"]) {
       const node = w.execute(create, home)!;
       w.execute(editText, node, [{ insert: label }]);
     }
 
-    // Field definitions remain searchable via keyword queries in both daemon and local paths.
     const ownerTuple = w.execute(createTuple, home, { name: "Owner" }, "Alice")!;
     const ownerField = w.readNodeHeader(ownerTuple).definition!;
 
-    index.advance(w);
+    await syncIndex(w, index);
 
     for (const query of ["école", "e\u0301cole", "привет", "tie", "Owner"]) {
-      const fromDaemon = index.suggestMentions(w, { type: "searchMentions", host, parent: home, query, limit: 30 });
+      const fromDaemon = queryMentions(w, index, { type: "searchMentions", host, parent: home, query, limit: 30 });
       const fromLocal = w.readLocalInlineMentionSuggestions(host, query, 30, home);
       equal(fromDaemon.canCreate, true);
       equal(fromLocal.canCreate, true);
@@ -161,22 +273,34 @@ test("suggestMentions matches local fallback ordering across Unicode case foldin
       );
     }
 
-    const accentIds = index
-      .suggestMentions(w, { type: "searchMentions", host, parent: home, query: "école", limit: 30 })
-      .entries.map((entry) => entry.node);
+    const accentIds = queryMentions(w, index, {
+      type: "searchMentions",
+      host,
+      parent: home,
+      query: "école",
+      limit: 30,
+    }).entries.map((entry) => entry.node);
     const expectedExactAccents = [exactUpperAccent, exactDecomposedAccent].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     deepStrictEqual(accentIds.slice(0, 2), expectedExactAccents);
     equal(accentIds.length, 30);
 
-    const cyrillicIds = index
-      .suggestMentions(w, { type: "searchMentions", host, parent: home, query: "привет", limit: 30 })
-      .entries.map((entry) => entry.node);
+    const cyrillicIds = queryMentions(w, index, {
+      type: "searchMentions",
+      host,
+      parent: home,
+      query: "привет",
+      limit: 30,
+    }).entries.map((entry) => entry.node);
     equal(cyrillicIds[0], exactCyrillic);
     equal(cyrillicIds.length, 30);
 
-    const ownerIds = index
-      .suggestMentions(w, { type: "searchMentions", host, parent: home, query: "Owner", limit: 10 })
-      .entries.map((entry) => entry.node);
+    const ownerIds = queryMentions(w, index, {
+      type: "searchMentions",
+      host,
+      parent: home,
+      query: "Owner",
+      limit: 10,
+    }).entries.map((entry) => entry.node);
     equal(ownerIds[0], ownerField);
   } finally {
     index.close();
@@ -184,7 +308,7 @@ test("suggestMentions matches local fallback ordering across Unicode case foldin
   }
 });
 
-test("search and suggestMentions match combining sequences that only precompose in lowercase (e.g. J+caron and precomposed ǰ)", () => {
+test("search and suggestMentions match combining sequences that only precompose in lowercase (e.g. J+caron and precomposed ǰ)", async () => {
   const w = Workspace.create(1n);
   const index = new SearchIndex(":memory:");
   try {
@@ -195,17 +319,21 @@ test("search and suggestMentions match combining sequences that only precompose 
     const precomposedLower = w.execute(create, library)!;
     w.execute(editText, precomposedLower, [{ insert: "\u01F0" }]);
 
-    index.advance(w);
+    await syncIndex(w, index);
 
     const expected = [decomposedUpper, precomposedLower].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
     for (const query of ["J\u030C", "j\u030C", "\u01F0"]) {
       const fromNodes = index
-        .search(w, { type: "searchNodes", query, limit: 10 })
+        .searchNodesStandalone({ type: "searchNodes", query, limit: 10 })
         .map((entry) => entry.node)
         .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-      const fromDaemon = index
-        .suggestMentions(w, { type: "searchMentions", host, parent: home, query, limit: 10 })
-        .entries.map((entry) => entry.node);
+      const fromDaemon = queryMentions(w, index, {
+        type: "searchMentions",
+        host,
+        parent: home,
+        query,
+        limit: 10,
+      }).entries.map((entry) => entry.node);
       const fromLocal = w.readLocalInlineMentionSuggestions(host, query, 10, home).entries.map((entry) => entry.node);
       deepStrictEqual(fromNodes, expected);
       deepStrictEqual(fromDaemon, expected);
@@ -217,12 +345,11 @@ test("search and suggestMentions match combining sequences that only precompose 
   }
 });
 
-test("searchNodes ranks exact matches before truncating at limit=16 and applies structural signals", () => {
+test("searchNodes ranks exact matches before truncating at limit=16 and applies structural signals", async () => {
   const w = Workspace.create(1n);
   const index = new SearchIndex(":memory:");
   try {
     const { home } = w.system;
-    // Create 16 prefix rows before the exact match so rowid truncation would otherwise drop the 17th item.
     for (let i = 0; i < 16; i += 1) {
       const node = w.execute(create, home)!;
       w.execute(editText, node, [{ insert: `Project ${i}` }]);
@@ -230,7 +357,6 @@ test("searchNodes ranks exact matches before truncating at limit=16 and applies 
     const exact = w.execute(create, home)!;
     w.execute(editText, exact, [{ insert: "Project" }]);
 
-    // Create equal-text candidates differing only by structural signals (children, tag, done).
     const plain = w.execute(create, home)!;
     w.execute(editText, plain, [{ insert: "Quarterly review" }]);
     const withChild = w.execute(create, home)!;
@@ -241,9 +367,9 @@ test("searchNodes ranks exact matches before truncating at limit=16 and applies 
     w.execute(toggleShowCheckbox, [completed]);
     w.execute(toggleDone, [completed]);
 
-    index.advance(w);
+    await syncIndex(w, index);
 
-    const projectHits = index.search(w, { type: "searchNodes", query: "Project", limit: 16 });
+    const projectHits = index.searchNodesStandalone({ type: "searchNodes", query: "Project", limit: 16 });
     equal(projectHits.length, 16);
     equal(projectHits[0]?.node, exact);
     ok(
@@ -252,7 +378,7 @@ test("searchNodes ranks exact matches before truncating at limit=16 and applies 
         projectHits[0].rank.tier > projectHits[1].rank.tier,
     );
 
-    const reviewHits = index.search(w, { type: "searchNodes", query: "Quarterly review", limit: 10 });
+    const reviewHits = index.searchNodesStandalone({ type: "searchNodes", query: "Quarterly review", limit: 10 });
     deepStrictEqual(
       reviewHits.map((entry) => entry.node),
       [withChild, plain, completed],
@@ -263,7 +389,7 @@ test("searchNodes ranks exact matches before truncating at limit=16 and applies 
   }
 });
 
-test("advanceAsync loads offline Kuromoji Kanji readings lazily for Han nodes and aligns searchNodes, suggestTags, and suggestMentions", async () => {
+test("commitPreparedBatchAsync loads offline Kuromoji Kanji readings lazily for Han nodes and aligns searchNodes, suggestTags, and suggestMentions", async () => {
   const w = Workspace.create(1n);
   const index = new SearchIndex(":memory:");
   registerJapaneseKanjiReader(undefined);
@@ -280,28 +406,25 @@ test("advanceAsync loads offline Kuromoji Kanji readings lazily for Han nodes an
     const research = w.execute(create, home)!;
     w.execute(editText, research, [{ insert: "research" }]);
 
-    // ASCII-only workspaces never load the Japanese Kanji dictionary.
-    await index.advanceAsync(w, ensureNodeJapaneseKanjiReader);
+    await syncIndex(w, index, ensureNodeJapaneseKanjiReader);
     equal(hasJapaneseKanjiReader(), false);
 
-    // Adding Han/Chinese/Japanese nodes triggers lazy loading before committing the version.
     const zhNode = w.execute(create, home)!;
     w.execute(editText, zhNode, [{ insert: "创建字段" }]);
     const jaNode = w.execute(create, home)!;
     w.execute(editText, jaNode, [{ insert: "会議" }]);
     const zhTag = w.execute(createAndApplyTag, [ascii], "任务")!;
 
-    await index.advanceAsync(w, ensureNodeJapaneseKanjiReader);
+    await syncIndex(w, index, ensureNodeJapaneseKanjiReader);
     equal(hasJapaneseKanjiReader(), true);
 
-    equal(index.search(w, { type: "searchNodes", query: "cf", limit: 10 })[0]?.node, ascii);
-    equal(index.search(w, { type: "searchNodes", query: "cafe", limit: 10 })[0]?.node, accented);
-    equal(index.search(w, { type: "searchNodes", query: "cjzd", limit: 10 })[0]?.node, zhNode);
-    equal(index.search(w, { type: "searchNodes", query: "kaigi", limit: 10 })[0]?.node, jaNode);
-    equal(index.search(w, { type: "searchNodes", query: "かいぎ", limit: 10 })[0]?.node, jaNode);
+    equal(index.searchNodesStandalone({ type: "searchNodes", query: "cf", limit: 10 })[0]?.node, ascii);
+    equal(index.searchNodesStandalone({ type: "searchNodes", query: "cafe", limit: 10 })[0]?.node, accented);
+    equal(index.searchNodesStandalone({ type: "searchNodes", query: "cjzd", limit: 10 })[0]?.node, zhNode);
+    equal(index.searchNodesStandalone({ type: "searchNodes", query: "kaigi", limit: 10 })[0]?.node, jaNode);
+    equal(index.searchNodesStandalone({ type: "searchNodes", query: "かいぎ", limit: 10 })[0]?.node, jaNode);
 
-    // `#` tag completion matches Chinese pinyin initials (`rw` -> `任务`).
-    const tagHits = index.suggestTags(w, { type: "searchTags", host, query: "rw", limit: 10 });
+    const tagHits = queryTags(w, index, { type: "searchTags", host, query: "rw", limit: 10 });
     equal(tagHits.entries[0]?.node, zhTag);
     const localTagHits = w.readLocalTextTagSuggestions(host, "rw", 10);
     deepStrictEqual(
@@ -309,9 +432,8 @@ test("advanceAsync loads offline Kuromoji Kanji readings lazily for Han nodes an
       localTagHits.entries.map((e) => e.node),
     );
 
-    // `@` mention completion stays identical between Daemon FTS and local synchronous fallback (including camelCase ranking).
     for (const query of ["cjzd", "kaigi", "かいぎ", "cf", "cafe", "search"]) {
-      const fromDaemon = index.suggestMentions(w, { type: "searchMentions", host, parent: home, query, limit: 10 });
+      const fromDaemon = queryMentions(w, index, { type: "searchMentions", host, parent: home, query, limit: 10 });
       const fromLocal = w.readLocalInlineMentionSuggestions(host, query, 10, home);
       deepStrictEqual(
         fromDaemon.entries.map((e) => e.node),
@@ -319,7 +441,7 @@ test("advanceAsync loads offline Kuromoji Kanji readings lazily for Han nodes an
       );
     }
     equal(
-      index.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "search", limit: 10 }).entries[0]
+      queryMentions(w, index, { type: "searchMentions", host, parent: home, query: "search", limit: 10 }).entries[0]
         ?.node,
       liveSearch,
     );
@@ -347,38 +469,35 @@ test("restarted SearchIndex preserves persisted Japanese readings for @ mentions
     const pan = w.execute(create, home)!;
     w.execute(editText, pan, [{ insert: "ぱん" }]);
 
-    // First session: index with Kuromoji and persist to SQLite on disk.
     const first = new SearchIndex(dbPath);
     try {
-      await first.advanceAsync(w, ensureNodeJapaneseKanjiReader);
+      await syncIndex(w, first, ensureNodeJapaneseKanjiReader);
     } finally {
       first.close();
     }
 
-    // Simulate Worker restart with zero edits and unloaded Kuromoji.
     registerJapaneseKanjiReader(undefined);
     clearSearchExpansionCache();
     equal(hasJapaneseKanjiReader(), false);
 
     const restarted = new SearchIndex(dbPath);
     try {
-      await restarted.advanceAsync(w, ensureNodeJapaneseKanjiReader);
+      await syncIndex(w, restarted, ensureNodeJapaneseKanjiReader);
       equal(hasJapaneseKanjiReader(), false, "clean restart with no edits should not reload dictionary");
-      equal(restarted.search(w, { type: "searchNodes", query: "kaigi", limit: 10 })[0]?.node, meeting);
+      equal(restarted.searchNodesStandalone({ type: "searchNodes", query: "kaigi", limit: 10 })[0]?.node, meeting);
       equal(
-        restarted.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "kaigi", limit: 10 })
+        queryMentions(w, restarted, { type: "searchMentions", host, parent: home, query: "kaigi", limit: 10 })
           .entries[0]?.node,
         meeting,
       );
       equal(
-        restarted.suggestMentions(w, { type: "searchMentions", host, parent: home, query: "かいぎ", limit: 10 })
+        queryMentions(w, restarted, { type: "searchMentions", host, parent: home, query: "かいぎ", limit: 10 })
           .entries[0]?.node,
         meeting,
       );
 
-      // Voicing parity between Daemon FTS and local fallback: `ばん` never matches `ぱん`, while `はん` matches both.
       for (const query of ["ばん", "ぱん", "はん"]) {
-        const fromDaemon = restarted.suggestMentions(w, {
+        const fromDaemon = queryMentions(w, restarted, {
           type: "searchMentions",
           host,
           parent: home,
@@ -392,15 +511,23 @@ test("restarted SearchIndex preserves persisted Japanese readings for @ mentions
         );
       }
       deepStrictEqual(
-        restarted
-          .suggestMentions(w, { type: "searchMentions", host, parent: home, query: "ばん", limit: 10 })
-          .entries.map((e) => e.node),
+        queryMentions(w, restarted, {
+          type: "searchMentions",
+          host,
+          parent: home,
+          query: "ばん",
+          limit: 10,
+        }).entries.map((e) => e.node),
         [ban],
       );
       deepStrictEqual(
-        restarted
-          .suggestMentions(w, { type: "searchMentions", host, parent: home, query: "ぱん", limit: 10 })
-          .entries.map((e) => e.node),
+        queryMentions(w, restarted, {
+          type: "searchMentions",
+          host,
+          parent: home,
+          query: "ぱん",
+          limit: 10,
+        }).entries.map((e) => e.node),
         [pan],
       );
     } finally {
@@ -414,7 +541,7 @@ test("restarted SearchIndex preserves persisted Japanese readings for @ mentions
   }
 });
 
-test("advanceAsync rejects without committing version_cursor when Kanji dictionary fails and indexes all pending nodes on recovery", async () => {
+test("commitPreparedBatchAsync rejects without committing version_cursor when Kanji dictionary fails and indexes all pending nodes on recovery", async () => {
   const w = Workspace.create(1n);
   const index = new SearchIndex(":memory:");
   registerJapaneseKanjiReader(undefined);
@@ -424,16 +551,14 @@ test("advanceAsync rejects without committing version_cursor when Kanji dictiona
     const meeting = w.execute(create, home)!;
     w.execute(editText, meeting, [{ insert: "会議" }]);
 
-    // Failed dictionary load must abort before committing version_cursor.
-    await rejects(() => index.advanceAsync(w, () => Promise.resolve(false)));
+    await rejects(() => syncIndex(w, index, () => Promise.resolve(false)));
 
-    // Adding another Han node and recovering must index BOTH `会議` and `設定`.
     const settings = w.execute(create, home)!;
     w.execute(editText, settings, [{ insert: "設定" }]);
-    await index.advanceAsync(w, ensureNodeJapaneseKanjiReader);
+    await syncIndex(w, index, ensureNodeJapaneseKanjiReader);
 
-    equal(index.search(w, { type: "searchNodes", query: "kaigi", limit: 10 })[0]?.node, meeting);
-    equal(index.search(w, { type: "searchNodes", query: "settei", limit: 10 })[0]?.node, settings);
+    equal(index.searchNodesStandalone({ type: "searchNodes", query: "kaigi", limit: 10 })[0]?.node, meeting);
+    equal(index.searchNodesStandalone({ type: "searchNodes", query: "settei", limit: 10 })[0]?.node, settings);
   } finally {
     index.close();
     w.close();

@@ -1,7 +1,7 @@
-// Purpose: Atomically maintains a disposable multi-script FTS index with pre-expanded readings, structural metadata, and deterministic ranking.
+// Purpose: Atomically maintains a single-track replica-free FTS5 index with staged swap rebuilds and deterministic ranking.
 
 import type { DatabaseSync } from "node:sqlite";
-import { deserialize, serialize } from "node:v8";
+import { deserialize } from "node:v8";
 import {
   buildQueryRecallTokens,
   containsHan,
@@ -12,28 +12,20 @@ import {
   type NodeId,
   type RankedSearchEntry,
   type SearchEntry,
-  type Workspace,
   type WorkspaceVersion,
 } from "@lode/core";
 import type { SearchRequest } from "./protocol.ts";
+import { isCorruptSqliteError, parseEntryExpansion, removeSearchIndexFiles } from "./search-helpers.ts";
 import { rankRecalledNodes, rankRecalledTags, type RecalledRow } from "./search-ranking.ts";
 import {
   commitSearchBatch,
-  isCorruptSqliteError,
+  dropStagingTables,
   openSearchIndexDb,
-  parseEntryExpansion,
-  removeSearchIndexFiles,
-  writeSearchRecords,
+  prepareStagingTables,
+  swapStagingTables,
+  writeStagingRecords,
   type PreparedNodeRecord,
 } from "./search-schema.ts";
-
-type PreparedBatch = Readonly<{
-  db: DatabaseSync;
-  version: WorkspaceVersion;
-  fullRebuild: boolean;
-  records: readonly PreparedNodeRecord[];
-  observedSupport: (node: NodeId) => number;
-}>;
 
 export class SearchIndex {
   readonly #path: string;
@@ -77,13 +69,9 @@ export class SearchIndex {
     return [...this.#affected(map, (node) => supportBySource.get(node) ?? 0)];
   }
 
-  /** Begins a streamed full-rebuild transaction so chunks write directly to SQLite without RAM buffering. */
+  /** Creates isolated `*_next` staging tables so streamed rebuilds never expose an empty live index. */
   beginStreamedRebuild(): void {
-    const db = this.#db;
-    if (db.isTransaction) {
-      db.exec("ROLLBACK");
-    }
-    db.exec("BEGIN; DELETE FROM terms; DELETE FROM tags; DELETE FROM nodes; DELETE FROM dependencies");
+    prepareStagingTables(this.#db);
   }
 
   async writeStreamedRebuildChunkAsync(
@@ -92,20 +80,28 @@ export class SearchIndex {
     ensureKanjiReader: () => Promise<boolean>,
   ): Promise<void> {
     await ensureKanjiIfNeeded(records, ensureKanjiReader);
-    writeSearchRecords(this.#db, records, (node) => supportByNode.get(node) ?? 0);
+    writeStagingRecords(this.#db, records, (node) => supportByNode.get(node) ?? 0);
   }
 
+  /** Atomically swaps staged `*_next` tables into live tables and updates `version_cursor`. */
   finishStreamedRebuild(version: WorkspaceVersion): WorkspaceVersion {
-    const db = this.#db;
-    db.prepare("UPDATE meta SET version_cursor = ? WHERE singleton = 1").run(serialize(version));
-    db.exec("COMMIT");
+    swapStagingTables(this.#db, version);
     this.#version = version;
     return version;
   }
 
+  /** Discards in-progress `*_next` staging tables, leaving the live index untouched. */
   abortStreamedRebuild(): void {
-    if (this.#connection?.isTransaction) {
+    if (this.#connection === undefined) {
+      return;
+    }
+    if (this.#connection.isTransaction) {
       this.#connection.exec("ROLLBACK");
+    }
+    try {
+      dropStagingTables(this.#connection);
+    } catch {
+      // Ignore staging cleanup errors when the database itself is corrupt or closing.
     }
   }
 
@@ -147,74 +143,6 @@ export class SearchIndex {
     removeSearchIndexFiles(this.#path);
   }
 
-  advance(workspace: Workspace): WorkspaceVersion {
-    return this.#recover(() => this.#commit(this.#collectBatch(workspace)));
-  }
-
-  /** Lazily loads the offline Japanese Kanji reader whenever indexed nodes contain Han text, before committing `version_cursor`. */
-  async advanceAsync(workspace: Workspace, ensureKanjiReader: () => Promise<boolean>): Promise<WorkspaceVersion> {
-    const batch = this.#recover(() => this.#collectBatch(workspace));
-    await ensureKanjiIfNeeded(batch.records, ensureKanjiReader);
-    return this.#recover(() => this.#commit(batch));
-  }
-
-  #collectBatch(workspace: Workspace): PreparedBatch {
-    const db = this.#db;
-    const version = workspace.version();
-    const changed = this.#changes(workspace);
-    const supportByNode = new Map<NodeId, number>();
-    const observedSupport = (node: NodeId) => {
-      const cached = supportByNode.get(node);
-      if (cached !== undefined) {
-        return cached;
-      }
-      const value = Number(workspace.readSearchIndexSupport(node));
-      supportByNode.set(node, value);
-      return value;
-    };
-    const nodes = changed === undefined ? workspace.searchIndexNodes() : this.#affected(changed, observedSupport);
-    const records: PreparedNodeRecord[] = [];
-    for (const node of nodes) {
-      records.push({ node, record: workspace.readSearchIndexRecord(node) });
-    }
-    return { db, version, fullRebuild: changed === undefined, records, observedSupport };
-  }
-
-  #commit(batch: PreparedBatch): WorkspaceVersion {
-    commitSearchBatch(batch.db, batch.version, batch.fullRebuild, batch.records, batch.observedSupport);
-    this.#version = batch.version;
-    return batch.version;
-  }
-
-  /** Ranks all recalled matches under the unified total order before truncating to `limit`. */
-  search(workspace: Workspace, request: Extract<SearchRequest, { type: "searchNodes" }>): RankedSearchEntry[] {
-    return this.#recover(
-      () => this.searchNodesStandalone(request),
-      () => void this.#commit(this.#collectBatch(workspace)),
-    );
-  }
-
-  suggestTags(workspace: Workspace, request: Extract<SearchRequest, { type: "searchTags" }>) {
-    return this.#recover(
-      () => workspace.readTextTagSuggestions(request.host, this.recallTagCandidates(request), request.limit ?? 30),
-      () => void this.#commit(this.#collectBatch(workspace)),
-    );
-  }
-
-  suggestMentions(workspace: Workspace, request: Extract<SearchRequest, { type: "searchMentions" }>) {
-    return this.#recover(
-      () =>
-        workspace.readInlineMentionSuggestions(
-          request.host,
-          request.query,
-          this.recallMentionCandidates(request),
-          request.limit ?? 30,
-          request.parent,
-        ),
-      () => void this.#commit(this.#collectBatch(workspace)),
-    );
-  }
-
   *#recall(request: SearchRequest): IterableIterator<RecalledRow> {
     const trimmed = request.query.trim();
     if (trimmed === "" && request.type !== "searchTags") {
@@ -251,7 +179,7 @@ export class SearchIndex {
     connection?.close();
   }
 
-  #recover<T>(operation: () => T, rebuild?: () => void): T {
+  #recover<T>(operation: () => T): T {
     try {
       return operation();
     } catch (error) {
@@ -260,7 +188,6 @@ export class SearchIndex {
       }
       this.close();
       removeSearchIndexFiles(this.#path);
-      rebuild?.();
       return operation();
     }
   }
@@ -283,17 +210,6 @@ export class SearchIndex {
       }
     }
     return nodes;
-  }
-
-  #changes(workspace: Workspace): NodeChanges | undefined {
-    if (this.#version !== undefined) {
-      try {
-        return workspace.changedSearchIndexNodes(this.#version);
-      } catch {
-        // Derived cursors with invalid version or history data can be replaced from the durable workspace.
-      }
-    }
-    return undefined;
   }
 }
 

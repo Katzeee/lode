@@ -1,16 +1,23 @@
 // Purpose: Defines the hot-replica search source contract, record batch collection, and search request validation.
 
+import { rmSync } from "node:fs";
 import {
+  buildRecallTokens,
   coversVersion,
+  deserializeExpandedText,
+  expandTextForSearch,
+  serializeExpandedText,
   type ChangeChannel,
   type DocId,
   type ExpandedSearchCandidate,
+  type ExpandedSearchText,
   type InlineMentionSuggestions,
   type NodeAddress,
   type NodeChanges,
   type NodeId,
   type SearchEntry,
   type SearchIndexRecord,
+  type SerializedExpandedText,
   type TextTagSuggestions,
   type WorkspaceVersion,
 } from "@lode/core";
@@ -117,4 +124,43 @@ export function validateSearchRequest(request: SearchRequest, id: DocId): Search
     throw new Error("Invalid workspace search request");
   }
   return { ...request, limit };
+}
+
+type StoredExpandedPayload = Readonly<{ n: SerializedExpandedText; t?: readonly SerializedExpandedText[] }>;
+
+export function serializeEntryExpansion(entry: SearchEntry): Readonly<{ expandedJson: string; tokensText: string }> {
+  const expandedName = expandTextForSearch(entry.name);
+  const expandedTags = entry.tags.map((tag) => expandTextForSearch(tag));
+  const payload: StoredExpandedPayload = {
+    n: serializeExpandedText(expandedName),
+    ...(expandedTags.length > 0 ? { t: expandedTags.map((item) => serializeExpandedText(item)) } : {}),
+  };
+  const recallTokens = new Set<string>(buildRecallTokens(expandedName));
+  for (const tagExpanded of expandedTags) {
+    for (const token of buildRecallTokens(tagExpanded)) {
+      recallTokens.add(token);
+    }
+  }
+  return { expandedJson: JSON.stringify(payload), tokensText: [...recallTokens].join(" ") };
+}
+
+export function parseEntryExpansion(rawJson: string): Readonly<{
+  expandedName: ExpandedSearchText;
+  expandedTags: readonly ExpandedSearchText[];
+}> {
+  const payload = JSON.parse(rawJson) as StoredExpandedPayload;
+  return {
+    expandedName: deserializeExpandedText(payload.n),
+    expandedTags: payload.t?.map((item) => deserializeExpandedText(item)) ?? [],
+  };
+}
+
+export function isCorruptSqliteError(error: unknown): boolean {
+  return error instanceof Error && "errcode" in error && [11, 26].includes(Number(error.errcode) & 255);
+}
+
+export function removeSearchIndexFiles(path: string): void {
+  for (const suffix of ["", "-wal", "-shm", "-journal"]) {
+    rmSync(path + suffix, { force: true });
+  }
 }

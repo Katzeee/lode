@@ -65,50 +65,14 @@ export function latestSnapshot(directory: string): StoredSnapshot {
   }
 }
 
-/** The base and its following frames belong to the same SQLite read transaction, even during compaction. */
-export function readWorkspaceHistory(
-  directory: string,
-  id: DocId,
-  cursor?: { generation: number; sequence: number },
-): {
-  generation: number;
-  sequence: number;
-  base: StoredSnapshot | undefined;
-  updates: WorkspaceUpdate[];
-} {
-  const db = new DatabaseSync(databasePath(directory), { readOnly: true, timeout: 1000 });
-  try {
-    db.exec("BEGIN");
-    const row = db.prepare("SELECT workspace_id, latest_snapshot_id FROM meta").get();
-    if (row?.workspace_id !== id) {
-      throw new Error("Workspace identity changed while opening its search index");
-    }
-    const current = Number(row.latest_snapshot_id);
-    const same = current === cursor?.generation;
-    const since = same ? cursor.sequence : 0;
-    const frames = readFrames(db, id, since);
-    return {
-      generation: current,
-      sequence: frames.at(-1)?.sequence ?? since,
-      base: same ? undefined : readSnapshot(db),
-      updates: frames.map(({ update }) => update),
-    };
-  } finally {
-    db.close();
-  }
-}
-
 export function readUpdates(db: DatabaseSync, id: DocId): WorkspaceUpdate[] {
-  return readFrames(db, id, 0).map(({ update }) => update);
-}
-
-function readFrames(db: DatabaseSync, id: DocId, after: number): { sequence: number; update: WorkspaceUpdate }[] {
   return db
-    .prepare("SELECT seq, bytes, histories FROM updates WHERE seq > ? ORDER BY seq")
-    .all(after)
+    .prepare("SELECT bytes, histories FROM updates ORDER BY seq")
+    .all()
     .map((row) => ({
-      sequence: Number(row.seq),
-      update: { id, update: blob(row.bytes), histories: JSON.parse(String(row.histories)) as PeerHistories },
+      id,
+      update: blob(row.bytes),
+      histories: JSON.parse(String(row.histories)) as PeerHistories,
     }));
 }
 
