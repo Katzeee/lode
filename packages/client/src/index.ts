@@ -1,21 +1,31 @@
-// Purpose: Exposes the thin @lode/client SDK, App contract types, and daemon lifecycle helpers without loading core or CRDT modules.
+// Purpose: Exposes the thin @lode/client SDK, App operation registry, contract types, and daemon lifecycle helpers.
 
 export {
+  APP_METHODS,
   APP_MUTATION_METHODS,
+  APP_OPERATIONS,
   APP_SCHEMA_VERSION,
   LodeAppError,
+  getAppOperation,
+  isAppMethod,
+  isMutatingAppMethod,
   toAppErrorPayload,
   type AddParams,
   type AddResult,
+  type AppErrorCandidate,
   type AppErrorCode,
+  type AppErrorOptions,
   type AppErrorPayload,
   type AppMethod,
   type AppMethodMap,
+  type AppOperationSpec,
+  type AppParamSchema,
   type CommandOrigin,
   type DocId,
   type DoneParams,
   type DoneResult,
   type DoneSummary,
+  type DryRunResult,
   type EditParams,
   type EditResult,
   type ExportNode,
@@ -35,6 +45,7 @@ export {
   type ImportResult,
   type JournalParams,
   type JournalResult,
+  type JsonSchemaProperty,
   type MoveParams,
   type MoveResult,
   type NodeId,
@@ -66,6 +77,7 @@ export {
   type DaemonEvent,
   type DaemonInfo,
   type MountedWorkspace,
+  type UndoStateSummary,
 } from "@lode/daemon/protocol";
 export {
   DEFAULT_CLI_IDLE_MS,
@@ -74,4 +86,11 @@ export {
   type DaemonSpawnSpec,
   type EnsureDaemonOptions,
 } from "@lode/daemon/runtime";
-export { LodeClient, type AppCallOptions, type AppCallResult, type LodeClientOptions } from "./client.ts";
+export {
+  LodeClient,
+  type AppCallOptions,
+  type AppCallResult,
+  type DryRunCallResult,
+  type LodeClientOptions,
+  type SubscribeOptions,
+} from "./client.ts";

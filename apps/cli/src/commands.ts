@@ -1,9 +1,17 @@
-// Purpose: Dispatches parsed CLI outline, search, tag, field, and export/import commands over @lode/client.
+// Purpose: Dispatches parsed CLI outline, search, tag, field, dry-run, and export/import commands over @lode/client.
 
 import { readFileSync } from "node:fs";
-import { LodeAppError, LodeClient, type ImportNode, type MountedWorkspace } from "@lode/client";
+import {
+  LodeAppError,
+  LodeClient,
+  type AppMethod,
+  type AppMethodMap,
+  type ImportNode,
+  type MountedWorkspace,
+} from "@lode/client";
 import {
   handleDaemonCommand,
+  handleDoctorCommand,
   handleWorkspaceCommand,
   requireArg,
   type CliEmitter,
@@ -23,12 +31,40 @@ import {
 
 export type { CliOutput } from "./admin-commands.ts";
 
+type MutationContext = Readonly<{
+  client: LodeClient;
+  workspaceId: MountedWorkspace["id"];
+  requestId?: string;
+  dryRun: boolean;
+  emit: CliEmitter;
+}>;
+
+async function runMutation<M extends AppMethod>(
+  ctx: MutationContext,
+  method: M,
+  params: AppMethodMap[M]["params"],
+  formatResult: (data: AppMethodMap[M]["result"]) => string,
+): Promise<CliOutput> {
+  if (ctx.dryRun) {
+    const { data } = await ctx.client.dryRun(ctx.workspaceId, method, params);
+    return ctx.emit(data, `[dry-run] ${data.summary}\n`);
+  }
+  const { data } = await ctx.client.call(
+    ctx.workspaceId,
+    method,
+    params,
+    ctx.requestId !== undefined ? { requestId: ctx.requestId } : {},
+  );
+  return ctx.emit(data, formatResult(data));
+}
+
 export async function dispatchCommand(args: ParsedCliArgs, readStdin?: () => Promise<string>): Promise<CliOutput> {
   const [command, ...rest] = args.positionals;
   const json = boolFlag(args, "json");
   const profile = stringFlag(args, "profile");
   const workspaceFlag = stringFlag(args, "workspace");
   const requestId = stringFlag(args, "request-id");
+  const dryRun = boolFlag(args, "dry-run");
   const emit: CliEmitter = (data, human) => ({ text: json ? formatJsonOk(data) : human });
 
   if (command === "completion") {
@@ -38,6 +74,9 @@ export async function dispatchCommand(args: ParsedCliArgs, readStdin?: () => Pro
   if (command === "daemon") {
     return handleDaemonCommand(rest[0], args, profile, emit);
   }
+  if (command === "doctor") {
+    return handleDoctorCommand(profile, workspaceFlag, emit);
+  }
 
   const client = await LodeClient.connect({ profile });
   try {
@@ -45,27 +84,25 @@ export async function dispatchCommand(args: ParsedCliArgs, readStdin?: () => Pro
       return await handleWorkspaceCommand(client, rest, args, emit);
     }
     const workspace = await client.resolveWorkspace(workspaceFlag);
-    return await handleAppCommand(client, workspace, command!, rest, args, requestId, emit, readStdin);
+    const ctx: MutationContext = { client, workspaceId: workspace.id, requestId, dryRun, emit };
+    return await handleAppCommand(ctx, command!, rest, args, readStdin);
   } finally {
     client.close();
   }
 }
 
 async function handleAppCommand(
-  client: LodeClient,
-  workspace: MountedWorkspace,
+  ctx: MutationContext,
   command: string,
   rest: readonly string[],
   args: ParsedCliArgs,
-  requestId: string | undefined,
-  emit: CliEmitter,
   readStdin?: () => Promise<string>,
 ): Promise<CliOutput> {
-  const callOpts = requestId !== undefined ? { requestId } : {};
+  const { client, workspaceId, emit } = ctx;
   switch (command) {
     case "show": {
       const target = rest[0] ?? "home";
-      const { data } = await client.call(workspace.id, "show", {
+      const { data } = await client.call(workspaceId, "show", {
         target,
         depth: intFlag(args, "depth"),
         limit: intFlag(args, "limit"),
@@ -75,7 +112,7 @@ async function handleAppCommand(
     }
     case "search": {
       const query = requireArg(rest.join(" ").trim() || undefined, "search <query>");
-      const { data } = await client.call(workspace.id, "search", {
+      const { data } = await client.call(workspaceId, "search", {
         query,
         tag: listFlag(args, "tag")[0],
         limit: intFlag(args, "limit"),
@@ -85,7 +122,7 @@ async function handleAppCommand(
     }
     case "query": {
       const target = requireArg(rest[0], "query <search-node>");
-      const { data } = await client.call(workspace.id, "query", {
+      const { data } = await client.call(workspaceId, "query", {
         target,
         limit: intFlag(args, "limit"),
         cursor: stringFlag(args, "cursor"),
@@ -93,14 +130,14 @@ async function handleAppCommand(
       return emit(data, formatQueryResult(data));
     }
     case "tag":
-      return handleTagCommand(client, workspace.id, rest, args, callOpts, emit);
+      return handleTagCommand(ctx, rest, args);
     case "field":
-      return handleFieldCommand(client, workspace.id, rest, callOpts, emit);
+      return handleFieldCommand(ctx, rest);
     case "add": {
       const text = requireArg(rest[0], "add <text>");
       const fieldList = listFlag(args, "field");
-      const { data } = await client.call(
-        workspace.id,
+      return runMutation(
+        ctx,
         "add",
         {
           text,
@@ -110,13 +147,12 @@ async function handleAppCommand(
           todo: boolFlag(args, "todo") || undefined,
           position: intFlag(args, "pos"),
         },
-        callOpts,
+        (data) => `${formatNodeLine(data.node)}\n`,
       );
-      return emit(data, `${formatNodeLine(data.node)}\n`);
     }
-    case "journal": {
-      const { data } = await client.call(
-        workspace.id,
+    case "journal":
+      return runMutation(
+        ctx,
         "journal",
         {
           date: rest[0],
@@ -124,48 +160,43 @@ async function handleAppCommand(
           depth: intFlag(args, "depth"),
           create: boolFlag(args, "create") || undefined,
         },
-        callOpts,
+        (data) => {
+          if (data.added !== undefined) {
+            return `${formatNodeLine(data.added)}\n`;
+          }
+          return !data.exists || data.node === undefined
+            ? `No journal entry for ${data.date}.\n`
+            : formatShowResult({ node: data.node, children: data.children, totalChildren: data.children.length });
+        },
       );
-      if (data.added !== undefined) {
-        return emit(data, `${formatNodeLine(data.added)}\n`);
-      }
-      return !data.exists || data.node === undefined
-        ? emit(data, `No journal entry for ${data.date}.\n`)
-        : emit(
-            data,
-            formatShowResult({ node: data.node, children: data.children, totalChildren: data.children.length }),
-          );
-    }
     case "edit": {
       const target = requireArg(rest[0], "edit <node> <text>");
       const text = requireArg(rest.slice(1).join(" "), "edit <node> <text>");
-      const { data } = await client.call(workspace.id, "edit", { target, text }, callOpts);
-      return emit(data, `${formatNodeLine(data.node)}\n`);
+      return runMutation(ctx, "edit", { target, text }, (data) => `${formatNodeLine(data.node)}\n`);
     }
     case "done": {
       const target = requireArg(rest[0], "done <node> [--open|--toggle]");
       const state = boolFlag(args, "open") ? "open" : boolFlag(args, "toggle") ? "toggle" : "done";
-      const { data } = await client.call(workspace.id, "done", { target, state }, callOpts);
-      return emit(data, `${formatNodeLine(data.node)}\n`);
+      return runMutation(ctx, "done", { target, state }, (data) => `${formatNodeLine(data.node)}\n`);
     }
     case "mv": {
       const target = requireArg(rest[0], "mv <node> <to>");
       const to = requireArg(rest[1], "mv <node> <to>");
-      const { data } = await client.call(
-        workspace.id,
+      return runMutation(
+        ctx,
         "move",
         { target, to, from: stringFlag(args, "from"), position: intFlag(args, "pos") },
-        callOpts,
+        (data) => `Moved ${data.node.id} -> ${data.to}\n`,
       );
-      return emit(data, `Moved ${data.node.id} -> ${data.to}\n`);
     }
     case "rm": {
       const target = requireArg(rest[0], "rm <node> [--from <parent>]");
-      const { data } = await client.call(workspace.id, "remove", { target, from: stringFlag(args, "from") }, callOpts);
-      return emit(data, data.trashed ? `Trashed ${data.removed}\n` : `Removed reference ${data.removed}\n`);
+      return runMutation(ctx, "remove", { target, from: stringFlag(args, "from") }, (data) =>
+        data.trashed ? `Trashed ${data.removed}\n` : `Removed reference ${data.removed}\n`,
+      );
     }
     case "export": {
-      const { data } = await client.call(workspace.id, "export", { target: rest[0], depth: intFlag(args, "depth") });
+      const { data } = await client.call(workspaceId, "export", { target: rest[0], depth: intFlag(args, "depth") });
       return { text: `${JSON.stringify(data, null, 2)}\n` };
     }
     case "import": {
@@ -176,8 +207,12 @@ async function handleAppCommand(
       }
       const parsed = JSON.parse(raw) as ImportNode[] | { nodes?: ImportNode[]; root?: { children?: ImportNode[] } };
       const nodes = Array.isArray(parsed) ? parsed : (parsed.nodes ?? parsed.root?.children ?? []);
-      const { data } = await client.call(workspace.id, "import", { to: stringFlag(args, "to"), nodes }, callOpts);
-      return emit(data, `Imported ${data.created.length} node(s) into ${data.parent}\n`);
+      return runMutation(
+        ctx,
+        "import",
+        { to: stringFlag(args, "to"), nodes },
+        (data) => `Imported ${data.created.length} node(s) into ${data.parent}\n`,
+      );
     }
     default:
       throw new LodeAppError("INVALID_INPUT", `Unknown command "${command}". Run "lode --help" for usage.`);
@@ -185,65 +220,58 @@ async function handleAppCommand(
 }
 
 async function handleTagCommand(
-  client: LodeClient,
-  workspaceId: MountedWorkspace["id"],
+  ctx: MutationContext,
   rest: readonly string[],
   args: ParsedCliArgs,
-  callOpts: Readonly<{ requestId?: string }>,
-  emit: CliEmitter,
 ): Promise<CliOutput> {
   const [sub, target, tag] = rest;
   switch (sub ?? "") {
     case "list": {
-      const { data } = await client.call(workspaceId, "tag.list", {});
-      return emit(data, formatTagList(data));
+      const { data } = await ctx.client.call(ctx.workspaceId, "tag.list", {});
+      return ctx.emit(data, formatTagList(data));
     }
     case "add": {
       const nodeId = requireArg(target, "tag add <node> <tag>");
       const tagSpec = requireArg(tag, "tag add <node> <tag>");
-      const { data } = await client.call(
-        workspaceId,
+      return runMutation(
+        ctx,
         "tag.add",
         { target: nodeId, tag: tagSpec, create: !boolFlag(args, "no-create") },
-        callOpts,
+        (data) => `${formatNodeLine(data.node)}\n`,
       );
-      return emit(data, `${formatNodeLine(data.node)}\n`);
     }
     case "rm": {
       const nodeId = requireArg(target, "tag rm <node> <tag>");
       const tagSpec = requireArg(tag, "tag rm <node> <tag>");
-      const { data } = await client.call(workspaceId, "tag.remove", { target: nodeId, tag: tagSpec }, callOpts);
-      return emit(data, `${formatNodeLine(data.node)}\n`);
+      return runMutation(
+        ctx,
+        "tag.remove",
+        { target: nodeId, tag: tagSpec },
+        (data) => `${formatNodeLine(data.node)}\n`,
+      );
     }
     default:
       throw new LodeAppError("INVALID_INPUT", "Usage: lode tag <list|add|rm>");
   }
 }
 
-async function handleFieldCommand(
-  client: LodeClient,
-  workspaceId: MountedWorkspace["id"],
-  rest: readonly string[],
-  callOpts: Readonly<{ requestId?: string }>,
-  emit: CliEmitter,
-): Promise<CliOutput> {
+async function handleFieldCommand(ctx: MutationContext, rest: readonly string[]): Promise<CliOutput> {
   const [sub, target, field, ...valueParts] = rest;
   switch (sub ?? "") {
     case "list": {
-      const { data } = await client.call(workspaceId, "field.list", {});
-      return emit(data, formatFieldList(data));
+      const { data } = await ctx.client.call(ctx.workspaceId, "field.list", {});
+      return ctx.emit(data, formatFieldList(data));
     }
     case "set": {
       const nodeId = requireArg(target, "field set <node> <field> <value>");
       const fieldSpec = requireArg(field, "field set <node> <field> <value>");
       const value = valueParts.join(" ");
-      const { data } = await client.call(
-        workspaceId,
+      return runMutation(
+        ctx,
         "field.set",
         { target: nodeId, field: fieldSpec, value },
-        callOpts,
+        (data) => `${data.field.fieldName}: ${data.field.values.join(", ") || "(empty)"}\n`,
       );
-      return emit(data, `${data.field.fieldName}: ${data.field.values.join(", ") || "(empty)"}\n`);
     }
     default:
       throw new LodeAppError("INVALID_INPUT", "Usage: lode field <list|set>");

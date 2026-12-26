@@ -1,4 +1,4 @@
-// Purpose: Provides a thin, replica-free SDK over the local daemon's App API, workspace catalog, and event stream.
+// Purpose: Provides a thin, replica-free SDK over the local daemon's multiplexed App API, catalog, and event stream.
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
@@ -10,7 +10,7 @@ import {
   type CommandOrigin,
   type DocId,
 } from "@lode/app/contract";
-import { DaemonConnection } from "@lode/daemon/client";
+import type { DaemonConnection } from "@lode/daemon/client";
 import { resolveProfile, writeLastWorkspace } from "@lode/daemon/profile";
 import {
   DAEMON_BUILD,
@@ -21,54 +21,36 @@ import {
   type DaemonInfo,
   type MountedWorkspace,
 } from "@lode/daemon/protocol";
+import { connectDaemon, ensureDaemon, probeDaemon, stopDaemon } from "@lode/daemon/runtime";
 import {
-  DEFAULT_CLI_IDLE_MS,
-  connectExistingDaemon,
-  ensureDaemon,
-  probeDaemon,
-  stopDaemon,
-  type EnsureDaemonOptions,
-} from "@lode/daemon/runtime";
-import {
+  buildAppRequest,
   initProfileWorkspace,
   isDisconnectError,
   resolveProfileWorkspace,
   toEnsureOptions,
+  type AppCallOptions,
+  type AppCallResult,
+  type DryRunCallResult,
+  type LodeClientOptions,
+  type SubscribeOptions,
 } from "./workspace-catalog.ts";
 
-export type LodeClientOptions = Readonly<{
-  profile?: string;
-  idleMs?: number;
-  startTimeoutMs?: number;
-  restartOnMismatch?: boolean;
-  defaultOrigin?: CommandOrigin;
-  spawn?: EnsureDaemonOptions["spawn"];
-}>;
-
-export type AppCallOptions = Readonly<{
-  origin?: CommandOrigin;
-  requestId?: string;
-  timeoutMs?: number;
-  retryOnDisconnect?: boolean;
-}>;
-
-export type AppCallResult<M extends AppMethod> = Readonly<{
-  data: AppMethodMap[M]["result"];
-  version: unknown;
-}>;
+export type { AppCallOptions, AppCallResult, DryRunCallResult, LodeClientOptions, SubscribeOptions };
 
 export class LodeClient {
   readonly profile: string;
+  readonly sessionId: string;
   readonly #options: LodeClientOptions;
   readonly #defaultOrigin: CommandOrigin;
   readonly #eventListeners = new Set<(event: DaemonEvent) => void>();
-  readonly #subscriptions = new Set<DocId | "*">();
+  readonly #subscriptions = new Map<DocId | "*", { excludeSelf: boolean }>();
   #connection: DaemonConnection | undefined;
   #info: DaemonInfo;
   #closed = false;
 
   private constructor(profile: string, connection: DaemonConnection, info: DaemonInfo, options: LodeClientOptions) {
     this.profile = profile;
+    this.sessionId = options.sessionId ?? randomUUID();
     this.#connection = connection;
     this.#info = info;
     this.#options = options;
@@ -77,15 +59,8 @@ export class LodeClient {
   }
 
   static async connect(options: LodeClientOptions = {}): Promise<LodeClient> {
-    const profile = resolveProfile(options.profile);
-    const warm = await connectExistingDaemon(profile);
-    if (warm !== undefined && warm.info.protocol === protocolVersion) {
-      return new LodeClient(profile, warm.connection, warm.info, options);
-    }
-    warm?.connection.close();
-    const ensured = await ensureDaemon({ idleMs: DEFAULT_CLI_IDLE_MS, ...toEnsureOptions(profile, options) });
-    const connection = await DaemonConnection.connect(ensured.profile, { timeoutMs: 2000 });
-    return new LodeClient(ensured.profile, connection, ensured.info, options);
+    const connected = await connectDaemon(toEnsureOptions(options.profile, options));
+    return new LodeClient(connected.profile, connected.connection, connected.info, options);
   }
 
   static async status(profile?: string): Promise<Readonly<{ profile: string; running: boolean; info?: DaemonInfo }>> {
@@ -95,7 +70,7 @@ export class LodeClient {
   }
 
   static async startDaemon(options: LodeClientOptions = {}): Promise<Readonly<{ profile: string; info: DaemonInfo }>> {
-    return ensureDaemon({ idleMs: DEFAULT_CLI_IDLE_MS, ...toEnsureOptions(options.profile, options) });
+    return ensureDaemon(toEnsureOptions(options.profile, options));
   }
 
   static async stopDaemon(profile?: string): Promise<Readonly<{ profile: string; stopped: boolean }>> {
@@ -183,41 +158,54 @@ export class LodeClient {
     params: AppMethodMap[M]["params"],
     options: AppCallOptions = {},
   ): Promise<AppCallResult<M>> {
-    const mutating = APP_MUTATION_METHODS.has(method);
-    const requestId = options.requestId ?? (mutating ? randomUUID() : undefined);
-    const origin = options.origin ?? this.#defaultOrigin;
-    const executeOnce = async (): Promise<AppCallResult<M>> => {
+    const requestId = options.requestId ?? (APP_MUTATION_METHODS.has(method) ? randomUUID() : undefined);
+    return this.#sendApp(workspace, method, params, { ...options, requestId, dryRun: false }) as Promise<
+      AppCallResult<M>
+    >;
+  }
+
+  async dryRun<M extends AppMethod>(
+    workspace: DocId,
+    method: M,
+    params: AppMethodMap[M]["params"],
+    options: AppCallOptions = {},
+  ): Promise<DryRunCallResult> {
+    return this.#sendApp(workspace, method, params, {
+      ...options,
+      requestId: undefined,
+      dryRun: true,
+    }) as Promise<DryRunCallResult>;
+  }
+
+  async #sendApp<M extends AppMethod>(
+    workspace: DocId,
+    method: M,
+    params: AppMethodMap[M]["params"],
+    options: AppCallOptions & Readonly<{ dryRun: boolean }>,
+  ): Promise<Readonly<{ data: unknown; version: unknown }>> {
+    const executeOnce = async () => {
       const connection = await this.#ensureConnected();
-      const response = await connection.request(
+      const message = buildAppRequest(
+        this.sessionId,
+        workspace,
+        options.origin ?? this.#defaultOrigin,
+        method,
+        params,
         {
-          type: "app",
-          id: randomUUID(),
-          ...(requestId !== undefined ? { requestId } : {}),
-          workspace,
-          origin,
-          method,
-          params,
+          requestId: options.requestId,
+          dryRun: options.dryRun,
         },
-        { timeoutMs: options.timeoutMs ?? 30_000 },
       );
+      const response = await connection.request(message, { timeoutMs: options.timeoutMs ?? 30_000 });
       if (response.type !== "appResult") {
         throw new LodeAppError("INTERNAL", `Unexpected response type: ${response.type}`);
       }
       if (!response.ok) {
-        throw new LodeAppError(response.error.code, response.error.message, response.error.details);
+        throw LodeAppError.fromPayload(response.error);
       }
-      return { data: response.data as AppMethodMap[M]["result"], version: response.version };
+      return { data: response.data, version: response.version };
     };
-    try {
-      return await executeOnce();
-    } catch (error) {
-      const canRetry = options.retryOnDisconnect !== false && !this.#closed && isDisconnectError(error);
-      if (!canRetry) {
-        throw error;
-      }
-      this.#dropConnection();
-      return executeOnce();
-    }
+    return this.#withDisconnectRetry(executeOnce, options.retryOnDisconnect);
   }
 
   async callStream<M extends AppMethod>(
@@ -228,23 +216,14 @@ export class LodeClient {
     options: AppCallOptions & Readonly<{ chunkSize?: number }> = {},
   ): Promise<AppChunkResponse> {
     const connection = await this.#ensureConnected();
-    const response = await connection.requestStream(
-      {
-        type: "app",
-        id: randomUUID(),
-        ...(options.requestId !== undefined ? { requestId: options.requestId } : {}),
-        workspace,
-        origin: options.origin ?? this.#defaultOrigin,
-        method,
-        params,
-        stream: true,
-        chunkSize: options.chunkSize,
-      },
-      onChunk,
-      { timeoutMs: options.timeoutMs ?? 30_000 },
-    );
+    const message = buildAppRequest(this.sessionId, workspace, options.origin ?? this.#defaultOrigin, method, params, {
+      requestId: options.requestId,
+      stream: true,
+      chunkSize: options.chunkSize,
+    });
+    const response = await connection.requestStream(message, onChunk, { timeoutMs: options.timeoutMs ?? 30_000 });
     if (response.type === "appResult" && !response.ok) {
-      throw new LodeAppError(response.error.code, response.error.message, response.error.details);
+      throw LodeAppError.fromPayload(response.error);
     }
     if (response.type !== "appChunk") {
       throw new LodeAppError("INTERNAL", `Unexpected stream response type: ${response.type}`);
@@ -252,11 +231,17 @@ export class LodeClient {
     return response;
   }
 
-  async subscribe(workspace?: DocId): Promise<void> {
+  async subscribe(workspace?: DocId, options: SubscribeOptions = {}): Promise<void> {
     const key = workspace ?? "*";
-    this.#subscriptions.add(key);
+    const excludeSelf = options.excludeSelf ?? false;
+    this.#subscriptions.set(key, { excludeSelf });
     const connection = await this.#ensureConnected();
-    const response = await connection.request({ type: "subscribe", workspace });
+    const response = await connection.request({
+      type: "subscribe",
+      workspace,
+      sessionId: this.sessionId,
+      excludeSelf,
+    });
     if (response.type !== "subscribed") {
       throw new LodeAppError("INTERNAL", "Failed to subscribe to daemon events");
     }
@@ -284,6 +269,19 @@ export class LodeClient {
     this.#dropConnection();
   }
 
+  async #withDisconnectRetry<T>(executeOnce: () => Promise<T>, retryOnDisconnect?: boolean): Promise<T> {
+    try {
+      return await executeOnce();
+    } catch (error) {
+      const canRetry = retryOnDisconnect !== false && !this.#closed && isDisconnectError(error);
+      if (!canRetry) {
+        throw error;
+      }
+      this.#dropConnection();
+      return executeOnce();
+    }
+  }
+
   async #ensureConnected(): Promise<DaemonConnection> {
     if (this.#closed) {
       throw new LodeAppError("CONFLICT", "LodeClient is closed");
@@ -291,18 +289,19 @@ export class LodeClient {
     if (this.#connection !== undefined && !this.#connection.destroyed) {
       return this.#connection;
     }
-    const ensured = await ensureDaemon({
-      idleMs: DEFAULT_CLI_IDLE_MS,
-      ...toEnsureOptions(this.profile, this.#options),
-    });
-    this.#info = ensured.info;
-    const connection = await DaemonConnection.connect(this.profile, { timeoutMs: 2000 });
-    this.#connection = connection;
-    this.#bindConnection(connection);
-    for (const sub of this.#subscriptions) {
-      await connection.request({ type: "subscribe", workspace: sub === "*" ? undefined : sub });
+    const connected = await connectDaemon(toEnsureOptions(this.profile, this.#options));
+    this.#info = connected.info;
+    this.#connection = connected.connection;
+    this.#bindConnection(connected.connection);
+    for (const [sub, subOpts] of this.#subscriptions) {
+      await connected.connection.request({
+        type: "subscribe",
+        workspace: sub === "*" ? undefined : sub,
+        sessionId: this.sessionId,
+        excludeSelf: subOpts.excludeSelf,
+      });
     }
-    return connection;
+    return connected.connection;
   }
 
   #bindConnection(connection: DaemonConnection): void {

@@ -10,7 +10,8 @@
     "build": "node scripts/build.mjs"
   },
   "dependencies": {
-    "@lode/client": "workspace:*"
+    "@lode/client": "workspace:*",
+    "@lode/daemon": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

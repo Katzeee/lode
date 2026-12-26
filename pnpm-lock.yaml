@@ -50,6 +50,9 @@ importers:
       '@lode/client':
         specifier: workspace:*
         version: link:../../packages/client
+      '@lode/daemon':
+        specifier: workspace:*
+        version: link:../../packages/daemon
     devDependencies:
       '@types/node':
         specifier: ^24.0.0

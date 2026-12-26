@@ -1,14 +1,20 @@
-// Purpose: Exposes Lode workspace operations over MCP JSON-RPC 2.0 stdio using @lode/client without holding a replica.
+// Purpose: Exposes Lode workspace operations over MCP JSON-RPC 2.0 stdio auto-derived from the App operation registry.
 
 import { createInterface } from "node:readline";
-import { LodeAppError, LodeClient } from "@lode/client";
-import { MCP_TOOLS, MCP_TOOL_BY_NAME } from "./mcp-tools.ts";
+import { APP_OPERATIONS, LodeAppError, LodeClient, type AppMethod, type AppOperationSpec } from "@lode/client";
 
 export type McpServerOptions = Readonly<{
   profile?: string;
   workspace?: string;
   input?: NodeJS.ReadableStream;
   output?: NodeJS.WritableStream;
+}>;
+
+type McpToolSpec = Readonly<{
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+  method?: AppMethod;
 }>;
 
 type JsonRpcRequest = Readonly<{
@@ -19,6 +25,33 @@ type JsonRpcRequest = Readonly<{
 }>;
 
 const PROTOCOL_VERSION = "2024-11-05";
+
+/** Derives all App API MCP tools directly from APP_OPERATIONS alongside the workspace list tool. */
+export const MCP_TOOLS: readonly McpToolSpec[] = [
+  {
+    name: "lode_workspace_list",
+    description: "List mounted Lode workspaces in the active profile.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  ...Object.values(APP_OPERATIONS)
+    .filter((op): op is AppOperationSpec & { mcpName: string } => op.mcpName !== undefined)
+    .map((op) => ({
+      name: op.mcpName,
+      description: op.description,
+      method: op.method,
+      inputSchema: {
+        type: "object",
+        properties: {
+          workspace: { type: "string" },
+          ...(op.mutating ? { dryRun: { type: "boolean" } } : {}),
+          ...op.paramsSchema.properties,
+        },
+        ...(op.paramsSchema.required !== undefined ? { required: op.paramsSchema.required } : {}),
+      },
+    })),
+];
+
+const MCP_TOOL_BY_NAME = new Map(MCP_TOOLS.map((tool) => [tool.name, tool]));
 
 export async function runMcpServer(options: McpServerOptions = {}): Promise<void> {
   const input = options.input ?? process.stdin;
@@ -74,20 +107,29 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<void
           if (tool.name === "lode_workspace_list") {
             data = { workspaces: await sdk.listWorkspaces() };
           } else {
-            const { workspace: wsArg, requestId, ...rest } = rawArgs;
+            const { workspace: wsArg, requestId, dryRun, ...rest } = rawArgs;
             const ws = await sdk.resolveWorkspace(typeof wsArg === "string" ? wsArg : options.workspace);
             const method = tool.method!;
-            const callMethod = sdk.call.bind(sdk) as (
-              workspace: typeof ws.id,
-              methodName: typeof method,
-              params: Record<string, unknown>,
-              callOptions: { origin: "automation"; requestId?: string },
-            ) => Promise<{ data: unknown }>;
-            const result = await callMethod(ws.id, method, rest, {
-              origin: "automation",
-              ...(typeof requestId === "string" ? { requestId } : {}),
-            });
-            data = result.data;
+            if (dryRun === true) {
+              const dryMethod = sdk.dryRun.bind(sdk) as (
+                workspace: typeof ws.id,
+                methodName: typeof method,
+                params: Record<string, unknown>,
+              ) => Promise<{ data: unknown }>;
+              data = (await dryMethod(ws.id, method, rest)).data;
+            } else {
+              const callMethod = sdk.call.bind(sdk) as (
+                workspace: typeof ws.id,
+                methodName: typeof method,
+                params: Record<string, unknown>,
+                callOptions: { origin: "automation"; requestId?: string },
+              ) => Promise<{ data: unknown }>;
+              const result = await callMethod(ws.id, method, rest, {
+                origin: "automation",
+                ...(typeof requestId === "string" ? { requestId } : {}),
+              });
+              data = result.data;
+            }
           }
           write({
             jsonrpc: "2.0",

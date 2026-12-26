@@ -169,16 +169,40 @@ test(
 
       strictEqual((await invoke(["rm", nodeId, "--json"])).code, 0);
 
-      // 6. Shell completion and structured NOT_FOUND exit code.
+      // 6. Dry-run preview does not mutate workspace; doctor reports healthy; misplaced flag is rejected.
+      const dryAdd = await invoke(["add", "Never Written", "--dry-run", "--json"]);
+      strictEqual(dryAdd.code, 0, dryAdd.stderr);
+      const dryJson = JSON.parse(dryAdd.stdout) as { data: { dryRun: boolean; wouldApply: boolean } };
+      strictEqual(dryJson.data.dryRun, true);
+      strictEqual(dryJson.data.wouldApply, true);
+
+      const doctor = await invoke(["doctor", "--json"]);
+      strictEqual(doctor.code, 0, doctor.stderr);
+      const doctorJson = JSON.parse(doctor.stdout) as {
+        data: { healthy: boolean; daemon: { running: boolean; ticket: string }; activeCheck: { reachable: boolean } };
+      };
+      strictEqual(doctorJson.data.healthy, true);
+      strictEqual(doctorJson.data.daemon.running, true);
+      ok(doctorJson.data.daemon.ticket.length > 0);
+      strictEqual(doctorJson.data.activeCheck.reachable, true);
+
+      const badFlag = await invoke(["show", "home", "--todo", "--json"]);
+      strictEqual(badFlag.code, 2);
+      const badFlagJson = JSON.parse(badFlag.stdout) as { error: { code: string; hint?: string } };
+      strictEqual(badFlagJson.error.code, "INVALID_INPUT");
+      ok(badFlagJson.error.hint !== undefined);
+
+      // 7. Shell completion and structured NOT_FOUND exit code.
       const comp = await invoke(["completion", "bash"]);
       strictEqual(comp.code, 0);
       ok(comp.stdout.includes("_lode_completions"));
+      ok(comp.stdout.includes("doctor"));
 
       const missing = await invoke(["show", "missing-node-id", "--json"]);
       strictEqual(missing.code, 3);
       strictEqual((JSON.parse(missing.stdout) as { ok: boolean; error: { code: string } }).error.code, "NOT_FOUND");
 
-      // 7. Verify CLI never allocated per-call peer leases!
+      // 8. Verify CLI never allocated per-call peer leases!
       const db = new DatabaseSync(join(ws.directory, "store.sqlite"), { readOnly: true });
       const leases = Number(db.prepare("SELECT count(*) AS c FROM peer_leases").get()?.c);
       db.close();
@@ -232,24 +256,33 @@ test(
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "lode_add", arguments: { text: "Created by MCP", to: "home", todo: true } },
+        params: { name: "lode_add", arguments: { text: "Dry Run Only", to: "home", dryRun: true } },
       });
       send({
         jsonrpc: "2.0",
         id: 4,
+        method: "tools/call",
+        params: { name: "lode_add", arguments: { text: "Created by MCP", to: "home", todo: true } },
+      });
+      send({
+        jsonrpc: "2.0",
+        id: 5,
         method: "tools/call",
         params: { name: "lode_search", arguments: { query: "Created by MCP" } },
       });
       input.end();
       await serverPromise;
 
-      strictEqual(responses.length, 4);
+      strictEqual(responses.length, 5);
       const listRes = responses[1]!.result as { tools: { name: string }[] };
       ok(listRes.tools.some((tool) => tool.name === "lode_add"));
-      const addResult = responses[2]!.result as { isError: boolean; content: { text: string }[] };
+      const dryResult = responses[2]!.result as { isError: boolean; content: { text: string }[] };
+      strictEqual(dryResult.isError, false);
+      strictEqual((JSON.parse(dryResult.content[0]!.text) as { dryRun: boolean }).dryRun, true);
+      const addResult = responses[3]!.result as { isError: boolean; content: { text: string }[] };
       strictEqual(addResult.isError, false);
       const addedNode = (JSON.parse(addResult.content[0]!.text) as { node: { id: string } }).node;
-      const searchResult = responses[3]!.result as { isError: boolean; content: { text: string }[] };
+      const searchResult = responses[4]!.result as { isError: boolean; content: { text: string }[] };
       strictEqual(searchResult.isError, false);
       const searchEntries = (JSON.parse(searchResult.content[0]!.text) as { entries: { node: string }[] }).entries;
       deepStrictEqual(

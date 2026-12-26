@@ -1,33 +1,15 @@
-// Purpose: Generates shell completion scripts for the lode CLI across bash, zsh, fish, and PowerShell.
+// Purpose: Generates shell completion scripts directly from the declarative CLI command specification.
 
 import { LodeAppError } from "@lode/client";
-
-const TOP_COMMANDS = [
-  "workspace",
-  "daemon",
-  "show",
-  "search",
-  "query",
-  "tag",
-  "field",
-  "add",
-  "journal",
-  "edit",
-  "done",
-  "mv",
-  "rm",
-  "export",
-  "import",
-  "completion",
-  "mcp",
-];
+import { CLI_COMMANDS } from "./spec.ts";
 
 export function renderCompletion(shell: string): string {
+  const topCommands = CLI_COMMANDS.map((cmd) => cmd.name);
   switch (shell) {
     case "bash":
       return [
         "_lode_completions() {",
-        `  local commands="${TOP_COMMANDS.join(" ")}"`,
+        `  local commands="${topCommands.join(" ")}"`,
         "  if [[ ${COMP_CWORD} -eq 1 ]]; then",
         '    COMPREPLY=( $(compgen -W "${commands}" -- "${COMP_WORDS[1]}") )',
         "  fi",
@@ -39,19 +21,19 @@ export function renderCompletion(shell: string): string {
       return [
         "#compdef lode",
         "_lode() {",
-        `  local -a commands=(${TOP_COMMANDS.map((c) => `'${c}'`).join(" ")})`,
+        `  local -a commands=(${topCommands.map((c) => `'${c}'`).join(" ")})`,
         "  _describe 'command' commands",
         "}",
         "compdef _lode lode",
         "",
       ].join("\n");
     case "fish":
-      return `${TOP_COMMANDS.map((c) => `complete -c lode -n "__fish_use_subcommand" -a "${c}"`).join("\n")}\n`;
+      return `${topCommands.map((c) => `complete -c lode -n "__fish_use_subcommand" -a "${c}"`).join("\n")}\n`;
     case "powershell":
       return [
         "Register-ArgumentCompleter -Native -CommandName lode -ScriptBlock {",
         "  param($wordToComplete)",
-        `  @(${TOP_COMMANDS.map((c) => `'${c}'`).join(", ")}) | Where-Object { $_ -like "$wordToComplete*" } |`,
+        `  @(${topCommands.map((c) => `'${c}'`).join(", ")}) | Where-Object { $_ -like "$wordToComplete*" } |`,
         "    ForEach-Object { [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_) }",
         "}",
         "",

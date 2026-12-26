@@ -1,11 +1,43 @@
 // Purpose: Resolves, initializes, and mounts workspaces in a daemon profile for @lode/client.
 
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
-import { LodeAppError } from "@lode/app/contract";
+import {
+  LodeAppError,
+  type AppMethod,
+  type AppMethodMap,
+  type CommandOrigin,
+  type DocId,
+  type DryRunResult,
+} from "@lode/app/contract";
 import { defaultWorkspaceDirectory, readLastWorkspace, writeLastWorkspace } from "@lode/daemon/profile";
-import type { MountedWorkspace } from "@lode/daemon/protocol";
-import type { EnsureDaemonOptions } from "@lode/daemon/runtime";
+import type { AppRequest, MountedWorkspace } from "@lode/daemon/protocol";
+import { DEFAULT_CLI_IDLE_MS, type EnsureDaemonOptions } from "@lode/daemon/runtime";
+import { defaultDaemonSpawn } from "@lode/daemon/spawn";
+
+export type LodeClientOptions = Readonly<{
+  profile?: string;
+  idleMs?: number;
+  startTimeoutMs?: number;
+  restartOnMismatch?: boolean;
+  defaultOrigin?: CommandOrigin;
+  sessionId?: string;
+  spawn?: EnsureDaemonOptions["spawn"];
+}>;
+
+export type AppCallOptions = Readonly<{
+  origin?: CommandOrigin;
+  requestId?: string;
+  timeoutMs?: number;
+  retryOnDisconnect?: boolean;
+}>;
+
+export type SubscribeOptions = Readonly<{ excludeSelf?: boolean }>;
+
+export type AppCallResult<M extends AppMethod> = Readonly<{ data: AppMethodMap[M]["result"]; version: unknown }>;
+
+export type DryRunCallResult = Readonly<{ data: DryRunResult; version: unknown }>;
 
 export function toEnsureOptions(
   profile: string | undefined,
@@ -18,10 +50,32 @@ export function toEnsureOptions(
 ): EnsureDaemonOptions {
   return {
     profile,
-    idleMs: options.idleMs,
+    idleMs: options.idleMs ?? DEFAULT_CLI_IDLE_MS,
     startTimeoutMs: options.startTimeoutMs,
     restartOnMismatch: options.restartOnMismatch,
-    spawn: options.spawn,
+    spawn: options.spawn ?? defaultDaemonSpawn,
+  };
+}
+
+export function buildAppRequest<M extends AppMethod>(
+  sessionId: string,
+  workspace: DocId,
+  origin: CommandOrigin,
+  method: M,
+  params: AppMethodMap[M]["params"],
+  extra: Readonly<{ requestId?: string; dryRun?: boolean; stream?: boolean; chunkSize?: number }>,
+): AppRequest<M> {
+  return {
+    type: "app",
+    id: randomUUID(),
+    ...(extra.requestId !== undefined ? { requestId: extra.requestId } : {}),
+    sessionId,
+    workspace,
+    origin,
+    method,
+    params,
+    ...(extra.dryRun ? { dryRun: true } : {}),
+    ...(extra.stream ? { stream: true, chunkSize: extra.chunkSize } : {}),
   };
 }
 
