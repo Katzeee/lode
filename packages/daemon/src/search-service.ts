@@ -269,38 +269,28 @@ export class SearchService {
         this.#dispatch(false);
         break;
       case "result":
-        if (this.#running === message.id) {
-          this.#running = undefined;
-          this.#settle(message.id, message.result);
-          this.#dispatch();
-        }
+        this.#finishQueryReply(message.id, () => message.result);
         break;
       case "tagCandidates":
-        if (this.#running === message.id) {
-          this.#running = undefined;
-          this.#settle(
-            message.id,
-            finishTagQuery(this.#source, this.#pending.get(message.id)?.request, message.version, message.candidates),
-          );
-          this.#dispatch();
-        }
+        this.#finishQueryReply(message.id, (req) =>
+          finishTagQuery(this.#source, req, message.version, message.candidates),
+        );
         break;
       case "mentionCandidates":
-        if (this.#running === message.id) {
-          this.#running = undefined;
-          this.#settle(
-            message.id,
-            finishMentionQuery(
-              this.#source,
-              this.#pending.get(message.id)?.request,
-              message.version,
-              message.candidates,
-            ),
-          );
-          this.#dispatch();
-        }
+        this.#finishQueryReply(message.id, (req) =>
+          finishMentionQuery(this.#source, req, message.version, message.candidates),
+        );
         break;
     }
+  }
+
+  #finishQueryReply(id: number, build: (request: SearchRequest | undefined) => SearchResult): void {
+    if (this.#running !== id) {
+      return;
+    }
+    this.#running = undefined;
+    this.#settle(id, build(this.#pending.get(id)?.request));
+    this.#dispatch();
   }
 
   #send(message: SearchWorkerRequest): void {
