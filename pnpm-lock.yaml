@@ -45,6 +45,19 @@ importers:
         specifier: ^8.72.0
         version: 8.72.0(eslint@10.13.0)(typescript@6.0.3)
 
+  apps/cli:
+    dependencies:
+      '@lode/client':
+        specifier: workspace:*
+        version: link:../../packages/client
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+      esbuild:
+        specifier: ^0.28.2
+        version: 0.28.2
+
   apps/desktop:
     dependencies:
       '@cairn/host-electron':
@@ -184,6 +197,29 @@ importers:
         specifier: ^6.0.3
         version: 6.0.3
 
+  packages/app:
+    dependencies:
+      '@lode/core':
+        specifier: workspace:*
+        version: link:../core
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+
+  packages/client:
+    dependencies:
+      '@lode/app':
+        specifier: workspace:*
+        version: link:../app
+      '@lode/daemon':
+        specifier: workspace:*
+        version: link:../daemon
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+
   packages/core:
     dependencies:
       '@patdx/kuromoji':
@@ -202,6 +238,9 @@ importers:
 
   packages/daemon:
     dependencies:
+      '@lode/app':
+        specifier: workspace:*
+        version: link:../app
       '@lode/core':
         specifier: workspace:*
         version: link:../core

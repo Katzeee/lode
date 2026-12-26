@@ -1,0 +1,15 @@
+{
+  "name": "@lode/client",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@lode/app": "workspace:*",
+    "@lode/daemon": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0"
+  }
+}

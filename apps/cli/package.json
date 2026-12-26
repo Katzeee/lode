@@ -1,0 +1,19 @@
+{
+  "name": "@lode/cli",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "lode": "./dist/lode.mjs",
+    "lode-mcp": "./dist/lode-mcp.mjs"
+  },
+  "scripts": {
+    "build": "node scripts/build.mjs"
+  },
+  "dependencies": {
+    "@lode/client": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "^0.28.2"
+  }
+}
