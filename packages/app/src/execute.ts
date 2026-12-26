@@ -1,4 +1,4 @@
-// Purpose: Dispatches transport-agnostic App API methods against a hot Workspace replica and QueryPort.
+// Purpose: Dispatches transport-agnostic App API methods against a hot Workspace replica and QueryPort via an exhaustive handler map.
 
 import type { CommandOrigin, Workspace } from "@lode/core";
 import { LodeAppError, type AppMethod, type AppMethodMap } from "./contract.ts";
@@ -27,6 +27,42 @@ export type ExecuteAppOptions = Readonly<{
   now?: Date;
 }>;
 
+type AppHandlerContext = Readonly<{
+  workspace: Workspace;
+  queryPort: QueryPort;
+  origin: CommandOrigin;
+  now?: Date;
+}>;
+
+type AppHandlerMap = {
+  [M in AppMethod]: (
+    ctx: AppHandlerContext,
+    params: AppMethodMap[M]["params"],
+  ) => AppMethodMap[M]["result"] | Promise<AppMethodMap[M]["result"]>;
+};
+
+const APP_HANDLERS: AppHandlerMap = {
+  show: (ctx, params) => showUseCase(ctx.workspace, params, ctx.now),
+  search: (ctx, params) => searchUseCase(ctx.workspace, ctx.queryPort, params),
+  query: (ctx, params) => queryUseCase(ctx.workspace, params, ctx.now),
+  "tag.list": (ctx) => listTagsUseCase(ctx.workspace),
+  "field.list": (ctx) => listFieldsUseCase(ctx.workspace),
+  add: (ctx, params) => addUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  journal: (ctx, params) => journalUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  edit: (ctx, params) => editUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  done: (ctx, params) => doneUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  move: (ctx, params) => moveUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  remove: (ctx, params) => removeUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  "tag.add": (ctx, params) => tagAddUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  "tag.remove": (ctx, params) => tagRemoveUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  "field.set": (ctx, params) => fieldSetUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  export: (ctx, params) => exportUseCase(ctx.workspace, params, ctx.now),
+  import: (ctx, params) => importUseCase(ctx.workspace, params, ctx.origin, ctx.now),
+  "history.status": (ctx) => historyStatusUseCase(ctx.workspace),
+  "history.undo": (ctx) => historyUndoUseCase(ctx.workspace),
+  "history.redo": (ctx) => historyRedoUseCase(ctx.workspace),
+};
+
 /** Exhaustively executes one App API method against `workspace` and `queryPort`. */
 export async function executeAppMethod<M extends AppMethod>(
   workspace: Workspace,
@@ -35,53 +71,18 @@ export async function executeAppMethod<M extends AppMethod>(
   params: AppMethodMap[M]["params"],
   options: ExecuteAppOptions = {},
 ): Promise<AppMethodMap[M]["result"]> {
-  const origin: CommandOrigin = options.origin ?? "automation";
-  const now = options.now;
-  const run = async (): Promise<unknown> => {
-    switch (method) {
-      case "show":
-        return showUseCase(workspace, params as AppMethodMap["show"]["params"], now);
-      case "search":
-        return searchUseCase(workspace, queryPort, params as AppMethodMap["search"]["params"]);
-      case "query":
-        return queryUseCase(workspace, params as AppMethodMap["query"]["params"], now);
-      case "tag.list":
-        return listTagsUseCase(workspace);
-      case "field.list":
-        return listFieldsUseCase(workspace);
-      case "add":
-        return addUseCase(workspace, params as AppMethodMap["add"]["params"], origin, now);
-      case "journal":
-        return journalUseCase(workspace, params as AppMethodMap["journal"]["params"], origin, now);
-      case "edit":
-        return editUseCase(workspace, params as AppMethodMap["edit"]["params"], origin, now);
-      case "done":
-        return doneUseCase(workspace, params as AppMethodMap["done"]["params"], origin, now);
-      case "move":
-        return moveUseCase(workspace, params as AppMethodMap["move"]["params"], origin, now);
-      case "remove":
-        return removeUseCase(workspace, params as AppMethodMap["remove"]["params"], origin, now);
-      case "tag.add":
-        return tagAddUseCase(workspace, params as AppMethodMap["tag.add"]["params"], origin, now);
-      case "tag.remove":
-        return tagRemoveUseCase(workspace, params as AppMethodMap["tag.remove"]["params"], origin, now);
-      case "field.set":
-        return fieldSetUseCase(workspace, params as AppMethodMap["field.set"]["params"], origin, now);
-      case "export":
-        return exportUseCase(workspace, params as AppMethodMap["export"]["params"], now);
-      case "import":
-        return importUseCase(workspace, params as AppMethodMap["import"]["params"], origin, now);
-      case "history.status":
-        return historyStatusUseCase(workspace);
-      case "history.undo":
-        return historyUndoUseCase(workspace);
-      case "history.redo":
-        return historyRedoUseCase(workspace);
-      default: {
-        const exhaustive: never = method;
-        throw new LodeAppError("UNSUPPORTED", `Unsupported App API method: ${String(exhaustive)}`);
-      }
-    }
+  if (!Object.hasOwn(APP_HANDLERS, method)) {
+    throw new LodeAppError("UNSUPPORTED", `Unsupported App API method: ${String(method)}`);
+  }
+  const ctx: AppHandlerContext = {
+    workspace,
+    queryPort,
+    origin: options.origin ?? "automation",
+    now: options.now,
   };
-  return (await run()) as AppMethodMap[M]["result"];
+  const handler: (
+    context: AppHandlerContext,
+    input: AppMethodMap[M]["params"],
+  ) => AppMethodMap[M]["result"] | Promise<AppMethodMap[M]["result"]> = APP_HANDLERS[method];
+  return handler(ctx, params);
 }

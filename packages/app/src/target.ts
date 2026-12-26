@@ -1,9 +1,11 @@
-// Purpose: Resolves symbolic, calendar-date, and NodeId target addresses against a Workspace replica.
+// Purpose: Resolves read addresses and plans write parents (symbolic, calendar-date, and NodeId) against a Workspace replica.
 
 import { findOrCreateJournalPart, type CommandScope, type NodeId, type Workspace } from "@lode/core";
 import { LodeAppError } from "./contract.ts";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
+
+export type ParentPlan = { kind: "node"; id: NodeId } | { kind: "date"; date: string };
 
 export function todayIsoDate(now: Date = new Date()): string {
   const year = String(now.getFullYear()).padStart(4, "0");
@@ -18,11 +20,15 @@ export function normalizeJournalDate(input: string | undefined, now?: Date): str
     return todayIsoDate(now);
   }
   if (!ISO_DATE.test(trimmed)) {
-    throw new LodeAppError("INVALID_INPUT", `Invalid date "${trimmed}". Expected "today" or YYYY-MM-DD.`);
+    throw new LodeAppError("INVALID_INPUT", `Invalid date "${trimmed}". Expected "today" or YYYY-MM-DD.`, {
+      hint: 'Use "today" or an ISO calendar date like "2026-04-12".',
+    });
   }
   const check = new Date(`${trimmed}T00:00:00Z`);
   if (!Number.isFinite(check.getTime()) || check.toISOString().slice(0, 10) !== trimmed) {
-    throw new LodeAppError("INVALID_INPUT", `Invalid calendar date "${trimmed}".`);
+    throw new LodeAppError("INVALID_INPUT", `Invalid calendar date "${trimmed}".`, {
+      hint: "Verify the month and day exist in the Gregorian calendar.",
+    });
   }
   return trimmed;
 }
@@ -54,26 +60,33 @@ export function resolveReadTarget(workspace: Workspace, rawTarget: string, now?:
     const date = normalizeJournalDate(target, now);
     const found = workspace.findJournalPart(date, "day");
     if (found === undefined) {
-      throw new LodeAppError("NOT_FOUND", `Journal entry for ${date} does not exist yet`);
+      throw new LodeAppError("NOT_FOUND", `Journal entry for ${date} does not exist yet`, {
+        hint: 'Pass "--create" or "--add <text>" to create this journal day.',
+      });
     }
     return found;
   }
   const id = target as NodeId;
   if (!workspace.canNavigateTo(id)) {
-    throw new LodeAppError("NOT_FOUND", `Node not found: ${target}`);
+    throw new LodeAppError("NOT_FOUND", `Node not found: ${target}`, {
+      hint: 'Use "home", "library", "schema", "trash", "today", YYYY-MM-DD, or a valid NodeId.',
+    });
   }
   return id;
 }
 
-/** Resolves a write target inside a command scope, creating a missing journal day on demand. */
-export function resolveWriteTarget(workspace: Workspace, scope: CommandScope, rawTarget: string, now?: Date): NodeId {
+/** Plans a write destination outside a command scope so journal dates materialize cleanly on commit. */
+export function planWriteParent(workspace: Workspace, rawTarget: string, now?: Date): ParentPlan {
   const target = rawTarget.trim();
   if (target === "") {
     throw new LodeAppError("INVALID_INPUT", "Target address must not be empty");
   }
-  if (isDateTarget(target)) {
-    const date = normalizeJournalDate(target, now);
-    return findOrCreateJournalPart(scope, date, "day");
-  }
-  return resolveReadTarget(workspace, target, now);
+  return isDateTarget(target)
+    ? { kind: "date", date: normalizeJournalDate(target, now) }
+    : { kind: "node", id: resolveReadTarget(workspace, target, now) };
+}
+
+/** Materializes a previously planned write parent inside a command scope. */
+export function resolvePlannedParent(scope: CommandScope, plan: ParentPlan): NodeId {
+  return plan.kind === "date" ? findOrCreateJournalPart(scope, plan.date, "day") : plan.id;
 }

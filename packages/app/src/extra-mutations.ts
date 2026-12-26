@@ -15,10 +15,18 @@ import {
   type TagRef,
   type TagRemoveParams,
 } from "./contract.ts";
-import { applyPlannedFieldWrite, applyPlannedTag, planExistingTuple, readPublishedCatalog } from "./field-write.ts";
-import { createNodeWithSpec, planWriteParent, resolvePlannedParent } from "./mutations.ts";
+import {
+  applyPlannedFieldWrite,
+  applyPlannedTag,
+  planExistingTuple,
+  readPublishedCatalog,
+  resolveTagInCatalog,
+  validateFieldWritePlan,
+  validateNodeSpecs,
+} from "./field-write.ts";
+import { createNodeWithSpec } from "./mutations.ts";
 import { plainName, readFieldSummaries, readNodeSummary } from "./reads.ts";
-import { resolveReadTarget } from "./target.ts";
+import { planWriteParent, resolvePlannedParent, resolveReadTarget } from "./target.ts";
 
 export function tagAddUseCase(
   workspace: Workspace,
@@ -28,6 +36,7 @@ export function tagAddUseCase(
 ): TagMutationResult {
   const targetId = resolveReadTarget(workspace, params.target, now);
   const catalog = readPublishedCatalog(workspace);
+  resolveTagInCatalog(catalog, new Map(), params.tag, params.create !== false);
   const beforeIds = new Set(workspace.readNodeHeader(targetId).tags.map((tag) => workspace.readStableId(tag.node)));
   const tag = workspace.executeWithOrigin(origin, (scope) =>
     applyPlannedTag(catalog, new Map(), scope, targetId, params.tag, params.create !== false),
@@ -48,11 +57,26 @@ export function tagRemoveUseCase(
   }
   const lowered = spec.toLowerCase();
   const header = workspace.readNodeHeader(targetId);
-  const matched = header.tags.find(
-    (tag) => storedNode(tag.node) === spec || plainName(tag.name).toLowerCase() === lowered,
-  );
+  const exact = header.tags.find((tag) => storedNode(tag.node) === spec);
+  let matched = exact;
   if (matched === undefined) {
-    throw new LodeAppError("NOT_FOUND", `Tag "${spec}" is not present on node ${targetId}`);
+    const byName = header.tags.filter((tag) => plainName(tag.name).toLowerCase() === lowered);
+    if (byName.length > 1) {
+      throw new LodeAppError(
+        "CONFLICT",
+        `Ambiguous supertag "${spec}" matches ${byName.length} tags on node ${targetId}`,
+        {
+          hint: "Specify the exact supertag NodeId instead of its name.",
+          candidates: byName.map((tag) => ({ id: storedNode(tag.node), name: plainName(tag.name) })),
+        },
+      );
+    }
+    matched = byName[0];
+  }
+  if (matched === undefined) {
+    throw new LodeAppError("NOT_FOUND", `Tag "${spec}" is not present on node ${targetId}`, {
+      hint: 'Run "lode show <target>" to inspect the tags applied to this node.',
+    });
   }
   const tagId = storedNode(matched.node);
   const tagName = plainName(matched.name);
@@ -69,6 +93,7 @@ export function fieldSetUseCase(
   const targetId = resolveReadTarget(workspace, params.target, now);
   const catalog = readPublishedCatalog(workspace);
   const existing = planExistingTuple(workspace, targetId, params.field);
+  validateFieldWritePlan(catalog, params.field, params.value, existing);
   const resolvedFieldId = workspace.executeWithOrigin(origin, (scope) =>
     applyPlannedFieldWrite(catalog, scope, targetId, params.field, params.value, existing, now),
   );
@@ -94,6 +119,7 @@ export function importUseCase(
   }
   const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
   const catalog = readPublishedCatalog(workspace);
+  validateNodeSpecs(catalog, params.nodes);
   return workspace.executeWithOrigin(origin, (scope) => {
     const parent = resolvePlannedParent(scope, parentPlan);
     const created: NodeId[] = [];

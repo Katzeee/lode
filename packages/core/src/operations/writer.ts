@@ -102,7 +102,7 @@ export function createWriter(
       for (const id of existing) {
         writer.touch(id);
       }
-      store.doc.commit({ origin: store.commandOrigin });
+      store.commitCommand();
       allocate(store, command, nodes, relations);
       for (const id of own) {
         created.push(id);
@@ -142,7 +142,7 @@ export function createWriter(
       for (const id of existing) {
         writer.touch(id);
       }
-      store.doc.commit({ origin: store.commandOrigin });
+      store.commitCommand();
       establish(store, command, facts);
     },
   };

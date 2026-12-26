@@ -81,9 +81,9 @@ export class Store {
     return this.ownership.has(id);
   }
 
-  /** Commit origin for the running command so intermediate flushes preserve interactive vs automation semantics. */
-  get commandOrigin(): string {
-    return this.#commandOrigin;
+  /** Commits pending writes under the active command origin so interactive vs automation semantics hold. */
+  commitCommand(): void {
+    this.doc.commit({ origin: this.#commandOrigin });
   }
 
   withCommandOrigin<T>(origin: string, body: () => T): T {

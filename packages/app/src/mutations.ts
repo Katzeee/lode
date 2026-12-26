@@ -37,26 +37,11 @@ import {
   applyPlannedTag,
   applyTextReplacement,
   readPublishedCatalog,
+  validateNodeSpecs,
   type PublishedCatalog,
 } from "./field-write.ts";
 import { buildTreeNode, normalizeDepth, plainName, readNodeSummary } from "./reads.ts";
-import { isDateTarget, normalizeJournalDate, resolveReadTarget } from "./target.ts";
-
-export type ParentPlan = { kind: "node"; id: NodeId } | { kind: "date"; date: string };
-
-export function planWriteParent(workspace: Workspace, rawTarget: string, now?: Date): ParentPlan {
-  const target = rawTarget.trim();
-  if (target === "") {
-    throw new LodeAppError("INVALID_INPUT", "Target address must not be empty");
-  }
-  return isDateTarget(target)
-    ? { kind: "date", date: normalizeJournalDate(target, now) }
-    : { kind: "node", id: resolveReadTarget(workspace, target, now) };
-}
-
-export function resolvePlannedParent(scope: CommandScope, plan: ParentPlan): NodeId {
-  return plan.kind === "date" ? findOrCreateJournalPart(scope, plan.date, "day") : plan.id;
-}
+import { normalizeJournalDate, planWriteParent, resolvePlannedParent, resolveReadTarget } from "./target.ts";
 
 export function createNodeWithSpec(
   catalog: PublishedCatalog,
@@ -95,17 +80,11 @@ export function addUseCase(workspace: Workspace, params: AddParams, origin: Comm
   }
   const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
   const catalog = readPublishedCatalog(workspace);
+  const spec: ImportNode = { name: params.text, tags: params.tags, todo: params.todo, fields: params.fields };
+  validateNodeSpecs(catalog, [spec]);
   const { parent, created } = workspace.executeWithOrigin(origin, (scope) => {
     const parentId = resolvePlannedParent(scope, parentPlan);
-    const nodeId = createNodeWithSpec(
-      catalog,
-      new Map(),
-      scope,
-      parentId,
-      { name: params.text, tags: params.tags, todo: params.todo, fields: params.fields },
-      params.position,
-      now,
-    );
+    const nodeId = createNodeWithSpec(catalog, new Map(), scope, parentId, spec, params.position, now);
     return { parent: parentId, created: nodeId };
   });
   return { parent, node: readNodeSummary(workspace, created) };

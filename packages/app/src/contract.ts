@@ -9,27 +9,53 @@ export const APP_SCHEMA_VERSION = 1;
 export type AppErrorCode =
   "INVALID_INPUT" | "NOT_FOUND" | "CONFLICT" | "FORBIDDEN" | "UNSUPPORTED" | "SEARCH_UNAVAILABLE" | "INTERNAL";
 
+export type AppErrorCandidate = Readonly<{ id: string; name: string }>;
+
+export type AppErrorOptions = Readonly<{
+  hint?: string;
+  candidates?: readonly AppErrorCandidate[];
+  details?: Readonly<Record<string, unknown>>;
+}>;
+
 export type AppErrorPayload = Readonly<{
   code: AppErrorCode;
   message: string;
+  hint?: string;
+  candidates?: readonly AppErrorCandidate[];
   details?: Readonly<Record<string, unknown>>;
 }>;
 
 export class LodeAppError extends Error {
   readonly code: AppErrorCode;
+  readonly hint?: string;
+  readonly candidates?: readonly AppErrorCandidate[];
   readonly details?: Readonly<Record<string, unknown>>;
 
-  constructor(code: AppErrorCode, message: string, details?: Readonly<Record<string, unknown>>) {
+  constructor(code: AppErrorCode, message: string, options?: AppErrorOptions) {
     super(message);
     this.name = "LodeAppError";
     this.code = code;
-    this.details = details;
+    this.hint = options?.hint;
+    this.candidates = options?.candidates;
+    this.details = options?.details;
+  }
+
+  static fromPayload(payload: AppErrorPayload): LodeAppError {
+    return new LodeAppError(payload.code, payload.message, {
+      ...(payload.hint !== undefined ? { hint: payload.hint } : {}),
+      ...(payload.candidates !== undefined ? { candidates: payload.candidates } : {}),
+      ...(payload.details !== undefined ? { details: payload.details } : {}),
+    });
   }
 
   toPayload(): AppErrorPayload {
-    return this.details === undefined
-      ? { code: this.code, message: this.message }
-      : { code: this.code, message: this.message, details: this.details };
+    return {
+      code: this.code,
+      message: this.message,
+      ...(this.hint !== undefined ? { hint: this.hint } : {}),
+      ...(this.candidates !== undefined ? { candidates: this.candidates } : {}),
+      ...(this.details !== undefined ? { details: this.details } : {}),
+    };
   }
 }
 
@@ -226,22 +252,30 @@ export type AppMethodMap = {
   "history.redo": { params: Readonly<Record<string, never>>; result: HistoryStepResult };
 };
 
+export type DryRunResult = Readonly<{
+  dryRun: true;
+  method: AppMethod;
+  mutating: boolean;
+  wouldApply: boolean;
+  summary: string;
+  target?: NodeId;
+  parent?: string;
+  details?: Readonly<Record<string, unknown>>;
+}>;
+
 export type AppMethod = keyof AppMethodMap;
 
-export const APP_MUTATION_METHODS: ReadonlySet<AppMethod> = new Set<AppMethod>([
-  "add",
-  "journal",
-  "edit",
-  "done",
-  "move",
-  "remove",
-  "tag.add",
-  "tag.remove",
-  "field.set",
-  "import",
-  "history.undo",
-  "history.redo",
-]);
+export {
+  APP_METHODS,
+  APP_MUTATION_METHODS,
+  APP_OPERATIONS,
+  getAppOperation,
+  isAppMethod,
+  isMutatingAppMethod,
+  type AppOperationSpec,
+  type AppParamSchema,
+  type JsonSchemaProperty,
+} from "./registry.ts";
 
 export function toAppErrorPayload(error: unknown): AppErrorPayload {
   if (error instanceof LodeAppError) {

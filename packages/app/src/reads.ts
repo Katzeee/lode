@@ -187,7 +187,10 @@ export async function searchUseCase(
     minVersion: workspace.version(),
   });
   if (response.status !== "ready") {
-    throw new LodeAppError("SEARCH_UNAVAILABLE", `Search index is ${response.status}`, { status: response.status });
+    throw new LodeAppError("SEARCH_UNAVAILABLE", `Search index is ${response.status}`, {
+      details: { status: response.status },
+      hint: 'Retry after the search index catches up, or run "lode doctor".',
+    });
   }
   let entries: SearchHit[] = response.entries.map((entry) => ({
     node: entry.node,

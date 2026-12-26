@@ -103,7 +103,7 @@ export class History {
         } finally {
           finish();
         }
-        doc.commit({ origin: commitOrigin });
+        store.commitCommand();
       });
     });
     // A command that pushed nothing leaves the stale items for the next one.

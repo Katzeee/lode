@@ -16,7 +16,15 @@ import {
   storedNode,
   type RankedSearchEntry,
 } from "@lode/core";
-import { LodeAppError, executeAppMethod, type QueryPort } from "./index.ts";
+import {
+  APP_METHODS,
+  APP_MUTATION_METHODS,
+  APP_OPERATIONS,
+  LodeAppError,
+  dryRunAppMethod,
+  executeAppMethod,
+  type QueryPort,
+} from "./index.ts";
 
 function makeMemoryQueryPort(workspace: Workspace): QueryPort {
   return {
@@ -238,6 +246,54 @@ test("interactive user origin records device Undo while automation origin does n
       [autoAdded.node.id],
     );
     ok(home.children.every((child) => child.id !== userAdded.node.id));
+  } finally {
+    workspace.close();
+  }
+});
+
+test("dryRunAppMethod validates without mutating CRDT state and ambiguous names return CONFLICT candidates", async () => {
+  const workspace = Workspace.create(1n, { name: "DryRunDisambig" });
+  const queryPort = makeMemoryQueryPort(workspace);
+  try {
+    const tag1 = workspace.executeAutomation(createSupertag, "Project");
+    const tag2 = workspace.executeAutomation(createSupertag, "Project");
+    const versionBefore = workspace.version();
+
+    // Dry-run add previews without writing any ops.
+    const preview = dryRunAppMethod(workspace, "add", { text: "Preview Item", to: "home" });
+    strictEqual(preview.dryRun, true);
+    strictEqual(preview.mutating, true);
+    strictEqual(preview.wouldApply, true);
+    deepStrictEqual(workspace.version(), versionBefore);
+
+    // Ambiguous supertag name fails with CONFLICT + candidates + hint in both dry-run and execution.
+    await rejects(
+      executeAppMethod(workspace, queryPort, "add", { text: "Ambiguous", tags: ["Project"] }),
+      (error: unknown) =>
+        error instanceof LodeAppError &&
+        error.code === "CONFLICT" &&
+        error.hint !== undefined &&
+        error.candidates?.length === 2 &&
+        error.candidates.some((c) => c.id === tag1) &&
+        error.candidates.some((c) => c.id === tag2),
+    );
+    deepStrictEqual(workspace.version(), versionBefore);
+
+    // Passing exact NodeId disambiguates cleanly.
+    const added = await executeAppMethod(workspace, queryPort, "add", { text: "Exact Tag", tags: [tag2] });
+    deepStrictEqual(
+      added.node.tags.map((t) => t.id),
+      [tag2],
+    );
+
+    // Operation registry stays aligned with mutation set and streaming keys.
+    strictEqual(APP_METHODS.length, Object.keys(APP_OPERATIONS).length);
+    for (const method of APP_METHODS) {
+      strictEqual(APP_MUTATION_METHODS.has(method), APP_OPERATIONS[method].mutating);
+    }
+    strictEqual(APP_OPERATIONS.show.streamKey, "children");
+    strictEqual(APP_OPERATIONS.search.streamKey, "entries");
+    strictEqual(APP_OPERATIONS.query.streamKey, "matches");
   } finally {
     workspace.close();
   }

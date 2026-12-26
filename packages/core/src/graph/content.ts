@@ -52,7 +52,7 @@ export function writableName(graph: Graph, id: NodeId): LoroText {
   const base = readsBase(graph, id);
   if (base !== undefined) {
     if (store.doc.getPendingTxnLength() > 0) {
-      store.doc.commit({ origin: store.commandOrigin });
+      store.commitCommand();
     }
     text.applyDelta(base);
     nameSeeded.write(store, id);

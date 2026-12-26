@@ -1,4 +1,4 @@
-// Purpose: Plans and applies text edits, tag resolution, and field writes without reading inside an open command transaction.
+// Purpose: Applies pre-planned text edits, tag applications, and field writes inside a CommandScope.
 
 import {
   addTag,
@@ -8,85 +8,30 @@ import {
   createWithText,
   editText,
   replaceFieldValue,
-  storedNode,
   type CommandScope,
-  type FieldDataType,
   type NodeAddress,
   type NodeId,
-  type Workspace,
 } from "@lode/core";
+import {
+  matchOption,
+  parseCheckboxValue,
+  resolveTagInCatalog,
+  resolveUniqueByIdOrName,
+  type ExistingTuplePlan,
+  type PublishedCatalog,
+} from "./catalog-plan.ts";
 import { LodeAppError, type TagRef } from "./contract.ts";
-import { plainName } from "./reads.ts";
 import { todayIsoDate } from "./target.ts";
 
-export type PublishedCatalog = Readonly<{
-  tags: readonly { readonly id: NodeId; readonly name: string }[];
-  fields: readonly {
-    readonly id: NodeId;
-    readonly name: string;
-    readonly dataType: FieldDataType;
-    readonly options: readonly { readonly id: NodeId; readonly name: string }[];
-  }[];
-  yes: NodeId;
-  no: NodeId;
-}>;
-
-export type ExistingTuplePlan = Readonly<{
-  tupleAddress: NodeAddress;
-  fieldId: NodeId;
-  dataType: FieldDataType;
-  options: readonly { readonly id: NodeId; readonly name: string }[];
-  firstValueAddress: NodeAddress | undefined;
-  firstValueLength: number;
-  firstValueEditable: boolean;
-}>;
-
-export function readPublishedCatalog(workspace: Workspace): PublishedCatalog {
-  const tags = workspace.readPublishedSupertags().map((entry) => ({ id: entry.node, name: entry.name }));
-  const fields = workspace.readPublishedFields().map((entry) => ({
-    id: entry.node,
-    name: entry.name,
-    dataType: workspace.readFieldConfig(entry.node).dataType,
-    options: workspace.readFieldOptions(entry.node).map((optId) => ({
-      id: optId,
-      name: plainName(workspace.readNodeHeader(optId).name),
-    })),
-  }));
-  return { tags, fields, yes: workspace.system.yes, no: workspace.system.no };
-}
-
-export function planExistingTuple(workspace: Workspace, host: NodeId, rawField: string): ExistingTuplePlan | undefined {
-  const spec = rawField.trim();
-  const lowered = spec.toLowerCase();
-  const row = workspace
-    .readOutline(host)
-    .rows.find(
-      (candidate) =>
-        candidate.kind === "tuple" &&
-        candidate.definition !== undefined &&
-        (storedNode(candidate.definition) === spec || plainName(candidate.name).toLowerCase() === lowered),
-    );
-  if (row?.definition === undefined) {
-    return undefined;
-  }
-  const fieldId = storedNode(row.definition);
-  const config = workspace.readFieldConfig(row.definition);
-  const options = workspace.readFieldOptions(row.definition).map((optId) => ({
-    id: optId,
-    name: plainName(workspace.readNodeHeader(optId).name),
-  }));
-  const firstValue = workspace.readOutline(row.node).rows[0];
-  const firstValueHeader = firstValue !== undefined ? workspace.readNodeHeader(firstValue.node) : undefined;
-  return {
-    tupleAddress: row.node,
-    fieldId,
-    dataType: config.dataType,
-    options,
-    firstValueAddress: firstValue?.node,
-    firstValueLength: firstValueHeader !== undefined ? plainName(firstValueHeader.name).length : 0,
-    firstValueEditable: firstValueHeader?.canEditName ?? false,
-  };
-}
+export {
+  planExistingTuple,
+  readPublishedCatalog,
+  resolveTagInCatalog,
+  validateFieldWritePlan,
+  validateNodeSpecs,
+  type ExistingTuplePlan,
+  type PublishedCatalog,
+} from "./catalog-plan.ts";
 
 export function applyTextReplacement(
   scope: CommandScope,
@@ -121,12 +66,7 @@ export function applyPlannedTag(
   allowCreate: boolean,
 ): TagRef {
   const spec = rawTag.trim();
-  if (spec === "") {
-    throw new LodeAppError("INVALID_INPUT", "Tag name or id must not be empty");
-  }
-  const lowered = spec.toLowerCase();
-  const existing =
-    catalog.tags.find((entry) => entry.id === spec || entry.name.toLowerCase() === lowered) ?? createdTags.get(lowered);
+  const existing = resolveTagInCatalog(catalog, createdTags, spec, allowCreate);
   if (existing !== undefined) {
     const offered = addTag(scope, [host], existing.id);
     if (!offered) {
@@ -134,27 +74,13 @@ export function applyPlannedTag(
     }
     return existing;
   }
-  if (!allowCreate) {
-    throw new LodeAppError("NOT_FOUND", `Supertag not found: ${spec}`);
-  }
   const created = createAndApplyTag(scope, [host], spec);
   if (created === undefined) {
     throw new LodeAppError("FORBIDDEN", `Cannot create and apply tag "${spec}" on node ${host}`);
   }
   const ref: TagRef = { id: created, name: spec };
-  createdTags.set(lowered, ref);
+  createdTags.set(spec.toLowerCase(), ref);
   return ref;
-}
-
-export function parseCheckboxValue(raw: string): boolean {
-  const normalized = raw.trim().toLowerCase();
-  if (["true", "yes", "1", "on", "checked"].includes(normalized)) {
-    return true;
-  }
-  if (["false", "no", "0", "off", "unchecked", ""].includes(normalized)) {
-    return false;
-  }
-  throw new LodeAppError("INVALID_INPUT", `Invalid checkbox value "${raw}". Expected true/false or yes/no.`);
 }
 
 export function applyPlannedFieldWrite(
@@ -201,8 +127,7 @@ export function applyPlannedFieldWrite(
     return existing.fieldId;
   }
 
-  const lowered = fieldSpec.toLowerCase();
-  const published = catalog.fields.find((entry) => entry.id === fieldSpec || entry.name.toLowerCase() === lowered);
+  const published = resolveUniqueByIdOrName(catalog.fields, fieldSpec, "field");
   const defSpec = published !== undefined ? { id: published.id } : { name: fieldSpec };
   const isCheckbox = published?.dataType === "checkbox";
   const matchedOption = published !== undefined ? matchOption(published.options, rawValue) : undefined;
@@ -218,13 +143,4 @@ export function applyPlannedFieldWrite(
     replaceFieldValue(scope, createdTuple, matchedOption);
   }
   return published?.id;
-}
-
-function matchOption(
-  options: readonly { readonly id: NodeId; readonly name: string }[],
-  rawValue: string,
-): NodeId | undefined {
-  const trimmed = rawValue.trim();
-  const lowered = trimmed.toLowerCase();
-  return options.find((opt) => opt.id === trimmed || opt.name.toLowerCase() === lowered)?.id;
 }
