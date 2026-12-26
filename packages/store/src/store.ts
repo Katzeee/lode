@@ -6,7 +6,15 @@ import { serialize } from "node:v8";
 import type { DocId, PeerHistories, Workspace, WorkspaceUpdate } from "@lode/core";
 import { PeerLeases, type Lease } from "./leases.ts";
 import { schema } from "./schema.ts";
-import { blob, databasePath, readSnapshot, readUpdates, schemaVersion, type StoredSnapshot } from "./snapshot.ts";
+import {
+  blob,
+  databasePath,
+  readSnapshot,
+  readUpdates,
+  readWorkspaceMeta,
+  schemaVersion,
+  type StoredSnapshot,
+} from "./snapshot.ts";
 
 export type { Lease } from "./leases.ts";
 
@@ -41,7 +49,7 @@ export class WorkspaceStore {
           workspace.close();
         }
       }
-      this.id = readSnapshot(db).version.id;
+      this.id = readWorkspaceMeta(db).id;
       db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL;");
     } catch (error) {
       db.close();
@@ -70,6 +78,15 @@ export class WorkspaceStore {
         .prepare("INSERT INTO updates(bytes, histories) VALUES (?, ?)")
         .run(update.update, JSON.stringify(update.histories));
       this.leases.record(lease, history);
+    });
+  }
+
+  /** Persists a daemon-authority update durably without allocating or mutating client peer leases. */
+  appendAuthority(update: WorkspaceUpdate): void {
+    this.#write(() => {
+      this.#db
+        .prepare("INSERT INTO updates(bytes, histories) VALUES (?, ?)")
+        .run(update.update, JSON.stringify(update.histories));
     });
   }
 

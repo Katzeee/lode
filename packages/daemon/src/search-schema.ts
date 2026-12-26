@@ -21,6 +21,62 @@ export const SEARCH_INDEX_SCHEMA_VERSION = 5;
 export type PreparedNodeRecord = Readonly<{ node: NodeId; record: SearchIndexRecord }>;
 type StoredExpandedPayload = Readonly<{ n: SerializedExpandedText; t?: readonly SerializedExpandedText[] }>;
 
+export function writeSearchRecords(
+  db: DatabaseSync,
+  records: readonly PreparedNodeRecord[],
+  observedSupport: (node: NodeId) => number,
+): void {
+  const dropDependencies = db.prepare("DELETE FROM dependencies WHERE node = ?");
+  const addDependency = db.prepare("INSERT INTO dependencies VALUES (?, ?, ?, ?)");
+  const oldRow = db.prepare("SELECT id FROM nodes WHERE node = ?");
+  const removeTerms = db.prepare("DELETE FROM terms WHERE rowid = ?");
+  const removeTag = db.prepare("DELETE FROM tags WHERE id = ?");
+  const removeNode = db.prepare("DELETE FROM nodes WHERE id = ?");
+  const upsert = db.prepare(
+    "INSERT INTO nodes (node, name, labels, is_supertag, has_children, is_done, expanded) VALUES (?, ?, ?, ?, ?, ?, ?) " +
+      "ON CONFLICT (node) DO UPDATE SET name=excluded.name, labels=excluded.labels, is_supertag=excluded.is_supertag, " +
+      "has_children=excluded.has_children, is_done=excluded.is_done, expanded=excluded.expanded RETURNING id",
+  );
+  const addTerms = db.prepare("INSERT INTO terms (rowid, tokens) VALUES (?, ?)");
+  const addTag = db.prepare("INSERT INTO tags (id) VALUES (?)");
+  for (const { node, record } of records) {
+    const { entry, meta, dependencies } = record;
+    dropDependencies.run(node);
+    for (const [source, channels] of dependencies) {
+      if (source !== node) {
+        for (const channel of channels) {
+          addDependency.run(source, channel, node, channel === "support" ? observedSupport(source) : null);
+        }
+      }
+    }
+    const old = oldRow.get(node)?.id as number | undefined;
+    if (old !== undefined) {
+      removeTerms.run(old);
+      removeTag.run(old);
+    }
+    if (entry === undefined) {
+      if (old !== undefined) {
+        removeNode.run(old);
+      }
+      continue;
+    }
+    const { expandedJson, tokensText } = serializeEntryExpansion(entry);
+    const id = upsert.get(
+      node,
+      entry.name,
+      JSON.stringify(entry.tags),
+      Number(entry.isSupertag),
+      Number(meta?.hasChildren === true),
+      Number(meta?.isDone === true),
+      expandedJson,
+    )!.id as number;
+    addTerms.run(id, tokensText);
+    if (entry.isSupertag && entry.name.trim() !== "") {
+      addTag.run(id);
+    }
+  }
+}
+
 export function commitSearchBatch(
   db: DatabaseSync,
   version: WorkspaceVersion,
@@ -33,55 +89,7 @@ export function commitSearchBatch(
     if (fullRebuild) {
       db.exec("DELETE FROM terms; DELETE FROM tags; DELETE FROM nodes; DELETE FROM dependencies");
     }
-    const dropDependencies = db.prepare("DELETE FROM dependencies WHERE node = ?");
-    const addDependency = db.prepare("INSERT INTO dependencies VALUES (?, ?, ?, ?)");
-    const oldRow = db.prepare("SELECT id FROM nodes WHERE node = ?");
-    const removeTerms = db.prepare("DELETE FROM terms WHERE rowid = ?");
-    const removeTag = db.prepare("DELETE FROM tags WHERE id = ?");
-    const removeNode = db.prepare("DELETE FROM nodes WHERE id = ?");
-    const upsert = db.prepare(
-      "INSERT INTO nodes (node, name, labels, is_supertag, has_children, is_done, expanded) VALUES (?, ?, ?, ?, ?, ?, ?) " +
-        "ON CONFLICT (node) DO UPDATE SET name=excluded.name, labels=excluded.labels, is_supertag=excluded.is_supertag, " +
-        "has_children=excluded.has_children, is_done=excluded.is_done, expanded=excluded.expanded RETURNING id",
-    );
-    const addTerms = db.prepare("INSERT INTO terms (rowid, tokens) VALUES (?, ?)");
-    const addTag = db.prepare("INSERT INTO tags (id) VALUES (?)");
-    for (const { node, record } of records) {
-      const { entry, meta, dependencies } = record;
-      dropDependencies.run(node);
-      for (const [source, channels] of dependencies) {
-        if (source !== node) {
-          for (const channel of channels) {
-            addDependency.run(source, channel, node, channel === "support" ? observedSupport(source) : null);
-          }
-        }
-      }
-      const old = oldRow.get(node)?.id as number | undefined;
-      if (old !== undefined) {
-        removeTerms.run(old);
-        removeTag.run(old);
-      }
-      if (entry === undefined) {
-        if (old !== undefined) {
-          removeNode.run(old);
-        }
-        continue;
-      }
-      const { expandedJson, tokensText } = serializeEntryExpansion(entry);
-      const id = upsert.get(
-        node,
-        entry.name,
-        JSON.stringify(entry.tags),
-        Number(entry.isSupertag),
-        Number(meta?.hasChildren === true),
-        Number(meta?.isDone === true),
-        expandedJson,
-      )!.id as number;
-      addTerms.run(id, tokensText);
-      if (entry.isSupertag && entry.name.trim() !== "") {
-        addTag.run(id);
-      }
-    }
+    writeSearchRecords(db, records, observedSupport);
     db.prepare("UPDATE meta SET version_cursor = ? WHERE singleton = 1").run(serialize(version));
     db.exec("COMMIT");
   } catch (error) {

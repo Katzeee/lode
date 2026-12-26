@@ -1,14 +1,38 @@
-// Purpose: Defines the versioned workspace sync messages shared across the local channel.
+// Purpose: Defines the versioned local daemon protocol for Sync, Search, Handshake, Events, and App API messages.
 
+import type { AppErrorPayload, AppMethod, AppMethodMap, CommandOrigin } from "@lode/app/contract";
 import type { DocId, NodeAddress, RankedSearchEntry, SearchEntry, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
 import type { Lease } from "@lode/store";
 
-export const protocolVersion = 2;
+export const protocolVersion = 3;
+export const DAEMON_BUILD = "0.1.0-kernel.1";
+
+export type DaemonCapability = "sync" | "search" | "app" | "events" | "stream";
+export const DAEMON_CAPABILITIES: readonly DaemonCapability[] = ["sync", "search", "app", "events", "stream"];
 
 export type MountedWorkspace = Readonly<{ id: DocId; directory: string }>;
 export type Mount = { type: "mount"; directory: string; create?: { name: string } };
 export type List = { type: "list" };
 export type Attach = { type: "attach"; workspace: DocId };
+
+export type Handshake = {
+  type: "handshake";
+  protocol: number;
+  clientBuild?: string;
+};
+
+export type Shutdown = { type: "shutdown" };
+
+export type DaemonInfo = Readonly<{
+  protocol: number;
+  build: string;
+  pid: number;
+  profile: string;
+  capabilities: readonly DaemonCapability[];
+  uptimeMs: number;
+  workspaces: readonly MountedWorkspace[];
+  activeConnections: number;
+}>;
 
 export type Hello = {
   type: "hello";
@@ -22,6 +46,7 @@ export type Hello = {
 export type Sync = { type: "sync"; version: WorkspaceVersion; push?: WorkspaceUpdate };
 export type Release = { type: "release" };
 export type WorkspaceRequest = Hello | Sync | Release;
+
 export type SearchQuery = {
   query: string;
   limit?: number;
@@ -32,20 +57,85 @@ export type SearchQuery = {
 );
 export type SearchRequest = SearchQuery & { minVersion?: WorkspaceVersion };
 export type Query = SearchRequest & { workspace: DocId };
+
 export type SearchResult =
   | { status: "ready"; kind: "nodes"; version: WorkspaceVersion; entries: RankedSearchEntry[] }
   | { status: "ready"; kind: "tags"; version: WorkspaceVersion; entries: SearchEntry[]; canCreate: boolean }
   | { status: "ready"; kind: "mentions"; version: WorkspaceVersion; entries: SearchEntry[]; canCreate: boolean }
   | { status: "rebuilding" | "notCaughtUp" | "unavailable" };
 export type SearchResponse = { type: "searchResult"; result: SearchResult };
-export type Request = WorkspaceRequest | Mount | List | Attach | Query;
+
+export type AppRequest<M extends AppMethod = AppMethod> = {
+  type: "app";
+  id: string;
+  requestId?: string;
+  workspace: DocId;
+  origin?: CommandOrigin;
+  method: M;
+  params: AppMethodMap[M]["params"];
+  stream?: boolean;
+  chunkSize?: number;
+};
+
+export type AppResultResponse =
+  | {
+      type: "appResult";
+      id: string;
+      ok: true;
+      data: unknown;
+      version: WorkspaceVersion;
+    }
+  | {
+      type: "appResult";
+      id: string;
+      ok: false;
+      error: AppErrorPayload;
+    };
+
+export type AppChunkResponse = {
+  type: "appChunk";
+  id: string;
+  items: readonly unknown[];
+  done: boolean;
+  meta?: Readonly<Record<string, unknown>>;
+  version?: WorkspaceVersion;
+};
+
+export type SubscribeRequest = { type: "subscribe"; workspace?: DocId };
+export type UnsubscribeRequest = { type: "unsubscribe"; workspace?: DocId };
+
+export type DaemonEvent =
+  | Readonly<{ kind: "workspaceChanged"; workspace: DocId; version: WorkspaceVersion }>
+  | Readonly<{ kind: "workspaceMounted"; workspace: MountedWorkspace }>;
+
+export type EventNotification = { type: "event"; event: DaemonEvent };
+
+export type Request =
+  | WorkspaceRequest
+  | Mount
+  | List
+  | Attach
+  | Query
+  | Handshake
+  | Shutdown
+  | AppRequest
+  | SubscribeRequest
+  | UnsubscribeRequest;
 
 export type Opened = { type: "opened"; lease: Lease; updates: WorkspaceUpdate[]; version: WorkspaceVersion };
 export type Ack = { type: "ack"; version: WorkspaceVersion; pull?: WorkspaceUpdate };
+
 export type Response =
   | Opened
   | Ack
   | SearchResponse
+  | AppResultResponse
+  | AppChunkResponse
+  | EventNotification
+  | { type: "daemonInfo"; info: DaemonInfo }
+  | { type: "shuttingDown" }
+  | { type: "subscribed" }
+  | { type: "unsubscribed" }
   | { type: "mounted" | "attached"; workspace: MountedWorkspace }
   | { type: "workspaces"; workspaces: MountedWorkspace[] }
   | { type: "refresh" }

@@ -1,48 +1,73 @@
-// Purpose: Coordinates one workspace's index worker and bounds queries independently of sync and leases.
+// Purpose: Coordinates a lazy, replica-free index worker fed incrementally from the hot Authority replica.
 
 import { setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
-import { coversVersion, type DocId, type WorkspaceVersion } from "@lode/core";
+import { coversVersion, type DocId, type NodeChanges, type NodeId, type WorkspaceVersion } from "@lode/core";
 import type { SearchRequest, SearchResult } from "./protocol.ts";
+import {
+  caughtUp,
+  collectDeltaInputs,
+  collectRecords,
+  finishMentionQuery,
+  finishTagQuery,
+  validateSearchRequest,
+  type SearchReplicaSource,
+} from "./search-helpers.ts";
 import type { SearchWorkerRequest, SearchWorkerResponse } from "./search-worker.ts";
 
 export type SearchWorkerFile = string | URL;
+export type { SearchReplicaSource } from "./search-helpers.ts";
 
 type PendingQuery = { request: SearchRequest; resolve: (result: SearchResult) => void };
+type RebuildState = { readonly version: WorkspaceVersion; readonly nodes: readonly NodeId[]; offset: number };
+
+const REBUILD_CHUNK_SIZE = 2000;
 
 export class SearchService {
   readonly #workerFile: SearchWorkerFile;
   readonly #directory: string;
   readonly #id: DocId;
+  readonly #source: SearchReplicaSource | undefined;
   readonly #pending = new Map<number, PendingQuery>();
   #worker: Worker | undefined;
+  #initialized = false;
   #version: WorkspaceVersion | undefined;
-  #running: "refresh" | number | undefined;
+  #running: "sync" | number | undefined;
+  #pendingSyncVersion: WorkspaceVersion | undefined;
+  #rebuild: RebuildState | undefined;
   #dirty = false;
   #failed = false;
   #closed = false;
   #next = 0;
 
-  constructor(workerFile: SearchWorkerFile, directory: string, id: DocId) {
+  constructor(workerFile: SearchWorkerFile, directory: string, id: DocId, source?: SearchReplicaSource) {
     this.#workerFile = workerFile;
     this.#directory = directory;
     this.#id = id;
+    this.#source = source;
   }
 
+  /** Marks the index dirty; only dispatches immediately if the lazy worker has already been started. */
   refresh(): void {
     this.#dirty = true;
-    this.#dispatch();
+    if (this.#worker !== undefined) {
+      this.#dispatch();
+    }
   }
 
-  async query(input: SearchRequest, signal: AbortSignal): Promise<SearchResult> {
-    const request = validate(input, this.#id);
+  async query(input: SearchRequest, signal: AbortSignal, options: { waitMs?: number } = {}): Promise<SearchResult> {
+    const request = validateSearchRequest(input, this.#id);
     if (this.#closed || signal.aborted) {
       return { status: "unavailable" };
     }
     if (this.#worker === undefined || this.#failed) {
-      this.refresh();
+      this.#dirty = true;
+      this.#dispatch();
+    } else if (this.#dirty && !caughtUp(this.#version, request.minVersion)) {
+      this.#dispatch();
     }
-    const deadline = performance.now() + 850;
+    const waitMs = options.waitMs ?? 850;
+    const deadline = performance.now() + waitMs;
     try {
       while (!this.#failed && !caughtUp(this.#version, request.minVersion) && performance.now() < deadline) {
         await delay(20, undefined, { signal });
@@ -65,8 +90,8 @@ export class SearchService {
     const cancel = () => this.#settle(id, { status: "unavailable" });
     signal.addEventListener("abort", cancel, { once: true });
     const timeout = setTimeout(
-      () => this.#settle(id, { status: this.#running === "refresh" ? "notCaughtUp" : "unavailable" }),
-      900,
+      () => this.#settle(id, { status: this.#running === "sync" ? "notCaughtUp" : "unavailable" }),
+      Math.max(900, waitMs),
     );
     try {
       this.#dispatch();
@@ -104,8 +129,12 @@ export class SearchService {
       this.#worker ??= this.#start();
       this.#dirty = false;
       this.#failed = false;
-      this.#running = "refresh";
-      this.#send({ kind: "refresh" });
+      this.#running = "sync";
+      if (!this.#initialized) {
+        this.#send({ kind: "init" });
+      } else {
+        this.#startSyncCycle();
+      }
     } catch {
       void this.#worker?.terminate().catch(() => {});
       this.#stopped();
@@ -115,8 +144,6 @@ export class SearchService {
   #dispatchQuery(): boolean {
     for (const [id, { request }] of this.#pending) {
       if (caughtUp(this.#version, request.minVersion)) {
-        // Only the running request crosses the port. An abandoned running request still owns the
-        // worker until it replies; cancellation removes its result without releasing its slot.
         this.#running = id;
         this.#send({ kind: "query", id, request });
         return true;
@@ -125,29 +152,61 @@ export class SearchService {
     return false;
   }
 
+  #startSyncCycle(): void {
+    if (this.#source === undefined) {
+      this.#running = undefined;
+      this.#dispatch(true);
+      return;
+    }
+    const targetVersion = this.#source.version();
+    if (this.#version !== undefined && coversVersion(this.#version, targetVersion)) {
+      this.#running = undefined;
+      this.#dispatch(true);
+      return;
+    }
+    let changed: NodeChanges | undefined;
+    if (this.#version !== undefined) {
+      try {
+        changed = this.#source.changedSearchIndexNodes(this.#version);
+      } catch {
+        changed = undefined;
+      }
+    }
+    if (changed !== undefined) {
+      this.#pendingSyncVersion = targetVersion;
+      this.#send({ kind: "resolveAffected", ...collectDeltaInputs(this.#source, changed) });
+      return;
+    }
+    const nodes = [...this.#source.searchIndexNodes()];
+    this.#rebuild = { version: targetVersion, nodes, offset: 0 };
+    this.#send({ kind: "beginRebuild" });
+    this.#sendNextRebuildChunk();
+  }
+
+  #sendNextRebuildChunk(): void {
+    const rebuild = this.#rebuild;
+    const source = this.#source;
+    if (rebuild === undefined || source === undefined || this.#worker === undefined || this.#closed) {
+      return;
+    }
+    if (rebuild.offset >= rebuild.nodes.length) {
+      const version = rebuild.version;
+      this.#rebuild = undefined;
+      this.#send({ kind: "commitBatch", version, fullRebuild: true });
+      return;
+    }
+    const slice = rebuild.nodes.slice(rebuild.offset, rebuild.offset + REBUILD_CHUNK_SIZE);
+    rebuild.offset += slice.length;
+    this.#send({ kind: "rebuildChunk", ...collectRecords(source, slice) });
+  }
+
   #start(): Worker {
-    const worker = new Worker(this.#workerFile, {
-      workerData: { directory: this.#directory, id: this.#id },
-    });
+    this.#initialized = false;
+    const worker = new Worker(this.#workerFile, { workerData: { directory: this.#directory, id: this.#id } });
     worker.on("message", (message: SearchWorkerResponse) => {
-      if (this.#worker !== worker) {
-        return;
+      if (this.#worker === worker) {
+        this.#handleWorkerMessage(message);
       }
-      if (message.kind === "result") {
-        if (this.#running === message.id) {
-          this.#running = undefined;
-          this.#settle(message.id, message.result);
-          this.#dispatch();
-        }
-        return;
-      }
-      if (this.#running === "refresh") {
-        this.#running = undefined;
-      }
-      this.#version = message.kind === "indexed" ? message.version : undefined;
-      this.#failed = message.kind === "failed";
-      // Serve one eligible query between refreshes when edits keep the index continuously dirty.
-      this.#dispatch(message.kind === "indexed");
     });
     const stopped = () => {
       if (this.#worker === worker) {
@@ -159,13 +218,101 @@ export class SearchService {
     return worker;
   }
 
+  #handleWorkerMessage(message: SearchWorkerResponse): void {
+    switch (message.kind) {
+      case "cursor":
+        this.#initialized = true;
+        this.#version = message.version;
+        this.#startSyncCycle();
+        break;
+      case "affected": {
+        const version = this.#pendingSyncVersion;
+        this.#pendingSyncVersion = undefined;
+        if (this.#source === undefined || version === undefined) {
+          this.#running = undefined;
+          this.#dispatch(true);
+          return;
+        }
+        this.#send({
+          kind: "commitBatch",
+          version,
+          fullRebuild: false,
+          ...collectRecords(this.#source, message.nodes),
+        });
+        break;
+      }
+      case "chunkAck":
+        setImmediate(() => this.#sendNextRebuildChunk());
+        break;
+      case "indexed":
+        this.#initialized = true;
+        if (this.#running === "sync") {
+          this.#running = undefined;
+        }
+        this.#version = message.version;
+        this.#failed = false;
+        if (this.#source !== undefined && !coversVersion(message.version, this.#source.version())) {
+          this.#dirty = true;
+        }
+        this.#dispatch(true);
+        break;
+      case "corrupt":
+      case "failed":
+        if (this.#running === "sync" || message.kind === "corrupt") {
+          this.#running = undefined;
+        }
+        this.#rebuild = undefined;
+        this.#pendingSyncVersion = undefined;
+        this.#version = undefined;
+        this.#dirty = message.kind === "corrupt" ? true : this.#dirty;
+        this.#failed = message.kind === "failed";
+        this.#dispatch(false);
+        break;
+      case "result":
+        if (this.#running === message.id) {
+          this.#running = undefined;
+          this.#settle(message.id, message.result);
+          this.#dispatch();
+        }
+        break;
+      case "tagCandidates":
+        if (this.#running === message.id) {
+          this.#running = undefined;
+          this.#settle(
+            message.id,
+            finishTagQuery(this.#source, this.#pending.get(message.id)?.request, message.version, message.candidates),
+          );
+          this.#dispatch();
+        }
+        break;
+      case "mentionCandidates":
+        if (this.#running === message.id) {
+          this.#running = undefined;
+          this.#settle(
+            message.id,
+            finishMentionQuery(
+              this.#source,
+              this.#pending.get(message.id)?.request,
+              message.version,
+              message.candidates,
+            ),
+          );
+          this.#dispatch();
+        }
+        break;
+    }
+  }
+
   #send(message: SearchWorkerRequest): void {
     this.#worker!.postMessage(message);
   }
 
   #stopped(): void {
     this.#worker = undefined;
+    this.#initialized = false;
     this.#running = undefined;
+    this.#rebuild = undefined;
+    this.#pendingSyncVersion = undefined;
     this.#version = undefined;
     this.#failed = true;
     for (const { resolve } of this.#pending.values()) {
@@ -173,25 +320,4 @@ export class SearchService {
     }
     this.#pending.clear();
   }
-}
-
-function caughtUp(version: WorkspaceVersion | undefined, minimum: WorkspaceVersion | undefined): boolean {
-  return version !== undefined && (minimum === undefined || coversVersion(version, minimum));
-}
-
-function validate(request: SearchRequest, id: DocId): SearchRequest {
-  const { query, minVersion, limit = 30 } = request;
-  if (
-    typeof query !== "string" ||
-    query.length > 256 ||
-    !Number.isInteger(limit) ||
-    limit < 1 ||
-    limit > 100 ||
-    (minVersion !== undefined && minVersion.id !== id) ||
-    ((request.type === "searchTags" || request.type === "searchMentions") && request.host == null) ||
-    (request.type === "searchMentions" && request.parent === null)
-  ) {
-    throw new Error("Invalid workspace search request");
-  }
-  return { ...request, limit };
 }

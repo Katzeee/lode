@@ -1,25 +1,32 @@
-// Purpose: Routes mounted workspace identities to isolated writers and remembers local directory bindings.
+// Purpose: Routes mounted workspace identities to isolated single-replica writers and remembers local directory bindings.
 
 import { realpathSync } from "node:fs";
-import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { DocId } from "@lode/core";
-import { verifyStoredWorkspace } from "@lode/store/snapshot";
+import { readStoredWorkspaceOnce, type StoredWorkspacePayload } from "@lode/store/snapshot";
 import { lock } from "./lock.ts";
-import type { MountedWorkspace, Mount } from "./protocol.ts";
+import { catalogDatabasePath } from "./profile.ts";
+import type { DaemonEvent, MountedWorkspace, Mount } from "./protocol.ts";
 import { Authority } from "./replica.ts";
 import { SearchService, type SearchWorkerFile } from "./search-service.ts";
 
-type Hosted = { workspace: MountedWorkspace; authority: Authority; search: SearchService; unlock: () => void };
+export type HostedWorkspace = {
+  workspace: MountedWorkspace;
+  authority: Authority;
+  search: SearchService;
+  unlock: () => void;
+};
 
 export class WorkspaceHost {
   readonly #catalog: DatabaseSync;
-  readonly #hosted = new Map<DocId, Hosted>();
+  readonly #hosted = new Map<DocId, HostedWorkspace>();
   readonly #searchWorker: SearchWorkerFile;
+  readonly #onEvent: ((event: DaemonEvent) => void) | undefined;
 
-  constructor(profile: string, searchWorker: SearchWorkerFile) {
+  constructor(profile: string, searchWorker: SearchWorkerFile, onEvent?: (event: DaemonEvent) => void) {
     this.#searchWorker = searchWorker;
-    const catalog = new DatabaseSync(join(profile, "workspaces.sqlite"));
+    this.#onEvent = onEvent;
+    const catalog = new DatabaseSync(catalogDatabasePath(profile));
     try {
       catalog.exec(
         "CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, directory TEXT UNIQUE NOT NULL) STRICT",
@@ -41,7 +48,7 @@ export class WorkspaceHost {
     return active?.workspace ?? this.#open(directory, request.create).workspace;
   }
 
-  attach(id: DocId): Hosted {
+  attach(id: DocId): HostedWorkspace {
     const active = this.#hosted.get(id);
     if (active !== undefined) {
       return active;
@@ -85,13 +92,16 @@ export class WorkspaceHost {
     }
   }
 
-  #open(directory: string, create?: Mount["create"], expected?: DocId): Hosted {
+  #open(directory: string, create?: Mount["create"], expected?: DocId): HostedWorkspace {
     const unlock = lock(directory, "writer.lock");
     let authority: Authority | undefined;
     let search: SearchService | undefined;
     try {
+      let preloaded: StoredWorkspacePayload | undefined;
       if (create === undefined || expected !== undefined) {
-        const id = verifyStoredWorkspace(directory).version.id;
+        // Single read-only load validates format and feeds Authority without double-loading the snapshot.
+        preloaded = readStoredWorkspaceOnce(directory);
+        const { id } = preloaded.stored.version;
         if (expected !== undefined && expected !== id) {
           throw new Error("The mounted directory now contains a different workspace");
         }
@@ -99,17 +109,30 @@ export class WorkspaceHost {
           throw new Error("This workspace is already mounted from a different directory");
         }
       }
-      authority = new Authority(directory, create, () => search?.refresh());
+      let workspaceId: DocId | undefined = preloaded?.stored.version.id;
+      authority = new Authority(
+        directory,
+        create,
+        (version) => {
+          search?.refresh();
+          if (workspaceId !== undefined) {
+            this.#onEvent?.({ kind: "workspaceChanged", workspace: workspaceId, version });
+          }
+        },
+        preloaded,
+      );
       const { id } = authority.store;
+      workspaceId = id;
       if (this.#hosted.has(id)) {
         throw new Error("This workspace is already mounted from a different directory");
       }
-      const workspace = { id, directory };
+      const workspace: MountedWorkspace = { id, directory };
       this.#catalog.prepare("INSERT OR REPLACE INTO workspaces (id, directory) VALUES (?, ?)").run(id, directory);
-      search = new SearchService(this.#searchWorker, directory, id);
-      const hosted = { workspace, authority, search, unlock };
+      // Search worker starts lazily on first search query so opening large workspaces never blocks.
+      search = new SearchService(this.#searchWorker, directory, id, authority);
+      const hosted: HostedWorkspace = { workspace, authority, search, unlock };
       this.#hosted.set(id, hosted);
-      search.refresh();
+      this.#onEvent?.({ kind: "workspaceMounted", workspace });
       return hosted;
     } catch (error) {
       try {

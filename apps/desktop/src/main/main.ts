@@ -1,10 +1,11 @@
 // Purpose: Opens workspace windows, authorizes profile daemon access, and handles recovery and close IPC.
 
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { BrowserWindow, app, dialog, ipcMain, nativeTheme, shell, type WebContents } from "electron";
 import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
 import { databasePath } from "@lode/store/snapshot";
+import { defaultWorkspaceDirectory, readLastWorkspace, resolveProfile, writeLastWorkspace } from "@lode/daemon/profile";
 import type { MountedWorkspace, Mount } from "@lode/daemon/protocol";
 import type { ExportSnapshotResult, WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { createTranslator, resolveLocale, type Translator } from "../i18n/index.ts";
@@ -99,28 +100,12 @@ async function mount(selection: Selection): Promise<MountedWorkspace> {
 }
 
 function defaultDirectory(): string {
-  const root = join(app.getPath("userData"), "workspaces");
-  mkdirSync(root, { recursive: true });
-  for (let index = 1; ; index++) {
-    const directory = join(root, index === 1 ? "Workspace" : `Workspace ${index}`);
-    try {
-      mkdirSync(directory);
-      return directory;
-    } catch (error) {
-      if (!existsSync(directory)) {
-        throw error;
-      }
-    }
-  }
-}
-
-function recentFile(): string {
-  return join(app.getPath("userData"), "last-workspace");
+  return defaultWorkspaceDirectory(resolveProfile(app.getPath("userData")));
 }
 
 function launch(directory?: string, extraDirectories: readonly string[] = []): void {
   try {
-    directory ??= existsSync(recentFile()) ? readFileSync(recentFile(), "utf8") : undefined;
+    directory ??= readLastWorkspace(resolveProfile(app.getPath("userData")));
     if (directory !== undefined) {
       const extraSelections: Selection[] = [];
       for (const extra of extraDirectories) {
@@ -199,9 +184,7 @@ function registerHandlers(): void {
     const value = entry(sender);
     if (value.workspace !== null) {
       value.workspace.create = undefined;
-      const path = recentFile();
-      writeFileSync(`${path}.tmp`, value.workspace.directory);
-      renameSync(`${path}.tmp`, path);
+      writeLastWorkspace(resolveProfile(app.getPath("userData")), value.workspace.directory);
     }
   });
 

@@ -1,28 +1,70 @@
-// Purpose: Merges client updates into the authoritative replica and exposes only committed versions.
+// Purpose: Merges client updates and App API executions into one authoritative hot replica per workspace.
 
-import { Workspace, type WorkspaceUpdate, type WorkspaceVersion } from "@lode/core";
+import {
+  Workspace,
+  type ExpandedSearchCandidate,
+  type InlineMentionSuggestions,
+  type NodeAddress,
+  type NodeChanges,
+  type NodeId,
+  type PeerLeaseAuthority,
+  type SearchEntry,
+  type SearchIndexRecord,
+  type TextTagSuggestions,
+  type WorkspaceSnapshot,
+  type WorkspaceUpdate,
+  type WorkspaceVersion,
+} from "@lode/core";
 import { WorkspaceStore, type Lease } from "@lode/store";
+import type { StoredWorkspacePayload } from "@lode/store/snapshot";
 import { decodeImportBlobMeta, VersionVector } from "loro-crdt";
 
 const authorityPeer = 0xffff_ffff_ffff_fffen;
+const authorityPeerKey: `${bigint}` = `${authorityPeer}`;
+const MAX_IDEMPOTENCY_ENTRIES = 2048;
+
+type CachedAppOutcome = Readonly<{ result: unknown; version: WorkspaceVersion }>;
+
+export type ExecuteAppRequest<T> = Readonly<{
+  requestId?: string;
+  mutating: boolean;
+  run: (workspace: Workspace) => Promise<T> | T;
+}>;
 
 export class Authority {
   readonly store: WorkspaceStore;
   readonly active = new Set<string>();
   #replica: Workspace;
-  readonly #onCommit: () => void;
+  readonly #onCommit: (version: WorkspaceVersion) => void;
+  readonly #idempotency = new Map<string, CachedAppOutcome>();
   #maintenance: NodeJS.Immediate | undefined;
 
-  constructor(directory: string, create: { name: string } | undefined, onCommit: () => void) {
+  constructor(
+    directory: string,
+    create: { name: string } | undefined,
+    onCommit: (version: WorkspaceVersion) => void,
+    preloaded?: StoredWorkspacePayload,
+  ) {
     this.#onCommit = onCommit;
-    this.store = new WorkspaceStore(
-      directory,
-      create && (() => Workspace.create(authorityPeer, { name: create.name })),
-    );
+    let replica: Workspace | undefined;
+    if (preloaded !== undefined && create === undefined) {
+      // Open and validate the hot replica BEFORE opening store.sqlite read-write so corrupt files stay untouched.
+      replica = openAuthorityReplica(preloaded.stored.snapshot, preloaded.updates);
+    }
     try {
-      this.#replica = this.#load();
+      this.store = new WorkspaceStore(
+        directory,
+        create && (() => Workspace.create(authorityPeer, { name: create.name })),
+      );
+    } catch (error) {
+      replica?.close();
+      throw error;
+    }
+    try {
+      this.#replica = replica ?? this.#load();
       this.store.leases.retireInterrupted();
     } catch (error) {
+      replica?.close();
       this.store.close();
       throw error;
     }
@@ -51,25 +93,129 @@ export class Authority {
     const before = histories[peer]?.end ?? 0;
     checkFrame(update, peer, histories);
     let committed = false;
+    let version: WorkspaceVersion | undefined;
     try {
       const { pending } = this.#replica.importUpdates(update);
       if (pending !== null && pending.size > 0) {
         throw new Error("The update is missing dependencies");
       }
-      const history = this.version().histories[peer];
+      version = this.version();
+      const history = version.histories[peer];
       if (history !== undefined && history.end > before) {
         this.store.append(update, lease, history);
         committed = true;
       }
     } catch (error) {
-      this.#replica.close();
-      this.#replica = this.#load();
+      this.#reloadReplica();
       throw error;
     }
-    if (committed) {
-      this.#onCommit();
+    if (committed && version !== undefined) {
+      this.#onCommit(version);
       this.#maintenance ??= setImmediate(() => this.#maintain());
     }
+  }
+
+  /**
+   * Executes one App API request against the hot replica under the long-lived service peer.
+   * Persists any local writes to `store.sqlite` before acknowledging, reloads from disk if commit
+   * or persistence fails, and deduplicates retries by `requestId`.
+   */
+  async executeApp<T>({ requestId, mutating, run }: ExecuteAppRequest<T>): Promise<{
+    result: T;
+    version: WorkspaceVersion;
+  }> {
+    if (requestId !== undefined) {
+      const cached = this.#idempotency.get(requestId);
+      if (cached !== undefined) {
+        return { result: cached.result as T, version: cached.version };
+      }
+    }
+    const before = this.#replica.version();
+    const beforeEnd = before.histories[authorityPeerKey]?.end ?? 0;
+    let committed = false;
+    let result: T;
+    let after: WorkspaceVersion;
+    try {
+      result = await run(this.#replica);
+      after = this.#replica.version();
+      const afterEnd = after.histories[authorityPeerKey]?.end ?? 0;
+      if (afterEnd > beforeEnd) {
+        const update = this.#replica.exportUpdates(before);
+        this.store.appendAuthority(update);
+        committed = true;
+      }
+    } catch (error) {
+      const currentEnd = this.#safeAuthorityCounter();
+      if (mutating || currentEnd !== beforeEnd) {
+        this.#reloadReplica();
+      }
+      throw error;
+    }
+    if (requestId !== undefined) {
+      this.#rememberIdempotency(requestId, { result, version: after });
+    }
+    if (committed) {
+      this.#onCommit(after);
+      this.#maintenance ??= setImmediate(() => this.#maintain());
+    }
+    return { result, version: after };
+  }
+
+  changedSearchIndexNodes(since: WorkspaceVersion): NodeChanges | undefined {
+    return this.#replica.changedSearchIndexNodes(since);
+  }
+
+  searchIndexNodes(): IterableIterator<NodeId> {
+    return this.#replica.searchIndexNodes();
+  }
+
+  readSearchIndexRecord(node: NodeId): SearchIndexRecord {
+    return this.#replica.readSearchIndexRecord(node);
+  }
+
+  readSearchIndexSupport(node: NodeId): boolean {
+    return this.#replica.readSearchIndexSupport(node);
+  }
+
+  readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
+    return this.#replica.readTextTagSuggestions(host, matches, limit);
+  }
+
+  readInlineMentionSuggestions(
+    host: NodeAddress,
+    query: string,
+    matches: Iterable<ExpandedSearchCandidate>,
+    limit: number,
+    parent?: NodeAddress,
+  ): InlineMentionSuggestions {
+    return this.#replica.readInlineMentionSuggestions(host, query, matches, limit, parent);
+  }
+
+  #rememberIdempotency(requestId: string, outcome: CachedAppOutcome): void {
+    if (this.#idempotency.size >= MAX_IDEMPOTENCY_ENTRIES) {
+      const oldest = this.#idempotency.keys().next().value;
+      if (oldest !== undefined) {
+        this.#idempotency.delete(oldest);
+      }
+    }
+    this.#idempotency.set(requestId, outcome);
+  }
+
+  #safeAuthorityCounter(): number {
+    try {
+      return this.#replica.version().histories[authorityPeerKey]?.end ?? 0;
+    } catch {
+      return -1;
+    }
+  }
+
+  #reloadReplica(): void {
+    try {
+      this.#replica.close();
+    } catch {
+      // Ignore close failure when replacing a damaged in-memory replica from durable storage.
+    }
+    this.#replica = this.#load();
   }
 
   #maintain(): void {
@@ -95,17 +241,28 @@ export class Authority {
   }
 
   #load(): Workspace {
-    const replica = Workspace.open(this.store.snapshot().snapshot, authorityPeer);
-    try {
-      for (const frame of this.store.updates()) {
-        replica.importUpdates(frame);
-      }
-      return replica;
-    } catch (error) {
-      replica.close();
-      throw error;
+    return openAuthorityReplica(this.store.snapshot().snapshot, this.store.updates());
+  }
+}
+
+function openAuthorityReplica(snapshot: WorkspaceSnapshot, updates: readonly WorkspaceUpdate[]): Workspace {
+  let latest = snapshot.histories[authorityPeerKey];
+  for (const frame of updates) {
+    const candidate = frame.histories[authorityPeerKey];
+    if (candidate !== undefined && candidate.end > (latest?.end ?? 0)) {
+      latest = candidate;
     }
   }
+  const previous =
+    latest !== undefined && latest.sessions.length > 0
+      ? { session: latest.sessions.at(-1)!.id, counter: latest.end }
+      : undefined;
+  // writer.lock guarantees single-process ownership for authorityPeer on this workspace directory.
+  const leaseAuthority: PeerLeaseAuthority = () => ({
+    previous,
+    close() {},
+  });
+  return Workspace.open(snapshot, authorityPeer, leaseAuthority, updates);
 }
 
 function checkFrame(frame: WorkspaceUpdate, peer: `${number}`, histories: WorkspaceVersion["histories"]): void {

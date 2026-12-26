@@ -1,20 +1,32 @@
-// Purpose: Serves one local endpoint per profile and binds each sync connection to one workspace writer.
+// Purpose: Serves one local endpoint per profile for Sync, Search, Handshake, Events, and App API requests.
 
 import { chmodSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
 import type { Lease } from "@lode/store";
+import { handleAppRequest } from "./app-dispatch.ts";
 import { daemonEndpoint } from "./endpoint.ts";
 import { receive, send } from "./framing.ts";
 import { lock } from "./lock.ts";
-import { protocolVersion, type Request, type Response } from "./protocol.ts";
+import { DAEMON_BUILD, DAEMON_CAPABILITIES, protocolVersion, type Request, type Response } from "./protocol.ts";
 import type { Authority } from "./replica.ts";
+import {
+  addSubscriber,
+  broadcastDaemonEvent,
+  finishQuery,
+  removeSubscriber,
+  type SubscriberMap,
+} from "./serve-helpers.ts";
 import { WorkspaceHost } from "./workspace-host.ts";
 
-export async function serve(
-  profile: string,
-  options: { idleMs?: number; searchWorkerFile?: string | URL } = {},
-): Promise<void> {
+export type ServeOptions = Readonly<{
+  idleMs?: number;
+  searchWorkerFile?: string | URL;
+  build?: string;
+  handleSignals?: boolean;
+}>;
+
+export async function serve(profile: string, options: ServeOptions = {}): Promise<void> {
   profile = realpathSync(profile);
   const unlock = lock(profile, "daemon.lock");
   try {
@@ -23,10 +35,23 @@ export async function serve(
       mkdirSync(dirname(endpoint), { recursive: true, mode: 0o700 });
       rmSync(endpoint, { force: true });
     }
-    const host = new WorkspaceHost(profile, options.searchWorkerFile ?? new URL("./search-worker.ts", import.meta.url));
+    const subscribers: SubscriberMap = new Map();
+    const host = new WorkspaceHost(
+      profile,
+      options.searchWorkerFile ?? new URL("./search-worker.ts", import.meta.url),
+      (event) => broadcastDaemonEvent(subscribers, event),
+    );
     let clean = false;
     try {
-      await listen(endpoint, host, options.idleMs ?? 30_000);
+      await listen({
+        endpoint,
+        profile,
+        host,
+        subscribers,
+        idleMs: options.idleMs ?? 30_000,
+        build: options.build ?? DAEMON_BUILD,
+        handleSignals: options.handleSignals ?? false,
+      });
       clean = true;
     } finally {
       await host.close(clean);
@@ -36,26 +61,61 @@ export async function serve(
   }
 }
 
-async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Promise<void> {
+type ListenConfig = Readonly<{
+  endpoint: string;
+  profile: string;
+  host: WorkspaceHost;
+  subscribers: SubscriberMap;
+  idleMs: number;
+  build: string;
+  handleSignals: boolean;
+}>;
+
+async function listen(config: ListenConfig): Promise<void> {
+  const { endpoint, profile, host, subscribers, idleMs, build, handleSignals } = config;
+  const startedAt = Date.now();
   const sockets = new Set<Socket>();
   const done = Promise.withResolvers<void>();
-  let timer: ReturnType<typeof setTimeout>;
+  let timer: ReturnType<typeof setTimeout> | undefined;
   let stopping = false;
+
+  const stop = () => {
+    if (stopping) {
+      return;
+    }
+    stopping = true;
+    clearTimeout(timer);
+    for (const socket of sockets) {
+      socket.end();
+    }
+    server.close((error) => {
+      if (error === undefined) {
+        done.resolve();
+      } else {
+        done.reject(error);
+      }
+    });
+  };
+
   const scheduleExit = () => {
     clearTimeout(timer);
     if (!stopping && sockets.size === 0) {
-      timer = setTimeout(() => {
-        stopping = true;
-        server.close((error) => {
-          if (error === undefined) {
-            done.resolve();
-          } else {
-            done.reject(error);
-          }
-        });
-      }, idleMs);
+      timer = setTimeout(stop, idleMs);
     }
   };
+
+  let signalCount = 0;
+  const onSignal = () => {
+    signalCount += 1;
+    if (signalCount > 1) {
+      process.exit(1);
+    }
+    stop();
+  };
+  if (handleSignals) {
+    process.on("SIGINT", onSignal);
+    process.on("SIGTERM", onSignal);
+  }
 
   const server = createServer((socket) => {
     sockets.add(socket);
@@ -67,6 +127,7 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
     socket.on("error", () => socket.destroy());
     socket.once("close", () => {
       requestLifetime.abort();
+      subscribers.delete(socket);
       if (lease !== undefined && authority !== undefined) {
         authority.store.leases.release(lease, false);
         authority.active.delete(lease.token);
@@ -83,6 +144,37 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
       let response: Response;
       try {
         switch (message.type) {
+          case "handshake":
+            response = {
+              type: "daemonInfo",
+              info: {
+                protocol: protocolVersion,
+                build,
+                pid: process.pid,
+                profile,
+                capabilities: DAEMON_CAPABILITIES,
+                uptimeMs: Date.now() - startedAt,
+                workspaces: host.list(),
+                activeConnections: sockets.size,
+              },
+            };
+            break;
+          case "shutdown":
+            send(socket, { type: "shuttingDown" });
+            socket.end();
+            setImmediate(stop);
+            return;
+          case "subscribe":
+            addSubscriber(subscribers, socket, message.workspace);
+            response = { type: "subscribed" };
+            break;
+          case "unsubscribe":
+            removeSubscriber(subscribers, socket, message.workspace);
+            response = { type: "unsubscribed" };
+            break;
+          case "app":
+            void handleAppRequest(socket, host, message, requestLifetime.signal);
+            return;
           case "searchNodes":
           case "searchTags":
           case "searchMentions": {
@@ -98,14 +190,12 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
             );
             return;
           }
-          case "list": {
+          case "list":
             response = { type: "workspaces", workspaces: host.list() };
             break;
-          }
-          case "mount": {
+          case "mount":
             response = { type: "mounted", workspace: host.mount(message) };
             break;
-          }
           case "attach": {
             if (authority !== undefined) {
               throw new Error("This connection is already attached to a workspace");
@@ -173,6 +263,7 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
       send(socket, response);
     });
   });
+
   server.once("error", done.reject);
   server.listen(endpoint, () => {
     try {
@@ -186,16 +277,14 @@ async function listen(endpoint: string, host: WorkspaceHost, idleMs: number): Pr
       done.reject(error instanceof Error ? error : new Error(String(error)));
     }
   });
-  await done.promise;
-}
 
-function finishQuery(socket: Socket, response: Response): void {
-  if (!socket.destroyed && socket.writable) {
-    try {
-      send(socket, response);
-      socket.end();
-    } catch {
-      socket.destroy();
+  try {
+    await done.promise;
+  } finally {
+    clearTimeout(timer);
+    if (handleSignals) {
+      process.off("SIGINT", onSignal);
+      process.off("SIGTERM", onSignal);
     }
   }
 }

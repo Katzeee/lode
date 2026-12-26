@@ -16,8 +16,11 @@ function send(message: SearchWorkerResponse): void {
 }
 
 port.on("message", (message: SearchWorkerRequest) => {
-  if (message.kind === "refresh") {
+  if (message.kind === "init") {
     send({ kind: "indexed", version });
+    return;
+  }
+  if (message.kind !== "query") {
     return;
   }
   const { id, request } = message;

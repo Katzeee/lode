@@ -1,0 +1,260 @@
+// Purpose: Manages profile daemon discovery, protocol/build handshake, standalone Node spawning, and graceful stop.
+
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { setTimeout as delay } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import { DaemonConnection } from "./client.ts";
+import { resolveProfile } from "./profile.ts";
+import { DAEMON_BUILD, protocolVersion, type DaemonInfo } from "./protocol.ts";
+
+export const DEFAULT_DAEMON_START_TIMEOUT_MS = 30_000;
+export const DEFAULT_DESKTOP_IDLE_MS = 30_000;
+export const DEFAULT_CLI_IDLE_MS = 300_000;
+
+export type DaemonSpawnSpec = Readonly<{
+  command: string;
+  args: readonly string[];
+  env?: NodeJS.ProcessEnv;
+}>;
+
+export type EnsureDaemonOptions = Readonly<{
+  profile?: string;
+  idleMs?: number;
+  startTimeoutMs?: number;
+  restartOnMismatch?: boolean;
+  expectedProtocol?: number;
+  expectedBuild?: string;
+  spawn?: (profile: string, idleMs: number) => DaemonSpawnSpec;
+}>;
+
+export class DaemonVersionMismatchError extends Error {
+  readonly expectedProtocol: number;
+  readonly actualProtocol: number;
+  readonly expectedBuild?: string;
+  readonly actualBuild: string;
+
+  constructor(expectedProtocol: number, actualProtocol: number, actualBuild: string, expectedBuild?: string) {
+    const buildHint = expectedBuild !== undefined ? `, expected build ${expectedBuild} (got ${actualBuild})` : "";
+    super(
+      `Lode daemon protocol/build mismatch: expected protocol ${expectedProtocol} (got ${actualProtocol}${buildHint}). Run "lode daemon stop" and retry.`,
+    );
+    this.name = "DaemonVersionMismatchError";
+    this.expectedProtocol = expectedProtocol;
+    this.actualProtocol = actualProtocol;
+    this.expectedBuild = expectedBuild;
+    this.actualBuild = actualBuild;
+  }
+}
+
+const inFlightStarts = new Map<string, Promise<DaemonInfo>>();
+
+export function defaultDaemonSpawn(profile: string, idleMs: number): DaemonSpawnSpec {
+  const entry = resolveDaemonEntry();
+  return {
+    command: process.execPath,
+    args: [entry, profile, "--idle-ms", String(idleMs)],
+    env: process.env,
+  };
+}
+
+function resolveDaemonEntry(): string {
+  const baseUrl = import.meta.url;
+  if (typeof baseUrl === "string" && baseUrl !== "") {
+    const sibling = fileURLToPath(new URL("./daemon-entry.ts", baseUrl));
+    if (existsSync(sibling)) {
+      return sibling;
+    }
+    const req = createRequire(baseUrl);
+    try {
+      return req.resolve("@lode/daemon/entry");
+    } catch {
+      return createRequire(req.resolve("@lode/client")).resolve("@lode/daemon/entry");
+    }
+  }
+  return createRequire(process.cwd()).resolve("@lode/daemon/entry");
+}
+
+/** Connects to an already-running daemon and performs handshake, returning the live socket and info. */
+export async function connectExistingDaemon(
+  profile: string,
+  options: { timeoutMs?: number } = {},
+): Promise<Readonly<{ connection: DaemonConnection; info: DaemonInfo }> | undefined> {
+  let connection: DaemonConnection | undefined;
+  try {
+    connection = await DaemonConnection.connect(profile, { timeoutMs: options.timeoutMs ?? 1500 });
+    const response = await connection.request(
+      { type: "handshake", protocol: protocolVersion, clientBuild: DAEMON_BUILD },
+      { timeoutMs: options.timeoutMs ?? 2000 },
+    );
+    if (response.type !== "daemonInfo") {
+      connection.close();
+      return undefined;
+    }
+    return { connection, info: response.info };
+  } catch {
+    connection?.close();
+    return undefined;
+  }
+}
+
+export async function probeDaemon(
+  profile: string,
+  options: { timeoutMs?: number } = {},
+): Promise<DaemonInfo | undefined> {
+  const connected = await connectExistingDaemon(profile, options);
+  if (connected === undefined) {
+    return undefined;
+  }
+  connected.connection.close();
+  return connected.info;
+}
+
+export async function stopDaemon(profile: string, options: { timeoutMs?: number } = {}): Promise<boolean> {
+  const timeoutMs = options.timeoutMs ?? 10_000;
+  let pid: number | undefined;
+  let connection: DaemonConnection | undefined;
+  try {
+    connection = await DaemonConnection.connect(profile, { timeoutMs: 1500 });
+    const infoRes = await connection.request(
+      { type: "handshake", protocol: protocolVersion, clientBuild: DAEMON_BUILD },
+      { timeoutMs: 2000 },
+    );
+    if (infoRes.type === "daemonInfo") {
+      pid = infoRes.info.pid;
+    }
+    await connection.request({ type: "shutdown" }, { timeoutMs: 3000 });
+  } catch {
+    if (connection === undefined) {
+      return false;
+    }
+  } finally {
+    connection?.close();
+  }
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const stillAccepting = await probeDaemon(profile, { timeoutMs: 400 });
+    const stillRunning = pid !== undefined && pid !== process.pid && isPidAlive(pid);
+    if (stillAccepting === undefined && !stillRunning) {
+      return true;
+    }
+    await delay(50);
+  }
+  return false;
+}
+
+function isPidAlive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+function isCompatible(info: DaemonInfo, expectedProtocol: number, expectedBuild?: string): boolean {
+  return info.protocol === expectedProtocol && (expectedBuild === undefined || info.build === expectedBuild);
+}
+
+/** Ensures a compatible profile daemon is running, spawning and handshaking when absent. */
+export async function ensureDaemon(
+  options: EnsureDaemonOptions = {},
+): Promise<Readonly<{ profile: string; info: DaemonInfo }>> {
+  const profile = resolveProfile(options.profile);
+  const expectedProtocol = options.expectedProtocol ?? protocolVersion;
+  const expectedBuild = options.expectedBuild;
+  const restartOnMismatch = options.restartOnMismatch ?? true;
+
+  const existing = await probeDaemon(profile);
+  if (existing !== undefined) {
+    if (isCompatible(existing, expectedProtocol, expectedBuild)) {
+      return { profile, info: existing };
+    }
+    if (!restartOnMismatch) {
+      throw new DaemonVersionMismatchError(expectedProtocol, existing.protocol, existing.build, expectedBuild);
+    }
+    const stopped = await stopDaemon(profile);
+    if (!stopped) {
+      throw new DaemonVersionMismatchError(expectedProtocol, existing.protocol, existing.build, expectedBuild);
+    }
+  }
+
+  let starting = inFlightStarts.get(profile);
+  if (starting === undefined) {
+    starting = startAndHandshake(profile, options, expectedProtocol, expectedBuild).finally(() => {
+      inFlightStarts.delete(profile);
+    });
+    inFlightStarts.set(profile, starting);
+  }
+  const info = await starting;
+  return { profile, info };
+}
+
+async function startAndHandshake(
+  profile: string,
+  options: EnsureDaemonOptions,
+  expectedProtocol: number,
+  expectedBuild?: string,
+): Promise<DaemonInfo> {
+  const envTimeout = Number(process.env.LODE_DAEMON_START_TIMEOUT_MS);
+  const startTimeoutMs =
+    options.startTimeoutMs ??
+    (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : DEFAULT_DAEMON_START_TIMEOUT_MS);
+  const envIdle = Number(process.env.LODE_DAEMON_IDLE_MS);
+  const idleMs = options.idleMs ?? (Number.isFinite(envIdle) && envIdle >= 0 ? envIdle : DEFAULT_CLI_IDLE_MS);
+  const spec = (options.spawn ?? defaultDaemonSpawn)(profile, idleMs);
+
+  let exited = false;
+  let exitCode: number | null = null;
+  let spawnError: Error | undefined;
+  const child = spawn(spec.command, [...spec.args], {
+    env: spec.env ?? process.env,
+    detached: true,
+    windowsHide: true,
+    stdio: "ignore",
+  });
+  child.once("error", (error) => {
+    spawnError = error;
+    exited = true;
+  });
+  child.once("exit", (code) => {
+    exited = true;
+    exitCode = code;
+  });
+  child.unref();
+
+  const deadline = Date.now() + startTimeoutMs;
+  let waitMs = 20;
+  for (;;) {
+    const info = await probeDaemon(profile, { timeoutMs: 1500 });
+    if (info !== undefined) {
+      if (!isCompatible(info, expectedProtocol, expectedBuild)) {
+        throw new DaemonVersionMismatchError(expectedProtocol, info.protocol, info.build, expectedBuild);
+      }
+      return info;
+    }
+    if (spawnError !== undefined) {
+      throw new Error(`Failed to spawn Lode daemon: ${spawnError.message}`);
+    }
+    if (Date.now() >= deadline) {
+      throw new Error(
+        `Lode daemon did not become ready within ${startTimeoutMs}ms${exited ? ` (process exited with code ${String(exitCode)})` : ""}`,
+      );
+    }
+    if (exited) {
+      // Another process may have won daemon.lock simultaneously; probe briefly before failing.
+      await delay(50);
+      const racer = await probeDaemon(profile, { timeoutMs: 1500 });
+      if (racer !== undefined) {
+        if (!isCompatible(racer, expectedProtocol, expectedBuild)) {
+          throw new DaemonVersionMismatchError(expectedProtocol, racer.protocol, racer.build, expectedBuild);
+        }
+        return racer;
+      }
+      throw new Error(`Lode daemon exited before becoming ready (code ${String(exitCode)})`);
+    }
+    await delay(waitMs);
+    waitMs = Math.min(waitMs * 2, 100);
+  }
+}

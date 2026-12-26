@@ -22,6 +22,40 @@ export type StoredSnapshot = {
   readonly version: WorkspaceVersion;
 };
 
+export type StoredWorkspacePayload = Readonly<{
+  stored: StoredSnapshot;
+  updates: WorkspaceUpdate[];
+}>;
+
+/** Reads snapshot and uncompacted updates once in one read-only transaction without modifying corrupt files. */
+export function readStoredWorkspaceOnce(directory: string): StoredWorkspacePayload {
+  const db = new DatabaseSync(databasePath(directory), { readOnly: true, timeout: 1000 });
+  try {
+    db.exec("BEGIN");
+    const stored = readSnapshot(db);
+    const updates = readUpdates(db, stored.version.id);
+    return { stored, updates };
+  } finally {
+    db.close();
+  }
+}
+
+/** Reads workspace identity and schema metadata without loading the snapshot blob. */
+export function readWorkspaceMeta(db: DatabaseSync): Readonly<{ id: DocId; generation: number }> {
+  const row = db
+    .prepare(
+      `
+    SELECT workspace_id, schema_version, s.id
+    FROM meta JOIN snapshots s ON s.id = meta.latest_snapshot_id
+  `,
+    )
+    .get();
+  if (row === undefined || row.schema_version !== schemaVersion) {
+    throw new Error("Unsupported or missing Lode workspace format");
+  }
+  return { id: String(row.workspace_id) as DocId, generation: Number(row.id) };
+}
+
 export function latestSnapshot(directory: string): StoredSnapshot {
   const db = new DatabaseSync(databasePath(directory), { readOnly: true, timeout: 1000 });
   try {

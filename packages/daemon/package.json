@@ -5,10 +5,14 @@
   "exports": {
     "./client": "./src/client.ts",
     "./dev-seed": "./src/dev-seed.ts",
+    "./entry": "./src/daemon-entry.ts",
+    "./profile": "./src/profile.ts",
     "./protocol": "./src/protocol.ts",
+    "./runtime": "./src/runtime.ts",
     "./serve": "./src/serve.ts"
   },
   "dependencies": {
+    "@lode/app": "workspace:*",
     "@lode/core": "workspace:*",
     "@lode/store": "workspace:*",
     "loro-crdt": "^1.17.1"
