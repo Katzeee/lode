@@ -11,6 +11,7 @@ import { listingParent } from "./listings.ts";
 import { Locator, NODE_TREE } from "./locator.ts";
 import type { NodeId } from "./node-id.ts";
 import { Ownership } from "./ownership.ts";
+import { COMMAND } from "./origins.ts";
 import { configureText, nameHost } from "./text.ts";
 
 /**
@@ -29,6 +30,7 @@ export class Store {
   readonly holders: HolderIndex;
   readonly #unsubscribe: () => void;
   #commandSequence: { command: CommandId; next: number } | undefined;
+  #commandOrigin: string = COMMAND;
 
   constructor(doc: LoroDoc) {
     this.doc = doc;
@@ -77,6 +79,21 @@ export class Store {
   /** Allocated: some tree node carries the id. Says nothing about presence. */
   has(id: NodeId): boolean {
     return this.ownership.has(id);
+  }
+
+  /** Commit origin for the running command so intermediate flushes preserve interactive vs automation semantics. */
+  get commandOrigin(): string {
+    return this.#commandOrigin;
+  }
+
+  withCommandOrigin<T>(origin: string, body: () => T): T {
+    const previous = this.#commandOrigin;
+    this.#commandOrigin = origin;
+    try {
+      return body();
+    } finally {
+      this.#commandOrigin = previous;
+    }
   }
 
   /** Allocates a monotonic per-command sequence number unique across every host in this store. */

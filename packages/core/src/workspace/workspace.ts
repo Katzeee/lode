@@ -9,6 +9,7 @@ import type { NodeAddress } from "../projection/address.ts";
 import type { NodeChanges } from "../store/dependencies.ts";
 import { newDocId, type DocId } from "../store/doc-id.ts";
 import { indexChanges } from "../store/index-changes.ts";
+import type { CommandOrigin } from "../store/origins.ts";
 import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
 import { withCommandScope, type Command } from "./command-scope.ts";
@@ -37,13 +38,19 @@ export class Workspace extends WorkspaceReads {
   readonly #replication: Replication;
   #closed = false;
 
-  private constructor(store: Store, peer: bigint, authority: PeerLeaseAuthority, snapshot?: WorkspaceSnapshot) {
+  private constructor(
+    store: Store,
+    peer: bigint,
+    authority: PeerLeaseAuthority,
+    snapshot?: WorkspaceSnapshot,
+    initialUpdates?: readonly WorkspaceUpdate[],
+  ) {
     super();
     const { id, system } = readGenesis(store.doc);
     this.id = id;
     this.system = system;
     this.#graph = { store, system };
-    this.#replication = new Replication(store.doc, id, peer, authority, snapshot);
+    this.#replication = new Replication(store.doc, id, peer, authority, snapshot, initialUpdates);
     let undo: UndoManager | undefined;
     try {
       undo = newUndoManager(store.doc);
@@ -67,14 +74,19 @@ export class Workspace extends WorkspaceReads {
     }
   }
 
-  /** Opens a full snapshot. A reused peer must load its previous history under the same lease. */
-  static open(snapshot: WorkspaceSnapshot, peer: bigint, authority: PeerLeaseAuthority = reserveLocalPeer): Workspace {
+  /** Opens a full snapshot, optionally replaying durable updates before reserving the local peer. */
+  static open(
+    snapshot: WorkspaceSnapshot,
+    peer: bigint,
+    authority: PeerLeaseAuthority = reserveLocalPeer,
+    initialUpdates?: readonly WorkspaceUpdate[],
+  ): Workspace {
     const doc = Store.newDoc();
     let store: Store | undefined;
     try {
       doc.import(snapshot.bytes);
       store = new Store(doc);
-      return new Workspace(store, peer, authority, snapshot);
+      return new Workspace(store, peer, authority, snapshot, initialUpdates);
     } catch (error) {
       if (store === undefined) {
         doc.free();
@@ -119,14 +131,31 @@ export class Workspace extends WorkspaceReads {
     return this.#notifications.subscribe(listener);
   }
 
-  /** Runs a synchronous editor command with one history step and one publication boundary. */
+  /** Runs a synchronous interactive editor command with one history step and one publication boundary. */
   execute<Args extends readonly unknown[], Result>(
+    command: Command<Args, Result> & (Extract<NoInfer<Result>, PromiseLike<unknown>> extends never ? unknown : never),
+    ...args: Args
+  ): Result {
+    return this.executeWithOrigin("user", command, ...args);
+  }
+
+  /** Runs a synchronous automation command (excluded from device Undo) with one publication boundary. */
+  executeAutomation<Args extends readonly unknown[], Result>(
+    command: Command<Args, Result> & (Extract<NoInfer<Result>, PromiseLike<unknown>> extends never ? unknown : never),
+    ...args: Args
+  ): Result {
+    return this.executeWithOrigin("automation", command, ...args);
+  }
+
+  /** Runs a synchronous command under the specified origin (`"user"` or `"automation"`). */
+  executeWithOrigin<Args extends readonly unknown[], Result>(
+    origin: CommandOrigin,
     command: Command<Args, Result> & (Extract<NoInfer<Result>, PromiseLike<unknown>> extends never ? unknown : never),
     ...args: Args
   ): Result {
     this.#requireOpen();
     return this.#notifications.run(() =>
-      this.#history.command((writer) => withCommandScope(writer, (scope) => command(scope, ...args))),
+      this.#history.command((writer) => withCommandScope(writer, (scope) => command(scope, ...args)), origin),
     );
   }
 

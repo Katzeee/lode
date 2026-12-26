@@ -3,7 +3,7 @@
 import type { Delta, LoroText } from "loro-crdt";
 import { creation, nameSeeded, real } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { COMMAND, NAME_SEED } from "../store/origins.ts";
+import { NAME_SEED } from "../store/origins.ts";
 import { nameLength, nameText, readNameDelta } from "../store/text.ts";
 import type { Graph } from "./graph.ts";
 import { isPresent } from "./presence.ts";
@@ -52,7 +52,7 @@ export function writableName(graph: Graph, id: NodeId): LoroText {
   const base = readsBase(graph, id);
   if (base !== undefined) {
     if (store.doc.getPendingTxnLength() > 0) {
-      store.doc.commit({ origin: COMMAND });
+      store.doc.commit({ origin: store.commandOrigin });
     }
     text.applyDelta(base);
     nameSeeded.write(store, id);

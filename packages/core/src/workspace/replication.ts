@@ -45,7 +45,14 @@ export class Replication {
   readonly #pending = new PendingUpdates();
   readonly #session = crypto.randomUUID();
 
-  constructor(doc: LoroDoc, id: DocId, peer: bigint, authority: PeerLeaseAuthority, snapshot?: WorkspaceSnapshot) {
+  constructor(
+    doc: LoroDoc,
+    id: DocId,
+    peer: bigint,
+    authority: PeerLeaseAuthority,
+    snapshot?: WorkspaceSnapshot,
+    initialUpdates?: readonly WorkspaceUpdate[],
+  ) {
     this.#doc = doc;
     this.#id = id;
     this.#peer = `${peer}`;
@@ -55,6 +62,9 @@ export class Replication {
       const frame = readUpdate(bytes);
       requireCoverage(frame.end, this.#known);
       this.#apply(frame);
+    }
+    for (const update of initialUpdates ?? []) {
+      this.#importBootstrap(update);
     }
     this.#lease = reservePeer(doc, id, peer, this.#known.get(this.#peer), authority);
   }
@@ -106,6 +116,27 @@ export class Replication {
 
   close(): void {
     this.#readVersion((_, counters) => this.#lease.close(this.#localHistory(counters)));
+  }
+
+  #importBootstrap(update: WorkspaceUpdate): void {
+    if (update.id !== this.#id) {
+      throw new Error("updates can only be exchanged between replicas of the same workspace");
+    }
+    const remote = readHistories(update.histories);
+    for (const [peer, history] of remote) {
+      const known = this.#known.get(peer);
+      if (known !== undefined && !samePrefix(known, history)) {
+        throw new Error(`conflicting replica histories for peer ${peer}`);
+      }
+    }
+    const frame = readUpdate(update.update);
+    requireCoverage(frame.end, remote);
+    this.#apply(frame);
+    for (const [peer, history] of remote) {
+      if (history.end > (this.#known.get(peer)?.end ?? 0)) {
+        this.#known.set(peer, history);
+      }
+    }
   }
 
   #apply(frame: UpdateFrame): ImportStatus {

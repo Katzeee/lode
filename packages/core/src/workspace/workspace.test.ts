@@ -897,3 +897,51 @@ test("close and failed open release every registered Loro subscription", (t) => 
   a.close();
   strictEqual(registered, 0);
 });
+
+test("executeAutomation isolates device Undo across workspaces, clears Undo on reopen, and replays initialUpdates under the same peer", (t) => {
+  const first = workspace(t);
+  const second = Workspace.create(1n, { name: "Other" });
+  t.after(() => second.close());
+
+  const userNode = first.execute(create, first.system.home)!;
+  first.execute(editText, userNode, [{ insert: "Interactive" }]);
+  const autoNode = first.executeAutomation(create, first.system.home)!;
+  first.executeAutomation(editText, autoNode, [{ insert: "Automated" }]);
+
+  const secondNode = second.execute(create, second.system.home)!;
+  second.execute(editText, secondNode, [{ insert: "SecondWS" }]);
+
+  // Undoing `first` only reverts its own interactive writes and never touches `autoNode` or `second`.
+  strictEqual(first.undo(), true);
+  strictEqual(first.undo(), true);
+  strictEqual(first.canUndo(), false);
+  deepStrictEqual(names(first.readOutline(first.system.home)), ["Automated"]);
+  deepStrictEqual(names(second.readOutline(second.system.home)), ["SecondWS"]);
+  strictEqual(second.canUndo(), true);
+
+  // Reopen with initialUpdates written by the same peer starts with an empty Undo stack and preserves history.
+  const baseSnapshot = first.snapshot();
+  const baseVersion = first.version();
+  const extra = first.executeAutomation(create, first.system.home)!;
+  first.executeAutomation(editText, extra, [{ insert: "Replayed" }]);
+  const update = first.exportUpdates(baseVersion);
+  const peerKey = "1";
+  const latestHistory = first.version().histories[peerKey];
+  first.close();
+
+  const reopened = Workspace.open(
+    baseSnapshot,
+    1n,
+    () => ({
+      previous: latestHistory ? { session: latestHistory.sessions.at(-1)!.id, counter: latestHistory.end } : undefined,
+      close() {},
+    }),
+    [update],
+  );
+  t.after(() => reopened.close());
+  strictEqual(reopened.canUndo(), false);
+  deepStrictEqual(names(reopened.readOutline(reopened.system.home)), ["Automated", "Replayed"]);
+  const next = reopened.execute(create, reopened.system.home)!;
+  reopened.execute(editText, next, [{ insert: "AfterReopen" }]);
+  deepStrictEqual(names(reopened.readOutline(reopened.system.home)), ["Automated", "Replayed", "AfterReopen"]);
+});

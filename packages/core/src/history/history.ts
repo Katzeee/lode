@@ -7,7 +7,7 @@ import { createWriter, type Writer } from "../operations/writer.ts";
 import { nextCommandId } from "../store/command-id.ts";
 import { insertListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { COMMAND, HISTORY } from "../store/origins.ts";
+import { AUTOMATION_ROLLBACK, commitOriginOf, HISTORY, type CommandOrigin } from "../store/origins.ts";
 import { UNBOUNDED_UNDO_STEPS } from "../store/undo.ts";
 
 /**
@@ -66,51 +66,64 @@ export class History {
   }
 
   /**
-   * Runs `body` as one command and records it as one undo step when it wrote anything. A command that
-   * throws is committed, counted and reverted as Undo reverts a command, Trash occurrences included,
-   * so no write stays pending or leaks into the next command; like any command that wrote, it leaves
-   * nothing to redo.
+   * Runs `body` as one command and records it as one undo step when `origin` is `"user"` and it
+   * wrote anything. Automation commands (`origin: "automation"`) run through the same writer and
+   * guards but commit under `auto:` so the undo manager excludes them; a throwing automation command
+   * reverts the document to its pre-command frontiers so no partial write survives.
    */
-  command<T>(body: (writer: Writer) => T): T {
-    return this.#exclusive(() => this.#command(body));
+  command<T>(body: (writer: Writer) => T, origin: CommandOrigin = "user"): T {
+    return this.#exclusive(() => this.#command(body, origin));
   }
 
-  #command<T>(body: (writer: Writer) => T): T {
-    const { doc } = this.#graph.store;
+  #command<T>(body: (writer: Writer) => T, origin: CommandOrigin): T {
+    const { store } = this.#graph;
+    const { doc } = store;
+    const isAutomation = origin === "automation";
+    const commitOrigin = commitOriginOf(origin);
+    const beforeFrontiers = isAutomation ? doc.frontiers() : undefined;
     const command = nextCommandId(doc);
     const entry: Entry = { undo: 0, redo: 0, created: [] };
     const { writer, finish } = createWriter(this.#graph, command, entry.created);
-    this.#lowerLimitForStale();
+    if (!isAutomation) {
+      this.#lowerLimitForStale();
+    }
     let failure: { error: unknown } | undefined;
     let result: T | undefined;
     entry.undo = this.#countPushes(() => {
-      try {
-        result = body(writer);
-        if (isPromiseLike(result)) {
-          // A continuation may reject when it encounters the expired writer.
-          void Promise.resolve(result).catch(() => {});
-          throw new TypeError("workspace commands must finish synchronously");
+      store.withCommandOrigin(commitOrigin, () => {
+        try {
+          result = body(writer);
+          if (isPromiseLike(result)) {
+            // A continuation may reject when it encounters the expired writer.
+            void Promise.resolve(result).catch(() => {});
+            throw new TypeError("workspace commands must finish synchronously");
+          }
+        } catch (error) {
+          failure = { error };
+        } finally {
+          finish();
         }
-      } catch (error) {
-        failure = { error };
-      } finally {
-        finish();
-      }
-      doc.commit({ origin: COMMAND });
+        doc.commit({ origin: commitOrigin });
+      });
     });
     // A command that pushed nothing leaves the stale items for the next one.
     if (this.#lowered) {
       this.#raiseLimit();
     }
     if (failure !== undefined) {
-      if (entry.undo > 0) {
+      if (isAutomation) {
+        if (beforeFrontiers !== undefined && doc.cmpWithFrontiers(beforeFrontiers) !== 0) {
+          doc.revertTo(beforeFrontiers);
+          doc.commit({ origin: AUTOMATION_ROLLBACK });
+        }
+      } else if (entry.undo > 0) {
         this.#invert(entry, "undo");
         this.#manager.clearRedo();
         this.#redoStack.length = 0;
       }
       throw failure.error;
     }
-    if (entry.undo > 0) {
+    if (!isAutomation && entry.undo > 0) {
       if (
         this.#groupToken !== undefined &&
         this.#groupEntry !== undefined &&

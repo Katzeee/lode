@@ -57,6 +57,7 @@ export { dateInsert, inlineDates } from "./store/text.ts";
 export type { ChangeChannel, NodeChanges } from "./store/dependencies.ts";
 export { newDocId, type DocId } from "./store/doc-id.ts";
 export type { NodeId } from "./store/node-id.ts";
+export type { CommandOrigin } from "./store/origins.ts";
 export type { NodeViewItems, ViewItem } from "./views/reads.ts";
 export {
   DEFAULT_SUPERTAG_SEARCH_VIEW,

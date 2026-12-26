@@ -295,3 +295,115 @@ test("beginUndoGroup coalesces multiple commands and created nodes into one undo
   history(r!).undo();
   deepStrictEqual(nameString(r!, H), "NEW");
 });
+
+test("automation writes are excluded from canUndo/topUndoValue and survive interleaved interactive Undo/Redo", () => {
+  const [r] = replicas([{ name: "H" }]);
+  // Pure automation write (including allocation, nameBase seed, text style, listing) creates no undo step.
+  history(r!).command((writer) => {
+    writer.create([child("D", "H", { nameBase: [{ insert: "AutoBase" }] })]);
+    const name = writableName(r!, D);
+    name.insert(name.length, "!");
+    name.mark({ start: 0, end: 4 }, "bold", true);
+  }, "automation");
+  deepStrictEqual([history(r!).canUndo(), r!.undo.canUndo(), r!.undo.topUndoValue()], [false, false, undefined]);
+
+  // Interleave user -> automation -> user -> undo -> automation -> redo -> undo.
+  run(r!, edit(r!, H, "U1"));
+  history(r!).command((writer) => {
+    writer.create([child("E", "H")]);
+    edit(r!, E, "AutoChild")(writer);
+  }, "automation");
+  run(r!, (writer) => {
+    writer.create([child("I", "H")]);
+    edit(r!, I, "UserChild")(writer);
+  });
+
+  // First Undo reverts UserChild only; AutoChild and D stay intact.
+  strictEqual(history(r!).undo(), true);
+  deepStrictEqual(
+    [
+      isPresent(r!, I),
+      isPresent(r!, E),
+      isPresent(r!, D),
+      nameString(r!, E),
+      nameString(r!, D),
+      listedNodes(r!, trash),
+    ],
+    [false, true, true, "AutoChild", "AutoBase!", [I]],
+  );
+  // Automation while redo stack is non-empty keeps redo available and leaves topUndoValue/canUndo consistent.
+  history(r!).command(edit(r!, E, "+"), "automation");
+  deepStrictEqual([history(r!).canRedo(), history(r!).canUndo()], [true, true]);
+  strictEqual(history(r!).redo(), true);
+  deepStrictEqual([isPresent(r!, I), nameString(r!, E)], [true, "AutoChild+"]);
+
+  // Undoing all interactive commands leaves all automation writes intact.
+  strictEqual(history(r!).undo(), true);
+  strictEqual(history(r!).undo(), true);
+  strictEqual(history(r!).canUndo(), false);
+  strictEqual(r!.undo.canUndo(), false);
+  strictEqual(r!.undo.topUndoValue(), undefined);
+  deepStrictEqual(
+    [nameString(r!, H), isPresent(r!, D), nameString(r!, D), isPresent(r!, E), nameString(r!, E), isPresent(r!, I)],
+    ["", true, "AutoBase!", true, "AutoChild+", false],
+  );
+});
+
+for (const allocating of [false, true]) {
+  test(`an automation command throwing ${allocating ? "after" : "before"} allocation leaves no partial writes and preserves interactive Undo/Redo`, () => {
+    const [r] = replicas([{ name: "H" }]);
+    run(r!, edit(r!, H, "user-kept"));
+    run(r!, edit(r!, H, "-temp"));
+    strictEqual(history(r!).undo(), true);
+    deepStrictEqual([nameString(r!, H), history(r!).canUndo(), history(r!).canRedo()], ["user-kept", true, true]);
+
+    throws(
+      () =>
+        history(r!).command((writer) => {
+          edit(r!, H, "-partial")(writer);
+          if (allocating) {
+            writer.create([child("X", "H", { nameBase: [{ insert: "Temp" }] })]);
+            edit(r!, X, "!")(writer);
+          }
+          throw new Error("automation boom");
+        }, "automation"),
+      /automation boom/,
+    );
+
+    deepStrictEqual(
+      [
+        nameString(r!, H),
+        r!.store.has(X),
+        isPresent(r!, X),
+        listedNodes(r!, H),
+        listedNodes(r!, trash),
+        r!.store.doc.getPendingTxnLength(),
+        history(r!).canUndo(),
+        history(r!).canRedo(),
+      ],
+      ["user-kept", false, false, [], [], 0, true, true],
+    );
+    // Existing interactive redo and undo still work after the rolled-back automation failure.
+    strictEqual(history(r!).redo(), true);
+    strictEqual(nameString(r!, H), "user-kept-temp");
+    strictEqual(history(r!).undo(), true);
+    strictEqual(history(r!).undo(), true);
+    strictEqual(nameString(r!, H), "");
+  });
+}
+
+test("remote imports are not undone by local Undo and automation preserves capacity eviction and undo groups", () => {
+  const [a, b] = replicas([{ name: "H" }]);
+  run(a!, edit(a!, H, "local"));
+  run(b!, (writer) => {
+    writer.create([child("R", "H")]);
+    edit(b!, R, "remote")(writer);
+  });
+  sync(a!, b!);
+  history(a!).command(edit(a!, R, "+auto"), "automation");
+  strictEqual(history(a!).undo(), true);
+  deepStrictEqual(
+    [nameString(a!, H), isPresent(a!, R), nameString(a!, R), history(a!).canUndo()],
+    ["", true, "remote+auto", false],
+  );
+});

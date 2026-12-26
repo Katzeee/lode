@@ -14,7 +14,6 @@ import {
 import type { CommandId } from "../store/command-id.ts";
 import { real, support } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { COMMAND } from "../store/origins.ts";
 import { makeReal } from "./presence.ts";
 
 /**
@@ -103,7 +102,7 @@ export function createWriter(
       for (const id of existing) {
         writer.touch(id);
       }
-      store.doc.commit({ origin: COMMAND });
+      store.doc.commit({ origin: store.commandOrigin });
       allocate(store, command, nodes, relations);
       for (const id of own) {
         created.push(id);
@@ -143,7 +142,7 @@ export function createWriter(
       for (const id of existing) {
         writer.touch(id);
       }
-      store.doc.commit({ origin: COMMAND });
+      store.doc.commit({ origin: store.commandOrigin });
       establish(store, command, facts);
     },
   };
