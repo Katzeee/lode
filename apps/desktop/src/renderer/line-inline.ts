@@ -1,6 +1,7 @@
 // Purpose: Extracts inline mention and date anchor positions and canonical day ISO dates from outline name runs.
 
-import { findOrCreateJournalPart, type NodeAddress, type OutlineNameRun, type Workspace } from "@lode/core";
+import type { NodeAddress, OutlineNameRun } from "@lode/core/client";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 
 export type InlineMentionItem = Readonly<{
   offset: number;
@@ -57,7 +58,7 @@ export function openInlineMention(
 }
 
 export function openInlineDate(
-  replica: Workspace,
+  replica: EditorWorkspace,
   runs: readonly OutlineNameRun[],
   offset: number,
   closing: boolean,
@@ -69,6 +70,10 @@ export function openInlineDate(
   const raw = inlineDateItems(runs).find((entry) => entry.offset === offset)?.date;
   const dayIso = raw === undefined ? undefined : inlineDateDayIso(raw);
   if (dayIso !== undefined) {
-    onOpenNode(replica.execute(findOrCreateJournalPart, dayIso, "day"));
+    void replica.dispatch({ kind: "findOrCreateJournalPart", date: dayIso, granularity: "day" }).then((node) => {
+      if (node !== undefined) {
+        onOpenNode(node);
+      }
+    });
   }
 }

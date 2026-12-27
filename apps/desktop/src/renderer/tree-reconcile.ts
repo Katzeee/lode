@@ -1,4 +1,4 @@
-// Purpose: Preserves referential identity of unchanged TreeRow subtrees across re-reads via pure structural comparison.
+// Purpose: Preserves referential identity of unchanged TreeRow subtrees across subscription patches via pure structural comparison.
 
 import {
   sameAddress,
@@ -6,14 +6,15 @@ import {
   type NodeAddress,
   type NodeViewItems,
   type OutlineRow,
-  type Workspace,
-} from "@lode/core";
+} from "@lode/core/client";
+import type { EditorRowReadState } from "@lode/daemon/editor-contract";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { HiddenFieldItem } from "./hidden-fields-state.ts";
 import { sameRuns } from "./line-editor-events.ts";
 import type { TreeRow } from "./workspace-helpers.ts";
 
 export type ReconcileCache = {
-  replica: Workspace;
+  workspace: EditorWorkspace;
   byPathKey: Map<string, TreeRow>;
 };
 
@@ -126,6 +127,10 @@ function sameSearchList(a: TreeRow["searchList"], b: TreeRow["searchList"]): boo
   );
 }
 
+function sameRowState(a: EditorRowReadState, b: EditorRowReadState): boolean {
+  return a === b || JSON.stringify(a) === JSON.stringify(b);
+}
+
 function sameChildren(a: readonly TreeRow[], b: readonly TreeRow[]): boolean {
   if (a.length !== b.length) {
     return false;
@@ -159,7 +164,7 @@ function sameHiddenFields(a: readonly HiddenFieldItem[], b: readonly HiddenField
 
 /**
  * Reuses previous `TreeRow` object references whenever a tree rebuild left the row's visible
- * presentation, view items, and reconciled children identical.
+ * presentation, rowState, view items, and reconciled children identical.
  */
 export function reconcileTreeRows(
   prevByPathKey: ReadonlyMap<string, TreeRow>,
@@ -192,6 +197,7 @@ export function reconcileTreeRows(
         sameEffectiveNodeView(prev.nodeView, candidate.nodeView) &&
         sameViewItems(prev.viewItems, candidate.viewItems) &&
         sameSearchList(prev.searchList, candidate.searchList) &&
+        sameRowState(prev.rowState, candidate.rowState) &&
         sameLinePresentation(prev.line, candidate.line) &&
         sameHiddenFields(prev.hiddenFields, candidate.hiddenFields) &&
         sameChildren(prev.children, candidate.children)
@@ -218,10 +224,10 @@ export function reconcileTreeRows(
   return { roots: nextRoots, visible, byPathKey };
 }
 
-/** Reconciles `built` against the previous snapshot for the same workspace replica. */
+/** Reconciles `built` against the previous snapshot for the same EditorWorkspace client. */
 export function applyTreeReconcile(
   cacheRef: { current: ReconcileCache | undefined },
-  replica: Workspace,
+  workspace: EditorWorkspace,
   built: {
     roots: TreeRow[];
     hiddenRoots: readonly HiddenFieldItem[];
@@ -235,9 +241,9 @@ export function applyTreeReconcile(
   showsChildInput: boolean;
 } {
   const prev = cacheRef.current;
-  if (prev !== undefined && prev.replica === replica) {
+  if (prev !== undefined && prev.workspace === workspace) {
     const reconciled = reconcileTreeRows(prev.byPathKey, built.roots);
-    cacheRef.current = { replica, byPathKey: reconciled.byPathKey };
+    cacheRef.current = { workspace, byPathKey: reconciled.byPathKey };
     return {
       roots: reconciled.roots,
       hiddenRoots: built.hiddenRoots,
@@ -246,7 +252,7 @@ export function applyTreeReconcile(
     };
   }
   cacheRef.current = {
-    replica,
+    workspace,
     byPathKey: new Map(built.visible.map((row) => [row.pathKey, row])),
   };
   return built;

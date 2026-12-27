@@ -1,7 +1,8 @@
 // Purpose: Executes Pane-scoped interactive vertical, horizontal, and Tab/Shift+Tab navigation against PaneNavigationModel while maintaining sticky lane and goal-column state.
 
-import { create, type NodeAddress, type Workspace } from "@lode/core";
+import type { NodeAddress } from "@lode/core/client";
 import { writeCopiedRows } from "./clipboard.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { LineRange } from "./line-editor.tsx";
 import { hasSelection, pruneSelection, resolveTopLevelRows, type OutlineSelection } from "./outline-selection.ts";
 import {
@@ -19,7 +20,7 @@ import { compareDomOrder } from "./pane-focus-scope.ts";
 import type { PaneSelectionOptions, RegisteredPaneView } from "./pane-rows-target.ts";
 import { selectAllInPane, stepPaneSelection } from "./pane-selection-range.ts";
 import { lastGraphemeStartBefore } from "./vim-surface.ts";
-import { extendPath, pathKeyOf, plainText, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, type TreeRow } from "./workspace-helpers.ts";
 
 export function buildPaneNavRuntime(
   args: Readonly<{
@@ -55,7 +56,6 @@ export function buildPaneNavRuntime(
 }
 
 export function stepPaneSelectionWithCaret(
-  replica: Workspace,
   model: PaneNavigationModel,
   currentSelection: OutlineSelection,
   fallbackPathKey: string,
@@ -65,7 +65,7 @@ export function stepPaneSelectionWithCaret(
     currentSelection,
     model.all.map((entry) => entry.row),
   );
-  const next = stepPaneSelection(replica, before, model, fallbackPathKey, direction);
+  const next = stepPaneSelection(before, model, fallbackPathKey, direction);
   window.getSelection()?.removeAllRanges();
   if (next === before) {
     return {};
@@ -151,7 +151,7 @@ export function buildOrderedPaneModel(
 }
 
 export function copySelectedPaneRows(
-  replica: Workspace,
+  replica: EditorWorkspace,
   model: PaneNavigationModel,
   selection: OutlineSelection,
   event: ClipboardEvent,
@@ -162,7 +162,7 @@ export function copySelectedPaneRows(
 }
 
 export type PaneNavigationRuntime = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   closing: boolean;
   isTrashRoot: boolean;
   isVimNormal: boolean;
@@ -202,7 +202,7 @@ export function runPaneVerticalNavigation(
   }
   const lane = rt.getNavLane() ?? laneOfPaneSite(rt.model, fromPathKey) ?? { kind: "spine" };
   rt.setNavLane(lane);
-  const target = resolvePaneVerticalTarget(rt.replica, rt.model, fromPathKey, direction, {
+  const target = resolvePaneVerticalTarget(rt.model, fromPathKey, direction, {
     lane,
     exitTable: true,
     includeAuxSpine: true,
@@ -281,13 +281,21 @@ export function runPaneTabNavigation(
     return true;
   }
   const { hostRow } = resolution;
-  const firstValue =
-    rt.replica.readOutline(hostRow.line.node).rows[0]?.node ?? rt.replica.execute(create, hostRow.line.node);
-  if (firstValue !== undefined) {
-    const valuePath = pathKeyOf(extendPath(hostRow.path, stableAddressKey(rt.replica, firstValue)));
+  const existingKey = hostRow.rowState.horizontalValueKeys?.[0];
+  if (existingKey !== undefined) {
+    const valuePath = pathKeyOf(extendPath(hostRow.path, existingKey));
     rt.setNavLane({ kind: "field-value" });
     rt.setFocusedPathKey(valuePath);
-    rt.directFocus(firstValue, 0, undefined, valuePath);
+    rt.focusPath(valuePath, 0);
+    return true;
   }
+  void rt.replica.dispatch({ kind: "create", parent: hostRow.line.node }).then((created) => {
+    if (created !== undefined) {
+      const valuePath = pathKeyOf(extendPath(hostRow.path, created.key));
+      rt.setNavLane({ kind: "field-value" });
+      rt.setFocusedPathKey(valuePath);
+      rt.directFocus(created.node, 0, undefined, valuePath);
+    }
+  });
   return true;
 }

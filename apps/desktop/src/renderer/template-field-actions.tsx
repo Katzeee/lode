@@ -1,6 +1,7 @@
 // Purpose: Renders the shared New field + Insert existing field footer bar for Default content and Optional fields Outliners.
 
-import { FIELD_DATA_TYPES, type FieldDataType, type NodeId, type Workspace } from "@lode/core";
+import { FIELD_DATA_TYPES, type FieldDataType, type NodeId } from "@lode/core/client";
+import type { EditorPickerNodeData } from "@lode/daemon/editor-contract";
 import { Button, Flex, Icon, PickerPopover } from "@cairn/ui";
 import { ChevronDown, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -8,16 +9,14 @@ import { fieldDataTypeIcon, fieldDataTypeLabel } from "./field-helpers.ts";
 import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 
 type TemplateFieldActionsProps = Readonly<{
-  replica: Workspace;
-  existingFieldIds: readonly NodeId[];
+  existingFields: readonly EditorPickerNodeData[];
   closing: boolean;
   onCreateField: (dataType: FieldDataType) => void;
   onInsertExistingField: (fieldId: NodeId) => void;
 }>;
 
 export function TemplateFieldActions({
-  replica,
-  existingFieldIds,
+  existingFields,
   closing,
   onCreateField,
   onInsertExistingField,
@@ -30,8 +29,8 @@ export function TemplateFieldActions({
     leading: <Icon glyph={fieldDataTypeIcon(dataType)} size="xs" />,
   }));
 
-  const existingFieldItems: readonly NodePickerSuggestionItem[] = existingFieldIds.map((fieldId) =>
-    buildNodePickerItem(replica, fieldId, t, { showFieldMeta: true }),
+  const existingFieldItems: readonly NodePickerSuggestionItem[] = existingFields.map((entry) =>
+    buildNodePickerItem(entry, t, { showFieldMeta: true }),
   );
 
   return (

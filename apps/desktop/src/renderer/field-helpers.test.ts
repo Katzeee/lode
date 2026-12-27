@@ -26,16 +26,19 @@ import {
   toggleCheckboxField,
   type NodeAddress,
 } from "@lode/core";
+import { buildPickerNodeData, executeEditorQuery } from "@lode/daemon/editor-runtime";
 import { createTranslator } from "../i18n/index.ts";
 import { createPinFor } from "./commands/pin.ts";
 import { executeRegistryCommand, resolveCommandLineItems } from "./commands/registry.ts";
 import { buildPageHeaderTarget } from "./commands/targets.ts";
 import {
+  buildCommandTargetMetaQuery,
   GLOBAL_COMMAND_TARGET,
   type CommandContext,
   type CommandTarget,
   type HiddenFieldCommands,
 } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import {
   canTriggerBecomeTuple,
   canTriggerDraftBecomeTuple,
@@ -58,20 +61,13 @@ import { DEFAULT_DESKTOP_KEYMAP } from "./keybindings.ts";
 import { createLineEditorFocusTarget, type LineAction } from "./line-shortcuts.ts";
 import { DesktopVimHost } from "./vim-host.ts";
 import { buildNodePickerItem, filterAndRankNodePickerItems, matchesNodePickerQuery } from "./node-picker-data.ts";
-import { collectDiscoverableFields, viewToolbarCapabilities } from "./node-view-helpers.ts";
+import { viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
+import { buildTestOutlineTree, createTestEditorWorkspace } from "./test-editor-transport.ts";
 import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import { readUiPreferences, resetUiPreferences } from "./ui-preferences.ts";
 import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
-import {
-  buildOutlineTree,
-  pathKeyOf,
-  plainText,
-  runsTextLength,
-  stableAddressKey,
-  type NodePath,
-  type TreeRow,
-} from "./workspace-helpers.ts";
+import { pathKeyOf, plainText, runsTextLength, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 function rowTarget(
   root: NodeAddress,
@@ -120,12 +116,16 @@ function rowTarget(
   };
 }
 
-function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}): CommandContext {
-  return {
-    replica,
+function makeContext(
+  workspace: Workspace,
+  editor: EditorWorkspace,
+  overrides: Partial<CommandContext> = {},
+): CommandContext {
+  const base: CommandContext = {
+    replica: editor,
     closing: false,
     target: GLOBAL_COMMAND_TARGET,
-    pinFor: createPinFor(replica),
+    pinFor: createPinFor(editor, workspace.readNavigation("pinned")),
     toolbar: {
       isVisible: (_key, fallback) => fallback,
       openPanelFor: () => null,
@@ -157,9 +157,14 @@ function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}
     t: createTranslator("en"),
     ...overrides,
   };
+  if (base.meta !== undefined) {
+    return base;
+  }
+  const q = buildCommandTargetMetaQuery(base);
+  return q === undefined ? base : { ...base, meta: executeEditorQuery(workspace, q) };
 }
 
-test("horizontal tuples stay unexpanded in buildOutlineTree while vertical tuples expose children", () => {
+test("horizontal tuples stay unexpanded in buildTestOutlineTree while vertical tuples expose children", () => {
   const replica = Workspace.create(1n, { name: "TupleTreeTest" });
   try {
     const parent = replica.execute(create, replica.system.home)!;
@@ -167,14 +172,14 @@ test("horizontal tuples stay unexpanded in buildOutlineTree while vertical tuple
     const leaf = replica.execute(create, parent)!;
     const tuple = replica.execute(becomeTuple, { parent, node: leaf }, { name: "Status" }, "Active")!;
 
-    const horizontal = buildOutlineTree(replica, parent, new Map());
+    const horizontal = buildTestOutlineTree(replica, parent);
     strictEqual(horizontal.roots.length, 1);
     strictEqual(horizontal.roots[0]!.canExpand, false);
     strictEqual(horizontal.roots[0]!.expanded, false);
     strictEqual(horizontal.roots[0]!.children.length, 0);
 
     ok(replica.execute(setTupleVertical, tuple, true));
-    const vertical = buildOutlineTree(replica, parent, new Map());
+    const vertical = buildTestOutlineTree(replica, parent);
     strictEqual(vertical.roots[0]!.canExpand, true);
     strictEqual(vertical.roots[0]!.expanded, true);
     strictEqual(vertical.roots[0]!.children.length, 1);
@@ -183,8 +188,8 @@ test("horizontal tuples stay unexpanded in buildOutlineTree while vertical tuple
   }
 });
 
-test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve reveal across materialization/edits, and invalidate reconciled rows", () => {
-  const replica = Workspace.create(1n, { name: "HiddenFieldsUnifiedTest" });
+test("HiddenFieldsController and buildTestOutlineTree unify visible rows, preserve reveal across materialization/edits, and invalidate reconciled rows", () => {
+  const { workspace: replica, editor, buildTree, close } = createTestEditorWorkspace("HiddenFieldsUnifiedTest");
   try {
     const tag = replica.execute(createSupertag, "Task");
     const notesLeaf = replica.execute(create, tag)!;
@@ -217,8 +222,8 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     // and omitted from `visible`, while `Daily notes` and empty `Scratch` stay visible.
     const step1 = applyTreeReconcile(
       cacheRef,
-      replica,
-      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
+      editor,
+      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
     );
     const instRow1 = step1.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
@@ -242,8 +247,8 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     replica.execute(editText, scratchVal, [{ insert: "Draft" }]);
     const step2 = applyTreeReconcile(
       cacheRef,
-      replica,
-      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
+      editor,
+      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
     );
     const instRow2 = step2.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
@@ -256,8 +261,8 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     ok(controller.showField(instRow2.pathKey, notesItem.fieldKey));
     const step3 = applyTreeReconcile(
       cacheRef,
-      replica,
-      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
+      editor,
+      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
     );
     const instRow3 = step3.roots.find((row) => row.line.node === inst)!;
     ok(instRow3 !== instRow2);
@@ -276,8 +281,8 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     replica.execute(editText, projectedNotesVal, [{ insert: "Important" }]);
     const step4 = applyTreeReconcile(
       cacheRef,
-      replica,
-      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
+      editor,
+      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
     );
     const instRow4 = step4.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
@@ -286,11 +291,11 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     );
 
     // `Reset hide field state` re-evaluates rules from scratch: `Scratch` (now non-empty) hides, `Notes` (non-default) stays visible.
-    ok(controller.setHideFieldState(replica, inst, instRow4.pathKey, "reset"));
+    ok(controller.setHideFieldState(instRow4.pathKey, "reset"));
     const step5 = applyTreeReconcile(
       cacheRef,
-      replica,
-      buildOutlineTree(replica, replica.system.home, expanded, { hiddenFields: controller }),
+      editor,
+      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
     );
     const instRow5 = step5.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
@@ -303,17 +308,17 @@ test("HiddenFieldsController and buildOutlineTree unify visible rows, preserve r
     );
 
     // Supertag template never hides its own direct fields.
-    const tagTree = buildOutlineTree(replica, tag, new Map(), { hiddenFields: controller });
+    const tagTree = buildTree(tag, { hiddenFields: controller });
     strictEqual(tagTree.hiddenRoots.length, 0);
     strictEqual(tagTree.roots.length, 2);
   } finally {
-    replica.close();
+    close();
   }
 });
 
 test("hidden-field Command Registry commands align with reference visibility actions and collapseHiddenFields preference", () => {
   resetUiPreferences();
-  const replica = Workspace.create(1n, { name: "HiddenFieldCommandsTest" });
+  const { workspace: replica, editor, buildTree, close } = createTestEditorWorkspace("HiddenFieldCommandsTest");
   try {
     strictEqual(readUiPreferences().collapseHiddenFields, false);
 
@@ -333,21 +338,18 @@ test("hidden-field Command Registry commands align with reference visibility act
     ok(replica.execute(addTag, [inst], tag));
 
     const controller = new HiddenFieldsController();
-    const rootPath = [stableAddressKey(replica, inst)];
+    const rootPath = [replica.readStableId(inst)];
     const rootPathKey = pathKeyOf(rootPath);
-    const hiddenFieldCommands = {
-      hideField: (parentPathKey: string, fieldKey: string) => void controller.hideField(parentPathKey, fieldKey),
-      setHideFieldState: (
-        parent: NodeAddress,
-        parentPathKey: string,
-        action: "hide-all" | "show-all" | "show-non-empty" | "reset",
-      ) => void controller.setHideFieldState(replica, parent, parentPathKey, action),
-      findNearestHiddenSection: (path: readonly string[]) => controller.findNearestHiddenSection(path),
-      isHiddenSectionExpanded: (parentPathKey: string) => controller.isSectionExpanded(parentPathKey),
-      toggleHiddenSectionExpanded: (parentPathKey: string) => void controller.toggleSectionExpanded(parentPathKey),
+    const hiddenFieldCommands: HiddenFieldCommands = {
+      hideField: (parentPathKey, fieldKey) => void controller.hideField(parentPathKey, fieldKey),
+      setHideFieldState: (_parent, parentPathKey, action) => void controller.setHideFieldState(parentPathKey, action),
+      getParentMeta: (parentPathKey) => controller.getParentMeta(parentPathKey),
+      findNearestHiddenSection: (path) => controller.findNearestHiddenSection(path),
+      isHiddenSectionExpanded: (parentPathKey) => controller.isSectionExpanded(parentPathKey),
+      toggleHiddenSectionExpanded: (parentPathKey) => void controller.toggleSectionExpanded(parentPathKey),
     };
 
-    const buildInst = () => buildOutlineTree(replica, inst, new Map(), { rootPath, hiddenFields: controller });
+    const buildInst = () => buildTree(inst, { rootPath, hiddenFields: controller });
     let tree = buildInst();
     deepStrictEqual(
       tree.roots.map((r) => plainText(r.line.name)),
@@ -358,7 +360,7 @@ test("hidden-field Command Registry commands align with reference visibility act
       ["EmptyField"],
     );
 
-    const headerCtx = makeContext(replica, {
+    const headerCtx = makeContext(replica, editor, {
       target: buildPageHeaderTarget({
         node: inst,
         nodePath: rootPath,
@@ -379,7 +381,7 @@ test("hidden-field Command Registry commands align with reference visibility act
     strictEqual(controller.isSectionExpanded(rootPathKey), true);
 
     // `Hide field` on visible tuple row `FilledField` hides it under `inst`.
-    const rowCtx = makeContext(replica, {
+    const rowCtx = makeContext(replica, editor, {
       target: rowTarget(inst, tree.roots[0], { rootPath, hiddenFields: hiddenFieldCommands }),
     });
     ok(executeRegistryCommand("field.hide", rowCtx));
@@ -418,29 +420,44 @@ test("hidden-field Command Registry commands align with reference visibility act
     const directDef = replica.readOutline(untagged).rows.find((r) => r.node === directTuple)!.definition!;
     ok(replica.execute(configureField, directDef, { hideField: "always" }));
     const directCtrl = new HiddenFieldsController();
-    const untaggedPath = [stableAddressKey(replica, untagged)];
-    const untaggedTree1 = buildOutlineTree(replica, untagged, new Map(), {
+    const untaggedPath = [replica.readStableId(untagged)];
+    const untaggedTree1 = buildTree(untagged, {
       rootPath: untaggedPath,
       hiddenFields: directCtrl,
     });
     strictEqual(untaggedTree1.hiddenRoots.length, 1);
     ok(directCtrl.showField(pathKeyOf(untaggedPath), untaggedTree1.hiddenRoots[0]!.fieldKey));
-    const untaggedTree2 = buildOutlineTree(replica, untagged, new Map(), {
+    const untaggedTree2 = buildTree(untagged, {
       rootPath: untaggedPath,
       hiddenFields: directCtrl,
     });
     strictEqual(untaggedTree2.roots.length, 1);
-    strictEqual(canHideFieldRow(replica, untagged, untaggedTree2.roots[0]!.line), false);
-    const directRowCtx = makeContext(replica, {
+    strictEqual(
+      canHideFieldRow(
+        directCtrl.getParentMeta(pathKeyOf(untaggedPath)),
+        untaggedTree2.roots[0]!.key,
+        untaggedTree2.roots[0]!.line,
+      ),
+      false,
+    );
+    const directHiddenCommands: HiddenFieldCommands = {
+      hideField: (parentPathKey, fieldKey) => void directCtrl.hideField(parentPathKey, fieldKey),
+      setHideFieldState: (_parent, parentPathKey, action) => void directCtrl.setHideFieldState(parentPathKey, action),
+      getParentMeta: (parentPathKey) => directCtrl.getParentMeta(parentPathKey),
+      findNearestHiddenSection: (path) => directCtrl.findNearestHiddenSection(path),
+      isHiddenSectionExpanded: (parentPathKey) => directCtrl.isSectionExpanded(parentPathKey),
+      toggleHiddenSectionExpanded: (parentPathKey) => void directCtrl.toggleSectionExpanded(parentPathKey),
+    };
+    const directRowCtx = makeContext(replica, editor, {
       target: rowTarget(untagged, untaggedTree2.roots[0], {
         rootPath: untaggedPath,
-        hiddenFields: hiddenFieldCommands,
+        hiddenFields: directHiddenCommands,
       }),
     });
     strictEqual(executeRegistryCommand("field.hide", directRowCtx), false);
   } finally {
     resetUiPreferences();
-    replica.close();
+    close();
   }
 });
 
@@ -460,17 +477,17 @@ test("non-outline rootTupleMode splits host own fields from view rows, and filte
     replica.execute(editText, itemC, [{ insert: "RowItem" }]);
 
     const controller = new HiddenFieldsController();
-    const hostPath = [stableAddressKey(replica, host)];
+    const hostPath = [replica.readStableId(host)];
     const hostPathKey = pathKeyOf(hostPath);
 
     // #1: Non-outline wrapper (`rootTupleMode: "only"`) surfaces hidden FieldA and visible FieldB;
     // collection body (`rootTupleMode: "exclude"`) renders only RowItem without clobbering `findNearestHiddenSection`.
-    const ownFields = buildOutlineTree(replica, host, new Map(), {
+    const ownFields = buildTestOutlineTree(replica, host, {
       rootPath: hostPath,
       hiddenFields: controller,
       rootTupleMode: "only",
     });
-    const tableBody = buildOutlineTree(replica, host, new Map(), {
+    const tableBody = buildTestOutlineTree(replica, host, {
       rootPath: hostPath,
       hiddenFields: controller,
       rootTupleMode: "exclude",
@@ -493,13 +510,14 @@ test("non-outline rootTupleMode splits host own fields from view rows, and filte
     // #3: Reveal direct FieldA (`always`), simulate a filter round-trip omitting FieldA, then restore all rows -> FieldA stays revealed!
     const fieldAKey = ownFields.hiddenRoots[0]!.fieldKey;
     ok(controller.showField(hostPathKey, fieldAKey));
-    const allHostRows = replica.readOutline(host).rows;
-    const filteredOnlyB = allHostRows.filter((row) => plainText(row.name) === "FieldB");
-    controller.partitionLines(replica, host, hostPath, filteredOnlyB);
-    const restored = controller.partitionLines(replica, host, hostPath, allHostRows);
+    const allHostData = buildTestOutlineTree(replica, host, { rootPath: hostPath }).data;
+    const hideMeta = allHostData.hideMetaByParentPath[hostPathKey]!;
+    const filteredOnlyB = allHostData.roots.filter((row) => plainText(row.line.name) === "FieldB");
+    controller.partitionRows(hostPath, filteredOnlyB, hideMeta);
+    const restored = controller.partitionRows(hostPath, allHostData.roots, hideMeta);
     strictEqual(restored.hiddenItems.length, 0);
     deepStrictEqual(
-      restored.visibleLines.map((r) => plainText(r.name)),
+      restored.visibleRows.map((r) => plainText(r.line.name)),
       ["FieldA", "FieldB", "RowItem"],
     );
 
@@ -508,26 +526,26 @@ test("non-outline rootTupleMode splits host own fields from view rows, and filte
     const phaseTplLeaf = replica.execute(create, phaseTag)!;
     replica.execute(becomeTuple, { parent: phaseTag, node: phaseTplLeaf }, { id: storedNode(defA) }, "");
     ok(replica.execute(addTag, [host], phaseTag));
-    controller.partitionLines(replica, host, hostPath, replica.readOutline(host).rows);
+    buildTestOutlineTree(replica, host, { rootPath: hostPath, hiddenFields: controller });
     ok(replica.execute(removeTag, [host], phaseTag));
-    const afterTagRoundTrip = controller.partitionLines(replica, host, hostPath, replica.readOutline(host).rows);
-    strictEqual(afterTagRoundTrip.hiddenItems.length, 0);
+    const afterTagRoundTrip = buildTestOutlineTree(replica, host, { rootPath: hostPath, hiddenFields: controller });
+    strictEqual(afterTagRoundTrip.hiddenRoots.length, 0);
     deepStrictEqual(
-      afterTagRoundTrip.visibleLines.map((r) => plainText(r.name)),
+      afterTagRoundTrip.roots.map((r) => plainText(r.line.name)),
       ["FieldA", "FieldB", "RowItem"],
     );
 
     // Actually deleting FieldA from host prunes its tracked state cleanly.
     ok(replica.execute(deleteOccurrence, { parent: host, node: tupleA }));
-    const afterDelete = controller.partitionLines(replica, host, hostPath, replica.readOutline(host).rows);
-    strictEqual(afterDelete.hiddenItems.length, 0);
+    const afterDelete = buildTestOutlineTree(replica, host, { rootPath: hostPath, hiddenFields: controller });
+    strictEqual(afterDelete.hiddenRoots.length, 0);
     strictEqual(controller.getHiddenKeys(hostPathKey).has(fieldAKey), false);
   } finally {
     replica.close();
   }
 });
 
-test("collectDiscoverableFields lists only Schema-published fields so Make discoverable feeds Insert existing field", () => {
+test("supertagConfigure discoverableFieldItems lists only Schema-published fields so Make discoverable feeds Insert existing field", () => {
   const replica = Workspace.create(1n, { name: "DiscoverableFieldsTest" });
   try {
     const tag = replica.execute(createSupertag, "Task");
@@ -536,10 +554,15 @@ test("collectDiscoverableFields lists only Schema-published fields so Make disco
     const fieldDef = replica.readOutline(tag).rows[0]!.definition!;
 
     // Local private field is excluded until published to Schema
-    deepStrictEqual(collectDiscoverableFields(replica), []);
+    deepStrictEqual(executeEditorQuery(replica, { kind: "supertagConfigure", node: tag }).discoverableFieldItems, []);
 
     ok(replica.execute(makeFieldDiscoverable, fieldDef));
-    deepStrictEqual(collectDiscoverableFields(replica), [fieldDef]);
+    deepStrictEqual(
+      executeEditorQuery(replica, { kind: "supertagConfigure", node: tag }).discoverableFieldItems.map(
+        (item) => item.node,
+      ),
+      [fieldDef],
+    );
   } finally {
     replica.close();
   }
@@ -554,7 +577,7 @@ test("canTriggerBecomeTuple allows empty ordinary leaves and blocks non-empty, t
     const tupleLeaf = replica.execute(create, replica.system.home)!;
     replica.execute(becomeTuple, { parent: replica.system.home, node: tupleLeaf }, { name: "Priority" }, "High");
 
-    const tree = buildOutlineTree(replica, replica.system.home, new Map());
+    const tree = buildTestOutlineTree(replica, replica.system.home);
     const [emptyRow, namedRow, tupleRow] = tree.roots;
     ok(emptyRow !== undefined && namedRow !== undefined && tupleRow !== undefined);
     strictEqual(canTriggerBecomeTuple(emptyRow, false, false), true);
@@ -567,14 +590,16 @@ test("canTriggerBecomeTuple allows empty ordinary leaves and blocks non-empty, t
     // Collapsed empty row with an empty child allows `>`; expanding it or naming its child blocks `>`.
     const parentWithEmpty = replica.execute(create, replica.system.home)!;
     const emptyChild = replica.execute(create, parentWithEmpty)!;
-    const collapsedTree = buildOutlineTree(replica, replica.system.home, new Map());
+    const collapsedTree = buildTestOutlineTree(replica, replica.system.home);
     const collapsedRow = collapsedTree.roots.find((row) => row.line.node === parentWithEmpty)!;
     strictEqual(canTriggerBecomeTuple(collapsedRow, false, false), true);
-    const expandedTree = buildOutlineTree(replica, replica.system.home, new Map([[collapsedRow.pathKey, true]]));
+    const expandedTree = buildTestOutlineTree(replica, replica.system.home, {
+      expanded: new Map([[collapsedRow.pathKey, true]]),
+    });
     const expandedRow = expandedTree.roots.find((row) => row.line.node === parentWithEmpty)!;
     strictEqual(canTriggerBecomeTuple(expandedRow, false, false), false);
     replica.execute(editText, emptyChild, [{ insert: "NonEmpty" }]);
-    const namedChildTree = buildOutlineTree(replica, replica.system.home, new Map());
+    const namedChildTree = buildTestOutlineTree(replica, replica.system.home);
     const namedChildRow = namedChildTree.roots.find((row) => row.line.node === parentWithEmpty)!;
     strictEqual(canTriggerBecomeTuple(namedChildRow, false, false), false);
 
@@ -586,20 +611,35 @@ test("canTriggerBecomeTuple allows empty ordinary leaves and blocks non-empty, t
     const inst = replica.execute(create, replica.system.home)!;
     replica.execute(addTag, [inst], tag);
     const projectedSection = replica.readOutline(inst).rows[0]!.node;
-    const sectionTree = buildOutlineTree(replica, projectedSection, new Map());
+    const sectionTree = buildTestOutlineTree(replica, projectedSection);
     ok(sectionTree.roots[0] !== undefined);
     strictEqual(canTriggerBecomeTuple(sectionTree.roots[0], false, false), true);
 
     // Draft placeholder guard matches reference `ALLOW_IF_GHOST_NODE` (allows outline & projected parents; blocks table/trash/search).
     const searchNode = replica.execute(create, replica.system.home)!;
     replica.execute(convertToSearch, { parent: replica.system.home, node: searchNode }, [], "Search");
-    strictEqual(canTriggerDraftBecomeTuple(replica, replica.system.home, { inTable: false, isTrashRoot: false }), true);
-    strictEqual(canTriggerDraftBecomeTuple(replica, projectedSection, { inTable: false, isTrashRoot: false }), true);
-    strictEqual(canTriggerDraftBecomeTuple(replica, replica.system.home, { inTable: true, isTrashRoot: false }), false);
-    strictEqual(canTriggerDraftBecomeTuple(replica, replica.system.home, { inTable: false, isTrashRoot: true }), false);
-    strictEqual(canTriggerDraftBecomeTuple(replica, searchNode, { inTable: false, isTrashRoot: false }), false);
     strictEqual(
-      canTriggerDraftBecomeTuple(replica, replica.system.home, {
+      canTriggerDraftBecomeTuple(replica.readNodeHeader(replica.system.home), { inTable: false, isTrashRoot: false }),
+      true,
+    );
+    strictEqual(
+      canTriggerDraftBecomeTuple(replica.readNodeHeader(projectedSection), { inTable: false, isTrashRoot: false }),
+      true,
+    );
+    strictEqual(
+      canTriggerDraftBecomeTuple(replica.readNodeHeader(replica.system.home), { inTable: true, isTrashRoot: false }),
+      false,
+    );
+    strictEqual(
+      canTriggerDraftBecomeTuple(replica.readNodeHeader(replica.system.home), { inTable: false, isTrashRoot: true }),
+      false,
+    );
+    strictEqual(
+      canTriggerDraftBecomeTuple(replica.readNodeHeader(searchNode), { inTable: false, isTrashRoot: false }),
+      false,
+    );
+    strictEqual(
+      canTriggerDraftBecomeTuple(replica.readNodeHeader(replica.system.home), {
         inTable: false,
         isTrashRoot: false,
         hasCustomDraftFactory: true,
@@ -612,7 +652,7 @@ test("canTriggerBecomeTuple allows empty ordinary leaves and blocks non-empty, t
 });
 
 test("field helpers read checkbox, date, http url values and format validation messages", () => {
-  const replica = Workspace.create(1n, { name: "FieldValueReadTest" });
+  const { workspace: replica, editor, close } = createTestEditorWorkspace("FieldValueReadTest");
   try {
     const t = createTranslator("en");
     const host = replica.execute(create, replica.system.home)!;
@@ -621,15 +661,15 @@ test("field helpers read checkbox, date, http url values and format validation m
     const cbTuple = replica.execute(becomeTuple, { parent: host, node: cbLeaf }, { name: "Approved" }, "")!;
     const cbDef = replica.readOutline(host).rows.find((row) => row.node === cbTuple)!.definition!;
     replica.execute(configureField, cbDef, { dataType: "checkbox" });
-    strictEqual(isCheckboxTupleChecked(replica, cbTuple), false);
+    strictEqual(isCheckboxTupleChecked(replica.readOutline(cbTuple), replica.system), false);
     ok(replica.execute(toggleCheckboxField, cbTuple));
-    strictEqual(isCheckboxTupleChecked(replica, cbTuple), true);
+    strictEqual(isCheckboxTupleChecked(replica.readOutline(cbTuple), replica.system), true);
 
     const dateLeaf = replica.execute(create, host)!;
     const dateTuple = replica.execute(becomeTuple, { parent: host, node: dateLeaf }, { name: "Due" }, "")!;
     const dateValue = replica.readOutline(dateTuple).rows[0]!.node;
     replica.execute(setDateValue, dateValue, "2026-12-15");
-    strictEqual(extractTupleDateIso(replica, dateTuple), "2026-12-15");
+    strictEqual(extractTupleDateIso(replica.readOutline(dateTuple)), "2026-12-15");
     const dateRuns = replica.readNodeHeader(dateValue).name;
     strictEqual(plainText(dateRuns), "2026-12-15");
     strictEqual(runsTextLength(dateRuns), 1);
@@ -641,11 +681,18 @@ test("field helpers read checkbox, date, http url values and format validation m
     // Presentation breadcrumbs hide a field definition's anonymous wrapper tuple and prefix Supertags with #.
     const taskForCrumb = replica.execute(createSupertag, "Task");
     const optField = replica.execute(createOptionalField, taskForCrumb, "DueDate")!;
+    const optPage = executeEditorQuery(replica, {
+      kind: "outlinePage",
+      root: optField.field,
+      isSchemaRoot: false,
+      isTrashRoot: false,
+    });
     const crumbs = buildPageBreadcrumbs(
-      replica,
+      replica.system,
+      optPage.homeName,
       optField.field,
-      replica.readNodeHeader(optField.field),
-      [...replica.readAncestors(optField.field)].reverse(),
+      optPage.rootHeader,
+      optPage.ancestors,
       false,
       false,
       "en",
@@ -660,11 +707,18 @@ test("field helpers read checkbox, date, http url values and format validation m
     // Option nodes under a field hide intermediate wrapper tuples and label the options container as non-clickable "Options".
     replica.execute(configureField, optField.field, { dataType: "options" });
     const todoOption = replica.execute(addFieldOption, optField.field, "Todo")!;
+    const optionPage = executeEditorQuery(replica, {
+      kind: "outlinePage",
+      root: todoOption,
+      isSchemaRoot: false,
+      isTrashRoot: false,
+    });
     const optionCrumbs = buildPageBreadcrumbs(
-      replica,
+      replica.system,
+      optionPage.homeName,
       todoOption,
-      replica.readNodeHeader(todoOption),
-      [...replica.readAncestors(todoOption)].reverse(),
+      optionPage.rootHeader,
+      optionPage.ancestors,
       false,
       false,
       "en",
@@ -679,9 +733,11 @@ test("field helpers read checkbox, date, http url values and format validation m
     ok(optionCrumbs.at(-2)?.onSelect !== undefined);
 
     // NodePickerItem preserves full node identity (Supertag chip, Field data-type/owner meta, and tagged Node).
-    const supertagItem = buildNodePickerItem(replica, taskForCrumb, t);
+    const supertagItem = buildNodePickerItem(buildPickerNodeData(replica, taskForCrumb), t);
     strictEqual(supertagItem.nodeVisual?.kind, "supertag");
-    const fieldItem = buildNodePickerItem(replica, optField.field, t, { showFieldMeta: true });
+    const fieldItem = buildNodePickerItem(buildPickerNodeData(replica, optField.field, { showFieldMeta: true }), t, {
+      showFieldMeta: true,
+    });
     strictEqual(fieldItem.nodeVisual?.kind, "field");
     strictEqual(fieldItem.nodeVisual.dataType, "options");
     ok(fieldItem.nodeVisual.meta?.includes("#Task"));
@@ -689,7 +745,7 @@ test("field helpers read checkbox, date, http url values and format validation m
     const alice = replica.execute(create, replica.system.home)!;
     replica.execute(editText, alice, [{ insert: "Alice" }]);
     replica.execute(addTag, [alice], personTag);
-    const aliceItem = buildNodePickerItem(replica, alice, t);
+    const aliceItem = buildNodePickerItem(buildPickerNodeData(replica, alice), t);
     strictEqual(aliceItem.nodeVisual?.kind, "node");
     deepStrictEqual(
       aliceItem.nodeVisual.tags.map((tag) => tag.name),
@@ -702,13 +758,13 @@ test("field helpers read checkbox, date, http url values and format validation m
     // NodePicker reuses the unified text-search kernel for Chinese pinyin, acronyms, and diacritics.
     const zhNode = replica.execute(create, replica.system.home)!;
     replica.execute(editText, zhNode, [{ insert: "创建字段" }]);
-    const zhItem = buildNodePickerItem(replica, zhNode, t);
+    const zhItem = buildNodePickerItem(buildPickerNodeData(replica, zhNode), t);
     strictEqual(matchesNodePickerQuery(zhItem, "cjzd"), true);
     strictEqual(matchesNodePickerQuery(zhItem, "chuangjian"), true);
 
     const cafeNode = replica.execute(create, replica.system.home)!;
     replica.execute(editText, cafeNode, [{ insert: "Café noir" }]);
-    const cafeItem = buildNodePickerItem(replica, cafeNode, t);
+    const cafeItem = buildNodePickerItem(buildPickerNodeData(replica, cafeNode), t);
     strictEqual(matchesNodePickerQuery(cafeItem, "cafe"), true);
     strictEqual(matchesNodePickerQuery(cafeItem, "cn"), true);
 
@@ -717,7 +773,10 @@ test("field helpers read checkbox, date, http url values and format validation m
     replica.execute(editText, codeFreeze, [{ insert: "Code Freeze" }]);
     const exactCf = replica.execute(create, replica.system.home)!;
     replica.execute(editText, exactCf, [{ insert: "CF" }]);
-    const optionItems = [buildNodePickerItem(replica, codeFreeze, t), buildNodePickerItem(replica, exactCf, t)];
+    const optionItems = [
+      buildNodePickerItem(buildPickerNodeData(replica, codeFreeze), t),
+      buildNodePickerItem(buildPickerNodeData(replica, exactCf), t),
+    ];
     deepStrictEqual(
       filterAndRankNodePickerItems(optionItems, "").map((item) => item.label),
       ["Code Freeze", "CF"],
@@ -727,7 +786,7 @@ test("field helpers read checkbox, date, http url values and format validation m
       ["CF", "Code Freeze"],
     );
 
-    strictEqual(defaultViewToolbarVisible(replica, host, replica.readNodeView(host)), false);
+    strictEqual(defaultViewToolbarVisible(editor, host, replica.readNodeView(host)), false);
     strictEqual(viewToolbarCapabilities("outline").displayColumns, false);
     strictEqual(viewToolbarCapabilities("table").displayColumns, true);
 
@@ -738,7 +797,7 @@ test("field helpers read checkbox, date, http url values and format validation m
       { name: "Website" },
       "https://example.com/docs",
     )!;
-    strictEqual(extractTupleHttpUrl(replica, urlTuple), "https://example.com/docs");
+    strictEqual(extractTupleHttpUrl(replica.readOutline(urlTuple)), "https://example.com/docs");
 
     strictEqual(formatValidationMessage({ severity: "warning", code: "required" }, t), "This field is required.");
     strictEqual(
@@ -746,12 +805,12 @@ test("field helpers read checkbox, date, http url values and format validation m
       "Value must be at least 5.",
     );
   } finally {
-    replica.close();
+    close();
   }
 });
 
-test("field and search Command Registry commands configure fields, toggle layout, and convert search nodes", () => {
-  const replica = Workspace.create(1n, { name: "FieldSearchCmdTest" });
+test("field and search Command Registry commands configure fields, toggle layout, and convert search nodes", async () => {
+  const { workspace: replica, editor, buildTree, flush, close } = createTestEditorWorkspace("FieldSearchCmdTest");
   try {
     const taskTag = replica.execute(createSupertag, "Task");
     const host = replica.execute(create, replica.system.home)!;
@@ -760,14 +819,14 @@ test("field and search Command Registry commands configure fields, toggle layout
     const tuple = replica.execute(becomeTuple, { parent: host, node: leaf }, { name: "Owner" }, "Kei")!;
     const def = replica.readOutline(host).rows.find((row) => row.node === tuple)!.definition!;
 
-    const tree = buildOutlineTree(replica, host, new Map());
+    const tree = buildTree(host);
     const tupleRow = tree.roots.find((row) => row.line.node === tuple)!;
 
     const configured: NodeAddress[] = [];
-    const tupleCtx = makeContext(replica, {
+    const tupleCtx = makeContext(replica, editor, {
       target: rowTarget(host, tupleRow),
       ui: {
-        ...makeContext(replica).ui,
+        ...makeContext(replica, editor).ui,
         openConfigure: (node) => configured.push(node),
       },
     });
@@ -780,10 +839,10 @@ test("field and search Command Registry commands configure fields, toggle layout
     ok(cmdIds.includes("debug.inspectField"));
 
     // Create field follows the reference system: available only on empty leaf ordinary rows, atomic in one Undo step.
-    const nonEmptyCtx = makeContext(replica, {
+    const nonEmptyCtx = makeContext(replica, editor, {
       target: rowTarget(
         replica.system.home,
-        buildOutlineTree(replica, replica.system.home, new Map()).roots.find((row) => row.line.node === host),
+        buildTree(replica.system.home).roots.find((row) => row.line.node === host),
       ),
     });
     strictEqual(
@@ -792,14 +851,12 @@ test("field and search Command Registry commands configure fields, toggle layout
     );
 
     const emptyForField = replica.execute(create, replica.system.home)!;
-    const emptyRow = buildOutlineTree(replica, replica.system.home, new Map()).roots.find(
-      (row) => row.line.node === emptyForField,
-    )!;
-    const emptyCtx = makeContext(replica, {
+    const emptyRow = buildTree(replica.system.home).roots.find((row) => row.line.node === emptyForField)!;
+    const emptyCtx = makeContext(replica, editor, {
       target: rowTarget(replica.system.home, emptyRow),
     });
     ok(resolveCommandLineItems(emptyCtx, "create field").some((item) => item.id === "field.convertToField"));
-    const inTableCellCtx = makeContext(replica, {
+    const inTableCellCtx = makeContext(replica, editor, {
       target: rowTarget(replica.system.home, emptyRow, { inTableCell: true }),
     });
     strictEqual(
@@ -808,6 +865,7 @@ test("field and search Command Registry commands configure fields, toggle layout
     );
     strictEqual(executeRegistryCommand("field.convertToField", inTableCellCtx), false);
     ok(executeRegistryCommand("field.convertToField", emptyCtx));
+    await flush();
     strictEqual(replica.readNodeHeader(emptyForField).kind, "tuple");
     ok(replica.undo());
     strictEqual(replica.readNodeHeader(emptyForField).kind, undefined);
@@ -816,16 +874,17 @@ test("field and search Command Registry commands configure fields, toggle layout
     deepStrictEqual(configured, [def]);
 
     ok(executeRegistryCommand("field.toggleVertical", tupleCtx));
+    await flush();
     strictEqual(replica.isTupleVertical(tuple), true);
 
     const searchLeaf = replica.execute(create, replica.system.home)!;
     replica.execute(editText, searchLeaf, [{ insert: "Open tasks" }]);
-    const homeTree = buildOutlineTree(replica, replica.system.home, new Map());
+    const homeTree = buildTree(replica.system.home);
     const searchRow = homeTree.roots.find((row) => row.line.node === searchLeaf)!;
     const openedQueries: string[] = [];
     const expandedRows: string[] = [];
 
-    const searchCtx = makeContext(replica, {
+    const searchCtx = makeContext(replica, editor, {
       target: rowTarget(replica.system.home, searchRow, {
         onToggleExpand: (pathKey, open) => {
           if (open) {
@@ -836,20 +895,22 @@ test("field and search Command Registry commands configure fields, toggle layout
       }),
     });
     ok(executeRegistryCommand("search.convertToSearch", searchCtx));
+    await flush();
     strictEqual(replica.readNodeHeader(searchLeaf).kind, "search");
     deepStrictEqual(expandedRows, [searchRow.pathKey]);
     deepStrictEqual(openedQueries, [searchRow.pathKey]);
 
-    const convertedTree = buildOutlineTree(replica, replica.system.home, new Map());
+    const convertedTree = buildTree(replica.system.home);
     const convertedRow = convertedTree.roots.find((row) => row.line.node === searchLeaf)!;
-    const convertPlainCtx = makeContext(replica, {
+    const convertPlainCtx = makeContext(replica, editor, {
       target: rowTarget(replica.system.home, convertedRow),
     });
     ok(executeRegistryCommand("search.convertToPlain", convertPlainCtx));
+    await flush();
     strictEqual(replica.readNodeHeader(searchLeaf).kind, undefined);
     strictEqual(replica.execute(convertToSearch, { parent: replica.system.home, node: searchLeaf }, []), searchLeaf);
   } finally {
-    replica.close();
+    close();
   }
 });
 
@@ -864,7 +925,7 @@ test("inherited field rows expose read-only LineEditor attributes and block past
     ok(replica.execute(addTag, [inst], tag));
     const manualTuple = replica.execute(createTuple, inst, { name: "Local" })!;
 
-    const treeBefore = buildOutlineTree(replica, inst, new Map());
+    const treeBefore = buildTestOutlineTree(replica, inst);
     const inheritedBefore = treeBefore.roots.find((row) => plainText(row.line.name) === "Stage")!;
     const manualRow = treeBefore.roots.find((row) => row.line.node === manualTuple)!;
     strictEqual(inheritedBefore.line.canEditName, false);
@@ -902,7 +963,7 @@ test("inherited field rows expose read-only LineEditor attributes and block past
     // Fill a value on Alpha to materialize the inherited tuple; its label remains read-only.
     const valueRow = replica.readOutline(inheritedBefore.line.node).rows[0]!;
     ok(replica.execute(editLineText, valueRow, [{ insert: "Done" }]));
-    const treeAfter = buildOutlineTree(replica, inst, new Map());
+    const treeAfter = buildTestOutlineTree(replica, inst);
     const inheritedAfter = treeAfter.roots.find((row) => plainText(row.line.name) === "Stage")!;
     strictEqual(inheritedAfter.line.canEditName, false);
 
@@ -917,8 +978,7 @@ test("inherited field rows expose read-only LineEditor attributes and block past
         "Find Stage",
       ),
     );
-    const viewItems = replica.readViewItems(searchNode);
-    const searchTree = buildOutlineTree(replica, searchNode, new Map(), { viewItems });
+    const searchTree = buildTestOutlineTree(replica, searchNode, { useViewItems: true });
     const fieldHit = searchTree.roots.find((row) => row.line.node === storedNode(fieldDef));
     ok(fieldHit);
     strictEqual(fieldHit.line.canEditName, false);

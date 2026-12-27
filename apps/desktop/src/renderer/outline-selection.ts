@@ -1,6 +1,7 @@
 // Purpose: Bridges @cairn/input three-state SurfaceSelectionState with Lode's occurrence-path outline multi-selection, top-level filtering, and path remapping.
 
-import { addressKey, type MovedOccurrence, type NodeAddress, type Workspace } from "@lode/core";
+import { addressKey, type NodeAddress } from "@lode/core/client";
+import type { EditorMovedOccurrenceResult } from "@lode/daemon/editor-contract";
 import {
   clearSelection,
   EMPTY_SURFACE_STATE,
@@ -18,7 +19,7 @@ import {
   type SelectionDirection,
   type SurfaceSelectionState,
 } from "@cairn/input";
-import { stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import type { TreeRow } from "./workspace-helpers.ts";
 
 export { clearSelection, setContextAnchor, setCursor, type SelectionDirection };
 
@@ -181,20 +182,16 @@ export function resolveTopLevelRows(selection: OutlineSelection, visible: readon
 }
 
 /**
- * Remaps selected occurrence paths after a structural batch move using Core's exact `{ from, to, effect }`
- * result so:
- * - moving one occurrence never widens selection to other occurrences of the same node,
- * - outdenting an occurrence targeted under two grandparents only remaps the winning grandparent's path,
- * - `"referenced"` effects (live-search outdent) keep selection on the original search path.
+ * Remaps selected occurrence paths after a structural batch move using daemon-resolved stable keys
+ * so moving one occurrence never widens selection to duplicate references.
  */
 export function remapMovedSelectionPaths(
-  replica: Workspace,
   selection: OutlineSelection,
   rows: readonly TreeRow[],
-  moved: readonly MovedOccurrence[],
+  moved: readonly EditorMovedOccurrenceResult[],
   kind: "indent" | "outdent" | "move",
 ): readonly string[] {
-  const byOccurrence = new Map<string, MovedOccurrence>();
+  const byOccurrence = new Map<string, EditorMovedOccurrenceResult>();
   for (const entry of moved) {
     byOccurrence.set(`${addressKey(entry.from.parent)}=>${addressKey(entry.from.node)}`, entry);
   }
@@ -206,12 +203,10 @@ export function remapMovedSelectionPaths(
       continue;
     }
     const parentPrefix = parentPathPrefix(row.pathKey);
-    const toNodeKey = stableAddressKey(replica, match.to.node);
+    const toNodeKey = match.toNodeKey;
     if (kind === "outdent") {
-      if (
-        row.grandparent === undefined ||
-        stableAddressKey(replica, row.grandparent) !== stableAddressKey(replica, match.to.parent)
-      ) {
+      const grandparentKey = row.path.at(-3);
+      if (row.grandparent === undefined || grandparentKey !== match.toParentKey) {
         dropped.add(row.pathKey);
         continue;
       }
@@ -219,9 +214,7 @@ export function remapMovedSelectionPaths(
       continue;
     }
     const nextPath =
-      kind === "move"
-        ? `${parentPrefix}/${toNodeKey}`
-        : `${parentPrefix}/${stableAddressKey(replica, match.to.parent)}/${toNodeKey}`;
+      kind === "move" ? `${parentPrefix}/${toNodeKey}` : `${parentPrefix}/${match.toParentKey}/${toNodeKey}`;
     topRemap.set(row.pathKey, nextPath);
   }
   const remapped: string[] = [];

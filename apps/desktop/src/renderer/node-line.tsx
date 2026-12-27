@@ -1,7 +1,7 @@
 // Purpose: Maps Lode node types (supertag, live search, field/tuple, plain) to Cairn Outline bullet props from one central seam.
 
 import type { MouseEvent, ReactNode } from "react";
-import type { FieldDataType, NodeAddress, OutlineRow } from "@lode/core";
+import type { FieldDataType, NodeAddress, OutlineRow } from "@lode/core/client";
 import { Outline, type IconGlyph } from "@cairn/ui";
 import { Hash, Search } from "lucide-react";
 import { fieldDataTypeIcon } from "./field-helpers.ts";

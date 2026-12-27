@@ -1,6 +1,6 @@
 // Purpose: Tracks per-window browsing history and per-workspace MRU recent nodes across workspaces.
 
-import { isProjected, sameAddress, type DocId, type NodeAddress, type NodeId } from "@lode/core";
+import { isProjected, sameAddress, type DocId, type NodeAddress, type NodeId } from "@lode/core/client";
 
 export type PageMode = "default" | "configure";
 

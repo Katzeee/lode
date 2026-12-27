@@ -1,18 +1,14 @@
-// Purpose: Manages reference-aligned per-pane hidden-field visibility sets, direct-field rule tracking, reveal/hide transitions, and hide-state commands.
+// Purpose: Manages reference-aligned per-pane hidden-field visibility sets purely over daemon-delivered field-hide metadata with zero CRDT reads.
 
-import type { FieldHideRule, NodeAddress, OutlineRow, Workspace } from "@lode/core";
-import {
-  fieldKeyWithinParent,
-  isHidingSuppressed,
-  type HiddenFieldScopeOptions,
-  type HideFieldAction,
-} from "./hidden-fields-rules.ts";
-import { extendPath, pathKeyOf, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
+import type { FieldHideRule, OutlineRow } from "@lode/core/client";
+import type { EditorOutlineTreeRow, EditorParentHideMeta } from "@lode/daemon/editor-contract";
+import type { HideFieldAction } from "./hidden-fields-rules.ts";
+import { extendPath, pathKeyOf, type NodePath } from "./workspace-helpers.ts";
 
 export {
   canHideFieldRow,
   canRunHideFieldStateAction,
-  hiddenFieldKeyForRow,
+  hiddenFieldKeyForMeta,
   type HiddenFieldScopeOptions,
   type HideFieldAction,
 } from "./hidden-fields-rules.ts";
@@ -32,6 +28,7 @@ type ParentHiddenEntry = {
   initializedTemplates: boolean;
   directConditions: Map<string, FieldHideRule>;
   lastHiddenCount: number;
+  lastMeta?: EditorParentHideMeta;
 };
 
 const EMPTY_SET: ReadonlySet<string> = new Set();
@@ -43,74 +40,73 @@ const EMPTY_SET: ReadonlySet<string> = new Set();
 export class HiddenFieldsController {
   private readonly entries = new Map<string, ParentHiddenEntry>();
   private readonly expandedSections = new Set<string>();
+  private readonly metaByParentPath = new Map<string, EditorParentHideMeta>();
+
+  getParentMeta(parentPathKey: string): EditorParentHideMeta | undefined {
+    return this.metaByParentPath.get(parentPathKey);
+  }
 
   /**
-   * Resolves the currently hidden field keys for `parent` at `parentPathKey` and returns the partitioned
-   * visible lines plus ordered `HiddenFieldItem`s.
+   * Resolves the currently hidden field keys for `parentPath` using daemon-supplied `hideMeta` and
+   * returns the partitioned visible rows plus ordered `HiddenFieldItem`s.
    */
-  partitionLines(
-    replica: Workspace,
-    parent: NodeAddress,
+  partitionRows(
     parentPath: NodePath,
-    lines: readonly OutlineRow[],
-    options: HiddenFieldScopeOptions = {},
-  ): Readonly<{ visibleLines: readonly OutlineRow[]; hiddenItems: readonly HiddenFieldItem[] }> {
+    rows: readonly EditorOutlineTreeRow[],
+    hideMeta: EditorParentHideMeta,
+  ): Readonly<{ visibleRows: readonly EditorOutlineTreeRow[]; hiddenItems: readonly HiddenFieldItem[] }> {
     const parentPathKey = pathKeyOf(parentPath);
-    if (isHidingSuppressed(replica, parent, options)) {
+    this.metaByParentPath.set(parentPathKey, hideMeta);
+    if (hideMeta.suppressed) {
       this.entries.delete(parentPathKey);
-      return { visibleLines: lines, hiddenItems: [] };
+      return { visibleRows: rows, hiddenItems: [] };
     }
-    const isSupertag = replica.readNodeHeader(parent).isSupertag;
-    const templateTuples: { key: string; line: OutlineRow }[] = [];
-    const directTuples = new Map<string, { line: OutlineRow; rule: FieldHideRule }>();
 
-    for (const line of lines) {
-      if (line.kind !== "tuple" || line.definition === undefined) {
+    const templateTuples: { key: string; defaultHide: boolean }[] = [];
+    const directTuples = new Map<string, { rule: FieldHideRule; defaultHide: boolean }>();
+
+    for (const row of rows) {
+      const meta = hideMeta.byRowKey[row.key];
+      if (meta === undefined || meta.isOwnTemplate) {
         continue;
       }
-      if (line.template !== undefined) {
-        if (!replica.isOwnTemplateField(parent, line.node)) {
-          templateTuples.push({ key: stableAddressKey(replica, line.definition), line });
-        }
-        continue;
-      }
-      if (!isSupertag && line.link === "original") {
-        const tupleKey = stableAddressKey(replica, line.node);
-        const rule = replica.readFieldConfig(line.definition).hideField;
-        directTuples.set(tupleKey, { line, rule });
+      if (meta.isTemplate) {
+        templateTuples.push({ key: meta.fieldKey, defaultHide: meta.defaultHide });
+      } else {
+        directTuples.set(meta.fieldKey, { rule: meta.hideRule, defaultHide: meta.defaultHide });
       }
     }
 
     if (templateTuples.length === 0 && directTuples.size === 0) {
       const existing = this.entries.get(parentPathKey);
       if (existing !== undefined) {
-        pruneDetachedDirectFields(replica, parent, isSupertag, existing, directTuples);
+        pruneDetachedDirectFields(hideMeta, existing, directTuples);
         existing.lastHiddenCount = 0;
+        existing.lastMeta = hideMeta;
       }
-      return { visibleLines: lines, hiddenItems: [] };
+      return { visibleRows: rows, hiddenItems: [] };
     }
 
     const entry = this.getOrCreateEntry(parentPathKey, false);
+    entry.lastMeta = hideMeta;
 
-    // Initialize template fields once when they first appear (`getOrCreateHiddenNodes` + `awaitingTemplateDefaults`).
     if (!entry.initializedTemplates && templateTuples.length > 0) {
-      for (const { key, line } of templateTuples) {
-        if (replica.shouldHideField(line.node, { host: parent })) {
+      for (const { key, defaultHide } of templateTuples) {
+        if (defaultHide) {
           entry.hiddenKeys.add(key);
         }
       }
       entry.initializedTemplates = true;
     }
 
-    // Sync direct fields only when first seen with a non-never rule or when their hideField rule changes (`initializeDirectFieldVisibility`).
-    pruneDetachedDirectFields(replica, parent, isSupertag, entry, directTuples);
-    for (const [key, { line, rule }] of directTuples) {
+    pruneDetachedDirectFields(hideMeta, entry, directTuples);
+    for (const [key, { rule, defaultHide }] of directTuples) {
       const prevRule = entry.directConditions.get(key);
       if (prevRule === rule || (prevRule === undefined && rule === "never")) {
         continue;
       }
       entry.directConditions.set(key, rule);
-      if (replica.shouldHideField(line.node, { host: parent })) {
+      if (defaultHide) {
         entry.hiddenKeys.add(key);
       } else {
         entry.hiddenKeys.delete(key);
@@ -120,33 +116,33 @@ export class HiddenFieldsController {
     const hiddenKeys = entry.hiddenKeys;
     if (hiddenKeys.size === 0) {
       entry.lastHiddenCount = 0;
-      return { visibleLines: lines, hiddenItems: [] };
+      return { visibleRows: rows, hiddenItems: [] };
     }
 
     const hiddenByKey = new Map<string, HiddenFieldItem>();
-    const visibleLines: OutlineRow[] = [];
-    for (const line of lines) {
-      const fieldKey = fieldKeyWithinParent(replica, parent, isSupertag, line);
+    const visibleRows: EditorOutlineTreeRow[] = [];
+    for (const row of rows) {
+      const meta = hideMeta.byRowKey[row.key];
+      const fieldKey = meta !== undefined && !meta.isOwnTemplate ? meta.fieldKey : undefined;
       if (fieldKey !== undefined && hiddenKeys.has(fieldKey) && !hiddenByKey.has(fieldKey)) {
-        const path = extendPath(parentPath, stableAddressKey(replica, line.node));
+        const path = extendPath(parentPath, row.key);
         hiddenByKey.set(fieldKey, {
           fieldKey,
-          line,
+          line: row.line,
           path,
           pathKey: pathKeyOf(path),
-          hasValue: !replica.isFieldValueEmpty(line.node),
+          hasValue: !meta!.isEmpty,
         });
       } else {
-        visibleLines.push(line);
+        visibleRows.push(row);
       }
     }
-    // Follow `hiddenKeys` insertion order, matching the reference `[...hiddenNodes].map(...)`.
     const hiddenItems = [...hiddenKeys].flatMap((key) => {
       const item = hiddenByKey.get(key);
       return item === undefined ? [] : [item];
     });
     entry.lastHiddenCount = hiddenItems.length;
-    return { visibleLines, hiddenItems };
+    return { visibleRows, hiddenItems };
   }
 
   private getOrCreateEntry(parentPathKey: string, initializedTemplates: boolean): ParentHiddenEntry {
@@ -177,56 +173,39 @@ export class HiddenFieldsController {
   }
 
   /** Matches the reference `PanelUIState.setHideFieldState` (`HIDE_ALL`, `SHOW_ALL`, `SHOW_NON_EMPTY`, `RESET_STATE`). */
-  setHideFieldState(
-    replica: Workspace,
-    parent: NodeAddress,
-    parentPathKey: string,
-    action: HideFieldAction,
-    options: HiddenFieldScopeOptions = {},
-  ): boolean {
+  setHideFieldState(parentPathKey: string, action: HideFieldAction): boolean {
     if (action === "reset") {
       return this.entries.delete(parentPathKey);
     }
-    if (isHidingSuppressed(replica, parent, options)) {
+    const hideMeta = this.metaByParentPath.get(parentPathKey);
+    if (hideMeta === undefined || hideMeta.suppressed) {
       return false;
     }
     const entry = this.getOrCreateEntry(parentPathKey, false);
     if (action === "show-all") {
       entry.hiddenKeys.clear();
     }
-    const isSupertag = replica.readNodeHeader(parent).isSupertag;
-    const rows = replica.readOutline(parent).rows;
-    const targets = new Map<string, OutlineRow>();
     let hasTemplateTuple = false;
-
-    for (const row of rows) {
-      if (row.kind !== "tuple" || row.definition === undefined) {
-        continue;
-      }
-      if (row.template !== undefined) {
+    const targets = new Map<string, boolean>();
+    for (const meta of Object.values(hideMeta.byRowKey)) {
+      if (meta.isTemplate) {
         hasTemplateTuple = true;
-        if (action !== "show-all" && !replica.isOwnTemplateField(parent, row.node)) {
-          targets.set(stableAddressKey(replica, row.definition), row);
+        if (action !== "show-all" && !meta.isOwnTemplate) {
+          targets.set(meta.fieldKey, meta.isEmpty);
         }
         continue;
       }
-      if (!isSupertag && row.link === "original") {
-        const rule = replica.readFieldConfig(row.definition).hideField;
-        if (rule !== "never") {
-          const tupleKey = stableAddressKey(replica, row.node);
-          entry.directConditions.set(tupleKey, rule);
-          if (action !== "show-all") {
-            targets.set(tupleKey, row);
-          }
+      if (!hideMeta.isSupertag && meta.hideRule !== "never") {
+        entry.directConditions.set(meta.fieldKey, meta.hideRule);
+        if (action !== "show-all") {
+          targets.set(meta.fieldKey, meta.isEmpty);
         }
       }
     }
-
-    entry.initializedTemplates = hasTemplateTuple || !isSupertag;
-
+    entry.initializedTemplates = hasTemplateTuple || !hideMeta.isSupertag;
     if (action !== "show-all") {
-      for (const [key, row] of targets) {
-        if (action === "hide-all" || replica.isFieldValueEmpty(row.node)) {
+      for (const [key, isEmpty] of targets) {
+        if (action === "hide-all" || isEmpty) {
           entry.hiddenKeys.add(key);
         } else {
           entry.hiddenKeys.delete(key);
@@ -265,22 +244,19 @@ export class HiddenFieldsController {
   }
 
   toggleSectionExpanded(parentPathKey: string): boolean {
-    const next = !this.expandedSections.has(parentPathKey);
-    return this.setSectionExpanded(parentPathKey, next);
+    return this.setSectionExpanded(parentPathKey, !this.expandedSections.has(parentPathKey));
   }
 }
 
 function pruneDetachedDirectFields(
-  replica: Workspace,
-  parent: NodeAddress,
-  isSupertag: boolean,
+  hideMeta: EditorParentHideMeta,
   entry: ParentHiddenEntry,
   visibleDirectTuples: ReadonlyMap<string, unknown>,
 ): void {
   if (entry.directConditions.size === 0) {
     return;
   }
-  if (isSupertag) {
+  if (hideMeta.isSupertag) {
     for (const key of entry.directConditions.keys()) {
       entry.hiddenKeys.delete(key);
     }
@@ -291,14 +267,7 @@ function pruneDetachedDirectFields(
   if (trackedKeys.every((key) => visibleDirectTuples.has(key))) {
     return;
   }
-  // Check actual graph ownership (`row.link === "original"`) regardless of whether a tag temporarily merged
-  // the tuple into template children or a view filter omitted it, matching `nr_ownerId !== parent.id`.
-  const ownedTupleKeys = new Set(
-    replica
-      .readOutline(parent)
-      .rows.filter((row) => row.kind === "tuple" && row.link === "original")
-      .map((row) => stableAddressKey(replica, row.node)),
-  );
+  const ownedTupleKeys = new Set(hideMeta.ownedTupleKeys);
   for (const key of trackedKeys) {
     if (!ownedTupleKeys.has(key)) {
       entry.directConditions.delete(key);

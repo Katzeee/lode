@@ -1,7 +1,7 @@
 // Purpose: Hosts the referentially-stable desktop Command Host, FocusScopeRegistry, split ViewToolbarController context, and workspace-scoped overlay host.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { isProjected, type NodeAddress, type Workspace } from "@lode/core";
+import { isProjected, type NodeAddress } from "@lode/core/client";
 import { FocusScopeRegistry } from "@cairn/input";
 import { toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
@@ -23,6 +23,7 @@ import type {
   CommandViewContext,
   RegistryCommandId,
 } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { runWorkspaceHistory } from "./outline-actions.ts";
 import {
   OutlineOverlays,
@@ -48,7 +49,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const { sessions, activeWorkspace, closing } = shell;
   const [addTag, setAddTag] = useState<ScopedAddTag>();
   const [alias, setAlias] = useState<ScopedAlias>();
-  const [createSupertagReplica, setCreateSupertagReplica] = useState<Workspace>();
+  const [createSupertagReplica, setCreateSupertagReplica] = useState<EditorWorkspace>();
   const [debugInspector, setDebugInspector] = useState<ScopedDebugInspector>();
   const inlineHost = useInlineCompletionHost(activeWorkspace);
   const scopeRegistry = useMemo(() => new FocusScopeRegistry<SurfaceScopeData>(), []);
@@ -85,7 +86,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     });
   }, [inlineHost.inlineCompletion, inlineHost.inlineKeyHandlerRef, scopeRegistry]);
 
-  const copyReference = useCallback((replica: Workspace, node: NodeAddress, label: string) => {
+  const copyReference = useCallback((replica: EditorWorkspace, node: NodeAddress, label: string) => {
     if (isProjected(node)) {
       return;
     }
@@ -94,7 +95,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   }, []);
 
   const scopedUiFor = useCallback(
-    (resolveReplica: () => Workspace | undefined): CommandUiActions =>
+    (resolveReplica: () => EditorWorkspace | undefined): CommandUiActions =>
       createScopedCommandUi(resolveReplica, {
         getEnv: () => envRef.current,
         scopeRegistry,
@@ -112,7 +113,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const ui: CommandUiActions = useMemo(() => scopedUiFor(() => envRef.current.activeWorkspace), [scopedUiFor]);
 
   const buildContext = useCallback(
-    (target: CommandTarget, replicaOverride?: Workspace, viewOverride?: CommandViewContext): CommandContext => {
+    (target: CommandTarget, replicaOverride?: EditorWorkspace, viewOverride?: CommandViewContext): CommandContext => {
       const env = envRef.current;
       const replica = replicaOverride ?? env.activeWorkspace;
       if (replica === undefined) {
@@ -141,7 +142,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
     (
       id: RegistryCommandId,
       target: CommandTarget,
-      replicaOverride?: Workspace,
+      replicaOverride?: EditorWorkspace,
       viewOverride?: CommandViewContext,
     ): boolean => executeRegistryCommand(id, buildContext(target, replicaOverride, viewOverride)),
     [buildContext],

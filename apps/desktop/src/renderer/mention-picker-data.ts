@@ -1,18 +1,15 @@
 // Purpose: Builds DOM-free `@` / `[[` mention suggestions, unified query readiness, default active IDs, and keyboard/pointer routing.
 
-import {
-  hasJapaneseKanjiReader,
-  type InlineMentionChoice,
-  type NodeAddress,
-  type NodeId,
-  type SearchEntry,
-  type Workspace,
-} from "@lode/core";
+import type { InlineMentionChoice, NodeId } from "@lode/core/client";
+import type { EditorMentionSuggestionsData, EditorPickerNodeData } from "@lode/daemon/editor-contract";
 import type { SearchResult } from "@lode/daemon/protocol";
 import type { SuggestionKeyBinding, SuggestionKeyboardEvent, SuggestionModifiers } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
-import { workspaceHasHanText } from "./japanese-reader.ts";
-import { buildNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-data.ts";
+import {
+  buildNodePickerItem,
+  filterAndRankNodePickerItems,
+  type NodePickerSuggestionItem,
+} from "./node-picker-data.ts";
 
 export type MentionOption = NodePickerSuggestionItem &
   (Readonly<{ kind: "existing"; node: NodeId }> | Readonly<{ kind: "create"; name: string }>);
@@ -33,81 +30,70 @@ export const MENTION_KEY_BINDINGS: readonly SuggestionKeyBinding[] = [
   { key: "Tab", meta: true, shift: true, action: "accept" },
 ];
 
-/** Whether local fallback search is still missing Japanese Kanji readings for a Han-bearing workspace. */
-export function isLocalMentionReadingsMissing(replica: Workspace): boolean {
-  return !hasJapaneseKanjiReader() && workspaceHasHanText(replica);
-}
-
 /**
  * Single source of truth for whether a non-empty mention query's candidate list is still incomplete
- * (Daemon in-flight/rebuilding OR Daemon unavailable while local Han readings are not ready yet).
+ * (Daemon search or suggestion enrichment in flight / rebuilding).
  */
-export function isMentionQueryPending(replica: Workspace, query: string, result: SearchResult | undefined): boolean {
+export function isMentionQueryPending(
+  query: string,
+  result: SearchResult | undefined,
+  suggestions: EditorMentionSuggestionsData | undefined,
+): boolean {
   if (query.trim() === "") {
     return false;
   }
   return result === undefined || result.status === "rebuilding" || result.status === "notCaughtUp"
     ? true
-    : result.status === "unavailable" && isLocalMentionReadingsMissing(replica);
+    : suggestions === undefined;
+}
+
+function toMentionOption(entry: EditorPickerNodeData, t: Translator): MentionOption | undefined {
+  if (typeof entry.node !== "string") {
+    return undefined;
+  }
+  return {
+    ...buildNodePickerItem(entry, t, { showPath: true, showFieldMeta: true }),
+    kind: "existing",
+    node: entry.node,
+  };
 }
 
 /**
  * Builds ordered `@` / `[[` mention suggestions and the default highlighted item ID:
  * - Empty query: per-workspace MRU recents (no Create row), defaulting to the first recent node.
  * - Non-empty query: Create row first, followed by ranked existing matches, defaulting to the first
- *   existing match when present. When Daemon is unavailable on a Han workspace whose Kanji reader
- *   is still missing, `Create` is kept for explicit creation (`Ctrl/Cmd+Enter` or arrow selection)
- *   without becoming the provisional plain-Enter default.
+ *   existing match when present.
  */
 export function buildMentionOptions(
-  replica: Workspace,
-  host: NodeAddress,
-  parent: NodeAddress | undefined,
   query: string,
-  result: SearchResult | undefined,
-  recentNodes: readonly NodeId[],
+  suggestions: EditorMentionSuggestionsData | undefined,
   t: Translator,
   createLeading?: MentionOption["leading"],
-  previousEntries?: readonly SearchEntry[],
+  previousItems?: readonly EditorPickerNodeData[],
 ): Readonly<{ items: MentionOption[]; defaultActiveId: string | null }> {
   const trimmed = query.trim();
   if (trimmed === "") {
-    const recents = replica.readRecentInlineMentionSuggestions(host, recentNodes, MENTION_LIMIT, parent);
-    const items: MentionOption[] = recents.entries.map((entry) => ({
-      ...buildNodePickerItem(replica, entry.node, t, { showPath: true, showFieldMeta: true }),
-      kind: "existing",
-      node: entry.node,
-    }));
+    const items = (suggestions?.items ?? [])
+      .map((entry) => toMentionOption(entry, t))
+      .filter((item): item is MentionOption => item !== undefined);
     return { items, defaultActiveId: items[0]?.id ?? null };
   }
 
-  let entries: SearchEntry[] = [];
-  let canCreate: boolean;
-  if (result?.status === "ready" && result.kind === "mentions") {
-    entries = result.entries.filter((entry) => replica.canMentionFromText(host, entry.node, parent));
-    canCreate = result.canCreate;
-  } else if (result?.status === "unavailable") {
-    const local = replica.readLocalInlineMentionSuggestions(host, query, MENTION_LIMIT, parent);
-    entries = local.entries;
-    canCreate = local.canCreate;
-  } else if (previousEntries !== undefined && previousEntries.length > 0) {
-    const retained = replica.readInlineMentionSuggestions(host, query, previousEntries, MENTION_LIMIT, parent);
-    entries = retained.entries;
-    canCreate = retained.canCreate;
-  } else if (recentNodes.length > 0) {
-    const recentSeed = replica.readRecentInlineMentionSuggestions(host, recentNodes, MENTION_LIMIT, parent).entries;
-    const retained = replica.readInlineMentionSuggestions(host, query, recentSeed, MENTION_LIMIT, parent);
-    entries = retained.entries;
-    canCreate = retained.canCreate;
+  let existing: MentionOption[];
+  const canCreate = suggestions?.canCreate ?? true;
+  if (suggestions !== undefined) {
+    existing = suggestions.items
+      .map((entry) => toMentionOption(entry, t))
+      .filter((item): item is MentionOption => item !== undefined);
+  } else if (previousItems !== undefined && previousItems.length > 0) {
+    const prevOptions = previousItems
+      .map((entry) => toMentionOption(entry, t))
+      .filter((item): item is MentionOption => item !== undefined);
+    existing = filterAndRankNodePickerItems(prevOptions, trimmed).slice(0, MENTION_LIMIT);
   } else {
-    canCreate = replica.canMentionFromText(host, undefined, parent);
+    existing = [];
   }
 
-  const existing: MentionOption[] = entries.map((entry) => ({
-    ...buildNodePickerItem(replica, entry.node, t, { showPath: true, showFieldMeta: true }),
-    kind: "existing",
-    node: entry.node,
-  }));
   const createOption: MentionOption | undefined = canCreate
     ? {
         id: MENTION_CREATE_ID,
@@ -118,8 +104,7 @@ export function buildMentionOptions(
       }
     : undefined;
   const items: MentionOption[] = createOption === undefined ? existing : [createOption, ...existing];
-  const localIncomplete = result?.status === "unavailable" && isLocalMentionReadingsMissing(replica);
-  const defaultActiveId = existing[0]?.id ?? (localIncomplete ? null : (createOption?.id ?? null));
+  const defaultActiveId = existing[0]?.id ?? createOption?.id ?? null;
   return { items, defaultActiveId };
 }
 
@@ -131,25 +116,6 @@ export function resolveMentionItemChoice(
   const choice: InlineMentionChoice =
     item.kind === "existing" ? { kind: "existing", node: item.node } : { kind: "create", name: item.name };
   return { choice, forceInline: modifiers.shiftKey };
-}
-
-/** Resolves the authoritative default mention choice synchronously against the local replica (used in sync unit tests). */
-export function resolveFreshDefaultMentionChoice(
-  replica: Workspace,
-  host: NodeAddress,
-  parent: NodeAddress | undefined,
-  query: string,
-): InlineMentionChoice | undefined {
-  const trimmed = query.trim();
-  if (trimmed === "") {
-    return undefined;
-  }
-  const fresh = replica.readLocalInlineMentionSuggestions(host, query, MENTION_LIMIT, parent);
-  const first = fresh.entries[0];
-  if (first !== undefined) {
-    return { kind: "existing", node: first.node };
-  }
-  return fresh.canCreate ? { kind: "create", name: trimmed } : undefined;
 }
 
 export type MentionKeyContext = Readonly<{
@@ -169,8 +135,7 @@ export type MentionKeyContext = Readonly<{
  * Routes keyboard input for the mention popup:
  * - Empty list lets `Enter`/`Tab` fall back to the editor while `Escape` dismisses.
  * - `Ctrl/Cmd+Enter` and `Ctrl/Cmd+Tab` jump directly to the Create row on keyboard only (never on click).
- * - Plain/Shift `Enter`/`Tab` while candidates are still pending (`loading === true`, covering both
- *   in-flight Daemon queries and unavailable-Daemon Han workspaces awaiting Kanji readings) resolves
+ * - Plain/Shift `Enter`/`Tab` while candidates are still pending (`loading === true`) resolves
  *   authoritatively ONLY when the user has not explicitly selected an item (`selectedId === null`).
  */
 export function handleMentionKeyDown(event: SuggestionKeyboardEvent, ctx: MentionKeyContext): boolean {

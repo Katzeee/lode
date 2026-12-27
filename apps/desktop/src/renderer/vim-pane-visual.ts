@@ -1,8 +1,9 @@
 // Purpose: Manages Vim Visual-Line session ownership, range extension, anchor swapping, and track resolution for Pane surfaces.
 
-import type { NodeAddress, Workspace } from "@lode/core";
+import type { NodeAddress } from "@lode/core/client";
 import type { NavDirection } from "@cairn/input";
 import { setItemSelection } from "@cairn/input";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { LineRange } from "./line-editor.tsx";
 import type { OutlineSelection } from "./outline-selection.ts";
 import type { PaneNavigationModel, PaneNavLane } from "./pane-navigation.ts";
@@ -12,7 +13,7 @@ import { clampTrackIndex, resolvePaneTrack, type PaneTrack } from "./vim-pane-tr
 import type { VimDisplayGoal, VimVerticalTarget } from "./vim-surface.ts";
 
 export type PaneVimAdapterEnv = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   paneRoot: NodeAddress;
   isTrashRoot: boolean;
   closing: () => boolean;
@@ -50,6 +51,7 @@ export type PaneVimAdapterEnv = Readonly<{
   setExpanded: (pathKey: string, open: boolean) => void;
   activateDraft?: (parentPathKey: string) => void;
   pinEditRow?: (row: PanePinnedEditRow) => void;
+  rebindInsertTarget?: (fromEditorId: string | symbol, toEditorId: string | symbol) => void;
   activateSite?: (siteKey: string) => boolean;
   history: (action: "undo" | "redo") => boolean;
 }>;
@@ -162,7 +164,7 @@ export function resolveVisualOrNavTrack(
           : site !== undefined && model.byPathKey.has(site.hostRowPathKey)
             ? site.hostRowPathKey
             : undefined;
-    const track = resolvePaneTrack(env.replica, model, anchorRowKey);
+    const track = resolvePaneTrack(model, anchorRowKey);
     return track === undefined ? undefined : { track, currentIndex: track.currentIndex };
   }
   if (!args.hasOwnedVisual || args.visualSession === undefined) {
@@ -173,7 +175,7 @@ export function resolveVisualOrNavTrack(
   const originKey = model.byPathKey.has(args.visualSession.originKey)
     ? args.visualSession.originKey
     : (anchorKey ?? args.visualHeadKey);
-  const track = resolvePaneTrack(env.replica, model, originKey);
+  const track = resolvePaneTrack(model, originKey);
   if (track === undefined || track.rows.length === 0) {
     return undefined;
   }
@@ -209,7 +211,7 @@ export function computeExtendedVisualSelection(
           anchorKey,
           targetKey,
         )
-      : selectPaneRange(env.replica, model, anchorKey, targetKey, curSel);
+      : selectPaneRange(model, anchorKey, targetKey, curSel);
   return { originKey: visualSession.originKey, selection: nextSel };
 }
 

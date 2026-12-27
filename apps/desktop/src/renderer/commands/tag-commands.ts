@@ -1,6 +1,6 @@
 // Purpose: Declares supertag application, removal, conversion, publishing, Schema creation, and Configure panel commands.
 
-import { addressKey, convertToSupertag, publish, removeTag, sameAddress, type NodeAddress } from "@lode/core";
+import { addressKey, sameAddress, type NodeAddress, type NodeId } from "@lode/core/client";
 import { Hash, Plus, SlidersHorizontal, Tag, Upload, X } from "lucide-react";
 import { plainText } from "../workspace-helpers.ts";
 import {
@@ -18,19 +18,26 @@ function taggableTargets(ctx: CommandContext): readonly NodeAddress[] {
   }
   return ctx.target.rowContext !== undefined
     ? ctx.target.rowContext.rows.filter((row) => row.line.canTag).map((row) => row.line.node)
-    : ctx.target.nodes.addresses.filter((node) => ctx.replica.readNodeHeader(node).canTag);
+    : ctx.target.nodes.addresses.filter((node) => ctx.meta?.headers[addressKey(node)]?.canTag === true);
 }
 
 function removableTags(
   ctx: CommandContext,
-): readonly Readonly<{ tag: NodeAddress; rawName: string; hosts: readonly NodeAddress[] }>[] {
-  const hosts = targetNodeAddresses(ctx).filter((node) => ctx.replica.readNodeHeader(node).canRemoveTags);
+): readonly Readonly<{ tag: NodeId; rawName: string; hosts: readonly NodeAddress[] }>[] {
+  const rowByKey = new Map(
+    (ctx.target.rowContext?.rows ?? []).map((row) => [addressKey(row.line.node), row.line] as const),
+  );
+  const headerOf = (node: NodeAddress) => rowByKey.get(addressKey(node)) ?? ctx.meta?.headers[addressKey(node)];
+  const hosts = targetNodeAddresses(ctx).filter((node) => headerOf(node)?.canRemoveTags === true);
   if (hosts.length === 0) {
     return [];
   }
-  const seen = new Map<string, { tag: NodeAddress; rawName: string }>();
+  const seen = new Map<string, { tag: NodeId; rawName: string }>();
   for (const host of hosts) {
-    for (const tag of ctx.replica.readNodeHeader(host).tags) {
+    for (const tag of headerOf(host)?.tags ?? []) {
+      if (typeof tag.node !== "string") {
+        continue;
+      }
       const key = addressKey(tag.node);
       if (!seen.has(key)) {
         seen.set(key, { tag: tag.node, rawName: plainText(tag.name).trim() });
@@ -72,7 +79,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
         label: { key: "tag.removeNamed", render: (t) => t("tag.removeNamed", entry.rawName || t("nav.untitled")) },
         icon: Hash,
         disabled: ctx.closing,
-        run: () => void ctx.replica.execute(removeTag, entry.hosts, entry.tag),
+        run: () => void ctx.replica.dispatch({ kind: "removeTag", nodes: entry.hosts, tag: entry.tag }),
       })),
   },
   {
@@ -90,7 +97,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
         return rows.length > 0 && rows.every((row) => row.line.canConvertToSupertag);
       }
       const node = singleTargetNode(ctx);
-      return node !== undefined && ctx.replica.readNodeHeader(node).canConvertToSupertag;
+      return node !== undefined && ctx.meta?.headers[addressKey(node)]?.canConvertToSupertag === true;
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
@@ -101,16 +108,16 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
           return;
         }
         const owner = sameAddress(first.line.parent, ctx.replica.system.schema) ? undefined : first.line.parent;
-        ctx.replica.execute(
-          convertToSupertag,
-          rows.map((row) => row.line.node),
+        void ctx.replica.dispatch({
+          kind: "convertToSupertag",
+          nodes: rows.map((row) => row.line.node),
           owner,
-        );
+        });
         return;
       }
       const node = singleTargetNode(ctx);
       if (node !== undefined) {
-        ctx.replica.execute(convertToSupertag, [node]);
+        void ctx.replica.dispatch({ kind: "convertToSupertag", nodes: [node] });
       }
     },
   },
@@ -129,13 +136,13 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
         return row !== undefined && row.line.canPublish;
       }
       const node = singleTargetNode(ctx);
-      return node !== undefined && ctx.replica.readNodeHeader(node).canPublish;
+      return node !== undefined && ctx.meta?.headers[addressKey(node)]?.canPublish === true;
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const node = singleTargetNode(ctx);
       if (node !== undefined) {
-        ctx.replica.execute(publish, node);
+        void ctx.replica.dispatch({ kind: "publish", node });
       }
     },
   },

@@ -7,9 +7,10 @@ import {
   type FieldDataType,
   type FieldHideRule,
   type FieldValidationResult,
-  type NodeAddress,
-  type Workspace,
-} from "@lode/core";
+  type NodeHeader,
+  type Outline,
+  type SystemNodes,
+} from "@lode/core/client";
 import type { IconGlyph } from "@cairn/ui";
 import { AlignLeft, Calendar, CheckSquare, Hash, Link2, ListChecks, Mail, SlidersHorizontal } from "lucide-react";
 import type { MessageKey, Translator } from "../i18n/types.ts";
@@ -118,13 +119,13 @@ export function fieldPlaceholderText(config: FieldConfig, context: FieldValueCon
   return config.dataType === "date" ? t("field.placeholderDate") : t("field.placeholderEmpty");
 }
 
-export function isCheckboxTupleChecked(replica: Workspace, tupleAddress: NodeAddress): boolean {
-  const first = replica.readOutline(tupleAddress).rows[0];
-  return first !== undefined && sameAddress(first.node, replica.system.yes);
+export function isCheckboxTupleChecked(outline: Outline | undefined, system: SystemNodes): boolean {
+  const first = outline?.rows[0];
+  return first !== undefined && sameAddress(first.node, system.yes);
 }
 
-export function extractTupleDateIso(replica: Workspace, tupleAddress: NodeAddress): string {
-  const first = replica.readOutline(tupleAddress).rows[0];
+export function extractTupleDateIso(outline: Outline | undefined): string {
+  const first = outline?.rows[0];
   if (first === undefined) {
     return "";
   }
@@ -138,8 +139,8 @@ export function extractTupleDateIso(replica: Workspace, tupleAddress: NodeAddres
   return match?.[1] ?? "";
 }
 
-export function extractTupleHttpUrl(replica: Workspace, tupleAddress: NodeAddress): string | undefined {
-  const first = replica.readOutline(tupleAddress).rows[0];
+export function extractTupleHttpUrl(outline: Outline | undefined): string | undefined {
+  const first = outline?.rows[0];
   if (first === undefined) {
     return undefined;
   }
@@ -162,13 +163,10 @@ export function canTriggerBecomeTuple(row: TreeRow, inTable: boolean, isTrashRoo
 
 /** Matches the reference `FW` (`ALLOW_IF_GHOST_NODE`) guard for `>` on an empty draft placeholder row. */
 export function canTriggerDraftBecomeTuple(
-  replica: Workspace,
-  parent: NodeAddress,
+  parentHeader: Pick<NodeHeader, "kind" | "offersChildInput"> | undefined,
   options: Readonly<{ inTable: boolean; isTrashRoot: boolean; hasCustomDraftFactory?: boolean }>,
 ): boolean {
-  if (options.inTable || options.isTrashRoot || options.hasCustomDraftFactory) {
-    return false;
-  }
-  const header = replica.readNodeHeader(parent);
-  return header.kind !== "search" && header.offersChildInput;
+  return options.inTable || options.isTrashRoot || options.hasCustomDraftFactory || parentHeader === undefined
+    ? false
+    : parentHeader.kind !== "search" && parentHeader.offersChildInput;
 }

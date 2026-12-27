@@ -202,11 +202,13 @@ test(
       strictEqual(missing.code, 3);
       strictEqual((JSON.parse(missing.stdout) as { ok: boolean; error: { code: string } }).error.code, "NOT_FOUND");
 
-      // 8. Verify CLI never allocated per-call peer leases!
+      // 8. Verify store.sqlite has no peer_leases table under the All-Thin Local Kernel.
       const db = new DatabaseSync(join(ws.directory, "store.sqlite"), { readOnly: true });
-      const leases = Number(db.prepare("SELECT count(*) AS c FROM peer_leases").get()?.c);
+      const leaseTables = Number(
+        db.prepare("SELECT count(*) AS c FROM sqlite_schema WHERE name = 'peer_leases'").get()?.c,
+      );
       db.close();
-      strictEqual(leases, 0, "thin CLI writes must not allocate per-call peer leases");
+      strictEqual(leaseTables, 0, "All-Thin Local Kernel stores must not create a peer_leases table");
 
       // 8. Stop daemon cleanly.
       const stopped = await invoke(["daemon", "stop", "--json"]);

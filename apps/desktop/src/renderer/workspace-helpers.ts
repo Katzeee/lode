@@ -1,31 +1,24 @@
-// Purpose: Builds materialization-invariant path-keyed outline trees (with filtered/sorted/search views, inline custom views, and table-column tuple filtering) and reads text runs.
+// Purpose: Converts daemon EditorOutlineTreeData into pane-reconciled TreeRow trees (applying pane-local hidden-field partitioning) and provides pure text-run helpers.
 
-import {
-  isProjected,
-  sameAddress,
-  type EffectiveNodeView,
-  type NodeAddress,
-  type NodeId,
-  type NodeViewItems,
-  type OutlineNameRun,
-  type OutlineRow,
-  type Workspace,
-} from "@lode/core";
+import type {
+  EffectiveNodeView,
+  NodeAddress,
+  NodeId,
+  NodeViewItems,
+  OutlineNameRun,
+  OutlineRow,
+} from "@lode/core/client";
+import type { EditorOutlineTreeData, EditorOutlineTreeRow, EditorRowReadState } from "@lode/daemon/editor-contract";
 import type { HiddenFieldItem, HiddenFieldsController } from "./hidden-fields-state.ts";
-import { viewAccountFor } from "./node-view-helpers.ts";
-import { insertPinnedRow, viewItemRows, type PinnedOutlineRow } from "./outline-tree-rows.ts";
 
-export type { PinnedOutlineRow } from "./outline-tree-rows.ts";
-
-/**
- * Materialization-invariant identity for a node address in Desktop UI state (`pathKey`, selection,
- * `expandedOverrides`, `ViewToolbarController`, focus): reads the exact `NodeId` the address holds
- * or will allocate on next materialization (including 2nd+ template copy generations `#1`, `#2`, ...),
- * so UI state keyed by path survives materialization at every generation without migration.
- */
-export function stableAddressKey(replica: Workspace, address: NodeAddress): string {
-  return replica.readStableId(address);
-}
+export type PinnedOutlineRow = Readonly<{
+  parentPathKey: string;
+  owner: NodeAddress;
+  node: NodeAddress;
+  nodeKey: string;
+  anchorRowKey?: string;
+  anchorSide?: "before" | "after";
+}>;
 
 /** Full occurrence path of materialization-invariant node keys from the enclosing pane root down to a specific row. */
 export type NodePath = readonly string[];
@@ -38,7 +31,7 @@ export type TreeRow = {
   line: OutlineRow;
   /** Occurrence path from the pane root to this row (distinguishes duplicate references). */
   path: NodePath;
-  /** Materialization-invariant node key (`stableAddressKey(replica, line.node)`). */
+  /** Materialization-invariant node key (`readStableId` from daemon). */
   key: string;
   /** Stable occurrence key (`pathKeyOf(path)`) for UI expansion, focus, selection, and inline toolbars. */
   pathKey: string;
@@ -59,242 +52,92 @@ export type TreeRow = {
   viewItems?: NodeViewItems;
   /** Present when this row is a direct live-search result (top-level search, Supertag table, or inline expanded search). */
   searchList?: Readonly<{ primarySupertag?: NodeId; parentPathKey: string }>;
+  /** Bundled per-row metadata delivered directly by the daemon's `outlineTree` subscription. */
+  rowState: EditorRowReadState;
   hiddenFields: readonly HiddenFieldItem[];
   children: TreeRow[];
 };
 
-export type BuildOutlineOptions = Readonly<{
-  /** Path from pane root to `root` (defaults to `[stableAddressKey(replica, root)]`). Used for path-keyed state and cross-view cycle detection. */
-  rootPath?: NodePath;
-  viewItems?: NodeViewItems;
-  accountId?: string;
-  isTrashRoot?: boolean;
-  /** Suppresses hidden-field partitioning inside search expressions. */
-  inSearchExpression?: boolean;
-  /** Pane-scoped hidden-field visibility state; when provided, hidden fields are excluded from `visible` and returned in `hiddenRoots` / `row.hiddenFields`. */
+export type MaterializeOutlineOptions = Readonly<{
+  rootPath: NodePath;
   hiddenFields?: HiddenFieldsController;
-  /** Filters depth-0 host field tuples (`"only"` for host own-fields zone above non-outline views, `"exclude"` for the non-outline view body). */
+  suppressHiddenFields?: boolean;
   rootTupleMode?: "all" | "only" | "exclude";
-  /** Table rows start collapsed at top level (depth 0) until explicitly expanded, matching the reference system. */
-  defaultCollapseTopLevel?: boolean;
-  /** Tuple definitions already shown as columns in an enclosing Table are omitted from depth-0 expanded children. */
-  excludeFieldDefinitions?: ReadonlySet<NodeId>;
-  /** Pins a freshly created editing row under `parentPathKey` so any filtered view (normal or search) keeps a real `OutlineRow` mounted until editing ends. */
-  pinnedRow?: PinnedOutlineRow;
 }>;
 
-function isViewEligibleNode(replica: Workspace, line: OutlineRow, isTrashRoot: boolean): boolean {
-  return (
-    !isTrashRoot &&
-    line.kind !== "tuple" &&
-    !sameAddress(line.node, replica.system.schema) &&
-    !sameAddress(line.node, replica.system.trash)
-  );
-}
-
-const isExcludedColumnTuple = (
-  definition: NodeAddress | undefined,
-  excluded: ReadonlySet<NodeId> | undefined,
-): boolean => definition !== undefined && !isProjected(definition) && excluded?.has(definition) === true;
-
-const filterDisplayedColumnTuples = (
-  rows: readonly OutlineRow[],
-  excluded: ReadonlySet<NodeId> | undefined,
-): readonly OutlineRow[] =>
-  excluded === undefined || excluded.size === 0
-    ? rows
-    : rows.filter((child) => child.kind !== "tuple" || !isExcludedColumnTuple(child.definition, excluded));
-
-type LevelInputPolicy = Readonly<{
-  offersChildInput: boolean;
-  isSearch: boolean;
-  primarySupertag?: NodeId;
-  isVerticalTuple: boolean;
-}>;
-
-// Matches the reference system (`Tv` -> `Mv` before `hO`): decide trailing child input on the
-// view/column-filtered list before hidden-field partitioning, so toggling field visibility never
-// adds or removes the input row.
-function showsTrailingChildInput(
-  replica: Workspace,
-  level: LevelInputPolicy,
-  isRoot: boolean,
-  lines: readonly OutlineRow[],
-): boolean {
-  const last = lines.at(-1);
-  return (
-    level.offersChildInput &&
-    !level.isSearch &&
-    (isRoot ||
-      last === undefined ||
-      (!level.isVerticalTuple &&
-        (!lines.some((line) => line.template === undefined) ||
-          (last.kind === "tuple" && !replica.isTupleVertical(last.node)))))
-  );
-}
-
-export function buildOutlineTree(
-  replica: Workspace,
-  root: NodeAddress,
-  expandedOverrides: ReadonlyMap<string, boolean>,
-  options: BuildOutlineOptions = {},
+/**
+ * Projects daemon-delivered `EditorOutlineTreeData` into pane `TreeRow`s, applying pane-local
+ * `HiddenFieldsController` partitioning purely in the renderer with zero CRDT reads.
+ */
+export function buildTreeFromOutlineData(
+  data: EditorOutlineTreeData,
+  options: MaterializeOutlineOptions,
 ): { roots: TreeRow[]; hiddenRoots: readonly HiddenFieldItem[]; visible: TreeRow[]; showsChildInput: boolean } {
-  const {
-    rootPath = [stableAddressKey(replica, root)],
-    viewItems,
-    isTrashRoot = false,
-    inSearchExpression = false,
-    hiddenFields,
-    rootTupleMode = "all",
-    defaultCollapseTopLevel = false,
-    excludeFieldDefinitions,
-    pinnedRow,
-  } = options;
-  const accountId = "accountId" in options ? options.accountId : viewAccountFor(replica);
+  const { rootPath, hiddenFields, suppressHiddenFields = false, rootTupleMode = "all" } = options;
   const visible: TreeRow[] = [];
 
   function visit(
-    parent: NodeAddress,
     parentPath: NodePath,
-    rawLines: readonly OutlineRow[],
+    rawRows: readonly EditorOutlineTreeRow[],
     depth: number,
-    level: LevelInputPolicy,
-    grandparent?: NodeAddress,
-  ): { rows: TreeRow[]; hiddenItems: readonly HiddenFieldItem[]; showsChildInput: boolean } {
-    const scopedLines =
-      depth !== 0 || rootTupleMode === "all"
-        ? rawLines
-        : rootTupleMode === "only"
-          ? rawLines.filter((line) => line.kind === "tuple" && line.definition !== undefined)
-          : rawLines.filter((line) => !(line.kind === "tuple" && line.definition !== undefined));
-    const showsChildInput = showsTrailingChildInput(replica, level, depth === 0, scopedLines);
-    const curParentPathKey = pathKeyOf(parentPath);
-    const withPinnedLines =
-      pinnedRow !== undefined &&
-      !(depth === 0 && rootTupleMode === "only") &&
-      pinnedRow.parentPathKey === curParentPathKey
-        ? insertPinnedRow(replica, parent, parentPath, scopedLines, pinnedRow)
-        : scopedLines;
-    const skipHiddenPartition = depth === 0 && rootTupleMode === "exclude";
+  ): { rows: TreeRow[]; hiddenItems: readonly HiddenFieldItem[] } {
+    const parentPathKey = pathKeyOf(parentPath);
+    const skipHidden =
+      suppressHiddenFields || hiddenFields === undefined || (depth === 0 && rootTupleMode === "exclude");
+    const hideMeta = data.hideMetaByParentPath[parentPathKey];
     const partitioned =
-      hiddenFields === undefined || skipHiddenPartition
-        ? { visibleLines: withPinnedLines, hiddenItems: [] as readonly HiddenFieldItem[] }
-        : hiddenFields.partitionLines(replica, parent, parentPath, withPinnedLines, {
-            isTrashRoot,
-            inSearchExpression,
-          });
-    const lines = partitioned.visibleLines;
+      skipHidden || hideMeta === undefined
+        ? { visibleRows: rawRows, hiddenItems: [] as readonly HiddenFieldItem[] }
+        : hiddenFields.partitionRows(parentPath, rawRows, hideMeta);
+
     const rows: TreeRow[] = [];
-    for (const [index, line] of lines.entries()) {
-      const nodeKey = stableAddressKey(replica, line.node);
-      const rowPath = extendPath(parentPath, nodeKey);
-      const pathKey = pathKeyOf(rowPath);
-      const isTuple = line.kind === "tuple";
-      const isVerticalTuple = isTuple && replica.isTupleVertical(line.node);
-      const isHorizontalTuple = isTuple && !isVerticalTuple;
-      const viewEligible = isViewEligibleNode(replica, line, isTrashRoot);
-      const isSearchLine = viewEligible && line.kind === "search";
-      const nodeView = viewEligible ? replica.readNodeView(line.node, accountId) : undefined;
-      const isCustomView = nodeView !== undefined && nodeView.config.viewType !== "outline";
-      const hasInlineView =
-        isSearchLine ||
-        (nodeView !== undefined &&
-          (isCustomView || nodeView.config.filters.length > 0 || nodeView.config.sort.length > 0));
-      const excludeAtDepth = depth === 0 ? excludeFieldDefinitions : undefined;
-      const hasExcluded = excludeAtDepth !== undefined && excludeAtDepth.size > 0;
-      const filtersColumns = !isSearchLine && !isHorizontalTuple && line.hasChildren && hasExcluded;
-      const hasVisibleChildren = isHorizontalTuple
-        ? false
-        : filtersColumns
-          ? replica
-              .readChildStructure(line.node)
-              .some((child) => !child.isTuple || !isExcludedColumnTuple(child.definition, excludeAtDepth))
-          : line.hasChildren;
-      // The reference system opens vertical fields by default. Ordinary rows, including projected
-      // template children and inline field values, reveal their children only when expanded.
-      const defaultExpanded = line.kind === "tuple" && hasVisibleChildren && !(defaultCollapseTopLevel && depth === 0);
-      const canExpand =
-        !isHorizontalTuple &&
-        (hasVisibleChildren || line.offersChildInput || hasInlineView) &&
-        !parentPath.includes(nodeKey);
-      const expanded = canExpand && (expandedOverrides.get(pathKey) ?? defaultExpanded);
-      const previousRow = index > 0 ? rows[index - 1] : undefined;
+    for (let index = 0; index < partitioned.visibleRows.length; index++) {
+      const src = partitioned.visibleRows[index]!;
+      const prevRow = index > 0 ? rows[index - 1] : undefined;
+      const nextSrc = index + 1 < partitioned.visibleRows.length ? partitioned.visibleRows[index + 1] : undefined;
       const row: TreeRow = {
-        line,
-        path: rowPath,
-        key: nodeKey,
-        pathKey,
-        depth,
+        line: src.line,
+        path: src.path,
+        key: src.key,
+        pathKey: src.pathKey,
+        depth: src.depth,
         siblingIndex: index,
-        siblingCount: lines.length,
-        grandparent,
-        previousSibling: previousRow?.line,
-        previousSiblingPathKey: previousRow?.pathKey,
-        previousSiblingExpanded: previousRow?.expanded,
-        nextSibling: index + 1 < lines.length ? lines[index + 1] : undefined,
-        hasVisibleChildren,
-        isHorizontalTuple,
-        showsChildInput: false,
-        canExpand,
-        expanded,
-        nodeView,
-        ...(level.isSearch
-          ? { searchList: { primarySupertag: level.primarySupertag, parentPathKey: curParentPathKey } }
-          : {}),
+        siblingCount: partitioned.visibleRows.length,
+        grandparent: src.grandparent,
+        previousSibling: prevRow?.line,
+        previousSiblingPathKey: prevRow?.pathKey,
+        previousSiblingExpanded: prevRow?.expanded,
+        nextSibling: nextSrc?.line,
+        hasVisibleChildren: src.hasVisibleChildren,
+        isHorizontalTuple: src.isHorizontalTuple,
+        showsChildInput: src.showsChildInput,
+        canExpand: src.canExpand,
+        expanded: src.expanded,
+        nodeView: src.nodeView,
+        viewItems: src.viewItems,
+        searchList: src.searchList,
+        rowState: src.rowState,
         hiddenFields: [],
         children: [],
       };
       rows.push(row);
       visible.push(row);
-      if (expanded) {
-        let childLines: readonly OutlineRow[];
-        let childPrimarySupertag: NodeId | undefined;
-        if (viewEligible && hasInlineView) {
-          const childViewItems = replica.readViewItems(line.node, accountId);
-          row.viewItems = childViewItems;
-          childPrimarySupertag = childViewItems.primarySupertag;
-          if (isCustomView) {
-            continue;
-          }
-          const viewRows = viewItemRows(replica, line.node, childViewItems);
-          childLines = !isSearchLine && hasExcluded ? filterDisplayedColumnTuples(viewRows, excludeAtDepth) : viewRows;
-        } else {
-          const rawChildren = line.hasChildren ? replica.readOutline(line.node).rows : [];
-          childLines = filtersColumns ? filterDisplayedColumnTuples(rawChildren, excludeAtDepth) : rawChildren;
-        }
-        const childResult = visit(
-          line.node,
-          rowPath,
-          childLines,
-          depth + 1,
-          {
-            offersChildInput: line.offersChildInput,
-            isSearch: line.kind === "search",
-            primarySupertag: line.kind === "search" ? childPrimarySupertag : undefined,
-            isVerticalTuple,
-          },
-          parent,
-        );
+      if (src.children.length > 0) {
+        const childResult = visit(src.path, src.children, depth + 1);
         row.children = childResult.rows;
         row.hiddenFields = childResult.hiddenItems;
-        row.showsChildInput = childResult.showsChildInput;
       }
     }
-    return { rows, hiddenItems: partitioned.hiddenItems, showsChildInput };
+    return { rows, hiddenItems: partitioned.hiddenItems };
   }
 
-  const outline = replica.readOutline(root);
-  const isSearch = replica.readNodeHeader(root).kind === "search" || viewItems?.isSearch === true;
-  const useViewItems =
-    viewItems !== undefined &&
-    (isSearch || viewItems.view.config.filters.length > 0 || viewItems.view.config.sort.length > 0);
-  const top = visit(root, rootPath, useViewItems ? viewItemRows(replica, root, viewItems) : outline.rows, 0, {
-    offersChildInput: outline.offersChildInput,
-    isSearch,
-    primarySupertag: isSearch ? viewItems?.primarySupertag : undefined,
-    isVerticalTuple: false,
-  });
-  return { roots: top.rows, hiddenRoots: top.hiddenItems, visible, showsChildInput: top.showsChildInput };
+  const top = visit(rootPath, data.roots, 0);
+  return {
+    roots: top.rows,
+    hiddenRoots: top.hiddenItems,
+    visible,
+    showsChildInput: data.showsChildInput,
+  };
 }
 
 /** Display text of a node's runs, substituting inline mention captions and inline dates for their placeholder anchors. */

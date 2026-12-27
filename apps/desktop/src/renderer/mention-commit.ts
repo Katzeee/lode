@@ -1,9 +1,9 @@
-// Purpose: Resolves in-flight `@` / `[[` mention acceptance authoritatively and gates source-editor input while a session-bound choice resolves.
+// Purpose: Resolves in-flight `@` / `[[` mention acceptance authoritatively via daemon queries and gates source-editor input while resolving.
 
-import { hasJapaneseKanjiReader, type InlineMentionChoice, type NodeAddress, type Workspace } from "@lode/core";
+import type { InlineMentionChoice, NodeAddress } from "@lode/core/client";
 import type { SearchResult } from "@lode/daemon/protocol";
-import { workspaceHasHanText } from "./japanese-reader.ts";
-import { isLocalMentionReadingsMissing, MENTION_LIMIT } from "./mention-picker-data.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
+import { MENTION_LIMIT } from "./mention-picker-data.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 const GATED_EVENTS = [
@@ -41,12 +41,11 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
 
 export type AuthoritativeMentionOptions = Readonly<{
   sessions: Pick<WorkspaceSessions, "searchMentions">;
-  replica: Workspace;
+  replica: Pick<EditorWorkspace, "id" | "query">;
   host: NodeAddress;
   parent: NodeAddress | undefined;
   query: string;
   signal: AbortSignal;
-  ensureKanjiReader: () => Promise<boolean>;
   /** Shared in-flight query result/promise from the popup so Enter reuses the same request. */
   initialResult?: SearchResult | Promise<SearchResult>;
   retryDelayMs?: number;
@@ -54,9 +53,8 @@ export type AuthoritativeMentionOptions = Readonly<{
 }>;
 
 /**
- * Resolves an untouched in-flight plain `Enter`/`Tab` authoritatively via the Daemon SQLite index,
- * reusing any active popup request and falling back to the local replica only on `unavailable`
- * (after ensuring Japanese Kanji readings when the workspace contains Han text).
+ * Resolves an untouched in-flight plain `Enter`/`Tab` authoritatively via the Daemon SQLite index
+ * and hot replica `mentionSuggestions` query, reusing any active popup request.
  */
 export async function resolveAuthoritativeMentionChoice(
   options: AuthoritativeMentionOptions,
@@ -68,7 +66,6 @@ export async function resolveAuthoritativeMentionChoice(
     parent,
     query,
     signal,
-    ensureKanjiReader,
     initialResult,
     retryDelayMs = 50,
     maxAttempts = 30,
@@ -86,11 +83,23 @@ export async function resolveAuthoritativeMentionChoice(
       return undefined;
     }
     if (result.status === "ready" && result.kind === "mentions") {
-      const first = result.entries.find((entry) => replica.canMentionFromText(host, entry.node, parent));
-      if (first !== undefined) {
+      const suggestions = await replica.query({
+        kind: "mentionSuggestions",
+        host,
+        parent,
+        query,
+        recentNodes: [],
+        limit: MENTION_LIMIT,
+        entries: result.entries,
+      });
+      if (signal.aborted) {
+        return undefined;
+      }
+      const first = suggestions.items.find((item) => typeof item.node === "string");
+      if (first !== undefined && typeof first.node === "string") {
         return { kind: "existing", node: first.node };
       }
-      return result.canCreate ? { kind: "create", name: trimmed } : undefined;
+      return result.canCreate && suggestions.canCreate ? { kind: "create", name: trimmed } : undefined;
     }
     if (result.status === "rebuilding" || result.status === "notCaughtUp") {
       await sleepAbortable(retryDelayMs, signal);
@@ -99,22 +108,22 @@ export async function resolveAuthoritativeMentionChoice(
       }
       continue;
     }
-    const needsKanji = isLocalMentionReadingsMissing(replica);
-    if (needsKanji) {
-      await ensureKanjiReader();
-      if (signal.aborted) {
-        return undefined;
-      }
-    }
-    const fresh = replica.readLocalInlineMentionSuggestions(host, query, MENTION_LIMIT, parent);
-    const first = fresh.entries[0];
-    if (first !== undefined) {
-      return { kind: "existing", node: first.node };
-    }
-    if ((needsKanji || workspaceHasHanText(replica)) && !hasJapaneseKanjiReader()) {
+    const fallback = await replica.query({
+      kind: "mentionSuggestions",
+      host,
+      parent,
+      query,
+      recentNodes: [],
+      limit: MENTION_LIMIT,
+    });
+    if (signal.aborted) {
       return undefined;
     }
-    return fresh.canCreate ? { kind: "create", name: trimmed } : undefined;
+    const first = fallback.items.find((item) => typeof item.node === "string");
+    if (first !== undefined && typeof first.node === "string") {
+      return { kind: "existing", node: first.node };
+    }
+    return fallback.canCreate ? { kind: "create", name: trimmed } : undefined;
   }
   return undefined;
 }
@@ -187,12 +196,7 @@ export function isFocusWithinPendingOwner(
 
 /**
  * Gates editing input on the originating editor and mention popup while an in-flight plain Enter
- * waits for authoritative search results, matching the reference system's `waitForChoice`:
- * - Events inside the source editor or popup are blocked (`Escape` cancels and dismisses;
- *   `compositionstart` cancels).
- * - Outside `mousedown`/`touchstart` cancels and dismisses without preventing default so clicks
- *   on non-focus-stealing controls (e.g. another row's expand chevron) still execute cleanly with
- *   zero writes to the original row.
+ * waits for authoritative search results, matching the reference system's `waitForChoice`.
  */
 export function attachPendingMentionGate(options: PendingMentionGateOptions): () => void {
   const target = options.eventTarget ?? (typeof document === "undefined" ? undefined : document);

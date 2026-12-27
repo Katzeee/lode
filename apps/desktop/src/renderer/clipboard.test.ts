@@ -2,10 +2,10 @@
 
 import { deepStrictEqual, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, create, editText, type DocId, type NodeId } from "@lode/core";
+import { create, editText, type DocId, type NodeId } from "@lode/core";
 import { parseClipboardRows, serializeClipboardRows, writeCopiedRows, type OutlineClipboard } from "./clipboard.ts";
 import { resolveTopLevelRows, selectPathRange } from "./outline-selection.ts";
-import { buildOutlineTree } from "./workspace-helpers.ts";
+import { createTestEditorWorkspace } from "./test-editor-transport.ts";
 
 test("preserves an ordered copy including a projection and distinguishes explicit references", () => {
   const workspace = "doc-1" as DocId;
@@ -33,7 +33,7 @@ test("returns undefined for unrelated or malformed clipboard HTML", () => {
 });
 
 test("copy writes the top-level selection in visible order, excluding an already-selected row's child", () => {
-  const replica = Workspace.create(1n);
+  const { workspace: replica, editor, buildTree, close } = createTestEditorWorkspace("Copy");
   try {
     const { home } = replica.system;
     const named = (parent: NodeId, label: string) => {
@@ -44,7 +44,7 @@ test("copy writes the top-level selection in visible order, excluding an already
     const a = named(home, "A");
     named(a, "Nested");
     const b = named(home, "B");
-    const { visible } = buildOutlineTree(replica, home, new Map([[`${home}/${a}`, true]]));
+    const { visible } = buildTree(home, { expanded: new Map([[`${home}/${a}`, true]]) });
     const selection = selectPathRange(visible, visible[2]!.pathKey, visible[0]!.pathKey);
     const selected = resolveTopLevelRows(selection, visible);
     const data = new Map<string, string>();
@@ -56,7 +56,7 @@ test("copy writes the top-level selection in visible order, excluding an already
           prevented = true;
         },
       },
-      replica,
+      editor,
       selected,
       visible[2],
     );
@@ -67,6 +67,6 @@ test("copy writes the top-level selection in visible order, excluding an already
       source: { workspace: replica.id, nodes: [a, b] },
     });
   } finally {
-    replica.close();
+    close();
   }
 });

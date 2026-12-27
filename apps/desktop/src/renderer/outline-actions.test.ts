@@ -20,10 +20,12 @@ import {
   Workspace,
   type NodeAddress,
 } from "@lode/core";
+import { executeEditorQuery } from "@lode/daemon/editor-runtime";
 import { createTranslator } from "../i18n/index.ts";
 import { createPinFor } from "./commands/pin.ts";
 import { executeRegistryCommand } from "./commands/registry.ts";
-import type { CommandContext, RegistryCommandId } from "./commands/types.ts";
+import { buildCommandTargetMetaQuery, type CommandContext, type RegistryCommandId } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { lineDocument, lineSchema } from "./line-document.ts";
 import type { CompositionState, LineEditorProps } from "./line-editor-events.ts";
 import { FocusScopeRegistry, KeymapDispatcher } from "@cairn/input";
@@ -34,21 +36,21 @@ import { DesktopVimHost } from "./vim-host.ts";
 import { runDraftAction, runOutlineAction, runWorkspaceHistory, type ActionContext } from "./outline-actions.ts";
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
 import {
-  buildOutlineTree,
-  plainText,
-  stableAddressKey,
-  type BuildOutlineOptions,
-  type TreeRow,
-} from "./workspace-helpers.ts";
+  buildTestOutlineTree,
+  createTestEditorWorkspace,
+  type TestOutlineTreeOptions,
+} from "./test-editor-transport.ts";
+import { plainText, type TreeRow } from "./workspace-helpers.ts";
 
 function createContext(
   workspace: Workspace,
+  editor: EditorWorkspace,
   root: NodeAddress,
   selectedTopLevel: readonly TreeRow[] = [],
   expandedOverrides: ReadonlyMap<string, boolean> = new Map(),
-  options: BuildOutlineOptions = {},
+  options: Omit<TestOutlineTreeOptions, "expanded"> = {},
 ) {
-  const { visible } = buildOutlineTree(workspace, root, expandedOverrides, options);
+  const { visible } = buildTestOutlineTree(workspace, root, { ...options, expanded: expandedOverrides });
   const visibleIndex = new Map(visible.map((row, index) => [row.pathKey, index]));
   const focused: { node: NodeAddress; offset: number; pathKey?: string }[] = [];
   const opened: NodeAddress[] = [];
@@ -56,7 +58,7 @@ function createContext(
   let wentBack = 0;
   let cleared = 0;
   const context: ActionContext = {
-    replica: workspace,
+    replica: editor,
     visible,
     visibleIndex,
     selectedTopLevel,
@@ -71,8 +73,8 @@ function createContext(
       const activeRows = selectedTopLevel.length > 0 ? selectedTopLevel : [row];
       const deletable = activeRows.filter((entry) => entry.line.canDelete);
       const singleRow = activeRows.length === 1 ? activeRows[0] : undefined;
-      const ctx: CommandContext = {
-        replica: workspace,
+      const baseCtx: CommandContext = {
+        replica: editor,
         closing: false,
         target: {
           nodes: { addresses: activeRows.map((entry) => entry.line.node), editable: true },
@@ -117,7 +119,7 @@ function createContext(
             },
           },
         },
-        pinFor: createPinFor(workspace),
+        pinFor: createPinFor(editor, workspace.readNavigation("pinned")),
         toolbar: {
           isVisible: () => false,
           openPanelFor: () => null,
@@ -146,53 +148,58 @@ function createContext(
           openAlias: () => {},
           openCreateSupertag: () => {},
           copyReference: () => {},
-          history: (action) => (action === "undo" ? workspace.undo() : workspace.redo()),
+          history: (action) => void (action === "undo" ? editor.undo() : editor.redo()),
         },
         t: createTranslator("en"),
       };
+      const metaQuery = buildCommandTargetMetaQuery(baseCtx);
+      const ctx = metaQuery === undefined ? baseCtx : { ...baseCtx, meta: executeEditorQuery(workspace, metaQuery) };
       return executeRegistryCommand(id, ctx);
     },
   };
   return { visible, context, focused, opened, expandedWrites, getWentBack: () => wentBack, getCleared: () => cleared };
 }
 
-test("reorders nodes up and down within a 100+ node bilingual outline and keeps focus", () => {
-  const workspace = Workspace.create(1n, { name: "LargeOutline" });
+test("reorders nodes up and down within a 100+ node bilingual outline and keeps focus", async () => {
+  const { workspace, editor, flush, close } = createTestEditorWorkspace("LargeOutline");
   try {
     for (let i = 1; i <= 105; i++) {
       const node = workspace.execute(create, workspace.system.home)!;
       workspace.execute(editText, node, [{ insert: `节点 ${String(i).padStart(3, "0")} Item` }]);
     }
-    const before = createContext(workspace, workspace.system.home);
+    const before = createContext(workspace, editor, workspace.system.home);
     strictEqual(before.visible.length, 105);
 
     const target = before.visible[50]!;
     runOutlineAction("outline.moveRowUp", target, { start: 2, end: 2 }, before.context);
+    await flush();
     const afterUp = workspace.readOutline(workspace.system.home).rows;
     strictEqual(plainText(afterUp[49]!.name), "节点 051 Item");
     strictEqual(plainText(afterUp[50]!.name), "节点 050 Item");
     strictEqual(before.focused.at(-1)?.pathKey, target.pathKey);
 
-    const mid = createContext(workspace, workspace.system.home);
+    const mid = createContext(workspace, editor, workspace.system.home);
     runOutlineAction("outline.moveRowDown", mid.visible[49]!, { start: 2, end: 2 }, mid.context);
+    await flush();
     const afterDown = workspace.readOutline(workspace.system.home).rows;
     strictEqual(plainText(afterDown[50]!.name), "节点 051 Item");
     strictEqual(plainText(afterDown[49]!.name), "节点 050 Item");
   } finally {
-    workspace.close();
+    close();
   }
 });
 
-test("delete-node sends an original with children to Trash, while batch delete removes all selected rows in one undo step", () => {
-  const workspace = Workspace.create(1n, { name: "DeleteSemantics" });
+test("delete-node sends an original with children to Trash, while batch delete removes all selected rows in one undo step", async () => {
+  const { workspace, editor, flush, close } = createTestEditorWorkspace("DeleteSemantics");
   try {
     const original = workspace.execute(create, workspace.system.home)!;
     workspace.execute(editText, original, [{ insert: "原始节点" }]);
     const child = workspace.execute(create, original)!;
     workspace.execute(editText, child, [{ insert: "子节点" }]);
 
-    const ctx1 = createContext(workspace, workspace.system.home);
+    const ctx1 = createContext(workspace, editor, workspace.system.home);
     runOutlineAction("outline.deleteNode", ctx1.visible[0]!, { start: 0, end: 0 }, ctx1.context);
+    await flush();
     strictEqual(workspace.readOutline(workspace.system.home).rows.length, 0);
     const trashed = workspace.readOutline(workspace.system.trash).rows;
     deepStrictEqual(
@@ -208,7 +215,7 @@ test("delete-node sends an original with children to Trash, while batch delete r
     const sibling = workspace.execute(create, workspace.system.home)!;
     workspace.execute(editText, sibling, [{ insert: "兄弟节点" }]);
 
-    const ctx2 = createContext(workspace, workspace.system.home);
+    const ctx2 = createContext(workspace, editor, workspace.system.home);
     runOutlineAction("nav.zoomIn", ctx2.visible[0]!, { start: 0, end: 0 }, ctx2.context);
     strictEqual(ctx2.opened[0], original);
     runOutlineAction("nav.zoomOut", ctx2.visible[0]!, { start: 0, end: 0 }, ctx2.context);
@@ -217,24 +224,26 @@ test("delete-node sends an original with children to Trash, while batch delete r
 
     // Batch cycleDone & batch delete on top-level rows [original, sibling] undo in single steps.
     const topRows = ctx2.visible.filter((row) => row.depth === 0);
-    const batchCtx = createContext(workspace, workspace.system.home, topRows);
+    const batchCtx = createContext(workspace, editor, workspace.system.home, topRows);
     runOutlineAction("outline.cycleDone", topRows[0]!, { start: 0, end: 0 }, batchCtx.context);
+    await flush();
     deepStrictEqual(
       [original, sibling].map((n) => workspace.readDoneState(n).showCheckbox),
       [true, true],
     );
     runOutlineAction("outline.deleteNode", topRows[0]!, { start: 0, end: 0 }, batchCtx.context);
+    await flush();
     strictEqual(workspace.readOutline(workspace.system.home).rows.length, 0);
     strictEqual(batchCtx.getCleared(), 1);
     workspace.undo();
     strictEqual(workspace.readOutline(workspace.system.home).rows.length, 2);
   } finally {
-    workspace.close();
+    close();
   }
 });
 
-test("caret-only outdent from a live search inserts a reference in grandparent while preserving exact pathKey focus on the original search row", () => {
-  const workspace = Workspace.create(1n, { name: "SearchOutdentCaretFocus" });
+test("caret-only outdent from a live search inserts a reference in grandparent while preserving exact pathKey focus on the original search row", async () => {
+  const { workspace, editor, flush, close } = createTestEditorWorkspace("SearchOutdentCaretFocus");
   try {
     const search = workspace.execute(create, workspace.system.home)!;
     workspace.execute(editText, search, [{ insert: "MySearch" }]);
@@ -243,11 +252,12 @@ test("caret-only outdent from a live search inserts a reference in grandparent w
     workspace.execute(editText, ownChild, [{ insert: "SearchItem" }]);
 
     const searchPathKey = `${workspace.system.home}/${search}`;
-    const ctx = createContext(workspace, workspace.system.home, [], new Map([[searchPathKey, true]]));
+    const ctx = createContext(workspace, editor, workspace.system.home, [], new Map([[searchPathKey, true]]));
     const childRow = ctx.visible.find((row) => row.line.node === ownChild)!;
     strictEqual(childRow.pathKey, `${workspace.system.home}/${search}/${ownChild}`);
 
     runOutlineAction("outline.outdent", childRow, { start: 3, end: 3 }, ctx.context);
+    await flush();
     // Reference was added under Home right after search, while focus stays strictly on the original search pathKey!
     deepStrictEqual(
       workspace.readOutline(workspace.system.home).rows.map((r) => r.node),
@@ -255,12 +265,12 @@ test("caret-only outdent from a live search inserts a reference in grandparent w
     );
     deepStrictEqual(ctx.focused.at(-1), { node: ownChild, offset: 3, pathKey: childRow.pathKey });
   } finally {
-    workspace.close();
+    close();
   }
 });
 
 test("duplicate references to the same node have distinct occurrence paths for independent collapse and vertical focus", () => {
-  const workspace = Workspace.create(1n, { name: "PathIdentity" });
+  const { workspace, editor, close } = createTestEditorWorkspace("PathIdentity");
   try {
     const { home } = workspace.system;
     const shared = workspace.execute(create, home)!;
@@ -286,7 +296,7 @@ test("duplicate references to the same node have distinct occurrence paths for i
       [`${home}/${rowA}/${shared}`, true],
       [`${home}/${rowB}/${shared}`, true],
     ]);
-    const initial = createContext(workspace, home, [], expanded);
+    const initial = createContext(workspace, editor, home, [], expanded);
     const sharedRows = initial.visible.filter((row) => plainText(row.line.name) === "共享节点");
     strictEqual(sharedRows.length, 3);
     const refInA = sharedRows[1]!;
@@ -295,7 +305,7 @@ test("duplicate references to the same node have distinct occurrence paths for i
 
     // Collapsing only refInB leaves refInA expanded, and moving down from refInB focuses After B (not After A).
     const collapsed = new Map(expanded).set(refInB.pathKey, false);
-    const afterCollapse = createContext(workspace, home, [], collapsed);
+    const afterCollapse = createContext(workspace, editor, home, [], collapsed);
     const refInAAfter = afterCollapse.visible.find((row) => row.pathKey === refInA.pathKey)!;
     const refInBAfter = afterCollapse.visible.find((row) => row.pathKey === refInB.pathKey)!;
     strictEqual(refInAAfter.expanded, true);
@@ -305,12 +315,12 @@ test("duplicate references to the same node have distinct occurrence paths for i
     const focusedRow = afterCollapse.visible.find((row) => row.pathKey === afterCollapse.focused.at(-1)?.pathKey);
     strictEqual(plainText(focusedRow!.line.name), "After B");
   } finally {
-    workspace.close();
+    close();
   }
 });
 
-test("reordering under hidden table columns resolves the real unfiltered target index by neighbor identity", () => {
-  const workspace = Workspace.create(1n, { name: "FilteredReorder" });
+test("reordering under hidden table columns resolves the real unfiltered target index by neighbor identity", async () => {
+  const { workspace, editor, flush, close } = createTestEditorWorkspace("FilteredReorder");
   try {
     const { home } = workspace.system;
     const person = workspace.execute(createSupertag, "人物");
@@ -330,36 +340,34 @@ test("reordering under hidden table columns resolves the real unfiltered target 
     // Unfiltered Alice order: [角色, 团队, 邮箱, 负责模块].
     // With 角色 & 团队 hidden as table columns, visible children are [邮箱, 负责模块].
     const expanded = new Map<string, boolean>([[`${home}/${alice}`, true]]);
-    const ctx = createContext(workspace, home, [], expanded, {
+    const aliceOpts = {
       defaultCollapseTopLevel: true,
-      excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
-    });
+      excludeFieldDefinitions: [roleField.field, teamField.field],
+    };
+    const ctx = createContext(workspace, editor, home, [], expanded, aliceOpts);
     const emailRow = ctx.visible.find((row) => plainText(row.line.name) === "邮箱")!;
     runOutlineAction("outline.moveRowDown", emailRow, { start: 0, end: 0 }, ctx.context);
+    await flush();
 
     deepStrictEqual(
       workspace.readOutline(alice).rows.map((row) => plainText(row.name)),
       ["角色", "团队", "负责模块", "邮箱"],
     );
 
-    const ctxAfter = createContext(workspace, home, [], expanded, {
-      defaultCollapseTopLevel: true,
-      excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
-    });
+    const ctxAfter = createContext(workspace, editor, home, [], expanded, aliceOpts);
     const emailRowAfter = ctxAfter.visible.find((row) => plainText(row.line.name) === "邮箱")!;
     runOutlineAction("outline.moveRowUp", emailRowAfter, { start: 0, end: 0 }, ctxAfter.context);
+    await flush();
     deepStrictEqual(
       workspace.readOutline(alice).rows.map((row) => plainText(row.name)),
       ["角色", "团队", "邮箱", "负责模块"],
     );
 
     // Pressing Tab on the first visible child (邮箱) must NOT indent into the hidden 团队 column tuple.
-    const ctxIndent = createContext(workspace, home, [], expanded, {
-      defaultCollapseTopLevel: true,
-      excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
-    });
+    const ctxIndent = createContext(workspace, editor, home, [], expanded, aliceOpts);
     const firstVisible = ctxIndent.visible.find((row) => plainText(row.line.name) === "邮箱")!;
     runOutlineAction("outline.indent", firstVisible, { start: 0, end: 0 }, ctxIndent.context);
+    await flush();
     deepStrictEqual(
       workspace.readOutline(alice).rows.map((row) => plainText(row.name)),
       ["角色", "团队", "邮箱", "负责模块"],
@@ -374,12 +382,10 @@ test("reordering under hidden table columns resolves the real unfiltered target 
     // Ensure a hidden column tuple sits between 前备注 and 后备注 by moving 团队 before 后备注.
     const noteBeforeIndex = workspace.readOutline(alice).rows.findIndex((row) => row.node === noteBefore);
     workspace.execute(move, { parent: alice, node: teamTuple.node }, alice, noteBeforeIndex + 1);
-    const ctxSkipHidden = createContext(workspace, home, [], expanded, {
-      defaultCollapseTopLevel: true,
-      excludeFieldDefinitions: new Set([roleField.field, teamField.field]),
-    });
+    const ctxSkipHidden = createContext(workspace, editor, home, [], expanded, aliceOpts);
     const afterRow = ctxSkipHidden.visible.find((row) => plainText(row.line.name) === "后备注")!;
     runOutlineAction("outline.indent", afterRow, { start: 0, end: 0 }, ctxSkipHidden.context);
+    await flush();
     deepStrictEqual(
       workspace.readOutline(noteBefore).rows.map((row) => plainText(row.name)),
       ["后备注"],
@@ -411,13 +417,14 @@ test("reordering under hidden table columns resolves the real unfiltered target 
     const hostExpanded = new Map<string, boolean>([[`${home}/${hiddenHost}`, true]]);
     const hostOptions = {
       defaultCollapseTopLevel: true,
-      excludeFieldDefinitions: new Set([roleField.field]),
+      excludeFieldDefinitions: [roleField.field],
     };
-    const beforeBatch = createContext(workspace, home, [], hostExpanded, hostOptions);
+    const beforeBatch = createContext(workspace, editor, home, [], hostExpanded, hostOptions);
     const rowB = beforeBatch.visible.find((row) => plainText(row.line.name) === "ItemB")!;
     const rowC = beforeBatch.visible.find((row) => plainText(row.line.name) === "ItemC")!;
-    const batchMoveCtx = createContext(workspace, home, [rowB, rowC], hostExpanded, hostOptions);
+    const batchMoveCtx = createContext(workspace, editor, home, [rowB, rowC], hostExpanded, hostOptions);
     runOutlineAction("outline.moveRowUp", rowB, { start: 0, end: 0 }, batchMoveCtx.context);
+    await flush();
     deepStrictEqual(
       workspace.readOutline(hiddenHost).rows.map((row) => plainText(row.name)),
       ["ItemB", "ItemC", "ItemA", "角色"],
@@ -425,23 +432,24 @@ test("reordering under hidden table columns resolves the real unfiltered target 
 
     // Enabling name sort on hiddenHost still keeps displayed table column tuples (角色) excluded from its expanded outline.
     workspace.execute(setViewSort, hiddenHost, [{ field: { type: "name" }, direction: "asc" }]);
-    const sortedHost = createContext(workspace, home, [], hostExpanded, hostOptions);
+    const sortedHost = createContext(workspace, editor, home, [], hostExpanded, hostOptions);
     const hostRow = sortedHost.visible.find((row) => row.line.node === hiddenHost)!;
     deepStrictEqual(
       hostRow.children.map((child) => plainText(child.line.name)),
       ["ItemA", "ItemB", "ItemC"],
     );
   } finally {
-    workspace.close();
+    close();
   }
 });
 
-test("focused draft blocks undo/redo once window enters closing, while an open read-only label still supports undo", () => {
-  const workspace = Workspace.create(1n);
+test("focused draft blocks undo/redo once window enters closing, while an open read-only label still supports undo", async () => {
+  const raw = Workspace.create(1n);
+  const home = raw.system.home;
+  const item = raw.execute(create, home)!;
+  raw.execute(editText, item, [{ insert: "Created" }]);
+  const { workspace, editor, flush, close } = createTestEditorWorkspace(raw);
   try {
-    const home = workspace.system.home;
-    const item = workspace.execute(create, home)!;
-    workspace.execute(editText, item, [{ insert: "Created" }]);
     const versionBeforeClose = workspace.version();
 
     const doc = lineDocument([]);
@@ -491,12 +499,12 @@ test("focused draft blocks undo/redo once window enters closing, while an open r
       writable: !closing,
       act: (action) =>
         runDraftAction(home, [home], action, {
-          replica: workspace,
+          replica: editor,
           root: home,
           visible: [],
           closing,
-          spawnDraft: (parent) => workspace.execute(create, parent),
-          history: (kind) => runWorkspaceHistory(workspace, kind, closing),
+          spawnDraft: (parent) => editor.dispatch({ kind: "create", parent }),
+          history: (kind) => runWorkspaceHistory(editor, kind, closing),
           clearDraft: () => {},
           directFocus: () => {},
           onZoomOut: () => {},
@@ -506,6 +514,7 @@ test("focused draft blocks undo/redo once window enters closing, while an open r
     // While closing, Undo/Redo on a focused draft are consumed without mutating the workspace.
     strictEqual(runLineKey(undoKey, draftProps()), true);
     strictEqual(runLineKey(redoKey, draftProps()), true);
+    await flush();
     deepStrictEqual(workspace.version(), versionBeforeClose);
     deepStrictEqual(
       workspace.readOutline(home).rows.map((row) => plainText(row.name)),
@@ -519,29 +528,32 @@ test("focused draft blocks undo/redo once window enters closing, while an open r
       writable: false,
       act: (action) => {
         if (action === "outline.undo" || action === "outline.redo") {
-          runWorkspaceHistory(workspace, action === "outline.undo" ? "undo" : "redo", closing);
+          runWorkspaceHistory(editor, action === "outline.undo" ? "undo" : "redo", closing);
           return true;
         }
         return false;
       },
     };
     strictEqual(runLineKey(undoKey, readOnlyLabelProps), true);
+    await flush();
     deepStrictEqual(
       workspace.readOutline(home).rows.map((row) => plainText(row.name)),
       [""],
     );
     strictEqual(runLineKey(redoKey, readOnlyLabelProps), true);
+    await flush();
     deepStrictEqual(
       workspace.readOutline(home).rows.map((row) => plainText(row.name)),
       ["Created"],
     );
   } finally {
-    workspace.close();
+    close();
+    raw.close();
   }
 });
 
-test("Enter on expanded tagged node follows stored-child rule and nested draft navigates past fields to neighbors", () => {
-  const workspace = Workspace.create(1n, { name: "TaggedEnterAndDraftNav" });
+test("Enter on expanded tagged node follows stored-child rule and nested draft navigates past fields to neighbors", async () => {
+  const { workspace, editor, flush, close } = createTestEditorWorkspace("TaggedEnterAndDraftNav");
   try {
     const { home } = workspace.system;
 
@@ -570,15 +582,15 @@ test("Enter on expanded tagged node follows stored-child rule and nested draft n
     ]);
 
     // 1. Nested draft under projectedHost sits below Status: Up/Backspace focuses Status, Down focuses Beta.
-    const beforeEnter = createContext(workspace, home, [], expanded);
+    const beforeEnter = createContext(workspace, editor, home, [], expanded);
     const draftFocused: { node: NodeAddress; offset: number; pathKey?: string }[] = [];
     let draftCleared = 0;
     const draftCtx = {
-      replica: workspace,
+      replica: editor,
       root: home,
       visible: beforeEnter.visible,
       closing: false,
-      spawnDraft: (parent: NodeAddress) => workspace.execute(create, parent),
+      spawnDraft: (parent: NodeAddress) => editor.dispatch({ kind: "create", parent }),
       history: () => {},
       clearDraft: () => {
         draftCleared += 1;
@@ -604,6 +616,7 @@ test("Enter on expanded tagged node follows stored-child rule and nested draft n
     // 2. Enter at the end of materializedHost (whose default field materialized) creates a direct child under Beta.
     const homeCountBefore = workspace.readOutline(home).rows.length;
     runOutlineAction("outline.enter", betaRow, { start: 4, end: 4 }, beforeEnter.context);
+    await flush();
     strictEqual(workspace.readOutline(home).rows.length, homeCountBefore);
     const betaChildren = workspace.readOutline(materializedHost).rows;
     strictEqual(betaChildren.length, 2);
@@ -612,34 +625,35 @@ test("Enter on expanded tagged node follows stored-child rule and nested draft n
     deepStrictEqual(beforeEnter.focused.at(-1), {
       node: createdChild,
       offset: 0,
-      pathKey: `${home}/${materializedHost}/${stableAddressKey(workspace, createdChild)}`,
+      pathKey: `${home}/${materializedHost}/${workspace.readStableId(createdChild)}`,
     });
 
     // 3. Enter at the end of projectedHost (only a projected empty field, no stored children) creates a sibling in Home.
-    const ctxAfterBeta = createContext(workspace, home, [], expanded);
+    const ctxAfterBeta = createContext(workspace, editor, home, [], expanded);
     const alphaRow = ctxAfterBeta.visible.find((row) => row.line.node === projectedHost)!;
     runOutlineAction("outline.enter", alphaRow, { start: 5, end: 5 }, ctxAfterBeta.context);
+    await flush();
     strictEqual(workspace.readOutline(home).rows.length, homeCountBefore + 1);
     const createdSibling = workspace.readOutline(home).rows[1]!.node;
     deepStrictEqual(ctxAfterBeta.focused.at(-1), {
       node: createdSibling,
       offset: 0,
-      pathKey: `${home}/${stableAddressKey(workspace, createdSibling)}`,
+      pathKey: `${home}/${workspace.readStableId(createdSibling)}`,
     });
   } finally {
-    workspace.close();
+    close();
   }
 });
 
-test("outline.moveLeft/moveRight delegate to navigateHorizontal and Tab/Shift+Tab prefer navigateTab over indent/outdent only when handled", () => {
-  const workspace = Workspace.create(9n);
+test("outline.moveLeft/moveRight delegate to navigateHorizontal and Tab/Shift+Tab prefer navigateTab over indent/outdent only when handled", async () => {
+  const { workspace, editor, flush, close } = createTestEditorWorkspace(Workspace.create(9n));
   const home = workspace.system.home;
   try {
     const a = workspace.execute(create, home)!;
     workspace.execute(editText, a, [{ insert: "Alpha" }]);
     const b = workspace.execute(create, home)!;
     workspace.execute(editText, b, [{ insert: "Beta" }]);
-    const { visible, context } = createContext(workspace, home);
+    const { visible, context } = createContext(workspace, editor, home);
     const betaRow = visible.find((row) => row.line.node === b)!;
     const events: string[] = [];
     let handleTab = true;
@@ -659,6 +673,7 @@ test("outline.moveLeft/moveRight delegate to navigateHorizontal and Tab/Shift+Ta
     strictEqual(runOutlineAction("outline.moveRight", betaRow, { start: 4, end: 4 }, wiredContext), true);
     strictEqual(runOutlineAction("outline.indent", betaRow, { start: 0, end: 0 }, wiredContext), true);
     strictEqual(runOutlineAction("outline.outdent", betaRow, { start: 0, end: 0 }, wiredContext), true);
+    await flush();
     // When navigateTab consumed Tab, Beta was NOT indented under Alpha.
     deepStrictEqual(
       workspace.readOutline(home).rows.map((r) => r.node),
@@ -674,6 +689,7 @@ test("outline.moveLeft/moveRight delegate to navigateHorizontal and Tab/Shift+Ta
     // When navigateTab returns false (ordinary outline row), Tab falls through to indent Beta under Alpha.
     handleTab = false;
     strictEqual(runOutlineAction("outline.indent", betaRow, { start: 0, end: 0 }, wiredContext), true);
+    await flush();
     deepStrictEqual(
       workspace.readOutline(home).rows.map((r) => r.node),
       [a],
@@ -683,19 +699,20 @@ test("outline.moveLeft/moveRight delegate to navigateHorizontal and Tab/Shift+Ta
       [b],
     );
   } finally {
+    close();
     workspace.close();
   }
 });
 
-test("outline.enter pins newly created sibling before or after anchor according to actual CRDT insertion order", () => {
-  const workspace = Workspace.create(1n, { name: "EnterPinSide" });
+test("outline.enter pins newly created sibling before or after anchor according to actual CRDT insertion order", async () => {
+  const { workspace, editor, flush, close } = createTestEditorWorkspace("EnterPinSide");
   try {
     const { home } = workspace.system;
     const found = workspace.execute(create, home)!;
     workspace.execute(editText, found, [{ insert: "Found" }]);
 
     const pinned: { anchorRowKey?: string; anchorSide?: "before" | "after" }[] = [];
-    const snap1 = createContext(workspace, home);
+    const snap1 = createContext(workspace, editor, home);
     const foundRow1 = snap1.visible.find((r) => r.line.node === found)!;
     runOutlineAction(
       "outline.enter",
@@ -706,9 +723,10 @@ test("outline.enter pins newly created sibling before or after anchor according 
         pinEditRow: (p) => void pinned.push({ anchorRowKey: p.anchorRowKey, anchorSide: p.anchorSide }),
       },
     );
+    await flush();
     deepStrictEqual(pinned[0], { anchorRowKey: foundRow1.pathKey, anchorSide: "before" });
 
-    const snap2 = createContext(workspace, home);
+    const snap2 = createContext(workspace, editor, home);
     const foundRow2 = snap2.visible.find((r) => r.line.node === found)!;
     runOutlineAction(
       "outline.enter",
@@ -719,8 +737,9 @@ test("outline.enter pins newly created sibling before or after anchor according 
         pinEditRow: (p) => void pinned.push({ anchorRowKey: p.anchorRowKey, anchorSide: p.anchorSide }),
       },
     );
+    await flush();
     deepStrictEqual(pinned[1], { anchorRowKey: foundRow2.pathKey, anchorSide: "after" });
   } finally {
-    workspace.close();
+    close();
   }
 });

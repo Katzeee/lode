@@ -1,29 +1,33 @@
-// Purpose: Connects a NodeView (outline or table) to the pane's unified NodeTreeContext, memoized outline tree, PaneViewSlice registration, and draft creation.
+// Purpose: Connects a NodeView (outline or table) to daemon outlineTree subscriptions, pane NodeTreeContext, PaneViewSlice registration, and draft creation.
 
 import { useCallback, useId, useLayoutEffect, useMemo, useRef } from "react";
-import { addressKey, type NodeAddress, type NodeId, type NodeViewItems } from "@lode/core";
+import type { NodeAddress, NodeId, NodeViewItems } from "@lode/core/client";
+import type { EditorQuery, EditorTableCellData } from "@lode/daemon/editor-contract";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { RegistryCommandId } from "./commands/types.ts";
+import type { HiddenFieldItem } from "./hidden-fields-state.ts";
 import { usePaneViewParent } from "./focus-scope.tsx";
 import type { LineRange } from "./line-editor.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { viewAccountFor } from "./node-view-helpers.ts";
+import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import type { ActionContext } from "./outline-actions.ts";
 import { resolveTopLevelRows } from "./outline-selection.ts";
 import type { RowInteractionHandlers } from "./outline-row.tsx";
 import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { useOutlineDraft } from "./use-outline-draft.tsx";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { buildOutlineTree, pathKeyOf, type NodePath, type TreeRow } from "./workspace-helpers.ts";
+import { buildTreeFromOutlineData, pathKeyOf, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 type Options = Readonly<{
   root: NodeAddress;
   rootPath: NodePath;
   viewItems?: NodeViewItems;
+  accountId?: string;
   defaultCollapseTopLevel?: boolean;
   excludeFieldDefinitions?: ReadonlySet<NodeId>;
   inTable?: boolean;
   tableColumns?: readonly NodeId[];
+  tableCells?: Readonly<Record<string, EditorTableCellData>>;
   inTableCell?: boolean;
   inFieldValue?: boolean;
   inSearchExpression?: boolean;
@@ -31,14 +35,23 @@ type Options = Readonly<{
   rootTupleMode?: "all" | "only" | "exclude";
 }>;
 
+const EMPTY_TREE = {
+  roots: [] as TreeRow[],
+  hiddenRoots: [] as readonly HiddenFieldItem[],
+  visible: [] as TreeRow[],
+  showsChildInput: false,
+};
+
 export function useOutlineTree({
   root,
   rootPath,
   viewItems,
+  accountId = LOCAL_VIEW_ACCOUNT,
   defaultCollapseTopLevel,
   excludeFieldDefinitions,
   inTable = false,
   tableColumns,
+  tableCells,
   inTableCell = false,
   inFieldValue = false,
   inSearchExpression = false,
@@ -48,38 +61,65 @@ export function useOutlineTree({
   const host = useCommandHost();
   const pane = useNodeTreePane();
   const parentInfo = usePaneViewParent();
-  const { replica, isTrashRoot, expandedByPath, hiddenFields, hiddenFieldsVersion } = pane;
+  const { replica, closing, isTrashRoot, expandedByPath, hiddenFields, hiddenFieldsVersion } = pane;
   const viewId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const prevTreeRef = useRef<ReconcileCache | undefined>(undefined);
 
-  const rootAddrKey = addressKey(root);
   const rootPathKey = pathKeyOf(rootPath);
   const stableRootPath = useMemo(() => rootPath, [rootPathKey]);
   const pinnedRow = rootTupleMode !== "only" ? pane.pinnedEditRow : undefined;
-  const { roots, hiddenRoots, visible, showsChildInput } = useWorkspaceRead(
-    replica,
-    () => {
-      const built = buildOutlineTree(replica, root, expandedByPath, {
-        rootPath: stableRootPath,
-        viewItems,
-        accountId: viewAccountFor(replica),
-        isTrashRoot,
-        inSearchExpression,
-        hiddenFields: suppressHiddenFields ? undefined : hiddenFields,
-        rootTupleMode,
-        defaultCollapseTopLevel,
-        excludeFieldDefinitions,
-        pinnedRow,
-      });
-      return applyTreeReconcile(prevTreeRef, replica, built);
-    },
+
+  const query = useMemo<Extract<EditorQuery, { kind: "outlineTree" }>>(
+    () => ({
+      kind: "outlineTree",
+      root,
+      rootPath: stableRootPath,
+      expandedPaths: [...expandedByPath.entries()],
+      useViewItems: viewItems !== undefined,
+      ...(accountId !== undefined ? { accountId } : {}),
+      isTrashRoot,
+      closing,
+      inSearchExpression,
+      rootTupleMode,
+      defaultCollapseTopLevel,
+      ...(excludeFieldDefinitions !== undefined && excludeFieldDefinitions.size > 0
+        ? { excludeFieldDefinitions: [...excludeFieldDefinitions] }
+        : {}),
+      ...(pinnedRow !== undefined
+        ? {
+            pinnedRow: {
+              parentPathKey: pinnedRow.parentPathKey,
+              owner: pinnedRow.owner,
+              node: pinnedRow.node,
+              nodeKey: pinnedRow.nodeKey,
+              anchorRowKey: pinnedRow.anchorRowKey,
+              anchorSide: pinnedRow.anchorSide,
+            },
+          }
+        : {}),
+    }),
     // prettier-ignore
-    [rootAddrKey, rootPathKey, expandedByPath, hiddenFields, hiddenFieldsVersion, suppressHiddenFields, rootTupleMode, inSearchExpression, viewItems, isTrashRoot, defaultCollapseTopLevel, excludeFieldDefinitions, pinnedRow?.parentPathKey, pinnedRow?.nodeKey, pinnedRow?.anchorRowKey, pinnedRow?.anchorSide],
+    [accountId, closing, defaultCollapseTopLevel, excludeFieldDefinitions, expandedByPath, inSearchExpression, isTrashRoot, pinnedRow?.anchorRowKey, pinnedRow?.anchorSide, pinnedRow?.node, pinnedRow?.nodeKey, pinnedRow?.owner, pinnedRow?.parentPathKey, root, rootTupleMode, stableRootPath, viewItems !== undefined],
   );
+
+  const treeData = useEditorQuery(replica, query);
+
+  const { roots, hiddenRoots, visible, showsChildInput } = useMemo(() => {
+    if (treeData === undefined) {
+      return EMPTY_TREE;
+    }
+    const built = buildTreeFromOutlineData(treeData, {
+      rootPath: stableRootPath,
+      hiddenFields: suppressHiddenFields ? undefined : hiddenFields,
+      suppressHiddenFields,
+      rootTupleMode,
+    });
+    return applyTreeReconcile(prevTreeRef, replica, built);
+  }, [treeData, stableRootPath, hiddenFields, hiddenFieldsVersion, suppressHiddenFields, rootTupleMode, replica]);
+
   const visibleIndex = useMemo(() => new Map(visible.map((row, index) => [row.pathKey, index])), [visible]);
 
-  // Keep the Pane's live view slice synchronized during render so keydown/mousedown always read fresh rows.
   const slot = parentInfo?.slot ?? (inFieldValue ? "value" : "root");
   pane.syncView({
     viewId,
@@ -88,6 +128,7 @@ export function useOutlineTree({
     slot,
     inTable,
     tableColumns,
+    tableCells,
     isSearch: viewItems?.isSearch === true,
     primarySupertag: viewItems?.primarySupertag,
     visible,

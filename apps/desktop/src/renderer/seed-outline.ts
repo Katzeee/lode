@@ -1,6 +1,6 @@
 // Purpose: Reads initial disclosure overrides for the workspace selected by the development seed launcher.
 
-import type { DocId } from "@lode/core";
+import type { DocId } from "@lode/core/client";
 
 export function seedExpandedOverrides(workspace: DocId): ReadonlyMap<string, boolean> {
   if (import.meta.env.DEV) {

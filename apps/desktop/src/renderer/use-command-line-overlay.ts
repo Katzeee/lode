@@ -1,7 +1,6 @@
 // Purpose: Manages Command Line open state, explicit target override, overlay FocusScope registration, and focus restoration on close.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Workspace } from "@lode/core";
 import type { FocusScopeRegistry } from "@cairn/input";
 import {
   restoreFocusAfterOverlay,
@@ -10,6 +9,7 @@ import {
   type SurfaceScopeData,
 } from "./command-host-types.ts";
 import type { CommandTarget, CommandViewContext } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 
 export function useCommandLineOverlay(scopeRegistry: FocusScopeRegistry<SurfaceScopeData>) {
   const [open, setOpen] = useState(false);
@@ -32,7 +32,7 @@ export function useCommandLineOverlay(scopeRegistry: FocusScopeRegistry<SurfaceS
   }, [scopeRegistry]);
 
   const openWith = useCallback(
-    (explicitTarget?: CommandTarget, explicitReplica?: Workspace, explicitView?: CommandViewContext) => {
+    (explicitTarget?: CommandTarget, explicitReplica?: EditorWorkspace, explicitView?: CommandViewContext) => {
       captureFocus();
       setOverride(
         explicitTarget === undefined

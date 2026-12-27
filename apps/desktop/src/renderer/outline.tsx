@@ -1,36 +1,38 @@
-// Purpose: Presents any workspace node (Supertag Homepages, 2nd-level Configure pages, generic NodeViews, Schema, and Trash) inside one Pane-scoped NodeTreeProvider wired to CommandHost.
+// Purpose: Presents any workspace node (Supertag Homepages, 2nd-level Configure pages, generic NodeViews, Schema, and Trash) inside one thin-client NodeTreeProvider.
 
 import "./register-node-views.ts";
 import { useMemo, useSyncExternalStore } from "react";
-import { addressKey, move, sameAddress, type NodeAddress, type Workspace } from "@lode/core";
-import { Box, Button, Flex, Icon, Page, toast } from "@cairn/ui";
-import { SlidersHorizontal } from "lucide-react";
+import { addressKey, sameAddress, type NodeAddress } from "@lode/core/client";
+import { Box, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { buildPageHeaderTarget } from "./commands/targets.ts";
 import type { CommandViewContext } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { FieldConfigPage } from "./field-configure.tsx";
+import { nodeDisplayLabel } from "./journal-format.ts";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import type { PageMode } from "./navigation-history.ts";
 import { NodeTreeProvider, useNodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields } from "./node-view-helpers.ts";
-import { NodeViewMenu } from "./node-view-menu.tsx";
+import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { OutlinePageBar } from "./outline-header.tsx";
-import { buildPageBanner, JournalNavigator, readOutlinePageSnapshot } from "./outline-strips.tsx";
+import { OutlinePageTitleActions } from "./outline-page-actions.tsx";
+import { buildPageBanner, JournalNavigator } from "./outline-strips.tsx";
+import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { EmptyTrashView } from "./recovery-views.tsx";
 import { JournalDefaultsSection } from "./schema-panel.tsx";
 import { seedExpandedOverrides } from "./seed-outline.ts";
 import { SupertagConfigurePage } from "./supertag-configure.tsx";
 import { SupertagPage } from "./supertag-page.tsx";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { usePageCommandContext } from "./use-page-command-context.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { extendPath, pathKeyOf, stableAddressKey } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 type OutlinePageProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   root: NodeAddress;
   mode?: PageMode;
   sessions: WorkspaceSessions;
@@ -50,9 +52,17 @@ export function OutlinePage(props: OutlinePageProps) {
   const isTrashRoot = sameAddress(root, replica.system.trash);
 
   const restoreFromTrash = (node: NodeAddress) => {
-    if (replica.execute(move, { parent: replica.system.trash, node }, replica.system.home)) {
-      toast({ title: t("trash.restoredToast"), tone: "success" });
-    }
+    void replica
+      .dispatch({
+        kind: "move",
+        line: { parent: replica.system.trash, node },
+        destination: replica.system.home,
+      })
+      .then((moved) => {
+        if (moved) {
+          toast({ title: t("trash.restoredToast"), tone: "success" });
+        }
+      });
   };
 
   return (
@@ -94,36 +104,54 @@ function OutlinePageBody({
     sessions.status.failed ? "failed" : !sessions.status.connected ? "disconnected" : "ok",
   );
   const status = sessions.status;
-  const isSchemaRoot = pane.isSchemaRoot;
-  const isTrashRoot = pane.isTrashRoot;
-  const rootAddrKey = addressKey(root);
-  const {
-    title,
-    rootKey,
-    breadcrumbItems,
-    isInsideTrash,
-    topTrashedNode,
-    trashHasRows,
-    viewAccount,
-    rootHeader,
-    homepage,
-    isFieldConfigPage,
-    isSearchPage,
-    supportsNodeView,
-    rootNodeView,
-    viewItems,
-  } = useWorkspaceRead(
-    replica,
-    () => readOutlinePageSnapshot(replica, root, mode, isSchemaRoot, isTrashRoot, locale, t, onOpenNode),
-    [rootAddrKey, mode, isSchemaRoot, isTrashRoot, locale, t, onOpenNode],
-  );
-  const rootPath = useMemo(() => [rootKey], [rootKey]);
-  const resolveCandidateFields = () =>
-    collectCandidateFields(replica, root, viewItems ?? replica.readViewItems(root, viewAccount));
+  const { isSchemaRoot, isTrashRoot } = pane;
 
+  const pageQuery = useMemo(
+    () => ({
+      kind: "outlinePage" as const,
+      root,
+      isSchemaRoot,
+      isTrashRoot,
+      accountId: LOCAL_VIEW_ACCOUNT,
+    }),
+    [root, isSchemaRoot, isTrashRoot],
+  );
+  const snapshot = useEditorQuery(replica, pageQuery);
+
+  const rootKey = snapshot?.rootKey ?? (typeof root === "string" ? root : "");
+  const rootPath = useMemo(() => (rootKey === "" ? [] : [rootKey]), [rootKey]);
+  const title =
+    snapshot === undefined
+      ? ""
+      : nodeDisplayLabel(replica.system, root, snapshot.rootHeader.name, snapshot.rootJournalDate, locale, t);
+  const breadcrumbItems = useMemo(
+    () =>
+      snapshot === undefined
+        ? []
+        : buildPageBreadcrumbs(
+            replica.system,
+            snapshot.homeName,
+            root,
+            snapshot.rootHeader,
+            snapshot.ancestors,
+            isSchemaRoot,
+            isTrashRoot,
+            locale,
+            t,
+            onOpenNode,
+          ),
+    [snapshot, replica.system, root, isSchemaRoot, isTrashRoot, locale, t, onOpenNode],
+  );
+
+  const { rootHeader, homepage, rootNodeView, viewItems } = snapshot ?? {};
+  const isFieldConfigPage = snapshot?.isFieldConfigPage ?? false;
+  const isSearchPage = snapshot?.isSearchPage ?? false;
+  const supportsNodeView = snapshot?.supportsNodeView ?? false;
+  const candidateFields = snapshot?.candidateFields ?? [];
   const pageViewKey = `page:${rootKey}`;
   const pageQueryKey = `query:${rootKey}`;
   const queryEditorOpen = isSearchPage && pane.openQueryEditors.has(pageQueryKey);
+
   const viewContext: CommandViewContext | undefined =
     rootNodeView === undefined
       ? undefined
@@ -131,38 +159,43 @@ function OutlinePageBody({
           address: root,
           viewKey: pageViewKey,
           view: viewItems?.view ?? rootNodeView,
-          get candidateFields() {
-            return resolveCandidateFields();
-          },
+          candidateFields,
+          usesPersonalViews: snapshot?.usesPersonalViews ?? false,
         };
+
   const pageHeaderTarget = buildPageHeaderTarget({
     node: root,
     nodePath: rootPath,
     title,
-    offersChildInput: rootHeader.offersChildInput,
+    offersChildInput: rootHeader?.offersChildInput ?? false,
     hiddenFields: isTrashRoot ? undefined : pane.hiddenFieldCommands,
     onToggleQueryEditor: isSearchPage ? () => pane.toggleQueryEditor(pageQueryKey) : undefined,
     onPasteInRoot: () => pane.pasteInParent(root, rootPath),
   });
 
   usePageCommandContext(
-    homepage === undefined && !isFieldConfigPage,
+    snapshot !== undefined && homepage === undefined && !isFieldConfigPage,
     pageHeaderTarget,
     viewContext,
     isSchemaRoot
       ? (node, caret) => {
-          const createdPath = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, node)));
+          const keySegment = typeof node === "string" ? node : addressKey(node);
+          const createdPath = pathKeyOf(extendPath(rootPath, keySegment));
           pane.setExpanded(createdPath, true);
           pane.directFocus(node, caret, undefined, createdPath);
         }
       : undefined,
   );
 
+  if (snapshot === undefined || rootHeader === undefined) {
+    return null;
+  }
+
   const pageBanner = buildPageBanner({
     status,
-    trashHasRows,
-    isInsideTrash,
-    topTrashedNode,
+    trashHasRows: snapshot.trashHasRows,
+    isInsideTrash: snapshot.isInsideTrash,
+    topTrashedNode: snapshot.topTrashedNode,
     closing,
     onExportSnapshot,
     onRetrySync,
@@ -203,8 +236,12 @@ function OutlinePageBody({
       <OutlinePageBar
         banner={pageBanner}
         breadcrumbs={breadcrumbItems}
+        canMentionFromText={snapshot.canMentionFromText}
+        canTagFromText={snapshot.canTagFromText}
         closing={closing}
+        header={rootHeader}
         headerTarget={pageHeaderTarget}
+        journalDate={snapshot.rootJournalDate}
         onHistory={pane.history}
         onOpenCreateSupertag={isSchemaRoot ? commandHost.ui.openCreateSupertag : undefined}
         onOpenNode={onOpenNode}
@@ -212,35 +249,24 @@ function OutlinePageBody({
         root={root}
         title={title}
         titleActions={
-          <Flex align="center" gap="1">
-            {isSearchPage && (
-              <Button
-                disabled={closing}
-                onClick={() => pane.toggleQueryEditor(pageQueryKey)}
-                size="sm"
-                variant={queryEditorOpen ? "secondary" : "ghost"}
-              >
-                <Icon glyph={SlidersHorizontal} size="xs" />
-                {queryEditorOpen ? t("liveSearch.hideQuery") : t("liveSearch.editQuery")}
-              </Button>
-            )}
-            {rootNodeView !== undefined && (
-              <NodeViewMenu
-                address={root}
-                candidateFields={resolveCandidateFields}
-                closing={closing}
-                replica={replica}
-                view={viewItems?.view ?? rootNodeView}
-                viewKey={pageViewKey}
-              />
-            )}
-          </Flex>
+          <OutlinePageTitleActions
+            candidateFields={candidateFields}
+            closing={closing}
+            isSearchPage={isSearchPage}
+            onToggleQueryEditor={() => pane.toggleQueryEditor(pageQueryKey)}
+            queryEditorOpen={queryEditorOpen}
+            replica={replica}
+            root={root}
+            view={rootNodeView === undefined ? undefined : (viewItems?.view ?? rootNodeView)}
+            viewKey={pageViewKey}
+          />
         }
         viewContext={viewContext}
       />
       <Page.Content spacing="compact">
         <JournalNavigator
           closing={closing}
+          journalDate={snapshot.rootJournalDate}
           onOpenNode={onOpenNode}
           onOpenToday={onOpenToday}
           replica={replica}
@@ -260,7 +286,7 @@ function OutlinePageBody({
           <Box pb="2">
             <NodeViewToolbar
               address={root}
-              candidateFields={resolveCandidateFields}
+              candidateFields={candidateFields}
               closing={closing}
               replica={replica}
               view={viewItems?.view ?? rootNodeView}
@@ -268,7 +294,7 @@ function OutlinePageBody({
             />
           </Box>
         )}
-        {isTrashRoot && !trashHasRows ? (
+        {isTrashRoot && !snapshot.trashHasRows ? (
           <EmptyTrashView />
         ) : (
           <NodeView

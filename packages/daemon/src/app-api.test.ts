@@ -8,10 +8,10 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Workspace, create, editText } from "@lode/core";
-import { databasePath, latestSnapshot } from "@lode/store/snapshot";
+import { databasePath } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
 import { defaultDaemonSpawn } from "./node-spawn.ts";
-import { DAEMON_BUILD, protocolVersion, type DaemonEvent, type MountedWorkspace, type Opened } from "./protocol.ts";
+import { DAEMON_BUILD, protocolVersion, type DaemonEvent, type MountedWorkspace } from "./protocol.ts";
 import { DaemonVersionMismatchError, connectDaemon, ensureDaemon, probeDaemon, stopDaemon } from "./runtime.ts";
 import { serve } from "./serve.ts";
 import { WorkspaceHost } from "./workspace-host.ts";
@@ -289,21 +289,22 @@ test(
 );
 
 test(
-  "Sync API (Desktop local replica) and App API (thin client) converge concurrently without peer conflicts",
+  "Interactive Editor API (thin GUI) and Automation App API (thin CLI) converge on one hot replica with zero peer leases",
   { timeout: 15_000 },
   async () => {
-    const profile = realpathSync(mkdtempSync(join(tmpdir(), "lode-sync-app-")));
+    const profile = realpathSync(mkdtempSync(join(tmpdir(), "lode-editor-app-")));
     const wsDir = join(profile, "ws");
     mkdirSync(wsDir);
     const daemon = serve(profile, { idleMs: 120 });
     const sockets: DaemonConnection[] = [];
-    let desktopReplica: Workspace | undefined;
     try {
-      const connect = async () => {
+      const connect = async (role: "interactive" | "automation") => {
         for (let i = 0; ; i++) {
           try {
             const c = await DaemonConnection.connect(profile);
             sockets.push(c);
+            const hs = await c.request({ type: "handshake", protocol: protocolVersion, clientRole: role });
+            ok(hs.type === "daemonInfo");
             return c;
           } catch (error) {
             if (i === 15) {
@@ -313,55 +314,51 @@ test(
           }
         }
       };
-      const syncConn = await connect();
-      const appConn = await connect();
-      const mountedRes = await syncConn.request({ type: "mount", directory: wsDir, create: { name: "Shared" } });
+      const editorConn = await connect("interactive");
+      const appConn = await connect("automation");
+      const mountedRes = await editorConn.request({ type: "mount", directory: wsDir, create: { name: "Shared" } });
       ok(mountedRes.type === "mounted");
       const ws: MountedWorkspace = mountedRes.workspace;
-      const attachRes = await syncConn.request({ type: "attach", workspace: ws.id });
-      ok(attachRes.type === "attached");
-      const base = latestSnapshot(wsDir);
-      const openedRes = await syncConn.request({
-        type: "hello",
-        protocol: protocolVersion,
-        generation: base.generation,
-        version: base.version,
-        token: crypto.randomUUID(),
-      });
-      ok(openedRes.type === "opened");
-      const opened: Opened = openedRes;
-      strictEqual(opened.lease.peer, 1);
 
-      desktopReplica = Workspace.open(base.snapshot, 1n);
-      const desktopNode = desktopReplica.execute(create, desktopReplica.system.home)!;
-      desktopReplica.execute(editText, desktopNode, [{ insert: "From Desktop" }]);
-
-      // App API writes concurrently on the daemon's hot replica before Desktop syncs.
-      const cliAdd = await appConn.request({
-        type: "app",
-        id: "cli-1",
+      const openedRes = await editorConn.request({
+        type: "editorOpen",
+        id: "open-1",
         workspace: ws.id,
-        method: "add",
-        params: { text: "From Thin CLI", to: "home" },
+        sessionId: "gui-1",
       });
+      ok(openedRes.type === "editorOpened");
+
+      const [guiAdd, cliAdd] = await Promise.all([
+        editorConn.request({
+          type: "editorCommand",
+          id: "gui-1",
+          sessionId: "gui-1",
+          workspace: ws.id,
+          command: { kind: "createWithText", parent: openedRes.system.home, delta: [{ insert: "From Desktop" }] },
+        }),
+        appConn.request({
+          type: "app",
+          id: "cli-1",
+          workspace: ws.id,
+          method: "add",
+          params: { text: "From Thin CLI", to: "home" },
+        }),
+      ]);
+      ok(guiAdd.type === "editorResult" && guiAdd.ok);
       ok(cliAdd.type === "appResult" && cliAdd.ok);
 
-      // Desktop pushes its update and pulls CLI's update cleanly.
-      const ack = await syncConn.request({
-        type: "sync",
-        version: desktopReplica.version(),
-        push: desktopReplica.exportUpdates(opened.version),
+      const editorOutline = await editorConn.request({
+        type: "editorQuery",
+        id: "q-1",
+        workspace: ws.id,
+        query: { kind: "outline", node: openedRes.system.home },
       });
-      ok(ack.type === "ack" && ack.pull !== undefined);
-      desktopReplica.importUpdates(ack.pull);
-
-      const desktopNames = desktopReplica
-        .readOutline(desktopReplica.system.home)
-        .rows.map((row) => row.name.map((r) => r.text).join(""))
+      ok(editorOutline.type === "editorResult" && editorOutline.ok);
+      const desktopNames = (editorOutline.data as { outline: { rows: { name: { text: string }[] }[] } }).outline.rows
+        .map((row) => row.name.map((r) => r.text).join(""))
         .sort();
       deepStrictEqual(desktopNames, ["From Desktop", "From Thin CLI"]);
 
-      // App API also sees both nodes!
       const appShow = await appConn.request({
         type: "app",
         id: "cli-2",
@@ -373,15 +370,13 @@ test(
       const appNames = (appShow.data as { children: { name: string }[] }).children.map((c) => c.name).sort();
       deepStrictEqual(appNames, ["From Desktop", "From Thin CLI"]);
 
-      // Peer leases table only ever allocated peer 1 (Desktop); App API used zero per-call leases!
       const db = new DatabaseSync(databasePath(wsDir), { readOnly: true });
-      const leaseCount = Number(db.prepare("SELECT count(*) AS c FROM peer_leases").get()?.c);
+      const leaseTables = Number(
+        db.prepare("SELECT count(*) AS c FROM sqlite_schema WHERE name = 'peer_leases'").get()?.c,
+      );
       db.close();
-      strictEqual(leaseCount, 1);
-
-      await syncConn.request({ type: "release" });
+      strictEqual(leaseTables, 0);
     } finally {
-      desktopReplica?.close();
       sockets.forEach((s) => s.close());
       await daemon;
       rmSync(profile, { recursive: true, force: true });

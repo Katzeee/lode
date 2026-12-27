@@ -1,43 +1,44 @@
 // Purpose: Renders the icon-only Filter popover (done status, supertag, and clear) inside NodeViewToolbar.
 
-import { addressKey, setViewFilters, type NodeAddress, type NodeId, type ViewFilter, type Workspace } from "@lode/core";
+import type { NodeAddress, NodeId, SearchEntry, ViewFilter } from "@lode/core/client";
 import { Button, DropdownMenu, Flex, Icon, IconButton, Popover, SegmentedControl, Text, Tooltip } from "@cairn/ui";
 import { Filter, Hash, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { viewAccountFor } from "./node-view-helpers.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText } from "./workspace-helpers.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 
 type ViewFilterPopoverProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   address: NodeAddress;
   filters: readonly ViewFilter[];
+  publishedTags: readonly SearchEntry[];
+  activeTagName: string | undefined;
+  viewAccount: string | undefined;
   open: boolean;
   closing: boolean;
   onOpenChange: (open: boolean) => void;
 }>;
 
-export function ViewFilterPopover({ replica, address, filters, open, closing, onOpenChange }: ViewFilterPopoverProps) {
+export function ViewFilterPopover({
+  replica,
+  address,
+  filters,
+  publishedTags,
+  activeTagName,
+  viewAccount,
+  open,
+  closing,
+  onOpenChange,
+}: ViewFilterPopoverProps) {
   const { t } = useI18n();
 
   const activeDoneFilter = filters.find((f): f is Extract<ViewFilter, { type: "done" }> => f.type === "done");
   const activeTagFilter = filters.find((f): f is Extract<ViewFilter, { type: "supertag" }> => f.type === "supertag");
   const structuredCount = (activeDoneFilter === undefined ? 0 : 1) + (activeTagFilter === undefined ? 0 : 1);
   const doneValue = activeDoneFilter === undefined ? "all" : activeDoneFilter.done ? "completed" : "open";
-  const activeTagKey = activeTagFilter === undefined ? "" : addressKey(activeTagFilter.tag);
-  const { publishedTags, activeTagLabel } = useWorkspaceRead(
-    replica,
-    () => ({
-      publishedTags: open ? replica.readPublishedSupertags() : [],
-      activeTagLabel:
-        activeTagFilter === undefined
-          ? t("view.filterSupertagAll")
-          : plainText(replica.readNodeHeader(activeTagFilter.tag).name).trim() || t("nav.untitled"),
-    }),
-    [open, activeTagKey, t],
-  );
+  const activeTagLabel =
+    activeTagFilter === undefined ? t("view.filterSupertagAll") : (activeTagName ?? t("nav.untitled"));
   const updateFilters = (next: readonly ViewFilter[]) =>
-    replica.execute(setViewFilters, address, next, viewAccountFor(replica));
+    void replica.dispatch({ kind: "setViewFilters", address, filters: next, accountId: viewAccount });
   const setDoneFilter = (next: string) =>
     updateFilters([
       ...filters.filter((f) => f.type !== "done"),

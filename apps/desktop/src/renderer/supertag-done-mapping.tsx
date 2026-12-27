@@ -1,55 +1,65 @@
 // Purpose: Renders the bidirectional Done-state field mapping editor inside Configure Supertag using unified Cairn pickers.
 
-import {
-  clearDoneStateMapping,
-  isProjected,
-  setDoneStateMapping,
-  type DoneMappingRule,
-  type EffectiveDoneMapping,
-  type NodeAddress,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import type { DoneMappingRule, EffectiveDoneMapping, NodeAddress, NodeId } from "@lode/core/client";
+import type { EditorPickerNodeData } from "@lode/daemon/editor-contract";
 import { Button, DropdownMenu, Flex, Icon, IconButton, PickerPopover, Text } from "@cairn/ui";
 import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import { plainText } from "./workspace-helpers.ts";
 
 type RuleListProps = Readonly<{
   title: string;
-  replica: Workspace;
   rules: readonly DoneMappingRule[];
-  candidateFields: readonly NodeId[];
+  candidateFieldItems: readonly EditorPickerNodeData[];
+  fieldOptionItemsByField: Readonly<Record<string, readonly EditorPickerNodeData[]>>;
   closing: boolean;
   onChange: (next: readonly DoneMappingRule[]) => void;
 }>;
 
-function MappingRuleList({ title, replica, rules, candidateFields, closing, onChange }: RuleListProps) {
+function MappingRuleList({
+  title,
+  rules,
+  candidateFieldItems,
+  fieldOptionItemsByField,
+  closing,
+  onChange,
+}: RuleListProps) {
   const { t } = useI18n();
 
-  const labelOf = (node: NodeId): string => plainText(replica.readNodeHeader(node).name).trim() || t("nav.untitled");
-  const optionsOf = (field: NodeId): NodeId[] => {
-    const fieldOptions = replica.readFieldOptions(field);
-    return fieldOptions.length > 0
-      ? fieldOptions
-      : replica
-          .readOutline(field)
-          .rows.filter((row) => row.kind !== "tuple" && !isProjected(row.node))
-          .map((row) => row.node as NodeId);
-  };
+  const candidateFields = candidateFieldItems.filter(
+    (entry): entry is EditorPickerNodeData & { node: NodeId } => typeof entry.node === "string",
+  );
+  const labelMap = new Map<string, string>();
+  for (const entry of candidateFields) {
+    labelMap.set(entry.node, plainText(entry.header.name).trim() || t("nav.untitled"));
+  }
+  for (const opts of Object.values(fieldOptionItemsByField)) {
+    for (const opt of opts) {
+      if (typeof opt.node === "string") {
+        labelMap.set(opt.node, plainText(opt.header.name).trim() || t("nav.untitled"));
+      }
+    }
+  }
+  const labelOf = (node: NodeId): string => labelMap.get(node) ?? t("nav.untitled");
+  const optionsOf = (field: NodeId): readonly (EditorPickerNodeData & { node: NodeId })[] =>
+    (fieldOptionItemsByField[field] ?? []).filter(
+      (entry): entry is EditorPickerNodeData & { node: NodeId } => typeof entry.node === "string",
+    );
 
   const usedFields = new Set(rules.map((rule) => rule.field));
-  const unusedFields = candidateFields.filter((field) => !usedFields.has(field));
+  const unusedFields = candidateFields.filter((entry) => !usedFields.has(entry.node));
 
   const addRule = () => {
-    const field = unusedFields[0];
-    if (field === undefined) {
+    const fieldEntry = unusedFields[0];
+    if (fieldEntry === undefined) {
       return;
     }
+    const field = fieldEntry.node;
     const opts = optionsOf(field);
     const nextRule: DoneMappingRule =
-      opts[0] !== undefined ? { field, action: "setValues", values: [opts[0]] } : { field, action: "clear" };
+      opts[0] !== undefined ? { field, action: "setValues", values: [opts[0].node] } : { field, action: "clear" };
     onChange([...rules, nextRule]);
   };
 
@@ -76,10 +86,10 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
         const opts = optionsOf(rule.field);
         const selectedValue = rule.action === "setValues" ? rule.values[0] : undefined;
         const fieldItems: readonly NodePickerSuggestionItem[] = candidateFields
-          .filter((field) => field === rule.field || !usedFields.has(field))
-          .map((field) => buildNodePickerItem(replica, field, t, { selected: field === rule.field }));
+          .filter((entry) => entry.node === rule.field || !usedFields.has(entry.node))
+          .map((entry) => buildNodePickerItem(entry, t, { selected: entry.node === rule.field }));
         const optionItems: readonly NodePickerSuggestionItem[] = opts.map((opt) =>
-          buildNodePickerItem(replica, opt, t, { selected: opt === selectedValue }),
+          buildNodePickerItem(opt, t, { selected: opt.node === selectedValue }),
         );
 
         return (
@@ -94,7 +104,7 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
                 updateRule(
                   index,
                   rule.action === "setValues" && fieldOpts[0] !== undefined
-                    ? { field, action: "setValues", values: [fieldOpts[0]] }
+                    ? { field, action: "setValues", values: [fieldOpts[0].node] }
                     : { field, action: "clear" },
                 );
               }}
@@ -120,7 +130,7 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
                   disabled={opts.length === 0}
                   onSelect={() => {
                     if (opts[0] !== undefined) {
-                      updateRule(index, { field: rule.field, action: "setValues", values: [opts[0]] });
+                      updateRule(index, { field: rule.field, action: "setValues", values: [opts[0].node] });
                     }
                   }}
                 >
@@ -169,36 +179,54 @@ function MappingRuleList({ title, replica, rules, candidateFields, closing, onCh
 }
 
 type DoneMappingEditorProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   supertag: NodeAddress;
   mapping: EffectiveDoneMapping;
-  candidateFields: readonly NodeId[];
+  candidateFieldItems: readonly EditorPickerNodeData[];
+  fieldOptionItemsByField: Readonly<Record<string, readonly EditorPickerNodeData[]>>;
   closing: boolean;
 }>;
 
-export function DoneMappingEditor({ replica, supertag, mapping, candidateFields, closing }: DoneMappingEditorProps) {
+export function DoneMappingEditor({
+  replica,
+  supertag,
+  mapping,
+  candidateFieldItems,
+  fieldOptionItemsByField,
+  closing,
+}: DoneMappingEditorProps) {
   const { t } = useI18n();
   const hasAny = mapping.checked.length > 0 || mapping.unchecked.length > 0;
 
   return (
     <Flex direction="column" gap="3">
       <MappingRuleList
-        candidateFields={candidateFields}
+        candidateFieldItems={candidateFieldItems}
         closing={closing}
+        fieldOptionItemsByField={fieldOptionItemsByField}
         onChange={(checked) => {
-          replica.execute(setDoneStateMapping, supertag, { checked, unchecked: mapping.unchecked });
+          void replica.dispatch({
+            kind: "setDoneStateMapping",
+            supertag,
+            checked,
+            unchecked: mapping.unchecked,
+          });
         }}
-        replica={replica}
         rules={mapping.checked}
         title={t("configure.mapCheckedTo")}
       />
       <MappingRuleList
-        candidateFields={candidateFields}
+        candidateFieldItems={candidateFieldItems}
         closing={closing}
+        fieldOptionItemsByField={fieldOptionItemsByField}
         onChange={(unchecked) => {
-          replica.execute(setDoneStateMapping, supertag, { checked: mapping.checked, unchecked });
+          void replica.dispatch({
+            kind: "setDoneStateMapping",
+            supertag,
+            checked: mapping.checked,
+            unchecked,
+          });
         }}
-        replica={replica}
         rules={mapping.unchecked}
         title={t("configure.mapUncheckedTo")}
       />
@@ -206,7 +234,7 @@ export function DoneMappingEditor({ replica, supertag, mapping, candidateFields,
         <Flex justify="start">
           <Button
             disabled={closing}
-            onClick={() => void replica.execute(clearDoneStateMapping, supertag)}
+            onClick={() => void replica.dispatch({ kind: "clearDoneStateMapping", supertag })}
             size="sm"
             variant="ghost"
           >

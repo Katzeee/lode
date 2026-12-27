@@ -1,15 +1,7 @@
-// Purpose: Renders an editable outline row using the pane's NodeTreeContext with horizontal/vertical field tuple layout, hidden-field disclosure, occurrence-path selection, unified Command Registry menu, inline view toolbar, and <NodeView> delegation.
+// Purpose: Renders an editable outline row using daemon-bundled rowState (zero per-row subscriptions), optimistic LineEditor edits, and NodeTreeContext.
 
 import { memo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
-import {
-  addressKey,
-  deleteText,
-  editLineText,
-  editText,
-  toggleDone,
-  type NodeAddress,
-  type PasteOutlineOptions,
-} from "@lode/core";
+import type { NodeAddress, PasteOutlineOptions } from "@lode/core/client";
 import { Checkbox, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
@@ -27,12 +19,11 @@ import { nodeIconFor } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { runOutlineAction, type ActionContext } from "./outline-actions.ts";
 import { interceptRowTextInput, OutlineRowChildren, SearchRowQueryButton } from "./outline-row-controls.tsx";
-import { canInlineMentionOutlineRow, readOutlineRowState } from "./outline-row-reads.ts";
+import { canInlineMentionOutlineRow } from "./outline-row-reads.ts";
 import { hasSelection, isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
 import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export type RowInteractionHandlers = Readonly<{
@@ -79,20 +70,11 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
   const { replica, closing, isTrashRoot, focusController, needsCaretX } = pane;
-  const { line, path, key, pathKey, depth, canExpand, expanded } = row;
+  const { line, path, key, pathKey, depth, canExpand, expanded, rowState } = row;
   const isTuple = line.kind === "tuple";
   const isHorizontalTuple = row.isHorizontalTuple;
   const isVerticalTuple = isTuple && !isHorizontalTuple;
-  const fieldDefForIcon = isTuple ? line.definition : line.isFieldDefinition ? line.node : undefined;
-  const lineNodeKey = addressKey(line.node);
-  const fieldDefKey = fieldDefForIcon === undefined ? "" : addressKey(fieldDefForIcon);
-  const { fieldDataType, journalDate, canInlineTag, doneState, availableOptional, hasCustomChildView } =
-    useWorkspaceRead(
-      replica,
-      () => readOutlineRowState(replica, row, { fieldDefForIcon, closing, isTrashRoot }),
-      // prettier-ignore
-      [lineNodeKey, isTuple, line.kind, line.hasAlias, fieldDefKey, closing, isTrashRoot, expanded, row.nodeView?.config.viewType],
-    );
+  const { fieldDataType, journalDate, canInlineTag, doneState, availableOptional, hasCustomChildView } = rowState;
   const canInlineMention = canInlineMentionOutlineRow(line, closing, isTrashRoot);
   const insideSearch = inSearchExpression;
   const rawName = plainText(line.name);
@@ -107,8 +89,6 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const selected = isRowEffectivelySelected(selection, pathKey);
   const anySelected = hasSelection(selection);
   const bulletHues = resolveRowBulletHues(line.node, line);
-  // Matches the reference system (`S1 -> ignoreLabel`): table rows collapse tag chips to a colored `#`
-  // with tooltip while collapsed, and expand to full `# Tag` labels once the row is expanded.
   const tags =
     line.tags.length === 0 || isHorizontalTuple ? undefined : (
       <TagChips
@@ -131,10 +111,16 @@ export const OutlineRow = memo(function OutlineRowImpl({
 
   const handleAnchorEdit = (edit: AnchorEdit) => {
     const host = line.definition ?? line.node;
-    const updated = replica.execute(deleteText, { host, start: edit.deleteStart, end: edit.deleteEnd });
-    if (updated !== undefined && edit.insertDelta.length > 0) {
-      replica.execute(editText, updated, edit.insertDelta);
-    }
+    void replica.dispatch(
+      {
+        kind: "anchorEdit",
+        host,
+        deleteStart: edit.deleteStart,
+        deleteEnd: edit.deleteEnd,
+        insertDelta: edit.insertDelta,
+      },
+      { nodeKey: key },
+    );
   };
 
   const handleClickMention = (offset: number) => openInlineMention(rowRuns, offset, pane.onOpenNode);
@@ -145,17 +131,18 @@ export const OutlineRow = memo(function OutlineRowImpl({
       aria-label={t("done.checkboxLabel", rawName.trim() || t("nav.untitled"))}
       checked={doneState.isDone}
       disabled={closing}
-      onCheckedChange={() => void replica.execute(toggleDone, line.node)}
+      onCheckedChange={() => void replica.dispatch({ kind: "toggleDone", nodes: [line.node] })}
       size="sm"
     />
   ) : undefined;
   const editor = (
     <LineEditor
       act={(action, range) => runOutlineAction(action, row, range, actionContextRef.current)}
-      edit={(delta) => replica.execute(editLineText, line, delta)}
+      edit={(delta) => void replica.dispatch({ kind: "editLineText", line, delta }, { nodeKey: key })}
       focusController={focusController}
       focusNodeKey={key}
       focusPathKey={pathKey}
+      hasPendingEdit={() => replica.hasPendingEditForNode(key)}
       hasRowSelection={anySelected}
       immediatePlaceholder={isTopTrashItem}
       inline={tags !== undefined}
@@ -173,10 +160,10 @@ export const OutlineRow = memo(function OutlineRowImpl({
               interactions.onInlineTrigger(editorId, row, trigger, anchor, dismiss)
           : undefined
       }
-      onTextIntercept={(text) => interceptRowTextInput(text, row, pane, { inTable, inTableCell })}
       onPasteRow={closing || isTrashRoot ? undefined : (item, options) => interactions.onPasteRow(row, item, options)}
       onResetGoal={pane.resetGoal}
       onSelectionTag={canInlineTag ? () => commandHost.ui.openAddTag([line.node]) : undefined}
+      onTextIntercept={(text) => interceptRowTextInput(text, row, pane, { inTable, inTableCell })}
       placeholder={tags === undefined ? placeholder : undefined}
       runs={rowRuns}
       writable={!closing && !isTrashRoot && line.canEditName && formattedDate === undefined}

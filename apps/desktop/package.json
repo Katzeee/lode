@@ -17,7 +17,6 @@
     "@lode/core": "workspace:*",
     "@lode/daemon": "workspace:*",
     "@lode/store": "workspace:*",
-    "loro-crdt": "^1.17.1",
     "lucide-react": "^1.39.0",
     "prosemirror-model": "^1.25.4",
     "prosemirror-state": "^1.4.4",

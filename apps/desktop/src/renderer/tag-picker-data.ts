@@ -1,16 +1,10 @@
-// Purpose: Builds DOM-free `#` supertag completion options with in-flight previous-result retention.
+// Purpose: Builds DOM-free `#` supertag completion options from daemon search results and tag suggestions with in-flight retention.
 
-import {
-  compareNodeId,
-  scoreTagSearchEntry,
-  type NodeAddress,
-  type NodeId,
-  type SearchEntry,
-  type Workspace,
-} from "@lode/core";
+import { compareNodeId, type NodeId, type SearchEntry } from "@lode/core/client";
+import { expandTextForSearch, scoreExpandedText } from "@lode/core/text-search";
+import type { EditorTagSuggestionsData } from "@lode/daemon/editor-contract";
 import type { SearchResult } from "@lode/daemon/protocol";
 import { supertagPickerVisual, type NodePickerSuggestionItem } from "./node-picker-data.ts";
-import { plainText } from "./workspace-helpers.ts";
 
 export type TagOption = NodePickerSuggestionItem &
   (Readonly<{ kind: "existing"; node: NodeId }> | Readonly<{ kind: "create"; name: string }>);
@@ -20,31 +14,30 @@ export type TagOption = NodePickerSuggestionItem &
  * next daemon query is debouncing or in flight so the popup never flashes back to empty `"Searching…"`.
  */
 export function buildTagOptions(
-  replica: Workspace,
-  host: NodeAddress,
   query: string,
   result: SearchResult | undefined,
+  fallback: EditorTagSuggestionsData | undefined,
   formatCreate: (name: string) => string,
   previousEntries?: readonly SearchEntry[],
   createLeading?: TagOption["leading"],
 ): TagOption[] {
   const trimmed = query.trim();
   const normalized = trimmed.toLowerCase();
-  let entries: SearchEntry[] = [];
+  const hostTagNames = new Set(fallback?.hostTagNames ?? []);
+  let entries: readonly SearchEntry[] = [];
   let canCreate = false;
   if (result?.status === "ready" && result.kind === "tags") {
     entries = result.entries;
     canCreate = result.canCreate;
-  } else if (result?.status === "unavailable") {
-    const suggested = replica.readLocalTextTagSuggestions(host, query, 20);
-    entries = suggested.entries;
-    canCreate = suggested.canCreate && trimmed !== "";
+  } else if (result?.status === "unavailable" && fallback !== undefined) {
+    entries = fallback.entries;
+    canCreate = fallback.canCreate && trimmed !== "";
   } else if (previousEntries !== undefined && previousEntries.length > 0) {
     const filtered =
       trimmed === ""
         ? previousEntries
         : previousEntries
-            .map((entry) => ({ entry, hit: scoreTagSearchEntry(trimmed, entry) }))
+            .map((entry) => ({ entry, hit: scoreExpandedText(trimmed, expandTextForSearch(entry.name)) }))
             .filter((item): item is { entry: SearchEntry; hit: NonNullable<typeof item.hit> } => item.hit !== undefined)
             .sort(
               (left, right) =>
@@ -53,11 +46,10 @@ export function buildTagOptions(
                 compareNodeId(left.entry.node, right.entry.node),
             )
             .map((item) => item.entry);
-    const retained = replica.readTextTagSuggestions(host, filtered, 20);
-    entries = retained.entries;
-    canCreate = retained.canCreate && trimmed !== "";
+    entries = filtered.filter((entry) => !hostTagNames.has(entry.name.trim().toLowerCase())).slice(0, 20);
+    canCreate = (fallback?.canCreate ?? true) && trimmed !== "";
   } else if (trimmed !== "") {
-    canCreate = replica.canTagFromText(host);
+    canCreate = fallback?.canCreate ?? true;
   }
   const options: TagOption[] = entries.map((entry) => ({
     id: entry.node,
@@ -66,10 +58,7 @@ export function buildTagOptions(
     kind: "existing",
     node: entry.node,
   }));
-  const existingNames = new Set([
-    ...entries.map((entry) => entry.name.trim().toLowerCase()),
-    ...replica.readNodeHeader(host).tags.map((tag) => plainText(tag.name).trim().toLowerCase()),
-  ]);
+  const existingNames = new Set([...entries.map((entry) => entry.name.trim().toLowerCase()), ...hostTagNames]);
   if (canCreate && trimmed !== "" && !existingNames.has(normalized)) {
     options.push({
       id: "__create__",

@@ -1,10 +1,10 @@
-// Purpose: Encodes and decodes emergency .lode-snapshot files containing full in-memory CRDT state including unacknowledged edits.
+// Purpose: Encodes and decodes .lode-snapshot backup files fetched on demand from the daemon hot replica.
 
-import type { DocId, PeerHistories, Workspace, WorkspaceSnapshot } from "@lode/core";
+import type { DocId, PeerHistories, WorkspaceSnapshot } from "@lode/core/client";
 import { toast } from "@cairn/ui";
 import type { Desktop } from "../bridge.ts";
 import type { Translator } from "../i18n/types.ts";
-import { plainText } from "./workspace-helpers.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 
 export type EmergencySnapshotPayload = Readonly<{
   format: "lode-snapshot";
@@ -31,16 +31,16 @@ export function emergencySnapshotFilename(workspaceName: string): string {
 
 export async function exportWorkspaceEmergencySnapshot(
   desktop: Desktop,
-  workspace: Workspace | undefined,
+  workspace: EditorWorkspace | undefined,
   t: Translator,
 ): Promise<void> {
   if (workspace === undefined) {
     return;
   }
-  const name = plainText(workspace.readNodeHeader(workspace.system.home).name).trim() || "workspace";
+  const { name, snapshot } = await workspace.query({ kind: "exportSnapshot" });
   const result = await desktop.exportSnapshot(
     emergencySnapshotFilename(name),
-    serializeEmergencySnapshot(workspace, name),
+    serializeEmergencySnapshot(workspace.id, name, snapshot),
   );
   if (result.saved) {
     toast({
@@ -51,12 +51,15 @@ export async function exportWorkspaceEmergencySnapshot(
   }
 }
 
-export function serializeEmergencySnapshot(workspace: Workspace, workspaceName: string): string {
-  const snapshot = workspace.snapshot();
+export function serializeEmergencySnapshot(
+  workspaceId: DocId,
+  workspaceName: string,
+  snapshot: WorkspaceSnapshot,
+): string {
   const payload: EmergencySnapshotPayload = {
     format: "lode-snapshot",
     version: 1,
-    workspaceId: workspace.id,
+    workspaceId,
     workspaceName,
     exportedAt: new Date().toISOString(),
     bytes: encodeBase64(snapshot.bytes),

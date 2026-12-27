@@ -1,8 +1,8 @@
-// Purpose: Coordinates workspace lifecycle, session mounting, unified Command Host, emergency snapshot export, and desktop shell rendering.
+// Purpose: Coordinates thin EditorWorkspace lifecycle, session mounting, unified Command Host, emergency snapshot export, and desktop shell rendering.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { addWorkspaceArea, findOrCreateJournalPart, removeWorkspaceArea, type DocId, type Workspace } from "@lode/core";
+import type { DocId } from "@lode/core/client";
 import { electronDragRegion } from "@cairn/host-electron";
 import { AppShell, Box, CairnTheme, Text, ToastProvider } from "@cairn/ui";
 import "@cairn/ui/styles.css";
@@ -12,6 +12,7 @@ import type { WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { I18nProvider, useI18n } from "../i18n/react.tsx";
 import { CommandHostProvider } from "./command-host-context.tsx";
 import { createPinFor } from "./commands/pin.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { exportWorkspaceEmergencySnapshot } from "./emergency-snapshot.ts";
 import { todayIsoDate } from "./journal-format.ts";
 import { OutlinePage } from "./outline.tsx";
@@ -24,13 +25,14 @@ import {
 import { SearchDialog } from "./search-dialog.tsx";
 import { WorkspaceSidebar } from "./sidebar.tsx";
 import { useDesktopNavigation } from "./use-desktop-navigation.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
 import { WorkspaceSessions } from "./workspace-sessions.ts";
 
 const CLOSE_FLUSH_TIMEOUT_MS = 2500;
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_REVISION = () => 0;
+const SIDEBAR_WORKSPACE_QUERY = { kind: "sidebarWorkspace" } as const;
 
 function DesktopShell() {
   const { t, cairnMessages } = useI18n();
@@ -56,7 +58,10 @@ function DesktopShell() {
     setError(reason instanceof Error ? reason.message : String(reason));
   }, []);
   const toggleSearch = useCallback(() => setSearchOpen((open) => !open), []);
-  const nav = useDesktopNavigation(sessions, spaceRevision);
+
+  const root = sessions?.space.root;
+  const rootSidebar = useEditorQuery(root, root === undefined ? undefined : SIDEBAR_WORKSPACE_QUERY);
+  const nav = useDesktopNavigation(sessions, spaceRevision, rootSidebar);
   const { view, initializeView, selectNode } = nav;
 
   const attemptWindowClose = useCallback(async () => {
@@ -110,21 +115,9 @@ function DesktopShell() {
     desktop.onClose(() => void attemptWindowClose());
   }, [attemptWindowClose, desktop, initializeView, problem]);
 
-  const root = sessions?.space.root;
-  const rootName = useWorkspaceRead(
-    root,
-    () => (root === undefined ? undefined : plainText(root.readNodeHeader(root.system.home).name)),
-    [root],
-  );
-  const areaIds = useWorkspaceRead(
-    root,
-    () =>
-      root
-        ?.readNavigation("sidebarAreas")
-        .map((ref) => ref.workspace)
-        .join(","),
-    [root],
-  );
+  const rootName = rootSidebar === undefined ? undefined : plainText(rootSidebar.homeHeader.name);
+  const areaIds = rootSidebar?.sidebarAreas.map((ref) => ref.workspace).join(",");
+
   useEffect(() => {
     if (rootName !== undefined) {
       desktop.setTitle(rootName);
@@ -143,18 +136,22 @@ function DesktopShell() {
     }
   }, [desktop, problem, sessions, areaIds]);
 
-  const pinFor = useMemo(() => createPinFor(root), [root]);
+  const pinFor = useMemo(() => createPinFor(root, rootSidebar?.pinned ?? []), [root, rootSidebar?.pinned]);
   const openSearch = useCallback(() => setSearchOpen(true), []);
   const handleRemoveWorkspace = useCallback(
-    (workspace: DocId) => void sessionsRef.current?.space.root.execute(removeWorkspaceArea, workspace),
+    (workspace: DocId) => void sessionsRef.current?.space.root.dispatch({ kind: "removeWorkspaceArea", workspace }),
     [],
   );
 
   const openToday = useCallback(
-    (targetWorkspace?: Workspace) => {
+    (targetWorkspace?: EditorWorkspace) => {
       const workspace = targetWorkspace ?? view?.workspace ?? root;
       if (workspace !== undefined) {
-        selectNode(workspace, workspace.execute(findOrCreateJournalPart, todayIsoDate()));
+        void workspace.dispatch({ kind: "findOrCreateJournalPart", date: todayIsoDate() }).then((node) => {
+          if (node !== undefined) {
+            selectNode(workspace, node);
+          }
+        });
       }
     },
     [root, selectNode, view?.workspace],
@@ -171,7 +168,7 @@ function DesktopShell() {
           await live.mount(selected.id);
           const workspace = live.space.workspace(selected.id);
           if (workspace !== undefined) {
-            live.space.root.execute(addWorkspaceArea, workspace.id);
+            await live.space.root.dispatch({ kind: "addWorkspaceArea", workspace: workspace.id });
             selectNode(workspace, workspace.system.home);
           }
         }
@@ -242,6 +239,7 @@ function DesktopShell() {
                 onRemoveWorkspace={handleRemoveWorkspace}
                 onSelectNode={selectNode}
                 pinFor={pinFor}
+                rootSidebar={rootSidebar}
                 space={sessions?.space}
                 spaceRevision={spaceRevision}
               />
@@ -272,6 +270,7 @@ function DesktopShell() {
               </AppShell.Main>
               {sessions !== undefined && (
                 <SearchDialog
+                  activeAreaIds={rootSidebar?.sidebarAreas.map((ref) => ref.workspace)}
                   onOpenChange={setSearchOpen}
                   onSelectNode={selectNode}
                   open={searchOpen}

@@ -1,6 +1,5 @@
 // Purpose: Scores and orders global node, tag, and inline mention search candidates via the unified text-search kernel.
 
-import type { NodeId } from "../store/node-id.ts";
 import {
   expandTextForSearch,
   scoreExpandedText,
@@ -9,9 +8,7 @@ import {
 } from "../text-search/index.ts";
 import type { ExpandedSearchCandidate, NodeSearchRank, SearchEntry, SearchIndexMeta } from "./search.ts";
 
-export function compareNodeId(left: NodeId, right: NodeId): number {
-  return left < right ? -1 : left > right ? 1 : 0;
-}
+export { compareNodeId, compareRankedSearchEntries } from "./search-order.ts";
 
 /**
  * Scores a node entry for global `Cmd+S` search using the unified text-search kernel plus
@@ -72,23 +69,6 @@ export function scoreNodeSearchEntry(
   }
 
   return { tier, score: baseScore * multiplier };
-}
-
-/** Deterministic total-order comparator shared by per-workspace Worker truncation and cross-workspace merge. */
-export function compareRankedSearchEntries(
-  left: Readonly<{ node: NodeId; workspace?: string; rank: NodeSearchRank }>,
-  right: Readonly<{ node: NodeId; workspace?: string; rank: NodeSearchRank }>,
-): number {
-  if (left.rank.tier !== right.rank.tier) {
-    return right.rank.tier - left.rank.tier;
-  }
-  if (left.rank.score !== right.rank.score) {
-    return right.rank.score - left.rank.score;
-  }
-  if (left.workspace !== undefined && right.workspace !== undefined && left.workspace !== right.workspace) {
-    return left.workspace < right.workspace ? -1 : 1;
-  }
-  return compareNodeId(left.node, right.node);
 }
 
 /** Scores a Supertag candidate for `#` completion via the unified text-search kernel. */

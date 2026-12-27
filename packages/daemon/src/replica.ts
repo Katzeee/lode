@@ -11,25 +11,26 @@ import {
   type SearchEntry,
   type SearchIndexRecord,
   type TextTagSuggestions,
-  type WorkspaceUpdate,
+  type TrackedRead,
   type WorkspaceVersion,
 } from "@lode/core";
-import { WorkspaceStore, type IdempotencyRecord, type Lease } from "@lode/store";
+import { WorkspaceStore, type IdempotencyRecord } from "@lode/store";
 import type { StoredWorkspacePayload } from "@lode/store/snapshot";
-import { VersionVector } from "loro-crdt";
 import type { UndoStateSummary } from "./protocol.ts";
-import { authorityPeer, authorityPeerKey, checkSyncFrame, openAuthorityReplica } from "./replica-helpers.ts";
+import { authorityPeer, authorityPeerKey, openAuthorityReplica } from "./replica-helpers.ts";
 
 export type CommitNotification = Readonly<{
   version: WorkspaceVersion;
   undoState: UndoStateSummary;
   sourceSessionId?: string;
+  sourceSeq?: number;
 }>;
 
 export type ExecuteAppRequest<T> = Readonly<{
   requestId?: string;
   fingerprint?: string;
   sessionId?: string;
+  sourceSeq?: number;
   mutating: boolean;
   dryRun?: boolean;
   run: (workspace: Workspace) => Promise<T> | T;
@@ -37,11 +38,11 @@ export type ExecuteAppRequest<T> = Readonly<{
 
 export class Authority {
   readonly store: WorkspaceStore;
-  readonly active = new Set<string>();
   #replica: Workspace;
   readonly #onCommit: (notification: CommitNotification) => void;
   readonly #assertOwnership: () => void;
   readonly #activeRuns = new Set<Promise<unknown>>();
+  readonly #reloadListeners = new Set<() => void>();
   #writeChain: Promise<void> = Promise.resolve();
   #closing = false;
   #maintenance: NodeJS.Immediate | undefined;
@@ -72,7 +73,6 @@ export class Authority {
     }
     try {
       this.#replica = replica ?? this.#load();
-      this.store.leases.retireInterrupted();
     } catch (error) {
       replica?.close();
       this.store.close();
@@ -88,54 +88,27 @@ export class Authority {
     return { canUndo: this.#replica.canUndo(), canRedo: this.#replica.canRedo() };
   }
 
-  pull(since: WorkspaceVersion, version: WorkspaceVersion): WorkspaceUpdate | undefined {
-    const update = this.#replica.exportUpdates(since);
-    const from = VersionVector.decode(since.version);
-    const to = VersionVector.decode(version.version);
-    try {
-      const comparison = from.compare(to);
-      return comparison !== undefined && comparison >= 0 ? undefined : update;
-    } finally {
-      from.free();
-      to.free();
-    }
+  /** Creates a Core dependency-tracked read bound to the current authoritative hot replica. */
+  trackEditorRead<T>(read: (workspace: Workspace) => T): TrackedRead<T> {
+    const replica = this.#replica;
+    return replica.trackRead(() => read(replica));
   }
 
-  push(lease: Lease, update: WorkspaceUpdate): void {
-    if (this.#closing) {
-      throw new LodeAppError("CONFLICT", "Workspace authority is closing");
-    }
-    this.#assertOwnership();
-    const peer: `${number}` = `${lease.peer}`;
-    const histories = this.version().histories;
-    const before = histories[peer]?.end ?? 0;
-    checkSyncFrame(update, peer, histories);
-    let committed = false;
-    let version: WorkspaceVersion | undefined;
-    try {
-      const { pending } = this.#replica.importUpdates(update);
-      if (pending !== null && pending.size > 0) {
-        throw new Error("The update is missing dependencies");
-      }
-      version = this.version();
-      const history = version.histories[peer];
-      if (history !== undefined && history.end > before) {
-        this.#assertOwnership();
-        this.store.append(update, lease, history);
-        committed = true;
-      }
-    } catch (error) {
-      this.#reloadReplica();
-      throw error;
-    }
-    if (committed && version !== undefined) {
-      this.#onCommit({ version, undoState: this.undoState() });
-      this.#maintenance ??= setImmediate(() => this.#maintain());
-    }
+  /** Registers a listener invoked if the hot replica is ever reloaded after an error. */
+  onReplicaReload(listener: () => void): () => void {
+    this.#reloadListeners.add(listener);
+    return () => {
+      this.#reloadListeners.delete(listener);
+    };
+  }
+
+  /** Coalesces subsequent interactive commands on the hot replica into one device Undo step. */
+  beginUndoGroup(): () => void {
+    return this.#replica.beginUndoGroup();
   }
 
   /**
-   * Executes one App API request against the hot replica under the long-lived service peer.
+   * Executes one App API or Kernel Editor request against the hot replica under the long-lived device peer.
    * Serializes mutating calls, persists updates + idempotency atomically in `store.sqlite` before ack,
    * rejects conflicting `requestId` reuse, and drains cleanly before shutdown.
    */
@@ -156,6 +129,7 @@ export class Authority {
     requestId,
     fingerprint = "",
     sessionId,
+    sourceSeq,
     mutating,
     dryRun,
     run,
@@ -214,7 +188,7 @@ export class Authority {
         throw error;
       }
       if (committed) {
-        this.#onCommit({ version: after, undoState: this.undoState(), sourceSessionId: sessionId });
+        this.#onCommit({ version: after, undoState: this.undoState(), sourceSessionId: sessionId, sourceSeq });
         if (!this.#closing) {
           this.#maintenance ??= setImmediate(() => this.#maintain());
         }
@@ -279,6 +253,9 @@ export class Authority {
       // Ignore close failure when replacing a damaged in-memory replica from durable storage.
     }
     this.#replica = this.#load();
+    for (const listener of this.#reloadListeners) {
+      listener();
+    }
   }
 
   #maintain(): void {

@@ -1,19 +1,11 @@
 // Purpose: Renders the Node-first PickerPopover for Options, Instance, and Search-predicate field values with Supertag/bullet identity and inline option creation.
 
-import { useState, type ReactElement } from "react";
-import {
-  addFieldOption,
-  addressKey,
-  pickFieldOption,
-  storedNode,
-  type FieldConfig,
-  type NodeAddress,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import { useMemo, useState, type ReactElement } from "react";
+import { addressKey, storedNode, type FieldConfig, type NodeAddress, type NodeId } from "@lode/core/client";
 import { Button, Icon, IconButton, PickerPopover, Text } from "@cairn/ui";
 import { Check, ChevronDown, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { FieldValueContext } from "./field-helpers.ts";
 import { useJapaneseReaderRevision } from "./japanese-reader.ts";
 import {
@@ -22,7 +14,7 @@ import {
   renderNodePickerItem,
   type NodePickerSuggestionItem,
 } from "./node-picker-item.tsx";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type OptionPickerEntry = NodePickerSuggestionItem &
@@ -33,7 +25,7 @@ type OptionPickerEntry = NodePickerSuggestionItem &
   );
 
 type FieldOptionPickerProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   tupleAddress: NodeAddress;
   fieldDefinition: NodeAddress | undefined;
   config: FieldConfig;
@@ -63,16 +55,19 @@ export function FieldOptionPicker({
   const [query, setQuery] = useState("");
 
   const fieldDefKey = fieldDefinition === undefined ? "" : addressKey(fieldDefinition);
-  const optionIds = useWorkspaceRead(
-    replica,
-    () => (open && fieldDefinition !== undefined ? replica.readFieldOptions(fieldDefinition) : []),
-    [fieldDefKey, open],
-    (a, b) => a.length === b.length && a.every((id, i) => id === b[i]),
+  const optionsQuery = useMemo(
+    () =>
+      open && fieldDefinition !== undefined
+        ? ({ kind: "fieldOptions", fieldAddress: fieldDefinition } as const)
+        : undefined,
+    [open, fieldDefKey],
   );
+  const optionsData = useEditorQuery(replica, optionsQuery);
+  const optionEntries = optionsData?.options ?? [];
 
   const applyPickedOption = (optionId: NodeId) => {
     const mode = config.cardinality === "list" && context !== "search" ? "append" : "replace";
-    replica.execute(pickFieldOption, tupleAddress, optionId, mode);
+    void replica.dispatch({ kind: "pickFieldOption", tupleAddress, option: optionId, mode });
   };
 
   const selectedIds = new Set(valueNodes.map((node) => storedNode(node)));
@@ -98,19 +93,21 @@ export function FieldOptionPicker({
       entries.push(...filterAndRankNodePickerItems(predicates, query));
     }
 
-    const builtOptions: OptionPickerEntry[] = optionIds.map((optionId) => ({
-      ...buildNodePickerItem(replica, optionId, t, {
-        group: context === "search" ? t("field.optionsBreadcrumb") : undefined,
-        selected: selectedIds.has(optionId),
-      }),
-      kind: "option" as const,
-      node: optionId,
-    }));
+    const builtOptions: OptionPickerEntry[] = optionEntries
+      .filter((entry): entry is typeof entry & { node: NodeId } => typeof entry.node === "string")
+      .map((entry) => ({
+        ...buildNodePickerItem(entry, t, {
+          group: context === "search" ? t("field.optionsBreadcrumb") : undefined,
+          selected: selectedIds.has(entry.node),
+        }),
+        kind: "option" as const,
+        node: entry.node,
+      }));
     entries.push(...filterAndRankNodePickerItems(builtOptions, query));
 
     if (config.dataType === "options" && context !== "search" && fieldDefinition !== undefined) {
-      const hasExactMatch = optionIds.some(
-        (id) => (plainText(replica.readNodeHeader(id).name).trim() || t("nav.untitled")).toLowerCase() === needle,
+      const hasExactMatch = optionEntries.some(
+        (entry) => (plainText(entry.header.name).trim() || t("nav.untitled")).toLowerCase() === needle,
       );
       if (trimmedQuery !== "" && !hasExactMatch) {
         entries.push({
@@ -137,10 +134,13 @@ export function FieldOptionPicker({
       return;
     }
     if (entry.kind === "create-option" && fieldDefinition !== undefined) {
-      const created = replica.execute(addFieldOption, fieldDefinition, entry.name);
-      if (created !== undefined) {
-        applyPickedOption(created);
-      }
+      void replica
+        .dispatch({ kind: "addFieldOption", fieldAddress: fieldDefinition, name: entry.name })
+        .then((created) => {
+          if (created !== undefined) {
+            applyPickedOption(created.node);
+          }
+        });
       return;
     }
     onAddEmptyValue();

@@ -1,8 +1,16 @@
-// Purpose: Defines the renderer's scoped workspace file, connection, recovery, and window operations.
+// Purpose: Defines the renderer's thin daemon Editor API bridge, recovery, clipboard, and window operations with zero local snapshot access.
 
-import type { DocId } from "@lode/core";
-import type { MountedWorkspace, Response, SearchRequest, SearchResult, WorkspaceRequest } from "@lode/daemon/protocol";
-import type { StoredSnapshot } from "@lode/store/snapshot";
+import type { DocId } from "@lode/core/client";
+import type {
+  EditorCommandRequest,
+  EditorHistoryRequest,
+  EditorOpenedResponse,
+  EditorQuery,
+  EditorResultResponse,
+  EditorSubscribedResponse,
+  EditorUpdateNotification,
+} from "@lode/daemon/editor-contract";
+import type { MountedWorkspace, SearchRequest, SearchResult } from "@lode/daemon/protocol";
 
 export type WorkspaceAction = "create-default" | "create-in" | "open";
 
@@ -13,13 +21,19 @@ export type WindowStartup =
 
 export type ExportSnapshotResult = Readonly<{ saved: true; path: string }> | Readonly<{ saved: false }>;
 
-export type WorkspaceConnection = {
-  snapshot(): StoredSnapshot;
+export type EditorTransport = {
   connect(): Promise<void>;
-  request(message: WorkspaceRequest): Promise<Response>;
-  search(id: string, request: SearchRequest): Promise<SearchResult>;
+  open(workspace: DocId, sessionId: string): Promise<EditorOpenedResponse>;
+  query(workspace: DocId, query: EditorQuery): Promise<EditorResultResponse>;
+  subscribe(workspace: DocId, subId: string, query: EditorQuery): Promise<EditorSubscribedResponse>;
+  updateSub(subId: string, query: EditorQuery): Promise<EditorSubscribedResponse>;
+  unsubscribe(subId: string): Promise<void>;
+  command(request: Omit<EditorCommandRequest, "type" | "id">): Promise<EditorResultResponse>;
+  history(request: Omit<EditorHistoryRequest, "type" | "id">): Promise<EditorResultResponse>;
+  search(workspace: DocId, id: string, request: SearchRequest): Promise<SearchResult>;
   cancelSearch(id: string): void;
-  onDisconnect(listener: () => void): void;
+  onUpdate(listener: (update: EditorUpdateNotification) => void): () => void;
+  onDisconnect(listener: () => void): () => void;
   disconnect(): void;
 };
 
@@ -27,7 +41,7 @@ export type Desktop = {
   window(): Promise<WindowStartup>;
   choose(action: WorkspaceAction): Promise<MountedWorkspace | undefined>;
   workspaces(): Promise<MountedWorkspace[]>;
-  workspace(id: DocId): Promise<WorkspaceConnection>;
+  editor(): EditorTransport;
   remember(): Promise<void>;
   setTitle(name: string): void;
   onClose(listener: () => void): void;

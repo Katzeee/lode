@@ -3,8 +3,7 @@
 import { existsSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { deserialize, serialize } from "node:v8";
-import type { DocId, PeerHistories, Workspace, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
-import { PeerLeases, type Lease } from "./leases.ts";
+import type { DocId, Workspace, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
 import { idempotencyTableSchema, schema } from "./schema.ts";
 import {
   blob,
@@ -15,8 +14,6 @@ import {
   schemaVersion,
   type StoredSnapshot,
 } from "./snapshot.ts";
-
-export type { Lease } from "./leases.ts";
 
 const MAX_IDEMPOTENCY_ENTRIES = 2048;
 
@@ -35,7 +32,6 @@ export type StoredIdempotency = Readonly<{
 
 export class WorkspaceStore {
   readonly id: DocId;
-  readonly leases: PeerLeases;
   readonly #db: DatabaseSync;
 
   constructor(directory: string, genesis?: () => Workspace) {
@@ -46,7 +42,6 @@ export class WorkspaceStore {
     }
     const db = new DatabaseSync(filename, { timeout: 1000 });
     this.#db = db;
-    this.leases = new PeerLeases(db);
     try {
       if (genesis !== undefined && (!exists || !db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table'").get())) {
         const workspace = genesis();
@@ -100,15 +95,6 @@ export class WorkspaceStore {
       result: deserialize(blob(row.result)),
       version: deserialize(blob(row.version)) as WorkspaceVersion,
     };
-  }
-
-  append(update: WorkspaceUpdate, lease: Lease, history: NonNullable<PeerHistories[string]>): void {
-    this.#write(() => {
-      this.#db
-        .prepare("INSERT INTO updates(bytes, histories) VALUES (?, ?)")
-        .run(update.update, JSON.stringify(update.histories));
-      this.leases.record(lease, history);
-    });
   }
 
   /** Persists a daemon-authority update and optional idempotency record in one atomic SQLite transaction. */

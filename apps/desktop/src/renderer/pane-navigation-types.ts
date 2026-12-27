@@ -1,6 +1,7 @@
 // Purpose: Declares the Pane navigation graph types, slot/lane helpers, and vertical/Tab query result contracts.
 
-import type { NodeId } from "@lode/core";
+import type { NodeId } from "@lode/core/client";
+import type { EditorTableCellData } from "@lode/daemon/editor-contract";
 import type { TreeRow } from "./workspace-helpers.ts";
 
 export type PaneViewSlot = "root" | "child-view" | "value" | `cell:${NodeId}`;
@@ -25,6 +26,8 @@ export type PaneViewSlice = Readonly<{
   visible: readonly TreeRow[];
   /** Ordered field column ids when this slice renders a Table view. */
   tableColumns?: readonly NodeId[];
+  /** Daemon-supplied table cell metadata keyed by `${addressKey(row.node)}::${fieldId}`. */
+  tableCells?: Readonly<Record<string, EditorTableCellData>>;
   /** True when this view renders live-search results rather than direct children of `root`. */
   isSearch?: boolean;
   /** Primary Supertag of a live-search view; new top-level rows are created in Home and tagged with this Supertag. */

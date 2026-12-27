@@ -1,16 +1,6 @@
 // Purpose: Declares reference-aligned view switching, path-scoped ViewToolbar panel triggers, column toggles, and personal view commands for pages and inline child rows.
 
 import {
-  discardPersonalView,
-  sameAddress,
-  savePersonalViewAsDefault,
-  setViewColumns,
-  setViewFilters,
-  setViewSort,
-  setViewType,
-  type NodeId,
-} from "@lode/core";
-import {
   ArrowUpDown,
   Columns3,
   Eye,
@@ -23,61 +13,9 @@ import {
   Table2,
   X,
 } from "lucide-react";
-import { collectCandidateFields, viewAccountFor } from "../node-view-helpers.ts";
 import { readUiPreferences, toggleVimCursorBlink, toggleVimMode } from "../ui-preferences.ts";
-import { defaultViewToolbarVisible, viewToolbarKey } from "../view-toolbar-controller.ts";
-import { plainText } from "../workspace-helpers.ts";
-import { singleOutlineRow, type CommandContext, type CommandDefinition, type CommandViewContext } from "./types.ts";
-
-/**
- * Resolves the active view context strictly from the command's target:
- * - explicit `ctx.view` (page header / homepage tab / global page trigger), OR
- * - a single focused/selected eligible outline row (scoped by `row.pathKey`, auto-expanding on toolbar/panel actions).
- * Multi-selected outline rows, tuple rows, Trash rows, and table rows do not inherit the outer page's view.
- */
-function resolveTargetView(ctx: CommandContext): CommandViewContext | undefined {
-  if (ctx.view !== undefined) {
-    return ctx.view;
-  }
-  if (ctx.target.nodes?.editable !== true) {
-    return undefined;
-  }
-  const row = singleOutlineRow(ctx);
-  if (
-    row === undefined ||
-    row.line.kind === "tuple" ||
-    sameAddress(row.line.node, ctx.replica.system.schema) ||
-    sameAddress(row.line.node, ctx.replica.system.trash)
-  ) {
-    return undefined;
-  }
-  const viewItems = row.viewItems ?? ctx.replica.readViewItems(row.line.node, viewAccountFor(ctx.replica));
-  const { expandable } = ctx.target;
-  return {
-    address: row.line.node,
-    viewKey: row.pathKey,
-    view: viewItems.view,
-    candidateFields: collectCandidateFields(ctx.replica, row.line.node, viewItems),
-    onExpandHost: expandable === undefined ? undefined : () => expandable.setExpanded(true),
-  };
-}
-
-function activeViewInfo(ctx: CommandContext) {
-  const viewCtx = resolveTargetView(ctx);
-  if (viewCtx === undefined) {
-    return undefined;
-  }
-  const key = viewToolbarKey(ctx.replica, viewCtx.viewKey);
-  const defaultVisible = defaultViewToolbarVisible(ctx.replica, viewCtx.address, viewCtx.view);
-  const visible = ctx.toolbar.isVisible(key, defaultVisible);
-  return { viewCtx, key, visible };
-}
-
-function allColumnOptions(viewCtx: CommandViewContext): readonly NodeId[] {
-  const columns = viewCtx.view.config.columns ?? [];
-  const columnSet = new Set(columns);
-  return [...columns, ...viewCtx.candidateFields.filter((field) => !columnSet.has(field))];
-}
+import type { CommandDefinition } from "./types.ts";
+import { activeViewInfo, allColumnOptions, resolveTargetView, viewAccountForCtx } from "./view-command-helpers.ts";
 
 export const VIEW_COMMANDS: readonly CommandDefinition[] = [
   {
@@ -94,6 +32,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
         return [];
       }
       const mode = viewCtx.view.config.viewType === "table" ? "table" : "outline";
+      const accountId = viewAccountForCtx(ctx, viewCtx);
       return [
         {
           id: "view.asOutline",
@@ -102,7 +41,13 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
           icon: ListIcon,
           checked: mode === "outline",
           disabled: ctx.closing,
-          run: () => void ctx.replica.execute(setViewType, viewCtx.address, "outline", viewAccountFor(ctx.replica)),
+          run: () =>
+            void ctx.replica.dispatch({
+              kind: "setViewType",
+              address: viewCtx.address,
+              viewType: "outline",
+              accountId,
+            }),
         },
         {
           id: "view.asTable",
@@ -113,7 +58,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
           disabled: ctx.closing,
           run: () => {
             viewCtx.onExpandHost?.();
-            ctx.replica.execute(setViewType, viewCtx.address, "table", viewAccountFor(ctx.replica));
+            void ctx.replica.dispatch({ kind: "setViewType", address: viewCtx.address, viewType: "table", accountId });
           },
         },
       ];
@@ -205,8 +150,9 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
       }
       const columns = viewCtx.view.config.columns ?? [];
       const columnSet = new Set(columns);
+      const accountId = viewAccountForCtx(ctx, viewCtx);
       return allColumnOptions(viewCtx).map((fieldId) => {
-        const rawName = plainText(ctx.replica.readNodeHeader(fieldId).name).trim();
+        const rawName = ctx.meta?.fieldNames[fieldId] ?? "";
         const shown = columnSet.has(fieldId);
         return {
           id: `view.toggleColumn:${fieldId}`,
@@ -219,7 +165,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
           disabled: ctx.closing,
           run: () => {
             const next = shown ? columns.filter((col) => col !== fieldId) : [...columns, fieldId];
-            ctx.replica.execute(setViewColumns, viewCtx.address, next, viewAccountFor(ctx.replica));
+            void ctx.replica.dispatch({ kind: "setViewColumns", address: viewCtx.address, columns: next, accountId });
           },
         };
       });
@@ -236,7 +182,12 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const viewCtx = resolveTargetView(ctx);
       if (viewCtx !== undefined) {
-        ctx.replica.execute(setViewFilters, viewCtx.address, [], viewAccountFor(ctx.replica));
+        void ctx.replica.dispatch({
+          kind: "setViewFilters",
+          address: viewCtx.address,
+          filters: [],
+          accountId: viewAccountForCtx(ctx, viewCtx),
+        });
       }
     },
   },
@@ -251,7 +202,12 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const viewCtx = resolveTargetView(ctx);
       if (viewCtx !== undefined) {
-        ctx.replica.execute(setViewSort, viewCtx.address, [], viewAccountFor(ctx.replica));
+        void ctx.replica.dispatch({
+          kind: "setViewSort",
+          address: viewCtx.address,
+          sort: [],
+          accountId: viewAccountForCtx(ctx, viewCtx),
+        });
       }
     },
   },
@@ -261,14 +217,20 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     placements: ["header-menu", "command-line"],
     icon: Save,
     label: () => "view.saveForEveryone",
-    when: (ctx) =>
-      viewAccountFor(ctx.replica) !== undefined && resolveTargetView(ctx)?.view.hasPersonalOverride === true,
+    when: (ctx) => {
+      const viewCtx = resolveTargetView(ctx);
+      return (
+        viewCtx !== undefined &&
+        viewAccountForCtx(ctx, viewCtx) !== undefined &&
+        viewCtx.view.hasPersonalOverride === true
+      );
+    },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const viewCtx = resolveTargetView(ctx);
-      const account = viewAccountFor(ctx.replica);
-      if (viewCtx !== undefined && account !== undefined) {
-        ctx.replica.execute(savePersonalViewAsDefault, viewCtx.address, account);
+      const accountId = viewCtx === undefined ? undefined : viewAccountForCtx(ctx, viewCtx);
+      if (viewCtx !== undefined && accountId !== undefined) {
+        void ctx.replica.dispatch({ kind: "savePersonalViewAsDefault", address: viewCtx.address, accountId });
       }
     },
   },
@@ -278,14 +240,20 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
     placements: ["header-menu", "command-line"],
     icon: RotateCcw,
     label: () => "view.discardPersonal",
-    when: (ctx) =>
-      viewAccountFor(ctx.replica) !== undefined && resolveTargetView(ctx)?.view.hasPersonalOverride === true,
+    when: (ctx) => {
+      const viewCtx = resolveTargetView(ctx);
+      return (
+        viewCtx !== undefined &&
+        viewAccountForCtx(ctx, viewCtx) !== undefined &&
+        viewCtx.view.hasPersonalOverride === true
+      );
+    },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const viewCtx = resolveTargetView(ctx);
-      const account = viewAccountFor(ctx.replica);
-      if (viewCtx !== undefined && account !== undefined) {
-        ctx.replica.execute(discardPersonalView, viewCtx.address, account);
+      const accountId = viewCtx === undefined ? undefined : viewAccountForCtx(ctx, viewCtx);
+      if (viewCtx !== undefined && accountId !== undefined) {
+        void ctx.replica.dispatch({ kind: "discardPersonalView", address: viewCtx.address, accountId });
       }
     },
   },

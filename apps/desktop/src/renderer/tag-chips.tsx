@@ -1,9 +1,10 @@
 // Purpose: Renders the inline Supertag chips shared by outline rows and page headers, registering row chips as focusable PaneAuxSites.
 
-import { addressKey, removeTag, type NodeAddress, type NodeHeader, type Workspace } from "@lode/core";
+import { addressKey, type NodeAddress, type NodeHeader, type NodeId } from "@lode/core/client";
 import { Chip } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { paneSlotSiteKey } from "./pane-navigation.ts";
 import { PaneSiteHost } from "./pane-site-host.tsx";
@@ -11,7 +12,7 @@ import { supertagHue } from "./supertag-hue.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type TagChipsProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   host: NodeAddress;
   hostRowPathKey?: string;
   tags: NodeHeader["tags"];
@@ -83,7 +84,9 @@ export function TagChips({
         const tagKey = addressKey(tag.node);
         const name = plainText(tag.name);
         const remove =
-          !compact && canRemove && !closing ? () => void replica.execute(removeTag, [host], tag.node) : undefined;
+          !compact && canRemove && !closing && typeof tag.node === "string"
+            ? () => void replica.dispatch({ kind: "removeTag", nodes: [host], tag: tag.node as NodeId })
+            : undefined;
         const chip = (
           <Chip
             compact={compact}

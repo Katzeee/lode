@@ -1,6 +1,8 @@
-// Purpose: Resolves DOM-free cross-workspace recently viewed entries for empty Cmd+S queries, excluding removed workspaces, system nodes, field definitions, and tuples.
+// Purpose: Resolves DOM-free cross-workspace recently viewed entries for empty Cmd+S queries via daemon navigationResolve.
 
-import { sameAddress, type NodeId, type Workspace } from "@lode/core";
+import { sameAddress, type DocId, type NodeId } from "@lode/core/client";
+import type { EditorNavigationResolveEntry } from "@lode/daemon/editor-contract";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { GlobalRecentNode } from "./navigation-history.ts";
 import { plainText } from "./workspace-helpers.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
@@ -14,12 +16,6 @@ export type SearchDialogView = Readonly<{
   emptyKey: "search.unavailable" | "search.waiting" | "search.empty";
 }>;
 
-/**
- * Stale-while-revalidate view resolver for `Cmd+S` (aligned with the reference system's `KX` / `SERP`):
- * keeps the last ready search results visible while subsequent queries debounce or run so the palette
- * never flashes back to `"Searching…"` on every keystroke, switching to empty state only when a settled
- * search yields zero hits or no previous results exist yet.
- */
 export function resolveSearchDialogView(
   query: string,
   response: Readonly<{ term: string; value: WindowSearch }> | undefined,
@@ -46,55 +42,81 @@ export type RecentSearchEntry = Readonly<{
   label: string;
   group: string;
   kind: "recent";
-  workspace: Workspace;
+  workspace: EditorWorkspace;
   node: NodeId;
   name: string;
   tags: readonly string[];
   isSupertag: boolean;
 }>;
 
-/** Resolves valid cross-workspace recently visited entries for an empty `Cmd+S` search query (aligned with reference `NX`). */
-export function resolveRecentSearchItems(
+/** Resolves valid cross-workspace recently visited entries for an empty `Cmd+S` search query via daemon queries. */
+export async function resolveRecentSearchItemsAsync(
   sessions: WorkspaceSessions,
   recentNodes: readonly GlobalRecentNode[],
+  activeAreaIds: readonly DocId[] | undefined,
   groupLabel: string,
   untitledLabel: string,
-): readonly RecentSearchEntry[] {
-  const activeWorkspaces = new Set(sessions.space.root.readNavigation("sidebarAreas").map((ref) => ref.workspace));
-  const items: RecentSearchEntry[] = [];
+): Promise<readonly RecentSearchEntry[]> {
+  const activeWorkspaces = activeAreaIds === undefined ? undefined : new Set(activeAreaIds);
+  const byWorkspace = new Map<EditorWorkspace, NodeId[]>();
+  const ordered: { workspace: EditorWorkspace; node: NodeId; key: string }[] = [];
   const seen = new Set<string>();
+
   for (const recent of recentNodes) {
     const key = `${recent.workspaceId}:${recent.node}`;
-    if (seen.has(key) || !activeWorkspaces.has(recent.workspaceId)) {
+    if (seen.has(key) || (activeWorkspaces !== undefined && !activeWorkspaces.has(recent.workspaceId))) {
       continue;
     }
     const workspace = sessions.space.workspace(recent.workspaceId);
-    if (workspace === undefined) {
-      continue;
-    }
     if (
+      workspace === undefined ||
       sameAddress(recent.node, workspace.system.home) ||
       sameAddress(recent.node, workspace.system.trash) ||
       sameAddress(recent.node, workspace.system.schema) ||
-      sameAddress(recent.node, workspace.system.library) ||
-      !workspace.canNavigateTo(recent.node)
+      sameAddress(recent.node, workspace.system.library)
     ) {
       continue;
     }
-    const header = workspace.readNodeHeader(recent.node);
+    seen.add(key);
+    ordered.push({ workspace, node: recent.node, key });
+    const list = byWorkspace.get(workspace) ?? [];
+    list.push(recent.node);
+    byWorkspace.set(workspace, list);
+  }
+
+  const resolvedMap = new Map<string, EditorNavigationResolveEntry>();
+  await Promise.all(
+    [...byWorkspace.entries()].map(async ([workspace, nodes]) => {
+      try {
+        const entries = await workspace.query({ kind: "navigationResolve", nodes });
+        for (const entry of entries) {
+          resolvedMap.set(`${workspace.id}:${entry.node}`, entry);
+        }
+      } catch {
+        // Skip workspace if disconnected.
+      }
+    }),
+  );
+
+  const items: RecentSearchEntry[] = [];
+  for (const { workspace, node, key } of ordered) {
+    const resolved = resolvedMap.get(key);
+    if (resolved === undefined || !resolved.canNavigateTo || resolved.header === undefined) {
+      continue;
+    }
+    const { header } = resolved;
     if (header.isFieldDefinition || header.kind === "tuple") {
       continue;
     }
     const name = plainText(header.name);
     const tags = header.tags.map((tag) => plainText(tag.name)).filter((tag) => tag.trim() !== "");
-    seen.add(key);
     items.push({
       id: key,
       label: name.trim() === "" ? untitledLabel : name,
       group: groupLabel,
       kind: "recent",
       workspace,
-      node: recent.node,
+      node,
       name,
       tags,
       isSupertag: header.isSupertag,

@@ -1,9 +1,9 @@
 // Purpose: Provides Pane FocusScope creation, Pane DOM focus restoration, and focus-boundary helpers for usePaneSelection.
 
-import type { Workspace } from "@lode/core";
 import type { FocusScope } from "@cairn/input";
 import type { CommandHostApi, SurfaceScopeData } from "./command-host-types.ts";
 import type { CommandTarget, RegistryCommandId } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { LineRange } from "./line-editor.tsx";
 import { executeSelectedRowsAction } from "./outline-actions.ts";
 import { hasSelection, shouldClearSelectionOnFocusTarget, type OutlineSelection } from "./outline-selection.ts";
@@ -113,7 +113,7 @@ export function focusPaneContainer(
 /** Reconciles the Pane's tracked focus anchor after rows update, recovering focus locally if the focused row unmounted. */
 export function reconcilePaneFocusAfterCommit(
   args: Readonly<{
-    replica: Workspace;
+    replica: EditorWorkspace;
     model: PaneNavigationModel;
     container: HTMLElement | null;
     isPaneActive: boolean;
@@ -123,22 +123,14 @@ export function reconcilePaneFocusAfterCommit(
     focusPath: (pathKey: string, offset: number, end?: number) => void;
   }>,
 ): void {
-  const {
-    replica,
-    model,
-    container,
-    isPaneActive,
-    focusedPathKeyRef,
-    lastFocusAnchorRef,
-    resolvePinnedRecoveryKey,
-    focusPath,
-  } = args;
+  const { model, container, isPaneActive, focusedPathKeyRef, lastFocusAnchorRef, resolvePinnedRecoveryKey, focusPath } =
+    args;
   const liveDomKey = resolveInnermostFocusedRowPathKey(container);
   if (liveDomKey !== undefined && model.sitesByKey.has(liveDomKey)) {
     resolvePinnedRecoveryKey?.(undefined);
     focusedPathKeyRef.current = liveDomKey;
     if (model.byPathKey.has(liveDomKey)) {
-      lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, liveDomKey);
+      lastFocusAnchorRef.current = capturePaneFocusAnchor(model, liveDomKey);
     }
     return;
   }
@@ -146,7 +138,7 @@ export function reconcilePaneFocusAfterCommit(
   if (trackedKey !== undefined && model.sitesByKey.has(trackedKey)) {
     resolvePinnedRecoveryKey?.(undefined);
     if (model.byPathKey.has(trackedKey)) {
-      lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, trackedKey);
+      lastFocusAnchorRef.current = capturePaneFocusAnchor(model, trackedKey);
     }
     return;
   }
@@ -159,10 +151,10 @@ export function reconcilePaneFocusAfterCommit(
     pinnedRecovery !== undefined && model.sitesByKey.has(pinnedRecovery)
       ? pinnedRecovery
       : droppedToBody && isPaneActive
-        ? resolvePaneFocusRecovery(replica, model, lastFocusAnchorRef.current)
+        ? resolvePaneFocusRecovery(model, lastFocusAnchorRef.current)
         : undefined;
   focusedPathKeyRef.current = recovered;
-  lastFocusAnchorRef.current = recovered === undefined ? undefined : capturePaneFocusAnchor(replica, model, recovered);
+  lastFocusAnchorRef.current = recovered === undefined ? undefined : capturePaneFocusAnchor(model, recovered);
   if (recovered !== undefined) {
     focusPath(recovered, 0);
   }
@@ -187,7 +179,7 @@ export type PaneFocusScopeArgs = PaneVimSurfaceHookArgs &
   Readonly<{
     paneScopeId: string;
     host: CommandHostApi;
-    replica: Workspace;
+    replica: EditorWorkspace;
     getSiteHandlers: (siteKey: string) => PaneSiteHandlers | undefined;
     stepSelection: (fallbackPathKey: string, direction: "up" | "down") => boolean;
     navigateVertical: (fromPathKey: string, direction: "up" | "down", range: LineRange) => boolean;
@@ -289,6 +281,7 @@ export function buildPaneVimSurfaceForHook(args: PaneVimSurfaceHookArgs): VimOut
     setExpanded: (pathKey, open) => opt().setExpanded(pathKey, open),
     activateDraft: (parentPathKey) => opt().activateDraft?.(parentPathKey),
     pinEditRow: (row) => opt().pinEditRow?.(row),
+    rebindInsertTarget: (fromId, toId) => opt().host.vimHost.rebindInsertTarget(fromId, toId),
     activateSite: args.activateSite,
     history: (action) => opt().history(action),
   });

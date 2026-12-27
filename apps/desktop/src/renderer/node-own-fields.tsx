@@ -1,6 +1,6 @@
 // Purpose: Renders a host node's own field tuples and hidden-fields strip above non-outline views (aligned with the reference `XZ` / `node-own-fields` wrapper).
 
-import type { NodeAddress } from "@lode/core";
+import type { NodeAddress } from "@lode/core/client";
 import { Box, Outline, type OutlineInset } from "@cairn/ui";
 import { HiddenFieldsSection } from "./hidden-fields-section.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";

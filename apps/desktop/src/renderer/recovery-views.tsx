@@ -30,7 +30,7 @@ import {
 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
-import type { SaveStatus } from "./session.ts";
+import type { SaveStatus } from "./session-status.ts";
 
 type ChooserViewProps = Readonly<{
   choosing: boolean;

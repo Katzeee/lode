@@ -20,14 +20,23 @@ function listing(store: Store, parent: NodeId): LoroMovableList {
   return store.doc.getMovableList(`${LISTING}${parent}`);
 }
 
+const EMPTY_LISTING: readonly NodeId[] = [];
+
+/** Read-only cached view of a parent's listing entries without cloning the array. */
+export function listingEntriesView(store: Store, parent: NodeId): readonly NodeId[] {
+  store.reads.record(parent, "children");
+  return store.has(parent)
+    ? store.listings.read(parent, () => listing(store, parent).toArray() as NodeId[])
+    : EMPTY_LISTING;
+}
+
 /**
  * The parent's entries in order, duplicates included. Reading a root container that was never written
  * adds an empty one to this replica's snapshot, so an id this replica never allocated reads as having
  * none without touching Loro; an allocated id may still register an empty container.
  */
 export function listingEntries(store: Store, parent: NodeId): NodeId[] {
-  store.reads.record(parent, "children");
-  return store.has(parent) ? [...store.listings.read(parent, () => listing(store, parent).toArray() as NodeId[])] : [];
+  return [...listingEntriesView(store, parent)];
 }
 
 /**

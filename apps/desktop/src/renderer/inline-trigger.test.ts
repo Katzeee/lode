@@ -2,7 +2,8 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import type { NodeId, OutlineNameRun, Workspace } from "@lode/core";
+import type { NodeId, OutlineNameRun } from "@lode/core";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import {
@@ -374,7 +375,7 @@ test("IME composition flush detects newly inserted `#tag`, `@mention`, Han+`@men
 });
 
 test("inline completion popup ownership is scoped by editorId and carries parent context", () => {
-  const replica = {} as Workspace;
+  const replica = {} as EditorWorkspace;
   const host = "node-1" as NodeId;
   const parent = "parent-1" as NodeId;
   const primaryEditor = Symbol("primary");

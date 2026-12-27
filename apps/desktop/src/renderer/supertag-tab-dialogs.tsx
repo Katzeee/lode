@@ -1,30 +1,23 @@
 // Purpose: Provides dialogs for adding Search, Note, and Reference tabs to a Supertag Homepage.
 
-import { useEffect, useRef, useState } from "react";
-import {
-  addSupertagNoteTab,
-  addSupertagReferenceTab,
-  addSupertagSearchTab,
-  isProjected,
-  sameAddress,
-  type NodeAddress,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { addressKey, isProjected, sameAddress, type NodeAddress, type NodeId } from "@lode/core/client";
 import { Button, Dialog, Icon, List, Text, TextField } from "@cairn/ui";
 import { FileText, Search as SearchIcon } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 export type HomepageDialogMode = "search" | "note" | "reference" | undefined;
 
 type SupertagTabDialogsProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   supertag: NodeAddress;
   existingTabIds: ReadonlySet<NodeId>;
   mode: HomepageDialogMode;
   onClose: () => void;
-  onTabAdded: (tabId: NodeId) => void;
+  onTabAdded: (tabId: NodeId, tabKey: string) => void;
 }>;
 
 export function SupertagTabDialogs({
@@ -46,19 +39,25 @@ export function SupertagTabDialogs({
     }
   }, [mode]);
 
+  const homeQuery = useMemo(
+    () => (mode === "reference" ? ({ kind: "outline", node: replica.system.home } as const) : undefined),
+    [mode, replica.system.home],
+  );
+  const homeData = useEditorQuery(replica, homeQuery);
+
   const submitSearch = () => {
     const trimmed = name.trim();
     if (trimmed === "") {
       return;
     }
-    const created = replica.execute(addSupertagSearchTab, supertag, {
-      name: trimmed,
-      viewType: "table",
-    });
     onClose();
-    if (created !== undefined) {
-      onTabAdded(created);
-    }
+    void replica
+      .dispatch({ kind: "addSupertagSearchTab", supertag, options: { name: trimmed, viewType: "table" } })
+      .then((created) => {
+        if (created !== undefined) {
+          onTabAdded(created.node, created.key);
+        }
+      });
   };
 
   const submitNote = () => {
@@ -66,25 +65,29 @@ export function SupertagTabDialogs({
     if (trimmed === "") {
       return;
     }
-    const created = replica.execute(addSupertagNoteTab, supertag, trimmed);
     onClose();
-    if (created !== undefined) {
-      onTabAdded(created);
-    }
+    void replica.dispatch({ kind: "addSupertagNoteTab", supertag, name: trimmed }).then((created) => {
+      if (created !== undefined) {
+        onTabAdded(created.node, created.key);
+      }
+    });
   };
 
-  const referenceCandidates: NodeId[] =
-    mode === "reference"
-      ? replica
-          .readOutline(replica.system.home)
-          .rows.filter(
-            (row) =>
+  const referenceCandidates =
+    mode === "reference" && homeData !== undefined
+      ? homeData.outline.rows
+          .filter(
+            (row): row is typeof row & { node: NodeId } =>
               !isProjected(row.node) &&
               row.kind !== "tuple" &&
               !sameAddress(row.node, supertag) &&
               !existingTabIds.has(row.node),
           )
-          .map((row) => row.node as NodeId)
+          .map((row) => ({
+            nodeId: row.node,
+            key: homeData.stableIds[addressKey(row.node)] ?? row.node,
+            label: plainText(row.name).trim() || t("nav.untitled"),
+          }))
       : [];
 
   return (
@@ -186,23 +189,24 @@ export function SupertagTabDialogs({
               </Text>
             ) : (
               <List.Root label={t("homepage.addRefTitle")}>
-                {referenceCandidates.map((nodeId) => {
-                  const label = plainText(replica.readNodeHeader(nodeId).name).trim() || t("nav.untitled");
-                  return (
-                    <List.Item
-                      icon={FileText}
-                      key={nodeId}
-                      onClick={() => {
-                        if (replica.execute(addSupertagReferenceTab, supertag, nodeId)) {
-                          onClose();
-                          onTabAdded(nodeId);
-                        }
-                      }}
-                    >
-                      {label}
-                    </List.Item>
-                  );
-                })}
+                {referenceCandidates.map(({ nodeId, key, label }) => (
+                  <List.Item
+                    icon={FileText}
+                    key={nodeId}
+                    onClick={() => {
+                      void replica
+                        .dispatch({ kind: "addSupertagReferenceTab", supertag, target: nodeId })
+                        .then((added) => {
+                          if (added) {
+                            onClose();
+                            onTabAdded(nodeId, key);
+                          }
+                        });
+                    }}
+                  >
+                    {label}
+                  </List.Item>
+                ))}
               </List.Root>
             )}
           </Dialog.Body>

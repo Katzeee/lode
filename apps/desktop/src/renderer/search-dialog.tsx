@@ -1,15 +1,16 @@
-// Purpose: Provides the quick-search palette for jumping to any node or supertag across workspaces, with cross-workspace Recently viewed on empty query.
+// Purpose: Provides the quick-search palette for jumping to any node or supertag across thin EditorWorkspace sessions.
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { NodeAddress, Workspace } from "@lode/core";
+import type { DocId, NodeAddress } from "@lode/core/client";
 import { Chip, CommandPalette, Flex, Icon, Outline, Text, type SuggestionItem } from "@cairn/ui";
 import { Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
 import { restoreFocusAfterOverlay, type FocusRegionKind } from "./command-host-types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { GlobalRecentNode } from "./navigation-history.ts";
 import {
-  resolveRecentSearchItems,
+  resolveRecentSearchItemsAsync,
   resolveSearchDialogView,
   type RecentSearchEntry,
   type WindowSearchEntry,
@@ -21,18 +22,27 @@ type SearchDialogProps = Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
   sessions: WorkspaceSessions;
+  activeAreaIds?: readonly DocId[];
   recentNodes?: readonly GlobalRecentNode[];
-  onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
+  onSelectNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
 }>;
 
 type SearchPaletteItem = SuggestionItem & (Readonly<{ kind: "hit"; hit: WindowSearchEntry }> | RecentSearchEntry);
 
-export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], onSelectNode }: SearchDialogProps) {
+export function SearchDialog({
+  open,
+  onOpenChange,
+  sessions,
+  activeAreaIds,
+  recentNodes = [],
+  onSelectNode,
+}: SearchDialogProps) {
   const { t } = useI18n();
   const { scopeRegistry, ui, vimHost } = useCommandHost();
   const [query, setQuery] = useState("");
   const [response, setResponse] = useState<{ term: string; value: WindowSearch }>();
   const [lastEntries, setLastEntries] = useState<readonly WindowSearchEntry[]>();
+  const [recentItems, setRecentItems] = useState<readonly RecentSearchEntry[]>([]);
   const [selectionStatus, setSelectionStatus] = useState<"opening" | "notCaughtUp" | "gone">();
   const opening = useRef<AbortController | undefined>(undefined);
   const preOpenFocusRef = useRef<Readonly<{ el: HTMLElement | null; region?: FocusRegionKind }>>({ el: null });
@@ -71,9 +81,32 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
     });
   }, [open, scopeRegistry]);
 
+  const isEmptyQuery = query.trim() === "";
+
+  useEffect(() => {
+    if (!open || !isEmptyQuery) {
+      return;
+    }
+    let cancelled = false;
+    void resolveRecentSearchItemsAsync(
+      sessions,
+      recentNodes,
+      activeAreaIds,
+      t("search.recentGroup"),
+      t("nav.untitled"),
+    ).then((resolved) => {
+      if (!cancelled) {
+        setRecentItems(resolved);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, isEmptyQuery, sessions, recentNodes, activeAreaIds, t]);
+
   useEffect(() => {
     setSelectionStatus(undefined);
-    if (!open || query.trim() === "") {
+    if (!open || isEmptyQuery) {
       setResponse(undefined);
       setLastEntries(undefined);
       return;
@@ -98,9 +131,8 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
       opening.current?.abort();
       clearTimeout(timer);
     };
-  }, [open, query, sessions]);
+  }, [open, isEmptyQuery, query, sessions]);
 
-  const isEmptyQuery = query.trim() === "";
   const { entries: results, emptyKey } = useMemo(
     () => resolveSearchDialogView(query, response, lastEntries),
     [query, response, lastEntries],
@@ -108,7 +140,7 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
 
   const items = useMemo<readonly SearchPaletteItem[]>(() => {
     if (isEmptyQuery) {
-      return open ? resolveRecentSearchItems(sessions, recentNodes, t("search.recentGroup"), t("nav.untitled")) : [];
+      return open ? recentItems : [];
     }
     return results.map((entry) => ({
       id: `${entry.workspace}:${entry.node}`,
@@ -116,7 +148,7 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
       kind: "hit",
       hit: entry,
     }));
-  }, [isEmptyQuery, open, recentNodes, results, sessions, t]);
+  }, [isEmptyQuery, open, recentItems, results, t]);
 
   const renderSearchHit = (item: SearchPaletteItem) => {
     const entry = item.kind === "hit" ? item.hit : item;
@@ -158,7 +190,8 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
 
   const choose = async (item: SearchPaletteItem) => {
     if (item.kind === "recent") {
-      if (!item.workspace.canNavigateTo(item.node)) {
+      const check = await item.workspace.query({ kind: "navigationResolve", nodes: [item.node] }).catch(() => []);
+      if (!check[0]?.canNavigateTo) {
         setSelectionStatus("gone");
         return;
       }
@@ -177,13 +210,14 @@ export function SearchDialog({ open, onOpenChange, sessions, recentNodes = [], o
       return;
     }
     opening.current = undefined;
-    if (target.status !== "opened") {
-      setSelectionStatus(target.status);
+    const targetWs = sessions.space.workspace(item.hit.workspace);
+    if (target.status !== "ready" || targetWs === undefined) {
+      setSelectionStatus("gone");
       return;
     }
     selectedHitRef.current = true;
     onOpenChange(false);
-    onSelectNode(target.workspace, target.node);
+    onSelectNode(targetWs, target.node);
     requestAnimationFrame(() => void ui.focusMain());
   };
 

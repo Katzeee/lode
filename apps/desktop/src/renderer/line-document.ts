@@ -1,6 +1,6 @@
 // Purpose: Maps ProseMirror inline content to Lode runs, UTF-16 text deltas, and inline mark toggles.
 
-import type { OutlineNameRun } from "@lode/core";
+import type { OutlineNameRun } from "@lode/core/client";
 import { Fragment, Schema, type Mark, type Node } from "prosemirror-model";
 import type { EditorState, Transaction } from "prosemirror-state";
 import {

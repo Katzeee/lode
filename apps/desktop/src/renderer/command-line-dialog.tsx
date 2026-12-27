@@ -7,8 +7,9 @@ import { useI18n } from "../i18n/react.tsx";
 import type { MessageKey } from "../i18n/types.ts";
 import { recordCommandUse } from "./command-frecency.ts";
 import { resolveCommandLineItems, type ResolvedCommandLineItem } from "./commands/registry.ts";
-import type { CommandContext, CommandGroup } from "./commands/types.ts";
+import { buildCommandTargetMetaQuery, type CommandContext, type CommandGroup } from "./commands/types.ts";
 import { useJapaneseReaderRevision } from "./japanese-reader.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 
 const GROUP_LABEL_KEY: Readonly<Record<CommandGroup, MessageKey>> = {
   navigation: "commandLine.groupNavigation",
@@ -84,10 +85,20 @@ export function CommandLineDialog({ open, onOpenChange, onCommandExecuted, conte
     }
   }, [open]);
 
+  const metaQuery = useMemo(
+    () => (open && context !== undefined ? buildCommandTargetMetaQuery(context) : undefined),
+    [open, context],
+  );
+  const meta = useEditorQuery(context?.replica, metaQuery);
+  const enrichedContext = useMemo(
+    () => (context === undefined ? undefined : meta === undefined ? context : { ...context, meta }),
+    [context, meta],
+  );
+
   const items = useMemo<readonly PaletteCommandItem[]>(
     () =>
-      open && context !== undefined
-        ? resolveCommandLineItems(context, query).map((item) => ({
+      open && enrichedContext !== undefined
+        ? resolveCommandLineItems(enrichedContext, query).map((item) => ({
             id: item.id,
             label: item.label,
             group: t(GROUP_LABEL_KEY[item.group] as "commandLine.groupNavigation"),
@@ -97,7 +108,7 @@ export function CommandLineDialog({ open, onOpenChange, onCommandExecuted, conte
             command: item,
           }))
         : [],
-    [open, context, query, t, readerRevision],
+    [open, enrichedContext, query, t, readerRevision],
   );
 
   const targetContext = context === undefined ? undefined : describeTarget(context);

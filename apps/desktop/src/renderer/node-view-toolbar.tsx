@@ -1,35 +1,25 @@
 // Purpose: Renders the capability-driven, icon-only Node View toolbar (inline text filter, columns, sort, filter pills, and personal view actions).
 
-import { useEffect, useRef, useState } from "react";
-import {
-  discardPersonalView,
-  savePersonalViewAsDefault,
-  setViewColumns,
-  setViewFilters,
-  setViewSort,
-  type EffectiveNodeView,
-  type NodeAddress,
-  type NodeId,
-  type ViewFilter,
-  type ViewSortField,
-  type Workspace,
-} from "@lode/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { addressKey, type EffectiveNodeView, type NodeAddress, type NodeId, type ViewFilter } from "@lode/core/client";
 import { Box, Chip, DropdownMenu, Flex, Icon, IconButton, Text, TextField, Tooltip } from "@cairn/ui";
-import { ArrowDown, ArrowUp, ArrowUpDown, Columns3, RotateCcw, Save, Search } from "lucide-react";
+import { Columns3, RotateCcw, Save, Search } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useViewToolbar } from "./command-host-context.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { ViewFilterPopover } from "./node-view-filter-popover.tsx";
-import { sortDirectionFor, toggleViewSort, viewAccountFor, viewToolbarCapabilities } from "./node-view-helpers.ts";
+import { viewAccountFromFlag, viewToolbarCapabilities } from "./node-view-helpers.ts";
+import { NodeViewSortMenu } from "./node-view-sort-menu.tsx";
 import { supertagHue } from "./supertag-hue.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { defaultViewToolbarVisible, viewToolbarKey } from "./view-toolbar-controller.ts";
-import { plainText } from "./workspace-helpers.ts";
 
 type NodeViewToolbarProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   address: NodeAddress;
   viewKey: string;
   view: EffectiveNodeView;
-  candidateFields: readonly NodeId[] | (() => readonly NodeId[]);
+  candidateFields?: readonly NodeId[];
   closing: boolean;
   inline?: boolean;
 }>;
@@ -45,7 +35,6 @@ export function NodeViewToolbar({
 }: NodeViewToolbarProps) {
   const { t } = useI18n();
   const toolbar = useViewToolbar();
-  const viewAccount = viewAccountFor(replica);
   const [textFilterOpen, setTextFilterOpen] = useState(false);
   const textInputRef = useRef<HTMLInputElement>(null);
 
@@ -54,10 +43,34 @@ export function NodeViewToolbar({
   const visible = toolbar.isVisible(key, defaultVisible);
   const openPanel = toolbar.openPanelFor(key);
 
-  const activeTextFilter = view.config.filters.find(
-    (f): f is Extract<ViewFilter, { type: "text" }> => f.type === "text",
+  const { config } = view;
+  const activeTextFilter = config.filters.find((f): f is Extract<ViewFilter, { type: "text" }> => f.type === "text");
+  const activeDoneFilter = config.filters.find((f): f is Extract<ViewFilter, { type: "done" }> => f.type === "done");
+  const activeTagFilter = config.filters.find(
+    (f): f is Extract<ViewFilter, { type: "supertag" }> => f.type === "supertag",
   );
   const showTextInput = textFilterOpen || (activeTextFilter !== undefined && activeTextFilter.query !== "");
+
+  const columns = config.columns ?? [];
+  const addressStr = addressKey(address);
+  const extraIds = useMemo(
+    () => [...new Set([...columns, ...(candidateFields ?? [])])],
+    [columns.join(","), (candidateFields ?? []).join(",")],
+  );
+  const metaQuery = useMemo(
+    () =>
+      visible
+        ? ({
+            kind: "viewToolbarMeta",
+            node: address,
+            extraFieldIds: extraIds,
+            ...(activeTagFilter !== undefined ? { activeTagId: activeTagFilter.tag } : {}),
+          } as const)
+        : undefined,
+    [visible, addressStr, extraIds.join(","), activeTagFilter?.tag],
+  );
+  const meta = useEditorQuery(replica, metaQuery);
+  const viewAccount = viewAccountFromFlag(meta?.usesPersonalViews);
 
   useEffect(() => {
     if (textFilterOpen) {
@@ -69,12 +82,10 @@ export function NodeViewToolbar({
     return null;
   }
 
-  const { config } = view;
   const capabilities = viewToolbarCapabilities(config.viewType);
-  const resolvedCandidateFields = typeof candidateFields === "function" ? candidateFields() : candidateFields;
-  const fieldLabel = (fieldId: NodeId): string =>
-    plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled");
-  const columns = config.columns ?? [];
+  const resolvedCandidateFields = candidateFields ?? meta?.candidateFields.map((entry) => entry.id) ?? [];
+  const fieldNames = meta?.fieldNames ?? {};
+  const fieldLabel = (fieldId: NodeId): string => fieldNames[fieldId] || t("nav.untitled");
   const columnSet = new Set(columns);
   const allColumnOptions = [...columns, ...resolvedCandidateFields.filter((field) => !columnSet.has(field))];
   const toggleColumn = (field: NodeId, checked: boolean) => {
@@ -83,40 +94,24 @@ export function NodeViewToolbar({
         ? columns
         : [...columns, field]
       : columns.filter((col) => col !== field);
-    replica.execute(setViewColumns, address, next, viewAccount);
+    void replica.dispatch({ kind: "setViewColumns", address, columns: next, accountId: viewAccount });
   };
   const setTextQuery = (query: string) => {
     const next: ViewFilter[] = [
       ...config.filters.filter((f) => f.type !== "text"),
       ...(query.trim() === "" ? [] : [{ type: "text" as const, query }]),
     ];
-    replica.execute(setViewFilters, address, next, viewAccount);
+    void replica.dispatch({ kind: "setViewFilters", address, filters: next, accountId: viewAccount });
   };
   const removeFilter = (type: "done" | "supertag") => {
-    replica.execute(
-      setViewFilters,
+    void replica.dispatch({
+      kind: "setViewFilters",
       address,
-      config.filters.filter((f) => f.type !== type),
-      viewAccount,
-    );
+      filters: config.filters.filter((f) => f.type !== type),
+      accountId: viewAccount,
+    });
   };
-  const renderSortIcon = (field: ViewSortField) => {
-    const dir = sortDirectionFor(config.sort, field);
-    return dir === "asc" ? (
-      <Icon glyph={ArrowUp} size="xs" />
-    ) : dir === "desc" ? (
-      <Icon glyph={ArrowDown} size="xs" />
-    ) : null;
-  };
-
-  const activeDoneFilter = config.filters.find((f): f is Extract<ViewFilter, { type: "done" }> => f.type === "done");
-  const activeTagFilter = config.filters.find(
-    (f): f is Extract<ViewFilter, { type: "supertag" }> => f.type === "supertag",
-  );
-  const activeTagName =
-    activeTagFilter === undefined
-      ? undefined
-      : plainText(replica.readNodeHeader(activeTagFilter.tag).name).trim() || t("nav.untitled");
+  const activeTagName = activeTagFilter === undefined ? undefined : meta?.activeTagName || t("nav.untitled");
 
   const bar = (
     <Flex align="center" gap="1" justify="between" wrap="wrap">
@@ -191,58 +186,17 @@ export function NodeViewToolbar({
         )}
 
         {capabilities.sort && (
-          <DropdownMenu.Root
+          <NodeViewSortMenu
+            address={address}
+            allColumnOptions={allColumnOptions}
+            closing={closing}
+            fieldLabel={fieldLabel}
             onOpenChange={(open) => toolbar.setPanelOpen(key, "sort", open)}
             open={openPanel === "sort"}
-          >
-            <Tooltip content={t("view.sortBy")}>
-              <DropdownMenu.Trigger>
-                <IconButton
-                  aria-label={t("view.sortBy")}
-                  disabled={closing}
-                  size="sm"
-                  variant={config.sort.length > 0 ? "secondary" : "ghost"}
-                >
-                  <Icon glyph={ArrowUpDown} size="xs" />
-                </IconButton>
-              </DropdownMenu.Trigger>
-            </Tooltip>
-            <DropdownMenu.Content align="start">
-              <DropdownMenu.Item onSelect={() => void replica.execute(setViewSort, address, [], viewAccount)}>
-                {t("view.sortNone")}
-              </DropdownMenu.Item>
-              <DropdownMenu.Separator />
-              <DropdownMenu.Item onSelect={() => toggleViewSort(replica, address, { type: "createdAt" }, config.sort)}>
-                {renderSortIcon({ type: "createdAt" })}
-                {t("view.sortCreatedAt")}
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => toggleViewSort(replica, address, { type: "name" }, config.sort)}>
-                {renderSortIcon({ type: "name" })}
-                {t("view.sortName")}
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => toggleViewSort(replica, address, { type: "done" }, config.sort)}>
-                {renderSortIcon({ type: "done" })}
-                {t("view.sortDone")}
-              </DropdownMenu.Item>
-              <DropdownMenu.Item onSelect={() => toggleViewSort(replica, address, { type: "doneAt" }, config.sort)}>
-                {renderSortIcon({ type: "doneAt" })}
-                {t("view.sortDoneAt")}
-              </DropdownMenu.Item>
-              {allColumnOptions.length > 0 && <DropdownMenu.Separator />}
-              {allColumnOptions.map((fieldId) => {
-                const fieldSort: ViewSortField = { type: "field", field: fieldId };
-                return (
-                  <DropdownMenu.Item
-                    key={fieldId}
-                    onSelect={() => toggleViewSort(replica, address, fieldSort, config.sort)}
-                  >
-                    {renderSortIcon(fieldSort)}
-                    {fieldLabel(fieldId)}
-                  </DropdownMenu.Item>
-                );
-              })}
-            </DropdownMenu.Content>
-          </DropdownMenu.Root>
+            replica={replica}
+            sort={config.sort}
+            viewAccount={viewAccount}
+          />
         )}
 
         {activeDoneFilter !== undefined && (
@@ -265,12 +219,15 @@ export function NodeViewToolbar({
 
         {capabilities.filter && (
           <ViewFilterPopover
+            activeTagName={activeTagName}
             address={address}
             closing={closing}
             filters={config.filters}
             onOpenChange={(open) => toolbar.setPanelOpen(key, "filter", open)}
             open={openPanel === "filter"}
+            publishedTags={meta?.publishedSupertags ?? []}
             replica={replica}
+            viewAccount={viewAccount}
           />
         )}
       </Flex>
@@ -281,7 +238,9 @@ export function NodeViewToolbar({
             <IconButton
               aria-label={t("view.saveForEveryone")}
               disabled={closing}
-              onClick={() => void replica.execute(savePersonalViewAsDefault, address, viewAccount)}
+              onClick={() =>
+                void replica.dispatch({ kind: "savePersonalViewAsDefault", address, accountId: viewAccount })
+              }
               size="sm"
               variant="secondary"
             >
@@ -292,7 +251,7 @@ export function NodeViewToolbar({
             <IconButton
               aria-label={t("view.discardPersonal")}
               disabled={closing}
-              onClick={() => void replica.execute(discardPersonalView, address, viewAccount)}
+              onClick={() => void replica.dispatch({ kind: "discardPersonalView", address, accountId: viewAccount })}
               size="sm"
               variant="ghost"
             >

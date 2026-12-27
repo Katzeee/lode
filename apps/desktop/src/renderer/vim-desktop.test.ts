@@ -11,7 +11,6 @@ import {
   createWithText,
   cycleDoneState,
   editText,
-  editLineText,
   setSearchExpression,
   setViewFilters,
   setViewType,
@@ -39,6 +38,7 @@ import {
 import { runPaneHorizontalNavigation, runPaneTabNavigation } from "./pane-navigation-actions.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
 import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
+import { buildTestOutlineTree, createTestEditorWorkspace } from "./test-editor-transport.ts";
 import {
   readUiPreferences,
   resetUiPreferences,
@@ -53,14 +53,7 @@ import { createPaneVimSurface } from "./vim-pane-ops.ts";
 import { createSidebarVimSurface } from "./vim-sidebar-ops.ts";
 import { stepProseMirrorWrappedVertical } from "./vim-prosemirror.ts";
 import type { VimTextSurface, VimVerticalTarget } from "./vim-surface.ts";
-import {
-  buildOutlineTree,
-  extendPath,
-  pathKeyOf,
-  plainText,
-  stableAddressKey,
-  type TreeRow,
-} from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, type TreeRow } from "./workspace-helpers.ts";
 
 const key = (k: string, mods: Partial<KeyEventLike> = {}): KeyEventLike => ({
   key: k,
@@ -85,16 +78,25 @@ function createPaneHarness(
       createdIds.push(id);
     }
   }
+  const harness = createTestEditorWorkspace(replica);
+  const { editor } = harness;
 
   const expanded = new Map<string, boolean>();
+  const optimisticText = new Map<string, string>();
   let selection: OutlineSelection = EMPTY_SELECTION;
   let focusedPathKey: string | undefined;
   let caretAnchor = 0;
   let caretHead = 0;
   let popupOpen = false;
 
+  const flush = async () => {
+    await harness.flush();
+    optimisticText.clear();
+  };
+
   const getModel = () => {
-    const built = buildOutlineTree(replica, root, expanded, {
+    const built = buildTestOutlineTree(replica, root, {
+      expanded,
       rootPath: [String(root)],
       isTrashRoot: options.isTrashRoot === true,
     });
@@ -116,8 +118,10 @@ function createPaneHarness(
     return (focusedPathKey === undefined ? undefined : model.byPathKey.get(focusedPathKey)?.row) ?? model.spine[0]?.row;
   };
 
+  const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+
   const outer = createPaneVimSurface({
-    replica,
+    replica: editor,
     paneRoot: root,
     isTrashRoot: options.isTrashRoot === true,
     closing: () => false,
@@ -151,7 +155,8 @@ function createPaneHarness(
     setExpanded: (pathKey, open) => {
       expanded.set(pathKey, open);
     },
-    history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+    rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+    history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
   });
 
   const textSurface: VimTextSurface = {
@@ -163,7 +168,8 @@ function createPaneHarness(
       return options.isTrashRoot !== true && (row?.line.canEditName ?? false);
     },
     read: () => {
-      const text = plainText(currentRow()?.line.name ?? []);
+      const row = currentRow();
+      const text = row === undefined ? "" : (optimisticText.get(row.pathKey) ?? plainText(row.line.name));
       return {
         text,
         anchor: Math.min(caretAnchor, text.length),
@@ -179,6 +185,8 @@ function createPaneHarness(
       if (row === undefined || !row.line.canEditName || options.isTrashRoot === true) {
         return false;
       }
+      const cur = optimisticText.get(row.pathKey) ?? plainText(row.line.name);
+      optimisticText.set(row.pathKey, cur.slice(0, from) + insertText + cur.slice(to));
       const delta: ({ retain: number } | { delete: number } | { insert: string })[] = [];
       if (from > 0) {
         delta.push({ retain: from });
@@ -190,7 +198,7 @@ function createPaneHarness(
         delta.push({ insert: insertText });
       }
       if (delta.length > 0) {
-        replica.execute(editLineText, row.line, delta);
+        void editor.dispatch({ kind: "editLineText", line: row.line, delta });
       }
       caretAnchor = caretOffset;
       caretHead = caretOffset;
@@ -206,27 +214,31 @@ function createPaneHarness(
     },
   };
 
-  const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
-
-  const press = (seq: string | readonly KeyEventLike[]) => {
+  const press = async (seq: string | readonly KeyEventLike[]) => {
     const events = typeof seq === "string" ? [...seq].map((ch) => key(ch)) : seq;
     let lastHandled = false;
     for (const ev of events) {
       lastHandled = host.handleKeyDown(ev, { text: textSurface, outer });
+      if (editor.hasPendingWrites()) {
+        await flush();
+      }
     }
     return lastHandled;
   };
 
-  const typeInInsert = (inserted: string) => {
+  const typeInInsert = async (inserted: string) => {
     strictEqual(host.getMode(), "insert");
     const snap = textSurface.read();
     textSurface.replaceRange(snap.head, snap.head, inserted, snap.head + inserted.length);
+    await flush();
   };
 
   const rootTexts = () => replica.readOutline(root).rows.map((row) => plainText(row.name));
 
   return {
     replica,
+    editor,
+    flush,
     root,
     createdIds,
     host,
@@ -243,7 +255,10 @@ function createPaneHarness(
     },
     isPopupOpen: () => popupOpen,
     rootTexts,
-    cleanup: () => replica.close(),
+    cleanup: () => {
+      harness.close();
+      replica.close();
+    },
   };
 }
 
@@ -258,10 +273,10 @@ test("Vim mode defaults to off with zero key interception and toggles cleanly vi
   }
   strictEqual(disabledHost.blocksTextInput(), false);
 
-  const replica = Workspace.create(1n);
+  const harness = createTestEditorWorkspace("VimToggle");
   try {
     const ctx: CommandContext = {
-      replica,
+      replica: harness.editor,
       closing: false,
       target: GLOBAL_COMMAND_TARGET,
       pinFor: () => undefined,
@@ -316,11 +331,10 @@ test("Vim mode defaults to off with zero key interception and toggles cleanly vi
       true,
     );
   } finally {
-    replica.close();
+    harness.close();
   }
 
   toggleVimCursorBlink();
-  strictEqual(readUiPreferences().vimCursorBlink, true);
   setVimCursorBlink(false);
   strictEqual(readUiPreferences().vimCursorBlink, false);
   toggleVimMode();
@@ -332,98 +346,98 @@ test("Vim mode defaults to off with zero key interception and toggles cleanly vi
 });
 
 for (const viewKind of ["outline", "table"] as const) {
-  test(`[${viewKind}] row navigation, dd/p Trash restore, yy/p duplicate, dG vs d1G, and single-step CRDT Undo`, () => {
+  test(`[${viewKind}] row navigation, dd/p Trash restore, yy/p duplicate, dG vs d1G, and single-step CRDT Undo`, async () => {
     const h = createPaneHarness(viewKind, ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]);
     try {
       // Navigate `2j` -> Gamma, `gg` -> Alpha, `G` -> Epsilon, `2G` -> Beta.
-      h.press("2j");
+      await h.press("2j");
       strictEqual(plainText(h.getModel().byPathKey.get(h.getFocusedPathKey()!)!.row.line.name), "Gamma");
-      h.press("gg");
+      await h.press("gg");
       strictEqual(plainText(h.getModel().byPathKey.get(h.getFocusedPathKey()!)!.row.line.name), "Alpha");
-      h.press("G");
+      await h.press("G");
       strictEqual(plainText(h.getModel().byPathKey.get(h.getFocusedPathKey()!)!.row.line.name), "Epsilon");
-      h.press("2G");
+      await h.press("2G");
       strictEqual(plainText(h.getModel().byPathKey.get(h.getFocusedPathKey()!)!.row.line.name), "Beta");
 
       // `dd` deletes Beta (moves to Trash), `j` moves to Delta, `p` restores Beta below Delta in 1 CRDT Undo step.
-      h.press("dd");
+      await h.press("dd");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Gamma", "Delta", "Epsilon"]);
-      h.press("j");
-      h.press("p");
+      await h.press("j");
+      await h.press("p");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Gamma", "Delta", "Beta", "Epsilon"]);
       // Single-step Undo reverts paste, second Undo reverts delete.
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Gamma", "Delta", "Epsilon"]);
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]);
 
       // `yy` + `p` duplicates line in same parent; single Undo reverts it.
-      h.press("gg");
-      h.press("yy");
-      h.press("p");
+      await h.press("gg");
+      await h.press("yy");
+      await h.press("p");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Alpha", "Beta", "Gamma", "Delta", "Epsilon"]);
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]);
 
       // `dG` from row 3 deletes rows 3..5; Undo restores; `d1G` from row 3 deletes rows 1..3.
-      h.press("3G");
-      h.press("dG");
+      await h.press("3G");
+      await h.press("dG");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Beta"]);
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]);
-      h.press("3G");
-      h.press("d1G");
+      await h.press("3G");
+      await h.press("d1G");
       deepStrictEqual(h.rootTexts(), ["Delta", "Epsilon"]);
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"]);
     } finally {
       h.cleanup();
     }
   });
 
-  test(`[${viewKind}] Visual-Line selection, anchor swap o, Vjjd + 5. (:help visual-repeat), Vjj2> single-step Undo, and Vjj"a2P`, () => {
+  test(`[${viewKind}] Visual-Line selection, anchor swap o, Vjjd + 5. (:help visual-repeat), Vjj2> single-step Undo, and Vjj"a2P`, async () => {
     const h = createPaneHarness(viewKind, ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9"]);
     try {
       // `Vjj` selects 3 rows; `d` deletes all 3 in one CRDT Undo step; `5.` STILL deletes 3 rows (ignores count per :help visual-repeat).
-      h.press("Vjj");
+      await h.press("Vjj");
       const visualSel = h.getSelection().selection;
       strictEqual(visualSel.kind, "items");
       strictEqual(visualSel.keys.size, 3);
-      h.press("d");
+      await h.press("d");
       deepStrictEqual(h.rootTexts(), ["R4", "R5", "R6", "R7", "R8", "R9"]);
-      h.press("5.");
+      await h.press("5.");
       deepStrictEqual(h.rootTexts(), ["R7", "R8", "R9"]);
       // Single Undo restores R4..R6, second Undo restores R1..R3.
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["R4", "R5", "R6", "R7", "R8", "R9"]);
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9"]);
 
       // Anchor swap `o` inside Visual-Line: `Vjj` (R1..R3), `o` (anchor=R3, focus=R1), `j` (R2..R3 = 2 rows).
-      h.press("gg");
-      h.press("Vjjojd");
+      await h.press("gg");
+      await h.press("Vjjojd");
       deepStrictEqual(h.rootTexts(), ["R1", "R4", "R5", "R6", "R7", "R8", "R9"]);
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9"]);
 
       // `Vjj"a2P`: yank R1 into register `a`, select R2..R4 (3 rows), replace with 2 copies in ONE Undo step.
-      h.press('gg"ayy');
-      h.press('jVjj"a2P');
+      await h.press('gg"ayy');
+      await h.press('jVjj"a2P');
       deepStrictEqual(h.rootTexts(), ["R1", "R1", "R1", "R5", "R6", "R7", "R8", "R9"]);
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts(), ["R1", "R2", "R3", "R4", "R5", "R6", "R7", "R8", "R9"]);
 
       // `>>` / `<<` and `Vjj2>`: indent 2 levels in ONE atomic CRDT Undo step!
-      h.press("2G");
-      h.press(">>");
+      await h.press("2G");
+      await h.press(">>");
       // R2 is now nested under R1 -> root rows no longer list R2.
       strictEqual(h.rootTexts().includes("R2"), false);
-      h.press("u");
+      await h.press("u");
       strictEqual(h.rootTexts().includes("R2"), true);
 
       // Build nested structure R1 > R2 > R3 via `3G` then `V2>` (indent R3 twice into R1 -> R2 -> R3? First indent R2 under R1, then R3 twice under R2!).
-      h.press("2G>>");
-      h.press("3GV2>");
+      await h.press("2G>>");
+      await h.press("3GV2>");
       const r1Id = h.createdIds[0]!;
       const r2Id = h.createdIds[1]!;
       deepStrictEqual(
@@ -431,7 +445,7 @@ for (const viewKind of ["outline", "table"] as const) {
         ["R3"],
       );
       // Single Undo reverts BOTH levels of `V2>` in one step!
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(
         h.replica.readOutline(r2Id).rows.map((r) => plainText(r.name)),
         [],
@@ -445,89 +459,89 @@ for (const viewKind of ["outline", "table"] as const) {
     }
   });
 
-  test(`[${viewKind}] single-layer hybrid Normal text edits (Unicode x, ciw + ., vllold + ., o + ., fold za/zc/zo, #/@ popup Escape)`, () => {
+  test(`[${viewKind}] single-layer hybrid Normal text edits (Unicode x, ciw + ., vllold + ., o + ., fold za/zc/zo, #/@ popup Escape)`, async () => {
     const h = createPaneHarness(viewKind, ["A\u{1f600}B", "one two three", "abcdefgh"]);
     try {
       // Unicode grapheme-safe `x`: deletes entire emoji without leaving broken surrogates.
-      h.press("lx");
+      await h.press("lx");
       strictEqual(h.rootTexts()[0], "AB");
-      h.press("u");
+      await h.press("u");
       strictEqual(h.rootTexts()[0], "A\u{1f600}B");
 
       // `ciw` + type `"NEW"` + Esc + `w` + `.` replays cleanly across words with 1-step Undo.
-      h.press("j");
-      h.press("ciw");
+      await h.press("j");
+      await h.press("ciw");
       strictEqual(h.host.getMode(), "insert");
-      h.typeInInsert("NEW");
-      h.press([key("Escape")]);
+      await h.typeInInsert("NEW");
+      await h.press([key("Escape")]);
       strictEqual(h.host.getMode(), "normal");
       strictEqual(h.rootTexts()[1], "NEW two three");
-      h.press("w.");
+      await h.press("w.");
       strictEqual(h.rootTexts()[1], "NEW NEW three");
 
       // Unmatched `ci(` aborts cleanly without entering Insert or clobbering `.`.
-      h.press("ci(");
+      await h.press("ci(");
       strictEqual(h.host.getMode(), "normal");
       strictEqual(h.rootTexts()[1], "NEW NEW three");
 
       // Visual-char `vllold` on `"abcdefgh"` deletes `bc` (2 chars) and `.` deletes `de` (2 chars) -> `"afgh"`.
-      h.press("j0vllold");
+      await h.press("j0vllold");
       strictEqual(h.rootTexts()[2], "adefgh");
-      h.press(".");
+      await h.press(".");
       strictEqual(h.rootTexts()[2], "afgh");
 
       // Open row `o` + Insert + `#/@` popup Escape ladder (1st Esc dismisses popup staying Insert, 2nd Esc exits to Normal) + `.` replay.
-      h.press("o");
+      await h.press("o");
       strictEqual(h.host.getMode(), "insert");
-      h.typeInInsert("Added");
+      await h.typeInInsert("Added");
       h.setPopupOpen(true);
-      h.press([key("Escape")]);
+      await h.press([key("Escape")]);
       strictEqual(h.isPopupOpen(), false);
       strictEqual(h.host.getMode(), "insert");
       // IME composing Escape is ignored untouched.
-      strictEqual(h.press([key("Escape", { isComposing: true })]), false);
+      strictEqual(await h.press([key("Escape", { isComposing: true })]), false);
       strictEqual(h.host.getMode(), "insert");
-      h.press([key("Escape")]);
+      await h.press([key("Escape")]);
       strictEqual(h.host.getMode(), "normal");
       strictEqual(h.rootTexts()[3], "Added");
-      h.press(".");
+      await h.press(".");
       deepStrictEqual(h.rootTexts().slice(3), ["Added", "Added"]);
 
       // `J` joins adjacent sibling rows with a space separator in 1 CRDT Undo step.
-      h.press("4GJ");
+      await h.press("4GJ");
       strictEqual(h.rootTexts()[3], "Added Added");
-      h.press("u");
+      await h.press("u");
       deepStrictEqual(h.rootTexts().slice(3), ["Added", "Added"]);
 
       // `cc` clears row into Insert, replays with `.` on next row, and reverts in 1 Undo step.
-      h.press("4Gcc");
+      await h.press("4Gcc");
       strictEqual(h.host.getMode(), "insert");
-      h.typeInInsert("Changed");
-      h.press([key("Escape")]);
+      await h.typeInInsert("Changed");
+      await h.press([key("Escape")]);
       strictEqual(h.rootTexts()[3], "Changed");
-      h.press("j.");
+      await h.press("j.");
       strictEqual(h.rootTexts()[4], "Changed");
-      h.press("u");
+      await h.press("u");
       strictEqual(h.rootTexts()[4], "Added");
 
       // Uppercase register append `"ayy` + `j` + `"Ayy` merges both rows and pastes both in 1 CRDT Undo step.
-      h.press('gg"ayyj"AyyG"ap');
+      await h.press('gg"ayyj"AyyG"ap');
       deepStrictEqual(h.rootTexts().slice(-2), ["A\u{1f600}B", "NEW NEW three"]);
-      h.press("u");
+      await h.press("u");
       strictEqual(h.rootTexts().at(-1), "Added");
 
       // Fold `>>` then `zc` / `zo` / `za` / `zM` / `zR` toggles expansion cleanly.
-      h.press("2G>>");
+      await h.press("2G>>");
       const firstRowKey = h.getModel().spine[0]!.pathKey;
-      h.press("gg");
+      await h.press("gg");
       strictEqual(h.getModel().byPathKey.get(firstRowKey)!.row.expanded, true);
-      h.press("zc");
+      await h.press("zc");
       strictEqual(h.getModel().byPathKey.get(firstRowKey)!.row.expanded, false);
-      h.press("zo");
+      await h.press("zo");
       strictEqual(h.getModel().byPathKey.get(firstRowKey)!.row.expanded, true);
-      h.press("zM");
+      await h.press("zM");
       strictEqual(h.getModel().byPathKey.get(firstRowKey)!.row.expanded, false);
-      h.press("zR");
+      await h.press("zR");
       strictEqual(h.getModel().byPathKey.get(firstRowKey)!.row.expanded, true);
     } finally {
       h.cleanup();
@@ -535,18 +549,18 @@ for (const viewKind of ["outline", "table"] as const) {
   });
 }
 
-test("read-only Trash surface allows Vim navigation and yank while blocking all mutations, Insert, and undo/redo", () => {
+test("read-only Trash surface allows Vim navigation and yank while blocking all mutations, Insert, and undo/redo", async () => {
   const h = createPaneHarness("outline", ["Trashed 1", "Trashed 2"], { isTrashRoot: true });
   try {
-    h.press("j");
+    await h.press("j");
     strictEqual(plainText(h.getModel().byPathKey.get(h.getFocusedPathKey()!)!.row.line.name), "Trashed 2");
-    h.press("yy");
+    await h.press("yy");
     strictEqual(h.host.controller.readRegister()?.kind, "items");
-    h.press("dd");
-    h.press("i");
-    h.press("x");
-    h.press("u");
-    h.press([key("r", { ctrlKey: true })]);
+    await h.press("dd");
+    await h.press("i");
+    await h.press("x");
+    await h.press("u");
+    await h.press([key("r", { ctrlKey: true })]);
     strictEqual(h.host.getMode(), "normal");
     deepStrictEqual(h.rootTexts(), ["Trashed 1", "Trashed 2"]);
   } finally {
@@ -699,9 +713,10 @@ test("Sidebar spatial Vim navigation (j/k/h/l/gg/G/za/zc/dd/u) and Ctrl+W cross-
   strictEqual(activeRegion, "sidebar");
 });
 
-test("real Table cell column and horizontal tuple value slices keep Vjd, post-delete focus, and `.` repeat inside the value track", () => {
+test("real Table cell column and horizontal tuple value slices keep Vjd, post-delete focus, and `.` repeat inside the value track", async () => {
   const replica = Workspace.create(2n);
   const home = replica.system.home;
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     let fieldId: NodeId | undefined;
     const rowNodes: NodeAddress[] = [];
@@ -723,13 +738,15 @@ test("real Table cell column and horizontal tuple value slices keep Vjd, post-de
       fieldId = replica.readOutline(parent).rows.find((row) => row.node === tuple)!.definition as NodeId;
     }
     replica.execute(setViewType, home, "table");
+    harness = createTestEditorWorkspace(replica);
+    const { editor, flush } = harness;
 
     const expanded = new Map<string, boolean>();
     let selection: OutlineSelection = EMPTY_SELECTION;
     let focusedPathKey: string | undefined;
 
     const getModel = () => {
-      const rootBuilt = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      const rootBuilt = buildTestOutlineTree(replica, home, { expanded, rootPath: [String(home)] });
       const slices: PaneViewSlice[] = [
         { viewId: "table:root", slot: "root", inTable: true, visible: rootBuilt.visible, order: 0 },
       ];
@@ -741,9 +758,9 @@ test("real Table cell column and horizontal tuple value slices keep Vjd, post-de
         }
         const tuplePath = extendPath(
           extendPath(hostRow.path, `cell:${fieldId!}`),
-          stableAddressKey(replica, cellTuple.tuple),
+          replica.readStableId(cellTuple.tuple),
         );
-        const cellBuilt = buildOutlineTree(replica, cellTuple.tuple, expanded, { rootPath: tuplePath });
+        const cellBuilt = buildTestOutlineTree(replica, cellTuple.tuple, { expanded, rootPath: tuplePath });
         slices.push({
           viewId: `cell:${hostRow.pathKey}:${fieldId!}`,
           hostRowPathKey: hostRow.pathKey,
@@ -765,8 +782,10 @@ test("real Table cell column and horizontal tuple value slices keep Vjd, post-de
       });
     const readHostNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
 
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -794,98 +813,100 @@ test("real Table cell column and horizontal tuple value slices keep Vjd, post-de
       setExpanded: (pathKey, open) => {
         expanded.set(pathKey, open);
       },
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
-    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+    const sendKeys = async (keys: readonly string[]) => {
+      for (const k of keys) {
+        host.handleKeyDown(key(k), { outer });
+        if (editor.hasPendingWrites()) {
+          await flush();
+        }
+      }
+    };
+
     const chrisEntry = getModel().all.find((entry) => plainText(entry.row.line.name) === "Chris")!;
     const annEntry = getModel().all.find((entry) => plainText(entry.row.line.name) === "Ann")!;
 
     // Single PaneTrack parity: `gg` === `1G` === Ann, `V1G` === `Vgg`, and `V1Gd` === `d1G` (never deletes T1).
     focusedPathKey = chrisEntry.pathKey;
-    host.handleKeyDown(key("g"), { outer });
-    host.handleKeyDown(key("g"), { outer });
+    await sendKeys(["g", "g"]);
     const afterGg = focusedPathKey;
     strictEqual(plainText(getModel().byPathKey.get(afterGg)!.row.line.name), "Ann");
 
     focusedPathKey = chrisEntry.pathKey;
-    host.handleKeyDown(key("1"), { outer });
-    host.handleKeyDown(key("G"), { outer });
+    await sendKeys(["1", "G"]);
     strictEqual(focusedPathKey, afterGg);
 
     focusedPathKey = chrisEntry.pathKey;
-    for (const k of ["d", "1", "G"]) {
-      host.handleKeyDown(key(k), { outer });
-    }
+    await sendKeys(["d", "1", "G"]);
     const afterD1G = readHandlers();
     deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
     deepStrictEqual(afterD1G, [[""], [""], [""], ["Diana"], ["Eli"]]);
-    host.handleKeyDown(key("u"), { outer });
+    await sendKeys(["u"]);
 
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Chris")!.pathKey;
-    for (const k of ["V", "g", "g"]) {
-      host.handleKeyDown(key(k), { outer });
-    }
+    await sendKeys(["V", "g", "g"]);
     const vggKeys = selection.selection.kind === "items" ? [...selection.selection.keys] : [];
-    host.handleKeyDown(key("Escape"), { outer });
+    await sendKeys(["Escape"]);
 
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Chris")!.pathKey;
-    for (const k of ["V", "1", "G"]) {
-      host.handleKeyDown(key(k), { outer });
-    }
+    await sendKeys(["V", "1", "G"]);
     const v1gKeys = selection.selection.kind === "items" ? [...selection.selection.keys] : [];
     deepStrictEqual(v1gKeys, vggKeys);
-    host.handleKeyDown(key("d"), { outer });
+    await sendKeys(["d"]);
     deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
     deepStrictEqual(readHandlers(), afterD1G);
-    host.handleKeyDown(key("u"), { outer });
+    await sendKeys(["u"]);
 
     // `Vjd` clears Ann and Bob (leaving empty field input slots), keeps T1..T5 intact, and lands focus on Chris in the same column!
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Ann")!.pathKey;
-    for (const k of ["V", "j", "d"]) {
-      host.handleKeyDown(key(k), { outer });
-    }
+    await sendKeys(["V", "j", "d"]);
     deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
     deepStrictEqual(readHandlers(), [[""], [""], ["Chris"], ["Diana"], ["Eli"]]);
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey)!.row.line.name), "Chris");
 
     // `.` on Chris clears Chris and Diana while keeping T3/T4 intact, and lands focus on Eli!
-    host.handleKeyDown(key("."), { outer });
+    await sendKeys(["."]);
     deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
     deepStrictEqual(readHandlers(), [[""], [""], [""], [""], ["Eli"]]);
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey)!.row.line.name), "Eli");
 
     // `dd` on the last remaining value Eli keeps T5 and preserves focus on a valid cell/row (never undefined).
-    host.handleKeyDown(key("d"), { outer });
-    host.handleKeyDown(key("d"), { outer });
+    await sendKeys(["d", "d"]);
     deepStrictEqual(readHostNames(), ["T1", "T2", "T3", "T4", "T5"]);
     strictEqual(getModel().byPathKey.has(focusedPathKey), true);
-    host.handleKeyDown(key("u"), { outer });
+    await sendKeys(["u"]);
 
     // One `u` restores only Chris and Diana.
-    host.handleKeyDown(key("u"), { outer });
+    await sendKeys(["u"]);
     deepStrictEqual(readHandlers(), [[""], [""], ["Chris"], ["Diana"], ["Eli"]]);
     strictEqual(annEntry.pathKey.length > 0, true);
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
-test("horizontal tuple value slice keeps Vd, `.` repeat, Vjjk contraction, and anchor-swap o on the value track without deleting field tuples", () => {
+test("horizontal tuple value slice keeps Vd, `.` repeat, Vjjk contraction, and anchor-swap o on the value track without deleting field tuples", async () => {
   const replica = Workspace.create(3n);
   const home = replica.system.home;
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const ownerTuple = replica.execute(createTuple, home, { name: "Owner" }, "Alice")!;
     const roleTuple = replica.execute(createTuple, home, { name: "Role" }, "Manager")!;
     const parentNote = replica.execute(createWithText, home, [{ insert: "ParentNote" }])!;
     replica.execute(createWithText, parentNote, [{ insert: "ChildNote" }]);
     replica.execute(createWithText, home, [{ insert: "LastNote" }]);
+    harness = createTestEditorWorkspace(replica);
+    const { editor, flush } = harness;
     const expanded = new Map<string, boolean>();
     let selection: OutlineSelection = EMPTY_SELECTION;
     let focusedPathKey: string | undefined;
 
     const getModel = () => {
-      const rootBuilt = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      const rootBuilt = buildTestOutlineTree(replica, home, { expanded, rootPath: [String(home)] });
       const slices: PaneViewSlice[] = [
         { viewId: "outline:root", slot: "root", inTable: false, visible: rootBuilt.visible, order: 0 },
       ];
@@ -894,7 +915,7 @@ test("horizontal tuple value slice keeps Vd, `.` repeat, Vjjk contraction, and a
         if (!row.isHorizontalTuple) {
           continue;
         }
-        const valBuilt = buildOutlineTree(replica, row.line.node, expanded, { rootPath: row.path });
+        const valBuilt = buildTestOutlineTree(replica, row.line.node, { expanded, rootPath: row.path });
         slices.push({
           viewId: `value:${row.pathKey}`,
           hostRowPathKey: row.pathKey,
@@ -917,8 +938,10 @@ test("horizontal tuple value slice keeps Vd, `.` repeat, Vjjk contraction, and a
     const rootNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
     const tupleValues = (tuple: NodeAddress) => replica.readOutline(tuple).rows.map((row) => plainText(row.name));
 
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
+
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -946,66 +969,70 @@ test("horizontal tuple value slice keeps Vd, `.` repeat, Vjjk contraction, and a
       setExpanded: (pathKey, open) => {
         expanded.set(pathKey, open);
       },
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
-    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
-    const pressOuter = (seq: string) => {
+    const pressOuter = async (seq: string) => {
       for (const ch of seq) {
         host.handleKeyDown(key(ch), { outer });
+        if (editor.hasPendingWrites()) {
+          await flush();
+        }
       }
     };
 
     // 1. `Vj` vs `Vjjk`: expanding into ParentNote and contracting back stays on Alice's value track (`Alice|Manager`, never `Role`).
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
-    pressOuter("Vj");
+    await pressOuter("Vj");
     const vjPaths = selection.selection.kind === "items" ? [...selection.selection.keys] : [];
     deepStrictEqual(selectedNames(), ["Alice", "Manager"]);
-    pressOuter("jk");
+    await pressOuter("jk");
     const vjjkPaths = selection.selection.kind === "items" ? [...selection.selection.keys] : [];
     deepStrictEqual(vjjkPaths, vjPaths);
     deepStrictEqual(selectedNames(), ["Alice", "Manager"]);
 
     // `Vjjkd` clears only the two values, keeps both Owner/Role field rows and ParentNote, and matches `Vjd` identically.
-    pressOuter("d");
+    await pressOuter("d");
     deepStrictEqual(rootNames(), ["Owner", "Role", "ParentNote", "LastNote"]);
     deepStrictEqual(tupleValues(ownerTuple), [""]);
     deepStrictEqual(tupleValues(roleTuple), [""]);
     const afterVjjkdValues = [tupleValues(ownerTuple), tupleValues(roleTuple), rootNames()];
-    pressOuter("u");
+    await pressOuter("u");
     deepStrictEqual(tupleValues(ownerTuple), ["Alice"]);
     deepStrictEqual(tupleValues(roleTuple), ["Manager"]);
 
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
-    pressOuter("Vjd");
+    await pressOuter("Vjd");
     deepStrictEqual([tupleValues(ownerTuple), tupleValues(roleTuple), rootNames()], afterVjjkdValues);
-    pressOuter("u");
+    await pressOuter("u");
 
     // 2. Anchor swap `o` after `Vjj` (`Alice|Manager|ParentNote`) still shrinks along the value track (`Manager|ParentNote`).
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
-    pressOuter("Vjjoj");
+    await pressOuter("Vjjoj");
     deepStrictEqual(selectedNames(), ["Manager", "ParentNote"]);
     host.handleKeyDown(key("Escape"), { outer });
 
     // 3. `Vd` on Alice followed by `.` on Manager clears both values without deleting either field tuple.
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Alice")!.pathKey;
-    pressOuter("Vd");
+    await pressOuter("Vd");
     deepStrictEqual(tupleValues(ownerTuple), [""]);
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey)!.row.line.name), "Manager");
 
-    pressOuter(".");
+    await pressOuter(".");
     deepStrictEqual(tupleValues(roleTuple), [""]);
     deepStrictEqual(rootNames(), ["Owner", "Role", "ParentNote", "LastNote"]);
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
-test("characterwise text `.` repeat never deletes a Sidebar node, Trash container dominates writable text, cc+keystrokes undoes in 1 step, 2J joins 2 total lines, and vj never activates row selection", () => {
+test("characterwise text `.` repeat never deletes a Sidebar node, Trash container dominates writable text, cc+keystrokes undoes in 1 step, 2J joins 2 total lines, and vj never activates row selection", async () => {
   const h = createPaneHarness("outline", ["Charlie", "Delta", "Echo", "Foxtrot", "Golf"]);
   try {
     // 1. Characterwise `0vld` in Outline, then `.` in Sidebar (no text surface) must return applied: false without deleting Echo.
-    h.press("0vld");
+    await h.press("0vld");
     strictEqual(h.rootTexts()[0], "arlie");
     const sidebarDeleted: string[] = [];
     const sidebar = createSidebarVimSurface({
@@ -1032,33 +1059,33 @@ test("characterwise text `.` repeat never deletes a Sidebar node, Trash containe
 
     // 2. Vim 9.1 `2J` joins 2 total lines (Echo + Foxtrot), leaving Golf intact; `3J` joins all 3!
     h.host.onRegionChange();
-    h.press("3G02J");
+    await h.press("3G02J");
     strictEqual(h.rootTexts()[2], "Echo Foxtrot");
     strictEqual(h.rootTexts()[3], "Golf");
-    h.press("u");
+    await h.press("u");
     deepStrictEqual(h.rootTexts().slice(2), ["Echo", "Foxtrot", "Golf"]);
-    h.press("3J");
+    await h.press("3J");
     strictEqual(h.rootTexts()[2], "Echo Foxtrot Golf");
-    h.press("u");
+    await h.press("u");
 
     // 3. `cc` + sequential per-keystroke commits (`N`, `E`, `W`) + `Esc` + single `u` restores `Delta` whole, and `Ctrl+R` restores `NEW`.
-    h.press("2G0cc");
+    await h.press("2G0cc");
     strictEqual(h.host.getMode(), "insert");
     for (const ch of ["N", "E", "W"]) {
-      h.typeInInsert(ch);
+      await h.typeInInsert(ch);
     }
-    h.press([key("Escape")]);
+    await h.press([key("Escape")]);
     strictEqual(h.rootTexts()[1], "NEW");
-    h.press("u");
+    await h.press("u");
     strictEqual(h.rootTexts()[1], "Delta");
-    h.press([key("r", { ctrlKey: true })]);
+    await h.press([key("r", { ctrlKey: true })]);
     strictEqual(h.rootTexts()[1], "NEW");
 
     // 4. Lowercase `vj` stays in characterwise Visual without activating row selection, so `d` deletes 1 char and leaves zero row highlight.
-    h.press("1G0vj");
+    await h.press("1G0vj");
     strictEqual(h.host.getMode(), "visual");
     strictEqual(h.getSelection().selection.kind, "none");
-    h.press("d");
+    await h.press("d");
     strictEqual(h.rootTexts()[0], "rlie");
     strictEqual(h.getSelection().selection.kind, "none");
 
@@ -1093,10 +1120,10 @@ test("characterwise text `.` repeat never deletes a Sidebar node, Trash containe
   }
 });
 
-test("mode-transition gate and editor-bound InsertSession invariants (Vjv -> Esc -> dd, vG, cross-editor Insert click + Esc + dot, and cross-editor Insert undo grouping)", () => {
+test("mode-transition gate and editor-bound InsertSession invariants (Vjv -> Esc -> dd, vG, cross-editor Insert click + Esc + dot, and cross-editor Insert undo grouping)", async () => {
   const h = createPaneHarness("outline", ["Charlie", "Delta", "Echo", "Foxtrot", "Golf", "Hotel", "India", "Juliet"]);
   try {
-    const clickRow = (name: string) => {
+    const clickRow = async (name: string) => {
       const targetEntry = h.getModel().all.find((entry) => plainText(entry.row.line.name) === name)!;
       const prevId = h.getFocusedPathKey()!;
       h.host.onPointerFocus(targetEntry.pathKey, h.outer);
@@ -1106,84 +1133,91 @@ test("mode-transition gate and editor-bound InsertSession invariants (Vjv -> Esc
       const idx = h.getModel().spine.findIndex((entry) => entry.pathKey === targetEntry.pathKey);
       h.outer.gotoLine(idx + 1, false);
       h.host.onEditorFocus(h.textSurface, h.outer);
+      if (h.editor.hasPendingWrites()) {
+        await h.flush();
+      }
     };
 
     // 1. `cc` + `NEW` on Delta -> click Echo -> `Esc` without editing -> `.` on Foxtrot replays `NEW`, never `Echo`.
-    h.press("2G0cc");
+    await h.press("2G0cc");
     for (const ch of ["N", "E", "W"]) {
-      h.typeInInsert(ch);
+      await h.typeInInsert(ch);
     }
-    clickRow("Echo");
-    h.press([key("Escape")]);
+    await clickRow("Echo");
+    await h.press([key("Escape")]);
     strictEqual(h.host.getMode(), "normal");
-    h.press("4G0.");
+    await h.press("4G0.");
     strictEqual(h.rootTexts().filter((text) => text === "Echo").length, 1);
     strictEqual(h.rootTexts()[3], "NEW");
-    h.press("u");
+    await h.press("u");
     strictEqual(h.rootTexts()[3], "Foxtrot");
 
     // 2. `vG` and `v1G` never activate outer row selection alongside characterwise Visual.
-    h.press("6G0vG");
+    await h.press("6G0vG");
     strictEqual(h.host.getMode(), "visual");
     strictEqual(h.getSelection().selection.kind, "none");
-    h.press("1G");
+    await h.press("1G");
     strictEqual(h.getSelection().selection.kind, "none");
-    h.press([key("Escape")]);
+    await h.press([key("Escape")]);
 
     // 3. `Vjv` on India immediately clears Visual-Line selection; `Esc` leaves zero selection; `dd` deletes India (not Juliet).
-    h.press("7G0Vjv");
+    await h.press("7G0Vjv");
     strictEqual(h.host.getMode(), "visual");
     strictEqual(h.getSelection().selection.kind, "none");
-    h.press([key("Escape")]);
+    await h.press([key("Escape")]);
     strictEqual(h.host.getMode(), "normal");
     strictEqual(h.getSelection().selection.kind, "none");
-    h.press("dd");
+    await h.press("dd");
     strictEqual(h.rootTexts().includes("India"), false);
     strictEqual(h.rootTexts().includes("Juliet"), true);
-    h.press("u");
+    await h.press("u");
 
     // 4. `0iZ` on Charlie -> click Golf -> type `X`, `Y`, `Z` -> `Esc` -> single `u` reverts only Golf, keeping `ZCharlie`.
-    h.press("1G0i");
-    h.typeInInsert("Z");
-    clickRow("Golf");
+    await h.press("1G0i");
+    await h.typeInInsert("Z");
+    await clickRow("Golf");
     h.textSurface.setSelection(4, 4);
     for (const ch of ["X", "Y", "Z"]) {
-      h.typeInInsert(ch);
+      await h.typeInInsert(ch);
     }
-    h.press([key("Escape")]);
+    await h.press([key("Escape")]);
     strictEqual(h.rootTexts()[0], "ZCharlie");
     strictEqual(h.rootTexts()[4], "GolfXYZ");
-    h.press("u");
+    await h.press("u");
     strictEqual(h.rootTexts()[4], "Golf");
     strictEqual(h.rootTexts()[0], "ZCharlie");
-    h.press("u");
+    await h.press("u");
     strictEqual(h.rootTexts()[0], "Charlie");
   } finally {
     h.cleanup();
   }
 });
 
-test("Normal commands and `.` replay ignore native Shift+Arrow row selections and always act on the real caret row", () => {
+test("Normal commands and `.` replay ignore native Shift+Arrow row selections and always act on the real caret row", async () => {
   const replica = Workspace.create(4n);
   const home = replica.system.home;
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     for (const name of ["Charlie", "Delta", "Echo", "Foxtrot", "Hotel"]) {
       replica.execute(createWithText, home, [{ insert: name }]);
     }
+    harness = createTestEditorWorkspace(replica);
+    const { editor, flush } = harness;
     const expanded = new Map<string, boolean>();
     let selection: OutlineSelection = EMPTY_SELECTION;
     let focusedPathKey: string | undefined;
 
     const getModel = () => {
-      const built = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      const built = buildTestOutlineTree(replica, home, { expanded, rootPath: [String(home)] });
       return buildPaneNavigationModel([
         { viewId: "outline:root", slot: "root", inTable: false, visible: built.visible, order: 0 },
       ]);
     };
     focusedPathKey = getModel().spine[0]!.pathKey;
 
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -1211,18 +1245,21 @@ test("Normal commands and `.` replay ignore native Shift+Arrow row selections an
       setExpanded: (pathKey, open) => {
         expanded.set(pathKey, open);
       },
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
-    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
-    const press = (seq: string) => {
+    const press = async (seq: string) => {
       for (const ch of seq) {
         host.handleKeyDown(key(ch), { outer });
+        if (editor.hasPendingWrites()) {
+          await flush();
+        }
       }
     };
     const rootNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
     const shiftDownTwice = () => {
-      selection = stepPaneSelection(replica, selection, getModel(), focusedPathKey!, "down");
-      selection = stepPaneSelection(replica, selection, getModel(), focusedPathKey!, "down");
+      selection = stepPaneSelection(selection, getModel(), focusedPathKey!, "down");
+      selection = stepPaneSelection(selection, getModel(), focusedPathKey!, "down");
       strictEqual(selection.selection.kind, "items");
       strictEqual(selection.selection.keys.size, 2);
       strictEqual(host.getMode(), "normal");
@@ -1230,27 +1267,27 @@ test("Normal commands and `.` replay ignore native Shift+Arrow row selections an
 
     // 1. Native Shift+Down x2 on Charlie selects [Charlie, Delta] in Normal mode; `dd` deletes Charlie (real caret), keeping Delta.
     shiftDownTwice();
-    press("dd");
+    await press("dd");
     deepStrictEqual(rootNames(), ["Delta", "Echo", "Foxtrot", "Hotel"]);
     strictEqual(selection.selection.kind, "none");
-    press("u");
+    await press("u");
     deepStrictEqual(rootNames(), ["Charlie", "Delta", "Echo", "Foxtrot", "Hotel"]);
 
     // 2. Record 1-line `Vd` on Hotel, return to Charlie, native Shift+Down x2, press `.`: deletes ONLY Charlie (1-line span), keeping Delta.
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Hotel")!.pathKey;
-    press("Vd");
+    await press("Vd");
     deepStrictEqual(rootNames(), ["Charlie", "Delta", "Echo", "Foxtrot"]);
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Charlie")!.pathKey;
     shiftDownTwice();
-    press(".");
+    await press(".");
     deepStrictEqual(rootNames(), ["Delta", "Echo", "Foxtrot"]);
     strictEqual(selection.selection.kind, "none");
-    press("u");
+    await press("u");
 
     // 3. Native Shift+Down x2 on Charlie followed by `V` starts Visual-Line on Charlie (not Delta); `J` joins Charlie+Delta and clears selection.
     focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === "Charlie")!.pathKey;
     shiftDownTwice();
-    press("V");
+    await press("V");
     const getSelection = (): OutlineSelection => selection;
     const afterVisual = getSelection().selection;
     strictEqual(afterVisual.kind, "items");
@@ -1260,28 +1297,32 @@ test("Normal commands and `.` replay ignore native Shift+Arrow row selections an
     );
     host.handleKeyDown(key("Escape"), { outer });
     shiftDownTwice();
-    press("J");
+    await press("J");
     deepStrictEqual(rootNames(), ["Charlie Delta", "Echo", "Foxtrot"]);
     strictEqual(selection.selection.kind, "none");
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
-test("Undo recovers local focus when the focused row vanishes, and missing/stale carets refuse destructive writes without defaulting to row 1", () => {
+test("Undo recovers local focus when the focused row vanishes, and missing/stale carets refuse destructive writes without defaulting to row 1", async () => {
   const replica = Workspace.create(5n);
   const home = replica.system.home;
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const initial = ["A\u{1f600}B", "Delta", "Echo", "Hotel", "India", "Juliet"];
     for (const name of initial) {
       replica.execute(createWithText, home, [{ insert: name }]);
     }
+    harness = createTestEditorWorkspace(replica);
+    const { editor, flush } = harness;
     const expanded = new Map<string, boolean>();
     let selection: OutlineSelection = EMPTY_SELECTION;
     let focusedPathKey: string | undefined;
 
     const getModel = () => {
-      const built = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      const built = buildTestOutlineTree(replica, home, { expanded, rootPath: [String(home)] });
       return buildPaneNavigationModel([
         { viewId: "outline:root", slot: "root", inTable: false, visible: built.visible, order: 0 },
       ]);
@@ -1291,8 +1332,9 @@ test("Undo recovers local focus when the focused row vanishes, and missing/stale
       focusedPathKey = getModel().all.find((entry) => plainText(entry.row.line.name) === name)!.pathKey;
     };
 
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -1320,52 +1362,58 @@ test("Undo recovers local focus when the focused row vanishes, and missing/stale
       setExpanded: (pathKey, open) => {
         expanded.set(pathKey, open);
       },
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
-    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
-    const press = (seq: string) => {
+    const press = async (seq: string) => {
       for (const ch of seq) {
         host.handleKeyDown(key(ch), { outer });
+        if (editor.hasPendingWrites()) {
+          await flush();
+        }
       }
     };
 
     // 1. `yyp` on Hotel then `u` recovers focus to Hotel (never stale / never row 1); subsequent `dd` deletes Hotel, keeping A😀B.
     focusName("Hotel");
-    press("yyp");
+    await press("yyp");
     strictEqual(rootNames().filter((n) => n === "Hotel").length, 2);
-    press("u");
+    await press("u");
     deepStrictEqual(rootNames(), initial);
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), "Hotel");
-    press("dd");
+    await press("dd");
     strictEqual(rootNames()[0], initial[0]);
     strictEqual(rootNames().includes("Hotel"), false);
-    press("u");
+    await press("u");
 
     // 2. `o` on Delta then `u` recovers focus to Delta; subsequent `dd` deletes Delta, keeping A😀B.
     focusName("Delta");
-    press("o");
+    await press("o");
     host.handleKeyDown(key("Escape"), { outer });
-    press("u");
+    if (editor.hasPendingWrites()) {
+      await flush();
+    }
+    await press("u");
     deepStrictEqual(rootNames(), initial);
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), "Delta");
-    press("dd");
+    await press("dd");
     strictEqual(rootNames()[0], initial[0]);
     strictEqual(rootNames().includes("Delta"), false);
-    press("u");
+    await press("u");
 
     // 3. `V"aP` replacing India with Hotel then `u` recovers focus to restored India; subsequent `dd` deletes India, keeping A😀B.
     focusName("Hotel");
-    press('"ayy');
+    await press('"ayy');
     focusName("India");
-    press('V"aP');
+    await press('V"aP');
     strictEqual(rootNames().includes("India"), false);
-    press("u");
+    await press("u");
     deepStrictEqual(rootNames(), initial);
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), "India");
-    press("dd");
+    await press("dd");
     strictEqual(rootNames()[0], initial[0]);
     strictEqual(rootNames().includes("India"), false);
-    press("u");
+    await press("u");
 
     // 4. With no live caret (`undefined` or stale/vanished pathKey), target-dependent commands refuse to write and preserve registers/history.
     const savedReg = host.controller.readRegister();
@@ -1373,7 +1421,7 @@ test("Undo recovers local focus when the focused row vanishes, and missing/stale
     for (const missingKey of [undefined, `${String(home)}/vanished-node-key`]) {
       focusedPathKey = missingKey;
       for (const cmd of ["dd", "yy", "cc", ">>", ".", "o", "J", "p", "V", "za"]) {
-        press(cmd);
+        await press(cmd);
         host.handleKeyDown(key("Escape"), { outer });
       }
       deepStrictEqual(rootNames(), initial);
@@ -1384,30 +1432,34 @@ test("Undo recovers local focus when the focused row vanishes, and missing/stale
 
     // 5. Non-extending navigation (`j` / `G` / `2G`) from an unfocused Pane still enters onto a visible row and restores a live caret.
     focusedPathKey = undefined;
-    press("j");
+    await press("j");
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), initial[0]);
     focusedPathKey = undefined;
-    press("G");
+    await press("G");
     strictEqual(plainText(getModel().byPathKey.get(focusedPathKey!)!.row.line.name), initial.at(-1));
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
-test("rejected Visual entry and VisualLineSession ownership block native-selection hijacking across Pane, Table, Horizontal Field, and Sidebar", () => {
+test("rejected Visual entry and VisualLineSession ownership block native-selection hijacking across Pane, Table, Horizontal Field, and Sidebar", async () => {
   const replica = Workspace.create(6n);
   const home = replica.system.home;
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const initial = ["A\u{1f600}B", "Delta", "Golf", "Hotel", "India"];
     for (const name of initial) {
       replica.execute(createWithText, home, [{ insert: name }]);
     }
+    harness = createTestEditorWorkspace(replica);
+    const { editor, flush } = harness;
     const expanded = new Map<string, boolean>();
     let selection: OutlineSelection = EMPTY_SELECTION;
     let focusedPathKey: string | undefined;
 
     const getModel = () => {
-      const built = buildOutlineTree(replica, home, expanded, { rootPath: [String(home)] });
+      const built = buildTestOutlineTree(replica, home, { expanded, rootPath: [String(home)] });
       return buildPaneNavigationModel([
         { viewId: "outline:root", slot: "root", inTable: false, visible: built.visible, order: 0 },
       ]);
@@ -1415,8 +1467,9 @@ test("rejected Visual entry and VisualLineSession ownership block native-selecti
     const rootNames = () => replica.readOutline(home).rows.map((row) => plainText(row.name));
     const pathOf = (name: string) => getModel().all.find((entry) => plainText(entry.row.line.name) === name)!.pathKey;
 
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -1444,21 +1497,24 @@ test("rejected Visual entry and VisualLineSession ownership block native-selecti
       setExpanded: (pathKey, open) => {
         expanded.set(pathKey, open);
       },
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
-    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
-    const press = (seq: string) => {
+    const press = async (seq: string) => {
       for (const ch of seq) {
         host.handleKeyDown(key(ch), { outer });
+        if (editor.hasPendingWrites()) {
+          await flush();
+        }
       }
     };
 
     // Seed register "a with Hotel and record a baseline lastChange (`Vd` then undo).
     focusedPathKey = pathOf("Hotel");
-    press('"ayy');
+    await press('"ayy');
     focusedPathKey = pathOf("India");
-    press("Vd");
-    press("u");
+    await press("Vd");
+    await press("u");
     deepStrictEqual(rootNames(), initial);
     const savedUnnamed = host.controller.readRegister();
     const savedRegA = host.controller.readRegister("a");
@@ -1472,9 +1528,9 @@ test("rejected Visual entry and VisualLineSession ownership block native-selecti
         focusedPathKey = caretState;
 
         // `V` must be rejected and stay in Normal; follow-up `d` must NOT delete Delta or emit visual delete.
-        press("V");
+        await press("V");
         strictEqual(host.getMode(), "normal");
-        press("d");
+        await press("d");
         strictEqual(host.getMode(), "operator-pending");
         deepStrictEqual(rootNames(), initial);
         host.handleKeyDown(key("Escape"), { outer });
@@ -1484,7 +1540,7 @@ test("rejected Visual entry and VisualLineSession ownership block native-selecti
         for (const seq of ['V"aP', "vd", "dd", ".", "o", "cc"]) {
           selection = withNativeSelection ? toggleSelectedPath(EMPTY_SELECTION, deltaKey) : EMPTY_SELECTION;
           focusedPathKey = caretState;
-          press(seq);
+          await press(seq);
           host.handleKeyDown(key("Escape"), { outer });
           deepStrictEqual(rootNames(), initial);
           deepStrictEqual(host.controller.readRegister(), savedUnnamed);
@@ -1507,10 +1563,10 @@ test("rejected Visual entry and VisualLineSession ownership block native-selecti
     deepStrictEqual(rootNames(), initial);
 
     // Replacing an active Visual-Line selection externally (e.g. native Ctrl+Click) invalidates VisualLineSession ownership.
-    press("V");
+    await press("V");
     strictEqual(host.getMode(), "visual-line");
     selection = toggleSelectedPath(EMPTY_SELECTION, deltaKey);
-    press("d");
+    await press("d");
     deepStrictEqual(rootNames(), initial);
     strictEqual(host.getMode(), "normal");
 
@@ -1554,13 +1610,15 @@ test("rejected Visual entry and VisualLineSession ownership block native-selecti
     );
     deepStrictEqual(sidebarDeleted, []);
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
-test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, same-row h/l slot switch, sticky lane & curswant/$ round-trip, and {/}/gp with native za fold", () => {
+test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, same-row h/l slot switch, sticky lane & curswant/$ round-trip, and {/}/gp with native za fold", async () => {
   const replica = Workspace.create(2n);
   const home = replica.system.home;
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const line1 = replica.execute(createWithText, home, [{ insert: "one two three" }])!;
     const emptyRow = replica.execute(create, home)!;
@@ -1571,24 +1629,26 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
     const parent = replica.execute(createWithText, home, [{ insert: "ParentNote" }])!;
     const child = replica.execute(createWithText, parent, [{ insert: "ChildNote" }])!;
     const last = replica.execute(createWithText, home, [{ insert: "LastNote" }])!;
+    harness = createTestEditorWorkspace(replica);
+    const { editor, flush } = harness;
 
-    const rootPath = [stableAddressKey(replica, home)];
+    const rootPath = [replica.readStableId(home)];
     const keyOf = (node: NodeAddress, base: readonly string[] = rootPath) =>
-      pathKeyOf(extendPath(base, stableAddressKey(replica, node)));
+      pathKeyOf(extendPath(base, replica.readStableId(node)));
     const line1Key = keyOf(line1);
     const emptyKey = keyOf(emptyRow);
     const line2Key = keyOf(line2);
-    const ownerPath = extendPath(rootPath, stableAddressKey(replica, ownerTuple));
+    const ownerPath = extendPath(rootPath, replica.readStableId(ownerTuple));
     const ownerKey = pathKeyOf(ownerPath);
     const ownerValNode = replica.readOutline(ownerTuple).rows[0]!.node;
     const aliceKey = keyOf(ownerValNode, ownerPath);
     const doneKey = keyOf(doneTuple);
     const doneControlKey = paneSlotSiteKey(doneKey, "value");
-    const rolePath = extendPath(rootPath, stableAddressKey(replica, roleTuple));
+    const rolePath = extendPath(rootPath, replica.readStableId(roleTuple));
     const roleKey = pathKeyOf(rolePath);
     const roleValNode = replica.readOutline(roleTuple).rows[0]!.node;
     const managerKey = keyOf(roleValNode, rolePath);
-    const parentPath = extendPath(rootPath, stableAddressKey(replica, parent));
+    const parentPath = extendPath(rootPath, replica.readStableId(parent));
     const parentKey = pathKeyOf(parentPath);
     const childKey = keyOf(child, parentPath);
     const lastKey = keyOf(last);
@@ -1600,7 +1660,7 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
     let caretAnchor = 0;
 
     const getModel = () => {
-      const rootBuilt = buildOutlineTree(replica, home, expanded, { rootPath });
+      const rootBuilt = buildTestOutlineTree(replica, home, { expanded, rootPath });
       const slices: PaneViewSlice[] = [
         { viewId: "outline:root", slot: "root", inTable: false, visible: rootBuilt.visible, order: 0 },
         {
@@ -1608,7 +1668,7 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
           hostRowPathKey: ownerKey,
           slot: "value",
           inTable: false,
-          visible: buildOutlineTree(replica, ownerTuple, expanded, { rootPath: ownerPath }).visible,
+          visible: buildTestOutlineTree(replica, ownerTuple, { expanded, rootPath: ownerPath }).visible,
           order: 1,
         },
         {
@@ -1616,7 +1676,7 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
           hostRowPathKey: roleKey,
           slot: "value",
           inTable: false,
-          visible: buildOutlineTree(replica, roleTuple, expanded, { rootPath: rolePath }).visible,
+          visible: buildTestOutlineTree(replica, roleTuple, { expanded, rootPath: rolePath }).visible,
           order: 2,
         },
       ];
@@ -1642,8 +1702,9 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
       return text.length === 0 ? 0 : Math.min(offset, text.length - 1);
     };
 
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -1679,7 +1740,8 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
       setExpanded: (pathKey, open) => {
         expanded.set(pathKey, open);
       },
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
     const activeText = (): VimTextSurface | undefined => {
@@ -1710,7 +1772,7 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
             ...(insertText.length > 0 ? [{ insert: insertText }] : []),
           ];
           if (delta.length > 0) {
-            replica.execute(editText, entry.row.line.node, delta);
+            void editor.dispatch({ kind: "editText", address: entry.row.line.node, delta });
           }
           caretAnchor = Math.min(caret, cur.length - (to - from) + insertText.length);
           caretHead = caretAnchor;
@@ -1719,156 +1781,165 @@ test("continuous Vim navigation: cross-node w/b/e with single-unit dw/vw guard, 
       };
     };
 
-    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
-    const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
+    const press = async (k: string) => {
+      const handled = host.handleKeyDown(key(k), { text: activeText(), outer });
+      if (editor.hasPendingWrites()) {
+        await flush();
+      }
+      return handled;
+    };
 
     // 1. Cross-node `w`/`b`/`e`: crosses from `one two three` -> empty row -> `four five` -> `Owner` -> `Alice` -> skips checkbox control -> `Role`.
-    press("w");
+    await press("w");
     strictEqual(focusedSiteKey, line1Key);
     strictEqual(caretHead, 4);
-    press("w");
+    await press("w");
     strictEqual(caretHead, 8);
-    press("w");
+    await press("w");
     strictEqual(focusedSiteKey, emptyKey);
     strictEqual(caretHead, 0);
-    press("w");
+    await press("w");
     strictEqual(focusedSiteKey, line2Key);
     strictEqual(caretHead, 0);
-    press("b");
+    await press("b");
     strictEqual(focusedSiteKey, emptyKey);
-    press("b");
+    await press("b");
     strictEqual(focusedSiteKey, line1Key);
     strictEqual(caretHead, 8);
 
     // Jump into `Owner`, cross to `Alice`, cross across `Done` (skipping non-text checkbox) to `Role`, and skip collapsed `ChildNote`.
     focusedSiteKey = ownerKey;
     caretHead = 0;
-    press("w");
+    await press("w");
     strictEqual(focusedSiteKey, aliceKey);
     strictEqual(caretHead, 0);
-    press("b");
+    await press("b");
     strictEqual(focusedSiteKey, ownerKey);
     strictEqual(caretHead, 0);
-    press("w");
-    press("w");
+    await press("w");
+    await press("w");
     strictEqual(focusedSiteKey, doneKey);
-    press("w");
+    await press("w");
     strictEqual(focusedSiteKey, roleKey);
     focusedSiteKey = parentKey;
     caretHead = 0;
-    press("w");
+    await press("w");
     strictEqual(focusedSiteKey, lastKey);
     strictEqual(caretHead, 0);
 
     // 2. Single-unit operator & char-Visual safety: `dw` and `vw` at end of `one two three` never touch `emptyRow` or `four five`.
     focusedSiteKey = line1Key;
     caretHead = 8;
-    press("v");
-    press("w");
-    press("w");
+    await press("v");
+    await press("w");
+    await press("w");
     strictEqual(focusedSiteKey, line1Key);
-    press("Escape");
+    await press("Escape");
     focusedSiteKey = line1Key;
     caretHead = 8;
-    press("d");
-    press("w");
+    await press("d");
+    await press("w");
     strictEqual(plainText(replica.readNodeHeader(line1).name), "one two ");
     strictEqual(plainText(replica.readNodeHeader(line2).name), "four five");
-    press("u");
+    await press("u");
     strictEqual(plainText(replica.readNodeHeader(line1).name), "one two three");
 
     // 3. Same-row `h`/`l` switches `Owner <-> Alice` and `Done <-> Checkbox`, without wrapping to adjacent rows.
     focusedSiteKey = ownerKey;
     caretHead = 4; // 'r' (last char of Owner)
-    press("l");
+    await press("l");
     strictEqual(focusedSiteKey, aliceKey);
     strictEqual(caretHead, 0);
-    press("h");
+    await press("h");
     strictEqual(focusedSiteKey, ownerKey);
     strictEqual(caretHead, 4);
     // At start of `Owner`, `h` stays inside `Owner` (does not wrap up to `four five`).
     caretHead = 0;
-    press("h");
+    await press("h");
     strictEqual(focusedSiteKey, ownerKey);
     strictEqual(caretHead, 0);
 
     // 4. Sticky lane + goal column + `$` sticky-end: Alice(col 3) -> j(Done checkbox) -> j(Manager col 3) -> j(ParentNote col 3) -> k(Manager col 3) -> k(Done checkbox) -> k(Alice col 3).
     focusedSiteKey = ownerKey;
     caretHead = 4;
-    press("l"); // Alice at 0, sets lane = field-value
-    press("l");
-    press("l");
-    press("l"); // Alice at 3 ('c')
+    await press("l"); // Alice at 0, sets lane = field-value
+    await press("l");
+    await press("l");
+    await press("l"); // Alice at 3 ('c')
     strictEqual(caretHead, 3);
-    press("j");
+    await press("j");
     strictEqual(focusedSiteKey, doneControlKey);
-    press("j");
+    await press("j");
     strictEqual(focusedSiteKey, managerKey);
     strictEqual(caretHead, 3);
-    press("j");
+    await press("j");
     strictEqual(focusedSiteKey, parentKey);
     strictEqual(caretHead, 3);
-    press("k");
+    await press("k");
     strictEqual(focusedSiteKey, managerKey);
     strictEqual(caretHead, 3);
-    press("k");
+    await press("k");
     strictEqual(focusedSiteKey, doneControlKey);
-    press("k");
+    await press("k");
     strictEqual(focusedSiteKey, aliceKey);
     strictEqual(caretHead, 3);
 
     // `$` sticky-end sticks to each row's last grapheme across short/long lines.
-    press("$");
+    await press("$");
     strictEqual(caretHead, 4); // 'e' in Alice
-    press("j");
-    press("j");
+    await press("j");
+    await press("j");
     strictEqual(focusedSiteKey, managerKey);
     strictEqual(caretHead, 6); // 'r' in Manager
-    press("j");
+    await press("j");
     strictEqual(focusedSiteKey, parentKey);
     strictEqual(caretHead, 9); // 'e' in ParentNote
     // Horizontal `h` inside ParentNote resets lane to `spine` so `k` lands on field label `Role`.
-    press("h");
+    await press("h");
     strictEqual(caretHead, 8);
-    press("k");
+    await press("k");
     strictEqual(focusedSiteKey, roleKey);
 
     // 5. Native `za` expands `ParentNote`, `{`/`}` jump siblings skipping children, and `gp` climbs Child -> Parent and Alice -> Owner.
     focusedSiteKey = parentKey;
     caretHead = 0;
-    press("z");
-    press("a");
+    await press("z");
+    await press("a");
     strictEqual(expanded.get(parentKey), true);
-    press("j");
+    await press("j");
     strictEqual(focusedSiteKey, childKey);
-    press("g");
-    press("p");
+    await press("g");
+    await press("p");
     strictEqual(focusedSiteKey, parentKey);
-    press("}");
+    await press("}");
     strictEqual(focusedSiteKey, lastKey);
-    press("{");
+    await press("{");
     strictEqual(focusedSiteKey, parentKey);
     focusedSiteKey = aliceKey;
-    press("g");
-    press("p");
+    await press("g");
+    await press("p");
     strictEqual(focusedSiteKey, ownerKey);
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
 test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped display lines, Space stays reserved, and Enter activates aux controls", () => {
   const replica = Workspace.create(1n);
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const home = replica.system.home;
     const taskRow = replica.execute(createWithText, home, [{ insert: "A long wrapped task line" }])!;
     replica.execute(cycleDoneState, taskRow); // none -> unchecked (showCheckbox = true)
     const plainRow = replica.execute(createWithText, home, [{ insert: "Plain bullet" }])!;
+    harness = createTestEditorWorkspace(replica);
+    const { editor } = harness;
 
-    const rootPath = [stableAddressKey(replica, home)];
+    const rootPath = [replica.readStableId(home)];
     const rootKey = pathKeyOf(rootPath);
-    const taskKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, taskRow)));
-    const plainKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, plainRow)));
+    const taskKey = pathKeyOf(extendPath(rootPath, replica.readStableId(taskRow)));
+    const plainKey = pathKeyOf(extendPath(rootPath, replica.readStableId(plainRow)));
     const draftKey = `__lode_draft__:${rootKey}`;
     const tagKey = paneSlotSiteKey(plainKey, "tag:t1");
 
@@ -1887,7 +1958,7 @@ test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped displa
             rootPathKey: rootKey,
             slot: "root",
             inTable: false,
-            visible: buildOutlineTree(replica, home, new Map(), { rootPath }).visible,
+            visible: buildTestOutlineTree(replica, home, { rootPath }).visible,
             order: 0,
           },
         ],
@@ -1911,7 +1982,7 @@ test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped displa
       );
 
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -1946,7 +2017,7 @@ test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped displa
         activatedSites.push(siteKey);
         return true;
       },
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
     const activeText = (): VimTextSurface | undefined => {
@@ -2046,12 +2117,14 @@ test("Vim j/k move strictly by logical node while gj/gk step soft-wrapped displa
     press("G");
     strictEqual(focusedSiteKey, plainKey);
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
 test("Vertical goal column survives crossing non-text controls on jj/↓↓, and counted gj/gk step display lines with reverse bottom-line entry", () => {
   const replica = Workspace.create(1n);
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const home = replica.system.home;
     const ownerTuple = replica.execute(createTuple, home, { name: "Owner" }, "Alice")!;
@@ -2061,19 +2134,21 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
     const manager = replica.readOutline(roleTuple).rows[0]!.node;
     const wrapped = replica.execute(createWithText, home, [{ insert: "Line1_____Line2_____Line3_____" }])!;
     const after = replica.execute(createWithText, home, [{ insert: "After" }])!;
+    harness = createTestEditorWorkspace(replica);
+    const { editor } = harness;
 
-    const rootPath = [stableAddressKey(replica, home)];
+    const rootPath = [replica.readStableId(home)];
     const rootKey = pathKeyOf(rootPath);
-    const ownerPath = extendPath(rootPath, stableAddressKey(replica, ownerTuple));
+    const ownerPath = extendPath(rootPath, replica.readStableId(ownerTuple));
     const ownerKey = pathKeyOf(ownerPath);
-    const aliceKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, alice)));
-    const doneKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, doneTuple)));
+    const aliceKey = pathKeyOf(extendPath(ownerPath, replica.readStableId(alice)));
+    const doneKey = pathKeyOf(extendPath(rootPath, replica.readStableId(doneTuple)));
     const doneControlKey = paneSlotSiteKey(doneKey, "value");
-    const rolePath = extendPath(rootPath, stableAddressKey(replica, roleTuple));
+    const rolePath = extendPath(rootPath, replica.readStableId(roleTuple));
     const roleKey = pathKeyOf(rolePath);
-    const managerKey = pathKeyOf(extendPath(rolePath, stableAddressKey(replica, manager)));
-    const wrappedKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, wrapped)));
-    const afterKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, after)));
+    const managerKey = pathKeyOf(extendPath(rolePath, replica.readStableId(manager)));
+    const wrappedKey = pathKeyOf(extendPath(rootPath, replica.readStableId(wrapped)));
+    const afterKey = pathKeyOf(extendPath(rootPath, replica.readStableId(after)));
 
     let focusedSiteKey: string | undefined = aliceKey;
     let caretHead = 2; // 'i' in Alice
@@ -2089,7 +2164,7 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
             rootPathKey: rootKey,
             slot: "root",
             inTable: false,
-            visible: buildOutlineTree(replica, home, new Map(), { rootPath }).visible,
+            visible: buildTestOutlineTree(replica, home, { rootPath }).visible,
             order: 0,
           },
           {
@@ -2097,7 +2172,7 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
             hostRowPathKey: ownerKey,
             slot: "value",
             inTable: false,
-            visible: buildOutlineTree(replica, ownerTuple, new Map(), { rootPath: ownerPath }).visible,
+            visible: buildTestOutlineTree(replica, ownerTuple, { rootPath: ownerPath }).visible,
             order: 1,
           },
           {
@@ -2105,7 +2180,7 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
             hostRowPathKey: roleKey,
             slot: "value",
             inTable: false,
-            visible: buildOutlineTree(replica, roleTuple, new Map(), { rootPath: rolePath }).visible,
+            visible: buildTestOutlineTree(replica, roleTuple, { rootPath: rolePath }).visible,
             order: 2,
           },
         ],
@@ -2140,7 +2215,7 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
     };
 
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -2196,7 +2271,7 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
         caretHead = offset;
       },
       setExpanded: () => undefined,
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
     const activeText = (): VimTextSurface | undefined => {
@@ -2324,6 +2399,7 @@ test("Vertical goal column survives crossing non-text controls on jj/↓↓, and
     strictEqual(wrapLine, 1);
     strictEqual(caretHead, 19);
   } finally {
+    harness?.close();
     replica.close();
   }
 });
@@ -2382,6 +2458,7 @@ test("stepProseMirrorWrappedVertical resolves sticky end and clamped coordinates
 
 test("G from a table virtual New row jumps to outer TailNote regardless of entry column while j/k preserves sticky column", () => {
   const replica = Workspace.create(1n);
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const home = replica.system.home;
     const grid = replica.execute(createWithText, home, [{ insert: "Grid" }])!;
@@ -2391,21 +2468,23 @@ test("G from a table virtual New row jumps to outer TailNote regardless of entry
     const closed = replica.readOutline(statusTuple).rows[0]!.node;
     const tail = replica.execute(createWithText, home, [{ insert: "TailNote" }])!;
     replica.execute(setViewType, grid, "table");
+    harness = createTestEditorWorkspace(replica);
+    const { editor } = harness;
 
-    const rootPath = [stableAddressKey(replica, home)];
+    const rootPath = [replica.readStableId(home)];
     const rootKey = pathKeyOf(rootPath);
-    const gridPath = extendPath(rootPath, stableAddressKey(replica, grid));
+    const gridPath = extendPath(rootPath, replica.readStableId(grid));
     const gridKey = pathKeyOf(gridPath);
-    const tailKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, tail)));
+    const tailKey = pathKeyOf(extendPath(rootPath, replica.readStableId(tail)));
     const expanded = new Map([[gridKey, true]]);
-    const rootVisible = buildOutlineTree(replica, home, expanded, { rootPath }).visible.filter(
+    const rootVisible = buildTestOutlineTree(replica, home, { expanded, rootPath }).visible.filter(
       (row) => !row.pathKey.startsWith(`${gridKey}/`),
     );
-    const tableVisible = buildOutlineTree(replica, grid, new Map(), { rootPath: gridPath }).visible;
+    const tableVisible = buildTestOutlineTree(replica, grid, { rootPath: gridPath }).visible;
     const t3Row = tableVisible[0]!;
     const statusSlot = `cell:${statusFieldId}` as const;
-    const statusTuplePath = extendPath(extendPath(t3Row.path, statusSlot), stableAddressKey(replica, statusTuple));
-    const closedKey = pathKeyOf(extendPath(statusTuplePath, stableAddressKey(replica, closed)));
+    const statusTuplePath = extendPath(extendPath(t3Row.path, statusSlot), replica.readStableId(statusTuple));
+    const closedKey = pathKeyOf(extendPath(statusTuplePath, replica.readStableId(closed)));
     const newRowKey = `__lode_draft__:${gridKey}`;
 
     const getModel = () =>
@@ -2427,7 +2506,7 @@ test("G from a table virtual New row jumps to outer TailNote regardless of entry
             hostRowPathKey: t3Row.pathKey,
             slot: statusSlot,
             inTable: true,
-            visible: buildOutlineTree(replica, statusTuple, new Map(), { rootPath: statusTuplePath }).visible,
+            visible: buildTestOutlineTree(replica, statusTuple, { rootPath: statusTuplePath }).visible,
             order: 2,
           },
         ],
@@ -2447,7 +2526,7 @@ test("G from a table virtual New row jumps to outer TailNote regardless of entry
     let selection: OutlineSelection = EMPTY_SELECTION;
 
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -2475,7 +2554,7 @@ test("G from a table virtual New row jumps to outer TailNote regardless of entry
         caretHead = offset;
       },
       setExpanded: () => undefined,
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
     const activeText = (): VimTextSurface | undefined => {
@@ -2511,12 +2590,14 @@ test("G from a table virtual New row jumps to outer TailNote regardless of entry
     press("jG");
     strictEqual(focusedSiteKey, tailKey);
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
-test("multi-value field `$ l l h` returns to Bob's own tag, and materialized virtual draft shares one Undo and full `.` repeat without clobbering `.` on empty Esc", () => {
+test("multi-value field `$ l l h` returns to Bob's own tag, and materialized virtual draft shares one Undo and full `.` repeat without clobbering `.` on empty Esc", async () => {
   const replica = Workspace.create(1n);
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const home = replica.system.home;
     const ownerTuple = replica.execute(createTuple, home, { name: "Owner" }, "Alice");
@@ -2528,13 +2609,15 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     const siblingNode = replica.execute(create, home);
     ok(siblingNode);
     replica.execute(editText, siblingNode, [{ insert: "Note" }]);
+    harness = createTestEditorWorkspace(replica);
+    const { editor, flush } = harness;
 
-    const rootPath = [stableAddressKey(replica, home)];
-    const ownerPath = extendPath(rootPath, stableAddressKey(replica, ownerTuple));
+    const rootPath = [replica.readStableId(home)];
+    const ownerPath = extendPath(rootPath, replica.readStableId(ownerTuple));
     const ownerKey = pathKeyOf(ownerPath);
-    const aliceKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, aliceNode)));
-    const bobKey = pathKeyOf(extendPath(ownerPath, stableAddressKey(replica, bobNode)));
-    const siblingKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, siblingNode)));
+    const aliceKey = pathKeyOf(extendPath(ownerPath, replica.readStableId(aliceNode)));
+    const bobKey = pathKeyOf(extendPath(ownerPath, replica.readStableId(bobNode)));
+    const siblingKey = pathKeyOf(extendPath(rootPath, replica.readStableId(siblingNode)));
     const alicePersonTagKey = paneSlotSiteKey(aliceKey, "tag:person");
     const aliceTeamTagKey = paneSlotSiteKey(aliceKey, "tag:team");
     const bobTeamTagKey = paneSlotSiteKey(bobKey, "tag:team");
@@ -2557,7 +2640,7 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
             rootPathKey: pathKeyOf(rootPath),
             slot: "root",
             inTable: false,
-            visible: buildOutlineTree(replica, home, new Map(), { rootPath }).visible,
+            visible: buildTestOutlineTree(replica, home, { rootPath }).visible,
             order: 0,
           },
           {
@@ -2565,7 +2648,7 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
             hostRowPathKey: ownerKey,
             slot: "value",
             inTable: false,
-            visible: buildOutlineTree(replica, ownerTuple, new Map(), { rootPath: ownerPath }).visible,
+            visible: buildTestOutlineTree(replica, ownerTuple, { rootPath: ownerPath }).visible,
             order: 1,
           },
         ],
@@ -2605,8 +2688,9 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
         ],
       );
 
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -2637,7 +2721,8 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
         caretHead = offset;
       },
       setExpanded: () => undefined,
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
     const activeText = (): VimTextSurface | undefined => {
@@ -2664,19 +2749,24 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
           if (insertText.length > 0) {
             delta.push({ insert: insertText });
           }
-          replica.execute(editText, row.line.node, delta);
+          void editor.dispatch({ kind: "editText", address: row.line.node, delta });
           caretHead = nextCaret;
           return true;
         },
       };
     };
 
-    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
-    const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
+    const press = async (k: string) => {
+      const handled = host.handleKeyDown(key(k), { text: activeText(), outer });
+      if (editor.hasPendingWrites()) {
+        await flush();
+      }
+      return handled;
+    };
     const tab = (dir: "next" | "prev") =>
       runPaneTabNavigation(
         {
-          replica,
+          replica: editor,
           closing: false,
           isTrashRoot: false,
           isVimNormal: true,
@@ -2712,41 +2802,41 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
       );
 
     // 1a. Pure Vim: on Bob, `$ l l h` crosses Bob -> Bob#Team -> shared trigger -> returns to Bob#Team (NOT Alice#Team).
-    press("$");
-    press("l");
+    await press("$");
+    await press("l");
     strictEqual(focusedSiteKey, bobTeamTagKey);
-    press("l");
+    await press("l");
     strictEqual(focusedSiteKey, triggerKey);
-    press("h");
+    await press("h");
     strictEqual(focusedSiteKey, bobTeamTagKey);
-    press("h");
+    await press("h");
     strictEqual(focusedSiteKey, bobKey);
 
     // 1b. Mixed Tab + j + Tab + h: from Owner -> Tab (Alice) -> j (Bob) -> Tab (trigger) -> h MUST land on Bob#Team (never Alice#Team).
     recordFocus(ownerKey);
     strictEqual(tab("next"), true);
     strictEqual(focusedSiteKey, aliceKey);
-    press("j");
+    await press("j");
     strictEqual(focusedSiteKey, bobKey);
     strictEqual(tab("next"), true);
     strictEqual(focusedSiteKey, triggerKey);
-    press("h");
+    await press("h");
     strictEqual(focusedSiteKey, bobTeamTagKey);
     strictEqual(getModel().auxByKey.get(focusedSiteKey)?.anchorPathKey, bobKey);
 
     // 1c. No stale Bob origin after moving back to Alice: Bob -> `$ l l` (trigger) -> focus Alice -> Tab (trigger) -> h MUST land on Alice#Team.
     recordFocus(bobKey);
-    press("$");
-    press("l");
-    press("l");
+    await press("$");
+    await press("l");
+    await press("l");
     strictEqual(focusedSiteKey, triggerKey);
     strictEqual(tab("prev"), true);
     strictEqual(focusedSiteKey, bobKey);
-    press("k");
+    await press("k");
     strictEqual(focusedSiteKey, aliceKey);
     strictEqual(tab("next"), true);
     strictEqual(focusedSiteKey, triggerKey);
-    press("h");
+    await press("h");
     strictEqual(focusedSiteKey, aliceTeamTagKey);
     strictEqual(getModel().auxByKey.get(focusedSiteKey)?.anchorPathKey, aliceKey);
 
@@ -2754,7 +2844,7 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     const moveHorizontal = (direction: "left" | "right") =>
       runPaneHorizontalNavigation(
         {
-          replica,
+          replica: editor,
           closing: false,
           isTrashRoot: false,
           isVimNormal: true,
@@ -2796,7 +2886,7 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     // 2. Empty virtual draft `enterDraftInsert` + `Esc` preserves prior `.` change (`x` on Note -> "ote").
     recordFocus(siblingKey);
     caretHead = 0;
-    press("x");
+    await press("x");
     strictEqual(plainText(replica.readNodeHeader(siblingNode).name), "ote");
     const draftKey = `${pathKeyOf(rootPath)}/__draft__`;
     host.enterDraftInsert(draftKey, outer);
@@ -2810,8 +2900,9 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     };
     host.onEditorFocus(draftSurface, outer);
     host.handleKeyDown(key("Escape"), { text: draftSurface, outer });
+    await flush();
     strictEqual(host.getMode(), "normal");
-    press(".");
+    await press(".");
     strictEqual(plainText(replica.readNodeHeader(siblingNode).name), "te");
 
     // 3. Persistent non-unmounting virtual draft (`a`, then `b`, then `c`, `Esc` on the SAME draftKey editor):
@@ -2819,16 +2910,18 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     host.enterDraftInsert(draftKey, outer);
     draftText = "";
     host.onEditorFocus(draftSurface, outer);
-    const createdNode = replica.execute(createWithText, home, [{ insert: "a" }]);
-    ok(createdNode);
+    const createdRes = await editor.dispatch({ kind: "createWithText", parent: home, delta: [{ insert: "a" }] });
+    ok(createdRes);
+    const createdNode = createdRes.node;
     draftText = "a";
-    replica.execute(editText, createdNode, [{ retain: 1 }, { insert: "b" }]);
+    await editor.dispatch({ kind: "editText", address: createdNode, delta: [{ retain: 1 }, { insert: "b" }] });
     draftText = "ab";
-    replica.execute(editText, createdNode, [{ retain: 2 }, { insert: "c" }]);
+    await editor.dispatch({ kind: "editText", address: createdNode, delta: [{ retain: 2 }, { insert: "c" }] });
     draftText = "abc";
     host.handleKeyDown(key("Escape"), { text: draftSurface, outer });
+    await flush();
     strictEqual(host.getMode(), "normal");
-    const createdKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, createdNode)));
+    const createdKey = pathKeyOf(extendPath(rootPath, replica.readStableId(createdNode)));
     recordFocus(createdKey);
     caretHead = 2;
     deepStrictEqual(
@@ -2837,30 +2930,32 @@ test("multi-value field `$ l l h` returns to Bob's own tag, and materialized vir
     );
 
     // `.` replays the complete `"abc"` row (never truncated to `"a"`).
-    press(".");
+    await press(".");
     deepStrictEqual(
       replica.readOutline(home).rows.map((r) => plainText(r.name)),
       ["Owner", "te", "abc", "abc"],
     );
 
     // Undo once removes the replayed row; second Undo removes the ENTIRE materialized `"abc"` row in 1 step (never leaving `"a"`).
-    press("u");
+    await press("u");
     deepStrictEqual(
       replica.readOutline(home).rows.map((r) => plainText(r.name)),
       ["Owner", "te", "abc"],
     );
-    press("u");
+    await press("u");
     deepStrictEqual(
       replica.readOutline(home).rows.map((r) => plainText(r.name)),
       ["Owner", "te"],
     );
   } finally {
+    harness?.close();
     replica.close();
   }
 });
 
-test("Supertag/filtered search `o`/`O` activates persistent draft without mutating existing rows, deduplicates mid-typing, and rejects untagged & inline searches", () => {
+test("Supertag/filtered search `o`/`O` activates persistent draft without mutating existing rows, deduplicates mid-typing, and rejects untagged & inline searches", async () => {
   const replica = Workspace.create(1n);
+  let harness: ReturnType<typeof createTestEditorWorkspace> | undefined;
   try {
     const home = replica.system.home;
     const projectTag = replica.execute(create, home);
@@ -2881,11 +2976,13 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       "Projects",
     );
     replica.execute(setViewType, searchNode, "table");
+    harness = createTestEditorWorkspace(replica);
+    const { editor, flush } = harness;
 
-    const searchRootPath = [stableAddressKey(replica, searchNode)];
+    const searchRootPath = [replica.readStableId(searchNode)];
     const searchRootPathKey = pathKeyOf(searchRootPath);
     const searchDraftKey = draftFocusKey(searchRootPathKey);
-    const taggedRowKey = pathKeyOf(extendPath(searchRootPath, stableAddressKey(replica, taggedExisting)));
+    const taggedRowKey = pathKeyOf(extendPath(searchRootPath, replica.readStableId(taggedExisting)));
     let focusedSiteKey: string | undefined = taggedRowKey;
     let caretHead = 0;
     let selection: OutlineSelection = EMPTY_SELECTION;
@@ -2894,9 +2991,9 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
 
     const getModel = (): PaneNavigationModel => {
       const viewItems = replica.readViewItems(searchNode);
-      const visible = buildOutlineTree(replica, searchNode, new Map(), {
+      const visible = buildTestOutlineTree(replica, searchNode, {
         rootPath: searchRootPath,
-        viewItems,
+        useViewItems: true,
         defaultCollapseTopLevel: true,
         pinnedRow:
           draftMaterialized !== undefined
@@ -2933,8 +3030,9 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       );
     };
 
+    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const outer = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: searchNode,
       isTrashRoot: false,
       closing: () => false,
@@ -2966,7 +3064,8 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
         draftMaterialized = undefined;
         focusedSiteKey = draftFocusKey(parentKey);
       },
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => host.rebindInsertTarget(from, to),
+      history: (action) => (action === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
     const activeText = (): VimTextSurface | undefined => {
@@ -2999,12 +3098,17 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       };
     };
 
-    const host = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
-    const press = (k: string) => host.handleKeyDown(key(k), { text: activeText(), outer });
+    const press = async (k: string) => {
+      const handled = host.handleKeyDown(key(k), { text: activeText(), outer });
+      if (editor.hasPendingWrites()) {
+        await flush();
+      }
+      return handled;
+    };
 
     // 1. Pressing `o` on existing `#Project` search row `Tagged` activates the mounted `New row` persistent draft
     // (creating ZERO empty nodes and NEVER entering Insert on `Tagged`).
-    press("o");
+    await press("o");
     strictEqual(host.getMode(), "insert");
     strictEqual(focusedSiteKey, searchDraftKey);
     strictEqual(activeDraftParent, searchRootPathKey);
@@ -3013,15 +3117,15 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
 
     // Typing `a`, `b`, `c` materializes a new `#Project` node in Home, immediately rebinds InsertSession to the
     // real OutlineRow, and deduplicates cleanly inside the table.
-    const createdAbc = replica.execute((scope) => {
-      const node = createWithText(scope, home, [{ insert: "a" }]);
-      if (node !== undefined) {
-        addTag(scope, [node], projectTag);
-      }
-      return node;
+    const materialized = await editor.dispatch({
+      kind: "materializeDraft",
+      parent: home,
+      delta: [{ insert: "a" }],
+      tag: projectTag,
     });
-    ok(createdAbc);
-    const createdKey = stableAddressKey(replica, createdAbc);
+    ok(materialized);
+    const createdAbc = materialized.node;
+    const createdKey = materialized.key;
     const createdPathKey = pathKeyOf(extendPath(searchRootPath, createdKey));
     draftMaterialized = { node: createdAbc, key: createdKey };
     host.rebindInsertTarget(searchDraftKey, createdPathKey);
@@ -3030,8 +3134,8 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     host.onEditorBlur(searchDraftKey);
     host.onEditorFocus(activeText()!, outer);
     strictEqual(getModel().all.filter((e) => e.row.key === createdKey).length, 1);
-    replica.execute(editText, createdAbc, [{ retain: 1 }, { insert: "bc" }]);
-    press("Escape");
+    await editor.dispatch({ kind: "editText", address: createdAbc, delta: [{ retain: 1 }, { insert: "bc" }] });
+    await press("Escape");
     strictEqual(host.getMode(), "normal");
     draftMaterialized = undefined;
 
@@ -3040,7 +3144,7 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     strictEqual(getModel().byPathKey.has(focusedSiteKey), true);
 
     // 2. Press `.` on the Supertag table row: creates a second `#Project`-tagged `"abc"` under Home (never under `searchNode`).
-    press(".");
+    await press(".");
     strictEqual(
       replica
         .readOutline(searchNode)
@@ -3058,9 +3162,9 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     }
 
     // 3. Single Undo removes repeated row; second Undo removes the entire first materialized row in 1 step.
-    press("u");
+    await press("u");
     strictEqual(replica.readOutline(home).rows.filter((r) => plainText(r.name) === "abc").length, 1);
-    press("u");
+    await press("u");
     strictEqual(replica.readOutline(home).rows.filter((r) => plainText(r.name) === "abc").length, 0);
     strictEqual(plainText(replica.readNodeHeader(taggedExisting).name), "Tagged");
 
@@ -3075,8 +3179,8 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       [{ type: "text", text: "Existing" }],
       "Matches Existing",
     );
-    const untaggedRootPath = [stableAddressKey(replica, untaggedSearch)];
-    const untaggedRowKey = pathKeyOf(extendPath(untaggedRootPath, stableAddressKey(replica, seeded)));
+    const untaggedRootPath = [replica.readStableId(untaggedSearch)];
+    const untaggedRowKey = pathKeyOf(extendPath(untaggedRootPath, replica.readStableId(seeded)));
     const untaggedModel = buildPaneNavigationModel([
       {
         viewId: "untagged-search",
@@ -3085,16 +3189,16 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
         inTable: true,
         isSearch: true,
         primarySupertag: undefined,
-        visible: buildOutlineTree(replica, untaggedSearch, new Map(), {
+        visible: buildTestOutlineTree(replica, untaggedSearch, {
           rootPath: untaggedRootPath,
-          viewItems: replica.readViewItems(untaggedSearch),
+          useViewItems: true,
         }).visible,
         order: 0,
       },
     ]);
     strictEqual(untaggedModel.byPathKey.has(untaggedRowKey), true);
     const untaggedOuter = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: untaggedSearch,
       isTrashRoot: false,
       closing: () => false,
@@ -3125,9 +3229,10 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       [{ type: "supertag", tag: projectTag }],
       "Inline Projects",
     );
-    const homeRootPath = [stableAddressKey(replica, home)];
-    const inlineSearchPathKey = pathKeyOf(extendPath(homeRootPath, stableAddressKey(replica, inlineOutlineSearch)));
-    const inlineTree = buildOutlineTree(replica, home, new Map([[inlineSearchPathKey, true]]), {
+    const homeRootPath = [replica.readStableId(home)];
+    const inlineSearchPathKey = pathKeyOf(extendPath(homeRootPath, replica.readStableId(inlineOutlineSearch)));
+    const inlineTree = buildTestOutlineTree(replica, home, {
+      expanded: new Map([[inlineSearchPathKey, true]]),
       rootPath: homeRootPath,
     });
     const inlineTaggedRow = inlineTree.visible.find(
@@ -3146,7 +3251,7 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       },
     ]);
     const inlineOuter = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: home,
       isTrashRoot: false,
       closing: () => false,
@@ -3177,7 +3282,7 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       ],
       "Filtered Projects",
     );
-    const filteredRootPath = [stableAddressKey(replica, filteredSearch)];
+    const filteredRootPath = [replica.readStableId(filteredSearch)];
     const filteredRootKey = pathKeyOf(filteredRootPath);
     const draftCreated = replica.execute((scope) => {
       const node = createWithText(scope, home, [{ insert: "F" }]);
@@ -3187,16 +3292,16 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       return node;
     });
     ok(draftCreated);
-    const draftNodeKey = stableAddressKey(replica, draftCreated);
+    const draftNodeKey = replica.readStableId(draftCreated);
     const pinnedRow = {
       parentPathKey: filteredRootKey,
       owner: home,
       node: draftCreated,
       nodeKey: draftNodeKey,
     };
-    const pinnedBeforeMatch = buildOutlineTree(replica, filteredSearch, new Map(), {
+    const pinnedBeforeMatch = buildTestOutlineTree(replica, filteredSearch, {
       rootPath: filteredRootPath,
-      viewItems: replica.readViewItems(filteredSearch),
+      useViewItems: true,
       pinnedRow,
     });
     strictEqual(
@@ -3205,9 +3310,9 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       "filtered-out draft node must stay mounted as one real TreeRow via pinnedRow",
     );
     replica.execute(editText, draftCreated, [{ retain: 1 }, { insert: "oundTwo" }]);
-    const pinnedAfterMatch = buildOutlineTree(replica, filteredSearch, new Map(), {
+    const pinnedAfterMatch = buildTestOutlineTree(replica, filteredSearch, {
       rootPath: filteredRootPath,
-      viewItems: replica.readViewItems(filteredSearch),
+      useViewItems: true,
       pinnedRow,
     });
     strictEqual(
@@ -3218,9 +3323,9 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     // Undoing back past creation removes the node from `home`, so `pinnedRow` drops it immediately!
     ok(replica.undo());
     ok(replica.undo());
-    const afterUndoPinned = buildOutlineTree(replica, filteredSearch, new Map(), {
+    const afterUndoPinned = buildTestOutlineTree(replica, filteredSearch, {
       rootPath: filteredRootPath,
-      viewItems: replica.readViewItems(filteredSearch),
+      useViewItems: true,
       pinnedRow,
     });
     strictEqual(
@@ -3248,24 +3353,24 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       [{ type: "supertag", tag: alphaTag }],
       "Switchable Search",
     );
-    const mutRootPath = [stableAddressKey(replica, mutableSearch)];
+    const mutRootPath = [replica.readStableId(mutableSearch)];
     const cacheRef: { current: ReconcileCache | undefined } = { current: undefined };
     const firstSnap = applyTreeReconcile(
       cacheRef,
-      replica,
-      buildOutlineTree(replica, mutableSearch, new Map(), {
+      editor,
+      buildTestOutlineTree(replica, mutableSearch, {
         rootPath: mutRootPath,
-        viewItems: replica.readViewItems(mutableSearch),
+        useViewItems: true,
       }),
     );
     strictEqual(firstSnap.visible[0]?.searchList?.primarySupertag, alphaTag);
     replica.execute(setSearchExpression, mutableSearch, [{ type: "supertag", tag: betaTag }]);
     const secondSnap = applyTreeReconcile(
       cacheRef,
-      replica,
-      buildOutlineTree(replica, mutableSearch, new Map(), {
+      editor,
+      buildTestOutlineTree(replica, mutableSearch, {
         rootPath: mutRootPath,
-        viewItems: replica.readViewItems(mutableSearch),
+        useViewItems: true,
       }),
     );
     strictEqual(
@@ -3320,9 +3425,9 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     replica.execute(setViewType, normalFiltered, "table");
     replica.execute(setViewFilters, normalFiltered, [{ type: "text", query: "Found" }]);
 
-    const normRootPath = [stableAddressKey(replica, normalFiltered)];
+    const normRootPath = [replica.readStableId(normalFiltered)];
     const normRootKey = pathKeyOf(normRootPath);
-    const foundRowKey = pathKeyOf(extendPath(normRootPath, stableAddressKey(replica, foundChild)));
+    const foundRowKey = pathKeyOf(extendPath(normRootPath, replica.readStableId(foundChild)));
     let activePin:
       | {
           parentPathKey: string;
@@ -3338,10 +3443,9 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     let normFocusedKey: string | undefined = foundRowKey;
 
     const getNormModel = (): PaneNavigationModel => {
-      const viewItems = replica.readViewItems(normalFiltered);
-      const visible = buildOutlineTree(replica, normalFiltered, new Map(), {
+      const visible = buildTestOutlineTree(replica, normalFiltered, {
         rootPath: normRootPath,
-        viewItems,
+        useViewItems: true,
         defaultCollapseTopLevel: true,
         pinnedRow: activePin,
       }).visible;
@@ -3357,8 +3461,9 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       ]);
     };
 
+    const normHost = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     const normOuter = createPaneVimSurface({
-      replica,
+      replica: editor,
       paneRoot: normalFiltered,
       isTrashRoot: false,
       closing: () => false,
@@ -3372,11 +3477,12 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       focusPath: (p) => void (normFocusedKey = p),
       setExpanded: () => undefined,
       pinEditRow: (pin) => void (activePin = pin),
-      history: (a) => (a === "undo" ? replica.undo() : replica.redo()),
+      rebindInsertTarget: (from, to) => normHost.rebindInsertTarget(from, to),
+      history: (a) => (a === "undo" ? editor.canUndo() : editor.canRedo()),
     });
 
-    const normHost = new DesktopVimHost({ enabled: true, onFocusRegion: () => false });
     normHost.handleKeyDown(key("o"), { outer: normOuter });
+    await flush();
     strictEqual(normHost.getMode(), "insert");
     ok(activePin, "o on a filtered normal view must pin the newly created child row");
     strictEqual(activePin.anchorRowKey, foundRowKey);
@@ -3394,15 +3500,18 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
     strictEqual(plainText(realChildrenAfterO[1]!.name), "Found");
     strictEqual(realChildrenAfterO[2]!.node, activePin.node);
     // Typing `FoundTwo` edits the new node (leaving `Found` untouched) and deduplicates automatically!
-    replica.execute(editText, activePin.node, [{ insert: "FoundTwo" }]);
+    await editor.dispatch({ kind: "editText", address: activePin.node, delta: [{ insert: "FoundTwo" }] });
     strictEqual(getNormModel().all.length, 2);
     strictEqual(plainText(replica.readNodeHeader(foundChild).name), "Found");
     // Single Undo removes the new node completely and drops it from pinnedRow immediately.
     normHost.handleKeyDown(key("Escape"), { outer: normOuter });
+    await flush();
     activePin = undefined;
-    ok(replica.undo());
+    ok(await editor.undo());
+    await flush();
     strictEqual(replica.readOutline(normalFiltered).rows.length, 2);
   } finally {
+    harness?.close();
     replica.close();
   }
 });

@@ -2,12 +2,11 @@
 
 import {
   addressKey,
-  editText,
-  setViewType,
   type NodeAddress,
+  type NodeId,
+  type NodeViewItems,
   type SupertagHomepageEntry,
-  type Workspace,
-} from "@lode/core";
+} from "@lode/core/client";
 import { ContextMenu, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
 import { List as ListIcon, Plus, SlidersHorizontal, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -15,26 +14,32 @@ import { useCommandHost } from "./command-host-context.tsx";
 import { CommandMenuItems } from "./commands/command-menu.tsx";
 import { buildPageHeaderTarget } from "./commands/targets.ts";
 import type { CommandViewContext } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { LineEditor } from "./line-editor.tsx";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import { NodeBullet } from "./node-line.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
+import { viewAccountFromFlag } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
+import { useWorkspaceRevision } from "./use-editor-query.ts";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText, stableAddressKey } from "./workspace-helpers.ts";
+import { plainText } from "./workspace-helpers.ts";
 
 type SupertagTabBodyProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   root: NodeAddress;
+  rootStableKey: string;
   supertag: NodeAddress;
   entry: SupertagHomepageEntry;
+  entryStableKey: string;
   entryIndex: number;
   entryCount: number;
   viewKey: string;
+  viewItems: NodeViewItems | undefined;
+  candidateFields: readonly NodeId[];
+  usesPersonalViews: boolean;
   createRowSignal: number;
   onQuickCreate: () => void;
   closing: boolean;
@@ -45,11 +50,16 @@ type SupertagTabBodyProps = Readonly<{
 export function SupertagTabBody({
   replica,
   root,
+  rootStableKey,
   supertag,
   entry,
+  entryStableKey,
   entryIndex,
   entryCount,
   viewKey,
+  viewItems,
+  candidateFields,
+  usesPersonalViews,
   createRowSignal,
   onQuickCreate,
   closing,
@@ -59,15 +69,12 @@ export function SupertagTabBody({
   const { t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
-  const { viewAccount, viewItems } = useWorkspaceRead(replica, () => {
-    const account = viewAccountFor(replica);
-    return { viewAccount: account, viewItems: replica.readViewItems(entry.node, account) };
-  }, [addressKey(entry.node)]);
+  const syncTick = useWorkspaceRevision(replica);
+  const viewAccount = viewAccountFromFlag(usesPersonalViews);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
-  const resolveCandidateFields = () => collectCandidateFields(replica, entry.node, viewItems, supertag);
   const isSearchTab = entry.kind === "search" || entry.header.kind === "search";
-  const isTable = viewItems.view.config.viewType === "table";
-  const tabPath = [stableAddressKey(replica, root), stableAddressKey(replica, entry.node)];
+  const isTable = viewItems?.view.config.viewType === "table";
+  const tabPath = [rootStableKey, entryStableKey];
   const tabQueryKey = `query:${tabPath.join("/")}`;
   const queryEditorOpen = isSearchTab && pane.openQueryEditors.has(tabQueryKey);
 
@@ -79,21 +86,23 @@ export function SupertagTabBody({
     onPasteInRoot: () => pane.pasteInParent(entry.node, tabPath),
   });
 
-  const tabViewContext: CommandViewContext = {
-    address: entry.node,
-    viewKey,
-    view: viewItems.view,
-    get candidateFields() {
-      return resolveCandidateFields();
-    },
-    homepage: {
-      supertag: root,
-      activeTab: entry.node,
-      tabIndex: entryIndex,
-      tabCount: entryCount,
-      onTabRemoved,
-    },
-  };
+  const tabViewContext: CommandViewContext | undefined =
+    viewItems === undefined
+      ? undefined
+      : {
+          address: entry.node,
+          viewKey,
+          view: viewItems.view,
+          candidateFields,
+          usesPersonalViews,
+          homepage: {
+            supertag: root,
+            activeTab: entry.node,
+            tabIndex: entryIndex,
+            tabCount: entryCount,
+            onTabRemoved,
+          },
+        };
 
   const buildTabMenuContext = () => commandHost.buildContext(tabHeaderTarget, replica, tabViewContext);
   const activateHeaderSurface = useHeaderCommandSurface(tabHeaderTarget, tabViewContext);
@@ -131,7 +140,12 @@ export function SupertagTabBody({
                 aria-label={isTable ? t("view.outline") : t("view.table")}
                 disabled={closing}
                 onClick={() =>
-                  void replica.execute(setViewType, entry.node, isTable ? "outline" : "table", viewAccount)
+                  void replica.dispatch({
+                    kind: "setViewType",
+                    address: entry.node,
+                    viewType: isTable ? "outline" : "table",
+                    accountId: viewAccount,
+                  })
                 }
                 size="sm"
                 variant="ghost"
@@ -152,15 +166,17 @@ export function SupertagTabBody({
                 </IconButton>
               </Tooltip>
             )}
-            <NodeViewMenu
-              address={entry.node}
-              candidateFields={resolveCandidateFields}
-              closing={closing}
-              extraItems={tabMenuItems}
-              replica={replica}
-              view={viewItems.view}
-              viewKey={viewKey}
-            />
+            {viewItems !== undefined && (
+              <NodeViewMenu
+                address={entry.node}
+                candidateFields={candidateFields}
+                closing={closing}
+                extraItems={tabMenuItems}
+                replica={replica}
+                view={viewItems.view}
+                viewKey={viewKey}
+              />
+            )}
           </>
         }
         bullet={
@@ -185,12 +201,14 @@ export function SupertagTabBody({
               }
               return false;
             }}
-            edit={(delta) => replica.execute(editText, entry.node, delta)}
+            edit={(delta) => void replica.dispatch({ kind: "editText", address: entry.node, delta })}
             focus={undefined}
+            hasPendingEdit={() => replica.hasPendingEditForNode(addressKey(entry.node))}
             label={t("outline.editTitle")}
             onFocus={activateHeaderSurface}
             placeholder={t("nav.untitled")}
             runs={entry.header.name}
+            syncTick={syncTick}
             writable={!closing && entry.header.canEditName}
           />
         }
@@ -208,14 +226,16 @@ export function SupertagTabBody({
         />
       )}
 
-      <NodeViewToolbar
-        address={entry.node}
-        candidateFields={resolveCandidateFields}
-        closing={closing}
-        replica={replica}
-        view={viewItems.view}
-        viewKey={viewKey}
-      />
+      {viewItems !== undefined && (
+        <NodeViewToolbar
+          address={entry.node}
+          candidateFields={candidateFields}
+          closing={closing}
+          replica={replica}
+          view={viewItems.view}
+          viewKey={viewKey}
+        />
+      )}
 
       <NodeView
         createRowSignal={createRowSignal}

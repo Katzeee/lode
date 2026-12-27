@@ -1,23 +1,26 @@
-// Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, and Trash entry.
+// Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, and Trash entry over thin EditorWorkspace subscriptions.
 
 import { memo } from "react";
-import { sameAddress, type DocId, type NodeAddress, type NodeSpace, type Workspace } from "@lode/core";
+import { sameAddress, type DocId, type NodeAddress } from "@lode/core/client";
+import type { EditorSidebarWorkspaceData } from "@lode/daemon/editor-contract";
 import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Library, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
 import type { PinFor } from "./commands/pin.ts";
-import { nodeDisplayLabel } from "./journal-format.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { formatShortcut } from "./keybindings.ts";
-import { SidebarFocusProvider, SidebarTreeBranch } from "./sidebar-tree.tsx";
+import { SidebarAreaRow, SidebarPinnedRow } from "./sidebar-rows.tsx";
+import { SidebarFocusProvider } from "./sidebar-tree.tsx";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { useSidebarScope } from "./use-sidebar-scope.ts";
-import { useSpaceRead } from "./use-workspace-read.ts";
-import { plainText } from "./workspace-helpers.ts";
+import type { EditorSpace } from "./workspace-sessions.ts";
 
 type SidebarProps = Readonly<{
-  space: NodeSpace | undefined;
+  space: EditorSpace | undefined;
   spaceRevision: number;
-  activeWorkspace: Workspace | undefined;
+  rootSidebar: EditorSidebarWorkspaceData | undefined;
+  activeWorkspace: EditorWorkspace | undefined;
   activeNode: NodeAddress | undefined;
   choosing: boolean;
   closing: boolean;
@@ -25,9 +28,11 @@ type SidebarProps = Readonly<{
   onChooseWorkspace: (action: WorkspaceAction) => void;
   onRemoveWorkspace: (workspace: DocId) => void;
   onOpenSearch: () => void;
-  onOpenToday: (workspace?: Workspace) => void;
-  onSelectNode: (workspace: Workspace, node: NodeAddress) => void;
+  onOpenToday: (workspace?: EditorWorkspace) => void;
+  onSelectNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
 }>;
+
+const SIDEBAR_QUERY = { kind: "sidebarWorkspace" } as const;
 
 function shortcutMenu(label: string, glyph: IconGlyph, onSelect: () => void) {
   return (
@@ -40,7 +45,7 @@ function shortcutMenu(label: string, glyph: IconGlyph, onSelect: () => void) {
 
 export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   space,
-  spaceRevision,
+  rootSidebar,
   activeWorkspace,
   activeNode,
   choosing,
@@ -52,27 +57,18 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onOpenToday,
   onSelectNode,
 }: SidebarProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const sidebarScope = useSidebarScope();
   const root = space?.root;
   const targetWorkspace = activeWorkspace ?? root;
-  const { trashCount, pinnedEntries, workspaceAreas } = useSpaceRead(
-    space,
-    spaceRevision,
-    () => ({
-      trashCount:
-        targetWorkspace === undefined ? 0 : targetWorkspace.readOutline(targetWorkspace.system.trash).rows.length,
-      pinnedEntries: (space?.readNavigation("pinned") ?? []).flatMap(({ reference, target }) =>
-        target === undefined
-          ? []
-          : [{ reference, target, label: nodeDisplayLabel(target.workspace, reference.node, locale, t, "compact") }],
-      ),
-      workspaceAreas: (space?.readNavigation("sidebarAreas") ?? []).flatMap(({ reference, target }) =>
-        target === undefined ? [] : [{ reference, target, label: plainText(target.header.name) }],
-      ),
-    }),
-    [targetWorkspace, locale, t],
+  const targetSidebar = useEditorQuery(
+    targetWorkspace,
+    targetWorkspace === undefined || targetWorkspace === root ? undefined : SIDEBAR_QUERY,
   );
+  const trashCount = (targetWorkspace === root ? rootSidebar?.trashCount : targetSidebar?.trashCount) ?? 0;
+  const pinnedRefs = rootSidebar?.pinned ?? [];
+  const areaRefs = rootSidebar?.sidebarAreas ?? [];
+
   const openToday = () => onOpenToday();
   const openLibrary = () => {
     if (targetWorkspace !== undefined) {
@@ -169,51 +165,55 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         </AppShell.NavGroup>
 
         <AppShell.NavGroup collapsible label={t("nav.pinned")}>
-          {pinnedEntries.length === 0 ? (
+          {pinnedRefs.length === 0 ? (
             <Box px="2" py="1">
               <Text size="caption" tone="muted">
                 {t("nav.pinnedEmpty")}
               </Text>
             </Box>
           ) : (
-            pinnedEntries.map(({ reference, target, label }) => (
-              <SidebarTreeBranch
-                activeNode={activeWorkspace === target.workspace ? activeNode : undefined}
-                address={reference.node}
-                closing={closing}
-                depth={0}
-                key={`${reference.workspace}:${reference.node}`}
-                label={label}
-                onOpenToday={() => onOpenToday(target.workspace)}
-                onSelectNode={(node) => onSelectNode(target.workspace, node)}
-                pinFor={pinFor}
-                replica={target.workspace}
-              />
-            ))
+            pinnedRefs.map((reference) => {
+              const targetWs = space?.workspace(reference.workspace);
+              if (targetWs === undefined) {
+                return null;
+              }
+              return (
+                <SidebarPinnedRow
+                  activeNode={activeWorkspace === targetWs ? activeNode : undefined}
+                  closing={closing}
+                  key={`${reference.workspace}:${reference.node}`}
+                  onOpenToday={() => onOpenToday(targetWs)}
+                  onSelectNode={(node) => onSelectNode(targetWs, node)}
+                  pinFor={pinFor}
+                  reference={reference}
+                  workspace={targetWs}
+                />
+              );
+            })
           )}
         </AppShell.NavGroup>
 
         <AppShell.NavGroup action={workspaceMenu} collapsible label={t("nav.workspaces")}>
-          {workspaceAreas.map(({ reference, target, label }) => (
-            <SidebarTreeBranch
-              activeNode={activeWorkspace === target.workspace ? activeNode : undefined}
-              address={reference.node}
-              closing={closing}
-              defaultExpanded
-              depth={0}
-              key={reference.workspace}
-              label={label}
-              onOpenToday={() => onOpenToday(target.workspace)}
-              onRemoveWorkspace={
-                root !== undefined && reference.workspace !== root.id
-                  ? () => onRemoveWorkspace(reference.workspace)
-                  : undefined
-              }
-              onSelectNode={(node) => onSelectNode(target.workspace, node)}
-              pinFor={pinFor}
-              replica={target.workspace}
-            />
-          ))}
+          {areaRefs.map((reference) => {
+            const targetWs = space?.workspace(reference.workspace);
+            if (targetWs === undefined) {
+              return null;
+            }
+            return (
+              <SidebarAreaRow
+                activeNode={activeWorkspace === targetWs ? activeNode : undefined}
+                closing={closing}
+                isRoot={root !== undefined && reference.workspace === root.id}
+                key={reference.workspace}
+                onOpenToday={() => onOpenToday(targetWs)}
+                onRemoveWorkspace={() => onRemoveWorkspace(reference.workspace)}
+                onSelectNode={(node) => onSelectNode(targetWs, node)}
+                pinFor={pinFor}
+                reference={reference}
+                workspace={targetWs}
+              />
+            );
+          })}
         </AppShell.NavGroup>
 
         <AppShell.NavGroup placement="end">

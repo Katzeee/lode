@@ -1,17 +1,18 @@
 // Purpose: Renders the interactive date-picker popover used by date-typed field value controls.
 
 import { useState } from "react";
-import { addressKey, create, setDateValue, type NodeAddress, type Workspace } from "@lode/core";
+import type { NodeAddress } from "@lode/core/client";
 import { Button, Flex, Icon, IconButton, Popover, Text, TextField } from "@cairn/ui";
 import { Calendar } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { extractTupleDateIso } from "./field-helpers.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { todayIsoDate } from "./journal-format.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
 
 type FieldDatePopoverProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   tupleAddress: NodeAddress;
+  firstValueNode: NodeAddress | undefined;
+  currentIso: string;
   hasValues: boolean;
   placeholder: string;
   closing: boolean;
@@ -21,6 +22,8 @@ type FieldDatePopoverProps = Readonly<{
 export function FieldDatePopover({
   replica,
   tupleAddress,
+  firstValueNode,
+  currentIso,
   hasValues,
   placeholder,
   closing,
@@ -28,27 +31,25 @@ export function FieldDatePopover({
 }: FieldDatePopoverProps) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
-  const currentIso = useWorkspaceRead(replica, () => (open ? extractTupleDateIso(replica, tupleAddress) : ""), [
-    open,
-    addressKey(tupleAddress),
-  ]);
 
   const applyDate = (nextIso: string) => {
-    const firstRow = replica.readOutline(tupleAddress).rows[0];
-    if (nextIso === "") {
-      if (firstRow !== undefined) {
-        replica.execute(setDateValue, firstRow.node, "");
-      }
-      setOpen(false);
-      onClose?.();
-      return;
-    }
-    const target = firstRow?.node ?? replica.execute(create, tupleAddress);
-    if (target !== undefined) {
-      replica.execute(setDateValue, target, nextIso);
-    }
     setOpen(false);
     onClose?.();
+    if (nextIso === "") {
+      if (firstValueNode !== undefined) {
+        void replica.dispatch({ kind: "setDateValue", address: firstValueNode, isoDate: "" });
+      }
+      return;
+    }
+    if (firstValueNode !== undefined) {
+      void replica.dispatch({ kind: "setDateValue", address: firstValueNode, isoDate: nextIso });
+      return;
+    }
+    void replica.dispatch({ kind: "create", parent: tupleAddress }).then((created) => {
+      if (created !== undefined) {
+        void replica.dispatch({ kind: "setDateValue", address: created.node, isoDate: nextIso });
+      }
+    });
   };
 
   return (

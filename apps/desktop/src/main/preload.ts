@@ -1,11 +1,26 @@
-// Purpose: Exposes independent, catalog-authorized SQLite readers, daemon connections, and recovery helpers to the renderer.
+// Purpose: Exposes the thin interactive Kernel Editor/Workspace API socket, search queries, and recovery/clipboard IPC to the renderer with zero SQLite snapshot reads.
 
+import { randomUUID } from "node:crypto";
 import { clipboard, contextBridge, ipcRenderer } from "electron";
-import type { DocId } from "@lode/core";
+import type { DocId } from "@lode/core/client";
 import { DaemonConnection } from "@lode/daemon/client";
-import type { MountedWorkspace } from "@lode/daemon/protocol";
-import { latestSnapshot } from "@lode/store/snapshot";
-import type { Desktop, ExportSnapshotResult, WindowStartup, WorkspaceConnection } from "../bridge.ts";
+import type {
+  EditorCommandRequest,
+  EditorHistoryRequest,
+  EditorOpenedResponse,
+  EditorQuery,
+  EditorResultResponse,
+  EditorSubscribedResponse,
+  EditorUpdateNotification,
+} from "@lode/daemon/editor-contract";
+import {
+  DAEMON_BUILD,
+  protocolVersion,
+  type MountedWorkspace,
+  type SearchRequest,
+  type SearchResult,
+} from "@lode/daemon/protocol";
+import type { Desktop, EditorTransport, ExportSnapshotResult, WindowStartup } from "../bridge.ts";
 
 let pendingClose = false;
 let closeListener: (() => void) | undefined;
@@ -22,21 +37,36 @@ async function workspaces(): Promise<MountedWorkspace[]> {
   return (await ipcRenderer.invoke("workspace:list")) as MountedWorkspace[];
 }
 
-function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
+function createEditorTransport(): EditorTransport {
   let connection: DaemonConnection | undefined;
-  let disconnected: (() => void) | undefined;
   let profile: string | undefined;
+  const updateListeners = new Set<(update: EditorUpdateNotification) => void>();
+  const disconnectListeners = new Set<() => void>();
   const searches = new Map<string, AbortController>();
 
+  const requireConnection = (): DaemonConnection => {
+    if (connection === undefined || connection.destroyed) {
+      throw new Error("The workspace daemon is unavailable");
+    }
+    return connection;
+  };
+
   return {
-    snapshot: () => latestSnapshot(workspace.directory),
     async connect() {
       profile = (await ipcRenderer.invoke("workspace:daemon")) as string;
-      const active = await DaemonConnection.connect(profile);
+      const active = await DaemonConnection.connect(profile, { timeoutMs: 5_000 });
       try {
-        const response = await active.request({ type: "attach", workspace: workspace.id });
-        if (response.type !== "attached" || response.workspace.directory !== workspace.directory) {
-          throw new Error("The workspace directory binding changed");
+        const info = await active.request({
+          type: "handshake",
+          protocol: protocolVersion,
+          clientBuild: DAEMON_BUILD,
+          clientRole: "interactive",
+        });
+        if (info.type !== "daemonInfo") {
+          throw new Error("Unexpected daemon handshake response");
+        }
+        if (info.info.protocol !== protocolVersion || info.info.build !== DAEMON_BUILD) {
+          throw new Error(`Daemon version mismatch (expected ${DAEMON_BUILD}, got ${info.info.build})`);
         }
       } catch (error) {
         active.close();
@@ -44,23 +74,104 @@ function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
       }
       connection?.close();
       connection = active;
+      active.onEditorUpdate((update) => {
+        for (const listener of updateListeners) {
+          listener(update);
+        }
+      });
       active.onDisconnect(() => {
         if (connection === active) {
           connection = undefined;
-          disconnected?.();
+          for (const listener of disconnectListeners) {
+            listener();
+          }
         }
       });
     },
-    async request(message) {
-      if (message.type !== "hello" && message.type !== "sync" && message.type !== "release") {
-        throw new Error("A workspace connection only accepts sync requests");
+    async open(workspace: DocId, sessionId: string): Promise<EditorOpenedResponse> {
+      const response = await requireConnection().request({
+        type: "editorOpen",
+        id: randomUUID(),
+        workspace,
+        sessionId,
+      });
+      if (response.type !== "editorOpened") {
+        throw new Error(response.type === "error" ? response.message : "Daemon did not open workspace editor session");
       }
-      if (connection === undefined) {
-        throw new Error("The workspace daemon is unavailable");
-      }
-      return connection.request(message);
+      return response;
     },
-    async search(id, request) {
+    async query(workspace: DocId, query: EditorQuery): Promise<EditorResultResponse> {
+      const response = await requireConnection().request({
+        type: "editorQuery",
+        id: randomUUID(),
+        workspace,
+        query,
+      });
+      if (response.type !== "editorResult") {
+        throw new Error(response.type === "error" ? response.message : "Unexpected editor query response");
+      }
+      return response;
+    },
+    async subscribe(workspace: DocId, subId: string, query: EditorQuery): Promise<EditorSubscribedResponse> {
+      const response = await requireConnection().request({
+        type: "editorSubscribe",
+        id: randomUUID(),
+        subId,
+        workspace,
+        query,
+      });
+      if (response.type !== "editorSubscribed") {
+        throw new Error(response.type === "error" ? response.message : "Unexpected editor subscribe response");
+      }
+      return response;
+    },
+    async updateSub(subId: string, query: EditorQuery): Promise<EditorSubscribedResponse> {
+      const response = await requireConnection().request({
+        type: "editorUpdateSub",
+        id: randomUUID(),
+        subId,
+        query,
+      });
+      if (response.type !== "editorSubscribed") {
+        throw new Error(response.type === "error" ? response.message : "Unexpected editor updateSub response");
+      }
+      return response;
+    },
+    async unsubscribe(subId: string): Promise<void> {
+      if (connection === undefined || connection.destroyed) {
+        return;
+      }
+      await connection
+        .request({
+          type: "editorUnsubscribe",
+          id: randomUUID(),
+          subId,
+        })
+        .catch(() => {});
+    },
+    async command(request: Omit<EditorCommandRequest, "type" | "id">): Promise<EditorResultResponse> {
+      const response = await requireConnection().request({
+        type: "editorCommand",
+        id: randomUUID(),
+        ...request,
+      });
+      if (response.type !== "editorResult") {
+        throw new Error(response.type === "error" ? response.message : "Unexpected editor command response");
+      }
+      return response;
+    },
+    async history(request: Omit<EditorHistoryRequest, "type" | "id">): Promise<EditorResultResponse> {
+      const response = await requireConnection().request({
+        type: "editorHistory",
+        id: randomUUID(),
+        ...request,
+      });
+      if (response.type !== "editorResult") {
+        throw new Error(response.type === "error" ? response.message : "Unexpected editor history response");
+      }
+      return response;
+    },
+    async search(workspace: DocId, id: string, request: SearchRequest): Promise<SearchResult> {
       if (
         profile === undefined ||
         searches.size >= 8 ||
@@ -71,29 +182,38 @@ function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
       }
       const controller = new AbortController();
       searches.set(id, controller);
-      let query: DaemonConnection | undefined;
-      const cancel = () => query?.close();
+      let queryConn: DaemonConnection | undefined;
+      const cancel = () => queryConn?.close();
       try {
-        query = await DaemonConnection.connect(profile);
+        queryConn = await DaemonConnection.connect(profile, { timeoutMs: 3_000 });
         if (controller.signal.aborted) {
           return { status: "unavailable" };
         }
         controller.signal.addEventListener("abort", cancel, { once: true });
-        const response = await query.request({ ...request, workspace: workspace.id });
+        const response = await queryConn.request({ ...request, workspace });
         return response.type === "searchResult" ? response.result : { status: "unavailable" };
       } catch {
         return { status: "unavailable" };
       } finally {
         controller.signal.removeEventListener("abort", cancel);
-        query?.close();
+        queryConn?.close();
         searches.delete(id);
       }
     },
-    cancelSearch(id) {
+    cancelSearch(id: string) {
       searches.get(id)?.abort();
     },
+    onUpdate(listener) {
+      updateListeners.add(listener);
+      return () => {
+        updateListeners.delete(listener);
+      };
+    },
     onDisconnect(listener) {
-      disconnected = listener;
+      disconnectListeners.add(listener);
+      return () => {
+        disconnectListeners.delete(listener);
+      };
     },
     disconnect() {
       const active = connection;
@@ -103,6 +223,8 @@ function workspaceConnection(workspace: MountedWorkspace): WorkspaceConnection {
   };
 }
 
+let sharedTransport: EditorTransport | undefined;
+
 const desktop: Desktop = {
   async window() {
     return (await ipcRenderer.invoke("workspace:window")) as WindowStartup;
@@ -111,12 +233,9 @@ const desktop: Desktop = {
     return (await ipcRenderer.invoke("workspace:choose", action)) as MountedWorkspace | undefined;
   },
   workspaces,
-  async workspace(id: DocId) {
-    const workspace = (await workspaces()).find((candidate) => candidate.id === id);
-    if (workspace === undefined) {
-      throw new Error("Workspace is not mounted in this profile");
-    }
-    return workspaceConnection(workspace);
+  editor() {
+    sharedTransport ??= createEditorTransport();
+    return sharedTransport;
   },
   async remember() {
     await ipcRenderer.invoke("workspace:remember");

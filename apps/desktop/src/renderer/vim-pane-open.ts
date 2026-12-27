@@ -1,19 +1,23 @@
 // Purpose: Resolves and executes Vim `o`/`O` row creation across normal outlines, top-level searches, Supertag tables, and inline expanded searches.
 
-import { addTag, create, createWithText, sameAddress, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
+import type { NodeAddress, NodeId } from "@lode/core/client";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { draftFocusKey } from "./focus-controller.ts";
 import { clearSelection } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
 import { lastGraphemeStartBefore, type VimOuterExecutionOutcome } from "./vim-surface.ts";
-import { extendPath, pathKeyOf, stableAddressKey } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf } from "./workspace-helpers.ts";
 
 export type OpenRowTarget =
   | Readonly<{
       kind: "normal";
       parent: NodeAddress;
       parentPath: readonly string[];
-      basePos?: number;
+      anchorNode?: NodeAddress;
+      openAsFirstChild: boolean;
+      fallbackIndex: number;
+      basePos: number;
       anchorRowKey?: string;
       anchorSide?: "before" | "after";
     }>
@@ -27,7 +31,7 @@ export type OpenRowTarget =
 
 /** Resolves parent, path, position, and search creation metadata for `o`/`O` across normal, top-level search, Supertag table, and inline expanded search views. */
 export function resolveOpenRowTarget(
-  replica: Workspace,
+  replica: Pick<EditorWorkspace, "system">,
   model: PaneNavigationModel,
   focusedKey: string | undefined,
   placement: "open-below" | "open-above",
@@ -49,17 +53,15 @@ export function resolveOpenRowTarget(
   }
   const parent = openAsFirstChild ? row.line.node : row.line.parent;
   const parentPath = openAsFirstChild ? row.path : row.path.slice(0, -1);
-  // Resolve insertion position in the parent's unfiltered child list so filtered views preserve real CRDT sibling order.
-  let basePos = 0;
-  if (!openAsFirstChild) {
-    const realIndex = replica.readOutline(parent).rows.findIndex((r) => sameAddress(r.node, row.line.node));
-    const anchorIndex = realIndex >= 0 ? realIndex : row.siblingIndex;
-    basePos = placement === "open-above" ? anchorIndex : anchorIndex + 1;
-  }
+  const anchorIndex = row.rowState.unfilteredIndex >= 0 ? row.rowState.unfilteredIndex : row.siblingIndex;
+  const basePos = openAsFirstChild ? 0 : placement === "open-above" ? anchorIndex : anchorIndex + 1;
   return {
     kind: "normal",
     parent,
     parentPath,
+    anchorNode: openAsFirstChild ? undefined : row.line.node,
+    openAsFirstChild,
+    fallbackIndex: row.siblingIndex,
     basePos,
     anchorRowKey: openAsFirstChild ? row.children[0]?.pathKey : focusedKey,
     anchorSide: openAsFirstChild || placement === "open-above" ? "before" : "after",
@@ -104,44 +106,41 @@ export function runPaneOpenRow(
     }
   }
   const text = replayText ?? "";
-  const createdNodes = env.replica.execute((scope) => {
-    const inserted: NodeAddress[] = [];
-    for (let i = 0; i < Math.max(1, count); i++) {
-      const pos = target.kind === "normal" && target.basePos !== undefined ? target.basePos + i : undefined;
-      const created =
-        text.length > 0
-          ? createWithText(scope, target.parent, [{ insert: text }], pos)
-          : create(scope, target.parent, pos);
-      if (created !== undefined) {
-        if (target.kind === "search" && target.tag !== undefined) {
-          addTag(scope, [created], target.tag);
-        }
-        inserted.push(created);
-      }
-    }
-    return inserted;
-  });
-  const targetNode = createdNodes.at(-1);
-  if (targetNode === undefined) {
-    return { applied: false };
-  }
-  const targetNodeKey = stableAddressKey(env.replica, targetNode);
-  const targetPath = pathKeyOf(extendPath(target.parentPath, targetNodeKey));
-  if (target.kind === "normal" && replayText === undefined) {
-    env.pinEditRow?.({
-      parentPathKey: pathKeyOf(target.parentPath),
-      owner: target.parent,
-      node: targetNode,
-      nodeKey: targetNodeKey,
-      rowPathKey: targetPath,
-      recoveryKey: focusedKey,
-      anchorRowKey: target.anchorRowKey,
-      anchorSide: target.anchorSide,
-    });
-  }
-  env.setSelection(clearSelection(env.getSelection()));
-  env.setFocusedPathKey(targetPath);
+  const pendingEditorId = Symbol("vim-open-row");
   const caret = replayText !== undefined && text.length > 0 ? lastGraphemeStartBefore(text, text.length) : 0;
-  env.directFocus(targetNode, caret, undefined, targetPath);
-  return { applied: true, targetEditorId: targetPath };
+  env.setSelection(clearSelection(env.getSelection()));
+  void env.replica
+    .dispatch({
+      kind: "vimOpenRows",
+      parent: target.parent,
+      anchorNode: target.kind === "normal" ? target.anchorNode : undefined,
+      placement,
+      openAsFirstChild: target.kind === "normal" ? target.openAsFirstChild : false,
+      fallbackIndex: target.kind === "normal" ? target.fallbackIndex : 0,
+      count: Math.max(1, count),
+      text,
+      tag: target.kind === "search" ? target.tag : undefined,
+    })
+    .then((created) => {
+      if (created === undefined) {
+        return;
+      }
+      const targetPath = pathKeyOf(extendPath(target.parentPath, created.key));
+      if (target.kind === "normal" && replayText === undefined) {
+        env.pinEditRow?.({
+          parentPathKey: pathKeyOf(target.parentPath),
+          owner: target.parent,
+          node: created.node,
+          nodeKey: created.key,
+          rowPathKey: targetPath,
+          recoveryKey: focusedKey,
+          anchorRowKey: target.anchorRowKey,
+          anchorSide: target.anchorSide,
+        });
+      }
+      env.rebindInsertTarget?.(pendingEditorId, targetPath);
+      env.setFocusedPathKey(targetPath);
+      env.directFocus(created.node, caret, undefined, targetPath);
+    });
+  return { applied: true, targetEditorId: pendingEditorId };
 }

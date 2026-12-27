@@ -1,7 +1,7 @@
 // Purpose: Runs a single ProseMirror row with IME-buffered CRDT commits, inline formatting, imperative goal-column focus, and outline key routing.
 
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import type { OutlineNameRun } from "@lode/core";
+import type { OutlineNameRun } from "@lode/core/client";
 import { EditorState, TextSelection } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
 import { useI18n } from "../i18n/react.tsx";
@@ -91,9 +91,14 @@ export function LineEditor(props: LineEditorProps) {
       return;
     }
     const composing = view.composing || composition.current.phase !== "idle";
+    const awaitingAck = props.hasPendingEdit?.() === true;
     let activeDoc = view.state.doc;
     let docUpdated = false;
-    if (!composing && !sameRuns(lastRuns.current, props.runs)) {
+    if (
+      !composing &&
+      !awaitingAck &&
+      (!sameRuns(lastRuns.current, props.runs) || !lineDocument(props.runs).eq(view.state.doc))
+    ) {
       const next = lineDocument(props.runs);
       lastRuns.current = props.runs;
       if (!next.eq(view.state.doc)) {
@@ -134,6 +139,7 @@ export function LineEditor(props: LineEditorProps) {
     }
   }, [
     props.runs,
+    props.syncTick,
     props.writable,
     props.hasRowSelection,
     props.placeholder,

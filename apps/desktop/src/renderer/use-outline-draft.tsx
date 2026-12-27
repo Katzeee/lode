@@ -1,7 +1,7 @@
-// Purpose: Manages unmaterialized draft-node placeholders as PaneAuxSites, immediately handing materialized CRDT nodes off to real OutlineRows with single-Undo Vim Insert rebinding.
+// Purpose: Manages unmaterialized draft-node placeholders as PaneAuxSites, handing materialized nodes off to real OutlineRows via atomic daemon materializeDraft commands.
 
 import { useCallback, useRef, type ReactNode } from "react";
-import { addTag, create, createWithText, sameAddress, type NodeAddress, type NodeId } from "@lode/core";
+import { sameAddress, type NodeAddress, type NodeId } from "@lode/core/client";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
@@ -12,9 +12,8 @@ import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
 import { runDraftAction } from "./outline-actions.ts";
 import { interceptDraftTextInput } from "./outline-row-controls.tsx";
 import { PaneSiteHost } from "./pane-site-host.tsx";
-import { extendPath, pathKeyOf, stableAddressKey, type NodePath, type TreeRow } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
-/** Row-scoped commands that have no node to act on while a draft is still unmaterialized and must not leak to the page header. */
 const SWALLOWED_EMPTY_DRAFT_ACTIONS: ReadonlySet<LineAction> = new Set([
   "outline.cycleDone",
   "outline.indent",
@@ -57,64 +56,71 @@ export function useOutlineDraft({
 
   const isSearchRoot = (parent: NodeAddress): boolean => isSearch && sameAddress(parent, root);
 
-  const createDraftInRoot = (parent: NodeAddress, delta?: LineDelta[]): NodeAddress | undefined => {
-    const hasDelta = delta !== undefined && delta.length > 0;
-    if (!isSearchRoot(parent)) {
-      return hasDelta ? replica.execute(createWithText, parent, delta) : replica.execute(create, parent);
-    }
-    if (primarySupertag === undefined) {
+  const createDraftInRoot = async (parent: NodeAddress, delta?: LineDelta[]) => {
+    const searchDraft = isSearchRoot(parent);
+    if (searchDraft && primarySupertag === undefined) {
       return undefined;
     }
-    return replica.execute((scope) => {
-      const created = hasDelta ? createWithText(scope, replica.system.home, delta) : create(scope, replica.system.home);
-      if (created !== undefined) {
-        addTag(scope, [created], primarySupertag);
-      }
-      return created;
+    return replica.dispatch({
+      kind: "materializeDraft",
+      parent: searchDraft ? replica.system.home : parent,
+      ...(delta !== undefined && delta.length > 0 ? { delta } : {}),
+      ...(searchDraft && primarySupertag !== undefined ? { tag: primarySupertag, isSearch: true } : {}),
     });
   };
 
-  /** Hands off a newly created CRDT node (`materializeDraft` or empty draft `Enter`) to its real OutlineRow. */
   const handoffCreatedNode = (
     parent: NodeAddress,
     parentPath: NodePath,
-    created: NodeAddress,
+    created: Readonly<{ node: NodeAddress; key: string; canTag: boolean; canMention: boolean }>,
     caret: number,
     openInlineTrigger?: InlineSession,
   ) => {
     const parentPathKey = pathKeyOf(parentPath);
     const draftKey = draftFocusKey(parentPathKey);
-    const nodeKey = stableAddressKey(replica, created);
-    const targetPath = pathKeyOf(extendPath(parentPath, nodeKey));
+    const targetPath = pathKeyOf(extendPath(parentPath, created.key));
     const searchDraft = isSearchRoot(parent);
     host.vimHost.rebindInsertTarget(draftKey, targetPath);
     pane.setPinnedEditRow({
       parentPathKey,
       owner: searchDraft ? replica.system.home : parent,
-      node: created,
-      nodeKey,
+      node: created.node,
+      nodeKey: created.key,
       rowPathKey: targetPath,
       recoveryKey: draftKey,
     });
     const allowedTrigger =
-      openInlineTrigger !== undefined &&
-      (openInlineTrigger.kind === "tag"
-        ? replica.canTagFromText(created)
-        : replica.canMentionFromText(created, undefined, parent))
+      openInlineTrigger !== undefined && (openInlineTrigger.kind === "tag" ? created.canTag : created.canMention)
         ? openInlineTrigger
         : undefined;
     pane.clearDraft();
-    pane.directFocus(
-      created,
-      caret,
-      undefined,
-      targetPath,
-      { key: draftKey, pathKey: draftKey, offset: 0 },
-      allowedTrigger,
-    );
+    const activeRowKey =
+      typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+        ? document.activeElement.closest<HTMLElement>("[data-outline-row]")?.dataset.outlineRow
+        : undefined;
+    if (activeRowKey !== targetPath) {
+      pane.directFocus(
+        created.node,
+        caret,
+        undefined,
+        targetPath,
+        { key: draftKey, pathKey: draftKey, offset: 0 },
+        allowedTrigger,
+      );
+    }
   };
 
-  /** Materializes the first character into a real CRDT node and hands off immediately to its real OutlineRow. */
+  const pendingMaterializeRef = useRef<
+    | {
+        key: string;
+        caret: number;
+        promise: Promise<
+          Readonly<{ node: NodeAddress; key: string; canTag: boolean; canMention: boolean }> | undefined
+        >;
+      }
+    | undefined
+  >(undefined);
+
   const materializeDraft = (
     parent: NodeAddress,
     parentPath: NodePath,
@@ -125,23 +131,42 @@ export function useOutlineDraft({
     if (closing || !delta.some((op) => "insert" in op && op.insert.length > 0)) {
       return;
     }
-    const created = createDraftInRoot(parent, delta);
-    if (created !== undefined) {
-      handoffCreatedNode(parent, parentPath, created, caret, openInlineTrigger);
+    const key = draftFocusKey(pathKeyOf(parentPath));
+    const existing = pendingMaterializeRef.current;
+    if (existing !== undefined && existing.key === key) {
+      existing.caret = caret;
+      void existing.promise.then((created) => {
+        if (created !== undefined) {
+          void replica.dispatch({ kind: "editText", address: created.node, delta });
+        }
+      });
+      return;
     }
+    const promise = createDraftInRoot(parent, delta);
+    const pending = { key, caret, promise };
+    pendingMaterializeRef.current = pending;
+    void promise.then((created) => {
+      if (pendingMaterializeRef.current === pending) {
+        pendingMaterializeRef.current = undefined;
+      }
+      if (created !== undefined) {
+        handoffCreatedNode(parent, parentPath, created, pending.caret, openInlineTrigger);
+      }
+    });
   };
 
   const actDraft = (parent: NodeAddress, parentPath: NodePath, action: LineAction): boolean => {
     const parentPathKey = pathKeyOf(parentPath);
     const key = draftFocusKey(parentPathKey);
     if (action === "outline.enter") {
-      if (closing || isSearchRoot(parent) || replica.readNodeHeader(parent).kind === "search") {
+      if (closing || isSearchRoot(parent)) {
         return true;
       }
-      const created = createDraftInRoot(parent);
-      if (created !== undefined) {
-        handoffCreatedNode(parent, parentPath, created, 0);
-      }
+      void createDraftInRoot(parent).then((created) => {
+        if (created !== undefined) {
+          handoffCreatedNode(parent, parentPath, created, 0);
+        }
+      });
       return true;
     }
     if (action === "outline.escape") {
@@ -168,6 +193,7 @@ export function useOutlineDraft({
       root,
       visible,
       closing,
+      isSearchParent: isSearchRoot(parent),
       spawnDraft: (targetParent) => createDraftInRoot(targetParent),
       history: pane.history,
       clearDraft: pane.clearDraft,

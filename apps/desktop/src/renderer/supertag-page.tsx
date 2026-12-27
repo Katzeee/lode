@@ -1,33 +1,24 @@
 // Purpose: Renders a Supertag Homepage with clean header actions, underlined search view tabs matching the reference "+ Add view" flow, Command Registry integration, and navigation to the 2nd-level Configure page.
 
-import { useEffect, useState, type ReactNode } from "react";
-import {
-  addSupertagSearchTab,
-  addTag,
-  addressKey,
-  create,
-  storedNode,
-  type NodeAddress,
-  type SupertagHomepage,
-  type ViewType,
-  type Workspace,
-} from "@lode/core";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { addressKey, storedNode, type NodeAddress, type SupertagHomepage, type ViewType } from "@lode/core/client";
 import { Button, DropdownMenu, EmptyState, Flex, Icon, Page, PageBar, Tabs, type BreadcrumbItem } from "@cairn/ui";
 import { List as ListIcon, Plus, Search as SearchIcon, SlidersHorizontal, Table2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { buildPageHeaderTarget } from "./commands/targets.ts";
 import type { CommandViewContext } from "./commands/types.ts";
-import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
+import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { SupertagTabBody } from "./supertag-tab-body.tsx";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { usePageCommandContext } from "./use-page-command-context.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText, stableAddressKey } from "./workspace-helpers.ts";
+import { plainText } from "./workspace-helpers.ts";
 
 type SupertagPageProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   root: NodeAddress;
   homepage: SupertagHomepage;
   title: string;
@@ -55,30 +46,47 @@ export function SupertagPage({
 }: SupertagPageProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
-  const [selectedTab, setSelectedTab] = useState<string | undefined>(() =>
-    homepage.entries[0] === undefined ? undefined : stableAddressKey(replica, homepage.entries[0].node),
-  );
+  const [selectedTab, setSelectedTab] = useState<string | undefined>();
   const [dialogMode, setDialogMode] = useState<HomepageDialogMode>();
   const [createRowSignal, setCreateRowSignal] = useState(0);
 
-  const rootKey = stableAddressKey(replica, homepage.supertag);
+  const rootAddrKey = addressKey(root);
+  const supertagAddrKey = addressKey(homepage.supertag);
   useEffect(() => {
-    setSelectedTab(homepage.entries[0] === undefined ? undefined : stableAddressKey(replica, homepage.entries[0].node));
-  }, [replica, rootKey]);
+    setSelectedTab(undefined);
+  }, [replica, supertagAddrKey]);
+
+  const preliminaryEntry =
+    homepage.entries.find((entry) => addressKey(entry.node) === selectedTab) ?? homepage.entries[0];
+  const preliminaryEntryKey = preliminaryEntry === undefined ? "" : addressKey(preliminaryEntry.node);
+  const pageQuery = useMemo(
+    () =>
+      ({
+        kind: "supertagPage",
+        node: root,
+        accountId: LOCAL_VIEW_ACCOUNT,
+        ...(preliminaryEntry !== undefined ? { activeTab: preliminaryEntry.node } : {}),
+      }) as const,
+    [rootAddrKey, preliminaryEntryKey],
+  );
+  const pageData = useEditorQuery(replica, pageQuery);
+  const activeHomepage = pageData?.homepage ?? homepage;
+  const entryKeys = pageData?.entryKeys ?? {};
+  const rootStableKey = pageData?.rootKey ?? rootAddrKey;
+  const keyForEntry = (node: NodeAddress): string => entryKeys[addressKey(node)] ?? addressKey(node);
 
   const activeEntry =
-    homepage.entries.find((entry) => stableAddressKey(replica, entry.node) === selectedTab) ?? homepage.entries[0];
-  const activeIndex = activeEntry === undefined ? -1 : homepage.entries.indexOf(activeEntry);
-  const activeTabValue = activeEntry === undefined ? "" : stableAddressKey(replica, activeEntry.node);
-  const existingTabIds = new Set(homepage.entries.map((entry) => storedNode(entry.node)));
-  const activeEntryKey = activeEntry === undefined ? "" : addressKey(activeEntry.node);
-  const activeViewItems = useWorkspaceRead(
-    replica,
-    () => (activeEntry === undefined ? undefined : replica.readViewItems(activeEntry.node, viewAccountFor(replica))),
-    [activeEntryKey],
-  );
+    activeHomepage.entries.find(
+      (entry) => keyForEntry(entry.node) === selectedTab || addressKey(entry.node) === selectedTab,
+    ) ?? activeHomepage.entries[0];
+  const activeIndex = activeEntry === undefined ? -1 : activeHomepage.entries.indexOf(activeEntry);
+  const activeTabValue = activeEntry === undefined ? "" : keyForEntry(activeEntry.node);
+  const existingTabIds = new Set(activeHomepage.entries.map((entry) => storedNode(entry.node)));
+  const activeViewItems = pageData?.activeTabViewItems;
   const isTable = activeViewItems?.view.config.viewType === "table";
-  const tabViewKey = activeEntry === undefined ? undefined : `tab:${stableAddressKey(replica, activeEntry.node)}`;
+  const tabViewKey = activeEntry === undefined ? undefined : `tab:${keyForEntry(activeEntry.node)}`;
+  const activeTabCandidateFields = pageData?.activeTabCandidateFields ?? [];
+  const usesPersonalViews = pageData?.usesPersonalViews ?? false;
 
   const viewContext: CommandViewContext | undefined =
     activeEntry === undefined || activeViewItems === undefined || tabViewKey === undefined
@@ -87,14 +95,13 @@ export function SupertagPage({
           address: activeEntry.node,
           viewKey: tabViewKey,
           view: activeViewItems.view,
-          get candidateFields() {
-            return collectCandidateFields(replica, activeEntry.node, activeViewItems, homepage.supertag);
-          },
+          candidateFields: activeTabCandidateFields,
+          usesPersonalViews,
           homepage: {
             supertag: root,
             activeTab: activeEntry.node,
             tabIndex: activeIndex,
-            tabCount: homepage.entries.length,
+            tabCount: activeHomepage.entries.length,
             onTabRemoved: () => setSelectedTab(undefined),
           },
           configureOpen: false,
@@ -109,22 +116,32 @@ export function SupertagPage({
   usePageCommandContext(true, headerTarget, viewContext);
 
   const createQuickSearchView = (viewType: ViewType) => {
-    const created = replica.execute(addSupertagSearchTab, root, { viewType });
-    if (created !== undefined) {
-      setSelectedTab(stableAddressKey(replica, created));
-    }
+    void replica.dispatch({ kind: "addSupertagSearchTab", supertag: root, options: { viewType } }).then((created) => {
+      if (created !== undefined) {
+        setSelectedTab(created.key);
+      }
+    });
   };
 
   const handleCreateInstance = () => {
-    if (isTable && activeEntry !== undefined && replica.readNodeHeader(activeEntry.node).kind === "search") {
+    if (
+      isTable &&
+      activeEntry !== undefined &&
+      (activeEntry.kind === "search" || activeEntry.header.kind === "search")
+    ) {
       setCreateRowSignal((count) => count + 1);
       return;
     }
-    const created = replica.execute(create, replica.system.home);
-    if (created !== undefined) {
-      replica.execute(addTag, [created], storedNode(homepage.supertag));
-      onOpenNode(created);
-    }
+    void replica.dispatch({ kind: "create", parent: replica.system.home }).then(async (created) => {
+      if (created !== undefined) {
+        await replica.dispatch({
+          kind: "addTag",
+          nodes: [created.node],
+          tag: storedNode(activeHomepage.supertag),
+        });
+        onOpenNode(created.node);
+      }
+    });
   };
 
   // Matches the reference "$pt -> onAddTabClick": "+ Add view" creates search views for everything tagged #<name>.
@@ -159,8 +176,8 @@ export function SupertagPage({
 
   const tabsRow = (
     <PageBar.TabList variant="underline">
-      {homepage.entries.map((entry) => {
-        const entryValue = stableAddressKey(replica, entry.node);
+      {activeHomepage.entries.map((entry) => {
+        const entryValue = keyForEntry(entry.node);
         return (
           <Tabs.Trigger key={entryValue} value={entryValue}>
             {plainText(entry.header.name).trim() || t("nav.untitled")}
@@ -221,17 +238,22 @@ export function SupertagPage({
               </EmptyState>
             ) : (
               <SupertagTabBody
+                candidateFields={activeTabCandidateFields}
                 closing={closing}
                 createRowSignal={createRowSignal}
                 entry={activeEntry}
-                entryCount={homepage.entries.length}
+                entryCount={activeHomepage.entries.length}
                 entryIndex={activeIndex}
+                entryStableKey={keyForEntry(activeEntry.node)}
                 onOpenNode={onOpenNode}
                 onQuickCreate={handleCreateInstance}
                 onTabRemoved={() => setSelectedTab(undefined)}
                 replica={replica}
                 root={root}
-                supertag={homepage.supertag}
+                rootStableKey={rootStableKey}
+                supertag={activeHomepage.supertag}
+                usesPersonalViews={usesPersonalViews}
+                viewItems={activeViewItems}
                 viewKey={tabViewKey}
               />
             )}
@@ -243,13 +265,10 @@ export function SupertagPage({
         existingTabIds={existingTabIds}
         mode={dialogMode}
         onClose={() => setDialogMode(undefined)}
-        onTabAdded={(tabId) => {
-          setSelectedTab(stableAddressKey(replica, tabId));
+        onTabAdded={(_tabId, tabKey) => {
+          setSelectedTab(tabKey);
           if (dialogMode === "search") {
-            pane.setQueryEditorOpen(
-              `query:${stableAddressKey(replica, root)}/${stableAddressKey(replica, tabId)}`,
-              true,
-            );
+            pane.setQueryEditorOpen(`query:${rootStableKey}/${tabKey}`, true);
           }
         }}
         replica={replica}

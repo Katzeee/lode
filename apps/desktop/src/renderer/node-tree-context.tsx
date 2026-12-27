@@ -1,10 +1,11 @@
-// Purpose: Provides pane-scoped node UI state (path-keyed expansion, FocusController, unified Pane selection & vertical navigation, drafts, and reference paste).
+// Purpose: Provides pane-scoped node UI state (path-keyed expansion, FocusController, unified Pane selection & vertical navigation, drafts, and reference paste) over EditorWorkspace.
 
 import { createContext, useCallback, useContext, useMemo, useRef, type ReactNode } from "react";
-import { isProjected, type NodeAddress, type PasteOutlineOptions, type Workspace } from "@lode/core";
+import type { NodeAddress, PasteOutlineOptions } from "@lode/core/client";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
 import { useCommandHost } from "./command-host-context.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { InlineTrigger } from "./inline-trigger.ts";
 import { runWorkspaceHistory } from "./outline-actions.ts";
 import { PaneFocusArbiter } from "./pane-focus-arbiter.tsx";
@@ -13,14 +14,7 @@ import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
 import { useNodeTreeFocus, type NodeTreeFocusController } from "./use-node-tree-focus.ts";
 import { usePaneEphemeralState, type PaneEphemeralState } from "./use-pane-ephemeral-state.ts";
 import { usePaneSelection, type PaneSelectionController } from "./use-pane-selection.ts";
-import {
-  extendPath,
-  pathKeyOf,
-  runsTextLength,
-  stableAddressKey,
-  type NodePath,
-  type TreeRow,
-} from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 export { draftFocusKey } from "./focus-controller.ts";
 
@@ -36,7 +30,7 @@ export type NodeTreePane = PaneEphemeralState &
     | "resolvePinnedRecoveryKey"
   > &
   Readonly<{
-    replica: Workspace;
+    replica: EditorWorkspace;
     paneRoot: NodeAddress;
     closing: boolean;
     isTrashRoot: boolean;
@@ -54,7 +48,7 @@ export type NodeTreePane = PaneEphemeralState &
     onOpenConfigure: (node: NodeAddress) => void;
     onZoomOut: () => void;
     onRestoreFromTrash: (node: NodeAddress) => void;
-    history: (action: "undo" | "redo") => void;
+    history: (action: "undo" | "redo") => boolean;
   }>;
 
 const NodeTreePaneContext = createContext<NodeTreePane | undefined>(undefined);
@@ -68,7 +62,7 @@ export function useNodeTreePane(): NodeTreePane {
 }
 
 type NodeTreeProviderProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   paneRoot: NodeAddress;
   closing: boolean;
   isTrashRoot?: boolean;
@@ -124,17 +118,13 @@ export function NodeTreeProvider({
       if (closingRef.current) {
         return;
       }
-      const inserted = pasteClipboardRow(replica, item, { kind: "insert", parent }, t);
-      if (inserted !== undefined) {
-        focus.clearDraft();
-        const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, inserted.node)));
-        focus.directFocus(
-          inserted.node,
-          runsTextLength(replica.readNodeHeader(inserted.node).name),
-          undefined,
-          targetPath,
-        );
-      }
+      void pasteClipboardRow(replica, item, { kind: "insert", parent }, t).then((inserted) => {
+        if (inserted !== undefined) {
+          focus.clearDraft();
+          const targetPath = pathKeyOf(extendPath(parentPath, inserted.key));
+          focus.directFocus(inserted.node, inserted.nameLen, undefined, targetPath);
+        }
+      });
     },
     [focus, replica, t],
   );
@@ -143,16 +133,12 @@ export function NodeTreeProvider({
       if (closingRef.current) {
         return;
       }
-      const inserted = pasteClipboardRow(replica, item, { kind: "atRow", row: row.line }, t, options);
-      if (inserted !== undefined) {
-        const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, inserted.node)));
-        focus.directFocus(
-          inserted.node,
-          runsTextLength(replica.readNodeHeader(inserted.node).name),
-          undefined,
-          targetPath,
-        );
-      }
+      void pasteClipboardRow(replica, item, { kind: "atRow", row: row.line }, t, options).then((inserted) => {
+        if (inserted !== undefined) {
+          const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), inserted.key));
+          focus.directFocus(inserted.node, inserted.nameLen, undefined, targetPath);
+        }
+      });
     },
     [focus, replica, t],
   );
@@ -167,9 +153,9 @@ export function NodeTreeProvider({
       const allowed =
         trigger === undefined
           ? true
-          : trigger.kind === "mention"
-            ? replica.canMentionFromText(row.line.node, undefined, row.line.parent)
-            : replica.canTagFromText(row.line.node);
+          : trigger.kind === "tag"
+            ? row.rowState.canInlineTag
+            : !closingRef.current && !isTrashRoot && !row.line.hasAlias && row.line.canEditName;
       if (!allowed) {
         onDismissEditor?.();
         host.handleInlineTrigger(
@@ -190,23 +176,19 @@ export function NodeTreeProvider({
         row.line.parent,
         trigger,
         anchor,
-        ({ host: acceptedHost, caret, replacedWith }) => {
-          if (replacedWith !== undefined) {
-            const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), stableAddressKey(replica, replacedWith)));
+        ({ host: acceptedHost, caret, replacedWith, replacedWithKey, resolvedHost }) => {
+          if (replacedWith !== undefined && replacedWithKey !== undefined) {
+            const targetPath = pathKeyOf(extendPath(row.path.slice(0, -1), replacedWithKey));
             focus.directFocus(replacedWith, caret, undefined, targetPath);
             return;
           }
-          const updated = isProjected(acceptedHost)
-            ? replica
-                .readOutline(row.line.parent)
-                .rows.find((candidate) => stableAddressKey(replica, candidate.node) === row.key)
-            : undefined;
-          focus.directFocus(updated?.node ?? acceptedHost, caret, undefined, row.pathKey);
+          focus.directFocus(resolvedHost ?? acceptedHost, caret, undefined, row.pathKey);
         },
         onDismissEditor,
+        row.key,
       );
     },
-    [focus, host, replica],
+    [focus, host, isTrashRoot, replica],
   );
 
   const paneSel = usePaneSelection({

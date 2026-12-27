@@ -1,20 +1,14 @@
 // Purpose: Provides the compact overflow view options menu (View as, Show view toolbar, Filter, Sort, Columns, and personal view actions).
 
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
-  discardPersonalView,
-  savePersonalViewAsDefault,
-  setViewColumns,
-  setViewFilters,
-  setViewSort,
-  setViewType,
+  addressKey,
   type EffectiveNodeView,
   type NodeAddress,
   type NodeId,
   type ViewFilter,
   type ViewSortField,
-  type Workspace,
-} from "@lode/core";
+} from "@lode/core/client";
 import { DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
 import {
   ArrowDown,
@@ -32,16 +26,17 @@ import {
 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { useViewToolbar } from "./command-host-context.tsx";
-import { sortDirectionFor, toggleViewSort, viewAccountFor } from "./node-view-helpers.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
+import { sortDirectionFor, toggleViewSort, viewAccountFromFlag } from "./node-view-helpers.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { defaultViewToolbarVisible, viewToolbarKey } from "./view-toolbar-controller.ts";
-import { plainText } from "./workspace-helpers.ts";
 
 type NodeViewMenuProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   address: NodeAddress;
   viewKey: string;
   view: EffectiveNodeView;
-  candidateFields: readonly NodeId[] | (() => readonly NodeId[]);
+  candidateFields?: readonly NodeId[];
   closing: boolean;
   extraItems?: ReactNode;
 }>;
@@ -62,7 +57,6 @@ export function NodeViewMenu({
   const defaultVisible = defaultViewToolbarVisible(replica, address, view);
   const showToolbar = toolbar.isVisible(key, defaultVisible);
   const onShowToolbarChange = (show: boolean) => (show ? toolbar.showToolbar(key) : toolbar.hideToolbar(key));
-  const viewAccount = viewAccountFor(replica);
   const { config } = view;
   const viewMode = config.viewType === "table" ? "table" : "outline";
   const activeDoneFilter = config.filters.find(
@@ -71,20 +65,27 @@ export function NodeViewMenu({
   const doneValue = activeDoneFilter === undefined ? "all" : activeDoneFilter.done ? "completed" : "open";
   const columns = config.columns ?? [];
   const columnSet = new Set(columns);
-  const resolvedCandidateFields = open
-    ? typeof candidateFields === "function"
-      ? candidateFields()
-      : candidateFields
-    : [];
+  const addressStr = addressKey(address);
+  const extraIds = useMemo(
+    () => [...new Set([...columns, ...(candidateFields ?? [])])],
+    [columns.join(","), (candidateFields ?? []).join(",")],
+  );
+  const metaQuery = useMemo(
+    () => (open ? ({ kind: "viewToolbarMeta", node: address, extraFieldIds: extraIds } as const) : undefined),
+    [open, addressStr, extraIds.join(",")],
+  );
+  const meta = useEditorQuery(replica, metaQuery);
+  const viewAccount = viewAccountFromFlag(meta?.usesPersonalViews);
+  const resolvedCandidateFields = open ? (candidateFields ?? meta?.candidateFields.map((entry) => entry.id) ?? []) : [];
   const allColumnOptions = [...columns, ...resolvedCandidateFields.filter((field) => !columnSet.has(field))];
+  const fieldNames = meta?.fieldNames ?? {};
 
-  const fieldLabel = (fieldId: NodeId): string =>
-    plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled");
+  const fieldLabel = (fieldId: NodeId): string => fieldNames[fieldId] || t("nav.untitled");
 
   const setDoneFilter = (next: string) => {
     const rest = config.filters.filter((filter) => filter.type !== "done");
     const updated = next === "all" ? rest : [...rest, { type: "done" as const, done: next === "completed" }];
-    replica.execute(setViewFilters, address, updated, viewAccount);
+    void replica.dispatch({ kind: "setViewFilters", address, filters: updated, accountId: viewAccount });
   };
 
   const toggleColumn = (field: NodeId, checked: boolean) => {
@@ -93,7 +94,7 @@ export function NodeViewMenu({
         ? columns
         : [...columns, field]
       : columns.filter((col) => col !== field);
-    replica.execute(setViewColumns, address, next, viewAccount);
+    void replica.dispatch({ kind: "setViewColumns", address, columns: next, accountId: viewAccount });
   };
 
   const renderSortIcon = (field: ViewSortField) => {
@@ -119,11 +120,19 @@ export function NodeViewMenu({
             {t("view.viewAs")}
           </DropdownMenu.SubTrigger>
           <DropdownMenu.SubContent>
-            <DropdownMenu.Item onSelect={() => void replica.execute(setViewType, address, "outline", viewAccount)}>
+            <DropdownMenu.Item
+              onSelect={() =>
+                void replica.dispatch({ kind: "setViewType", address, viewType: "outline", accountId: viewAccount })
+              }
+            >
               <Icon glyph={viewMode === "outline" ? Check : ListIcon} size="sm" />
               {t("view.outline")}
             </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => void replica.execute(setViewType, address, "table", viewAccount)}>
+            <DropdownMenu.Item
+              onSelect={() =>
+                void replica.dispatch({ kind: "setViewType", address, viewType: "table", accountId: viewAccount })
+              }
+            >
               <Icon glyph={viewMode === "table" ? Check : Table2} size="sm" />
               {t("view.table")}
             </DropdownMenu.Item>
@@ -157,7 +166,11 @@ export function NodeViewMenu({
             {config.filters.length > 0 && (
               <>
                 <DropdownMenu.Separator />
-                <DropdownMenu.Item onSelect={() => void replica.execute(setViewFilters, address, [], viewAccount)}>
+                <DropdownMenu.Item
+                  onSelect={() =>
+                    void replica.dispatch({ kind: "setViewFilters", address, filters: [], accountId: viewAccount })
+                  }
+                >
                   <Icon glyph={X} size="xs" />
                   {t("view.filterClear")}
                 </DropdownMenu.Item>
@@ -172,23 +185,33 @@ export function NodeViewMenu({
             {t("view.sort")}
           </DropdownMenu.SubTrigger>
           <DropdownMenu.SubContent>
-            <DropdownMenu.Item onSelect={() => void replica.execute(setViewSort, address, [], viewAccount)}>
+            <DropdownMenu.Item
+              onSelect={() => void replica.dispatch({ kind: "setViewSort", address, sort: [], accountId: viewAccount })}
+            >
               {t("view.sortNone")}
             </DropdownMenu.Item>
             <DropdownMenu.Separator />
-            <DropdownMenu.Item onSelect={() => toggleViewSort(replica, address, { type: "createdAt" }, config.sort)}>
+            <DropdownMenu.Item
+              onSelect={() => toggleViewSort(replica, address, { type: "createdAt" }, config.sort, viewAccount)}
+            >
               {renderSortIcon({ type: "createdAt" })}
               {t("view.sortCreatedAt")}
             </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => toggleViewSort(replica, address, { type: "name" }, config.sort)}>
+            <DropdownMenu.Item
+              onSelect={() => toggleViewSort(replica, address, { type: "name" }, config.sort, viewAccount)}
+            >
               {renderSortIcon({ type: "name" })}
               {t("view.sortName")}
             </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => toggleViewSort(replica, address, { type: "done" }, config.sort)}>
+            <DropdownMenu.Item
+              onSelect={() => toggleViewSort(replica, address, { type: "done" }, config.sort, viewAccount)}
+            >
               {renderSortIcon({ type: "done" })}
               {t("view.sortDone")}
             </DropdownMenu.Item>
-            <DropdownMenu.Item onSelect={() => toggleViewSort(replica, address, { type: "doneAt" }, config.sort)}>
+            <DropdownMenu.Item
+              onSelect={() => toggleViewSort(replica, address, { type: "doneAt" }, config.sort, viewAccount)}
+            >
               {renderSortIcon({ type: "doneAt" })}
               {t("view.sortDoneAt")}
             </DropdownMenu.Item>
@@ -198,7 +221,7 @@ export function NodeViewMenu({
               return (
                 <DropdownMenu.Item
                   key={fieldId}
-                  onSelect={() => toggleViewSort(replica, address, fieldSort, config.sort)}
+                  onSelect={() => toggleViewSort(replica, address, fieldSort, config.sort, viewAccount)}
                 >
                   {renderSortIcon(fieldSort)}
                   {fieldLabel(fieldId)}
@@ -241,14 +264,16 @@ export function NodeViewMenu({
             <DropdownMenu.Separator />
             <DropdownMenu.Item
               disabled={closing}
-              onSelect={() => void replica.execute(savePersonalViewAsDefault, address, viewAccount)}
+              onSelect={() =>
+                void replica.dispatch({ kind: "savePersonalViewAsDefault", address, accountId: viewAccount })
+              }
             >
               <Icon glyph={Save} size="sm" />
               {t("view.saveForEveryone")}
             </DropdownMenu.Item>
             <DropdownMenu.Item
               disabled={closing}
-              onSelect={() => void replica.execute(discardPersonalView, address, viewAccount)}
+              onSelect={() => void replica.dispatch({ kind: "discardPersonalView", address, accountId: viewAccount })}
             >
               <Icon glyph={RotateCcw} size="sm" />
               {t("view.discardPersonal")}

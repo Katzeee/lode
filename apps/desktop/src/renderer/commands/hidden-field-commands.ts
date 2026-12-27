@@ -4,7 +4,7 @@ import { Eye, EyeOff, RotateCcw } from "lucide-react";
 import {
   canHideFieldRow,
   canRunHideFieldStateAction,
-  hiddenFieldKeyForRow,
+  hiddenFieldKeyForMeta,
   type HideFieldAction,
 } from "../hidden-fields-state.ts";
 import { readUiPreferences, toggleCollapseHiddenFields } from "../ui-preferences.ts";
@@ -34,7 +34,7 @@ function makeFieldVisibilityCommand(
     label: () => labelKey,
     when: (ctx) => {
       const hf = ctx.target.hiddenFields;
-      return hf !== undefined && canRunHideFieldStateAction(ctx.replica, hf.host, action);
+      return hf === undefined ? false : canRunHideFieldStateAction(hf.commands.getParentMeta(hf.hostPathKey), action);
     },
     run: (ctx) => {
       const hf = ctx.target.hiddenFields;
@@ -55,7 +55,11 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
     when: (ctx) => {
       const hf = ctx.target.hiddenFields;
       const row = singleOutlineRow(ctx);
-      return hf !== undefined && row !== undefined && canHideFieldRow(ctx.replica, row.line.parent, row.line);
+      if (hf === undefined || row === undefined) {
+        return false;
+      }
+      const parentPathKey = pathKeyOf(row.path.slice(0, -1));
+      return canHideFieldRow(hf.commands.getParentMeta(parentPathKey), row.key, row.line);
     },
     run: (ctx) => {
       const hf = ctx.target.hiddenFields;
@@ -63,9 +67,10 @@ export const HIDDEN_FIELD_COMMANDS: readonly CommandDefinition[] = [
       if (hf === undefined || row === undefined) {
         return;
       }
-      const fieldKey = hiddenFieldKeyForRow(ctx.replica, row.line.parent, row.line);
+      const parentPathKey = pathKeyOf(row.path.slice(0, -1));
+      const fieldKey = hiddenFieldKeyForMeta(hf.commands.getParentMeta(parentPathKey), row.key);
       if (fieldKey !== undefined) {
-        hf.commands.hideField(pathKeyOf(row.path.slice(0, -1)), fieldKey);
+        hf.commands.hideField(parentPathKey, fieldKey);
       }
     },
   },

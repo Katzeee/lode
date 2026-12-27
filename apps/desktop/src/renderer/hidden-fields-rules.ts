@@ -1,7 +1,7 @@
-// Purpose: Pure reference-aligned field-visibility key and command-eligibility guards shared by HiddenFieldsController and hidden-field commands.
+// Purpose: Pure reference-aligned field-visibility key and command-eligibility guards operating solely on daemon-supplied field-hide metadata.
 
-import type { NodeAddress, OutlineRow, Workspace } from "@lode/core";
-import { stableAddressKey } from "./workspace-helpers.ts";
+import type { OutlineRow } from "@lode/core/client";
+import type { EditorParentHideMeta } from "@lode/daemon/editor-contract";
 
 export type HideFieldAction = "hide-all" | "show-all" | "show-non-empty" | "reset";
 
@@ -10,79 +10,52 @@ export type HiddenFieldScopeOptions = Readonly<{
   inSearchExpression?: boolean;
 }>;
 
-export function isHidingSuppressed(
-  replica: Workspace,
-  parent: NodeAddress,
+/** Resolves the hidden-field key for `rowKey` under `hideMeta` (`definitionKey` for template fields, `tupleKey` for direct owned fields). */
+export function hiddenFieldKeyForMeta(
+  hideMeta: EditorParentHideMeta | undefined,
+  rowKey: string,
   options: HiddenFieldScopeOptions = {},
-): boolean {
-  return (
+): string | undefined {
+  if (
     options.isTrashRoot === true ||
     options.inSearchExpression === true ||
-    replica.isFieldVisibilityConfiguration(parent)
-  );
-}
-
-/** Computes the hidden-field key for `line` under `parent` (`definitionKey` for template fields, `tupleKey` for direct owned fields). */
-export function fieldKeyWithinParent(
-  replica: Workspace,
-  parent: NodeAddress,
-  isSupertag: boolean,
-  line: OutlineRow,
-): string | undefined {
-  if (line.kind !== "tuple" || line.definition === undefined) {
+    hideMeta === undefined ||
+    hideMeta.suppressed
+  ) {
     return undefined;
   }
-  if (line.template !== undefined) {
-    return replica.isOwnTemplateField(parent, line.node) ? undefined : stableAddressKey(replica, line.definition);
-  }
-  return !isSupertag && line.link === "original" ? stableAddressKey(replica, line.node) : undefined;
-}
-
-export function hiddenFieldKeyForRow(
-  replica: Workspace,
-  parent: NodeAddress,
-  line: OutlineRow,
-  options: HiddenFieldScopeOptions = {},
-): string | undefined {
-  return isHidingSuppressed(replica, parent, options)
-    ? undefined
-    : fieldKeyWithinParent(replica, parent, replica.readNodeHeader(parent).isSupertag, line);
+  const entry = hideMeta.byRowKey[rowKey];
+  return entry !== undefined && !entry.isOwnTemplate && entry.fieldKey !== "" ? entry.fieldKey : undefined;
 }
 
 /** Matches the reference `D0e` context guard for `Show all` / `Hide all` / `Show non-empty` / `Reset hide field state`. */
 export function canRunHideFieldStateAction(
-  replica: Workspace,
-  host: NodeAddress,
+  hideMeta: EditorParentHideMeta | undefined,
   action: HideFieldAction,
   options: HiddenFieldScopeOptions = {},
 ): boolean {
-  if (isHidingSuppressed(replica, host, options)) {
+  if (
+    options.isTrashRoot === true ||
+    options.inSearchExpression === true ||
+    hideMeta === undefined ||
+    hideMeta.suppressed
+  ) {
     return false;
   }
-  const header = replica.readNodeHeader(host);
-  if (header.tags.length > 0) {
+  if (hideMeta.hasTags) {
     return true;
   }
-  return action === "reset" && !header.isSupertag
-    ? replica
-        .readOutline(host)
-        .rows.some(
-          (row) =>
-            row.kind === "tuple" &&
-            row.template === undefined &&
-            row.link === "original" &&
-            row.definition !== undefined &&
-            replica.readFieldConfig(row.definition).hideField !== "never",
-        )
+  return action === "reset" && !hideMeta.isSupertag
+    ? Object.values(hideMeta.byRowKey).some((entry) => !entry.isTemplate && entry.hideRule !== "never")
     : false;
 }
 
 /** Matches the reference `BU` (`Hide field`) guard: host has a template and the tuple belongs to its merged template list (excluding own template fields). */
 export function canHideFieldRow(
-  replica: Workspace,
-  parent: NodeAddress,
+  hideMeta: EditorParentHideMeta | undefined,
+  rowKey: string,
   line: OutlineRow,
   options: HiddenFieldScopeOptions = {},
 ): boolean {
-  return line.template !== undefined && hiddenFieldKeyForRow(replica, parent, line, options) !== undefined;
+  return line.template !== undefined && hiddenFieldKeyForMeta(hideMeta, rowKey, options) !== undefined;
 }

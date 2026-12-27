@@ -9,7 +9,7 @@ import { deleteLaterListings, deleteListings, insertListing, listingEntries, mov
 import { support } from "../store/facts.ts";
 import { child, command, id, replicas, type Replica } from "./graph.test-support.ts";
 import { sync } from "../store/replicas.test-support.ts";
-import { entryIndexForInsert, entryIndexForMove, listedNodes, occurrences } from "./occurrences.ts";
+import { entryIndexForInsert, entryIndexForMove, hasOccurrences, listedNodes, occurrences } from "./occurrences.ts";
 
 test("concurrent references to one target under one parent read once, at the first position", () => {
   const [a, b] = replicas([{ name: "P" }, { name: "X", parent: "P" }, { name: "T" }]);
@@ -200,3 +200,14 @@ for (const { label, target, position, visible, entries } of [
     deepStrictEqual([listedNodes(r, id("P")), listingEntries(r.store, id("P"))], [names(visible), names(entries)]);
   });
 }
+
+test("hasOccurrences matches occurrences().length > 0 across empty, hidden-only, and visible listings", () => {
+  const [r] = replicas([{ name: "P" }]);
+  deepStrictEqual(hasOccurrences(r!, id("P")), false);
+  command(r!, [child("Hidden", "P")]);
+  deepStrictEqual(hasOccurrences(r!, id("P")), true);
+  r!.undo.undo();
+  deepStrictEqual(hasOccurrences(r!, id("P")), false);
+  command(r!, [child("Visible", "P")]);
+  deepStrictEqual(hasOccurrences(r!, id("P")), true);
+});

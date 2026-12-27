@@ -1,10 +1,9 @@
-// Purpose: Guards inline `@` / `[[` mention picker option ordering, retained in-flight matches, keyboard vs click modifiers, empty-list pass-through, sibling read isolation, and Library breadcrumbs.
+// Purpose: Guards inline `@` / `[[` mention picker option ordering, retained in-flight matches, keyboard vs click modifiers, empty-list pass-through, incremental rowsPatch isolation, and Library breadcrumbs.
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   Workspace,
-  clearSearchExpansionCache,
   completeInlineMention,
   create,
   createSupertag,
@@ -12,15 +11,14 @@ import {
   deleteOccurrence,
   editLineText,
   editText,
-  registerJapaneseKanjiReader,
   storedNode,
   type InlineMentionChoice,
   type NodeId,
 } from "@lode/core";
+import { buildPickerNodeData, computeEditorPatch, executeEditorQuery } from "@lode/daemon/editor-runtime";
 import type { SearchResult } from "@lode/daemon/protocol";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import { createTranslator } from "../i18n/index.ts";
-import { watchWorkspacesForHanText } from "./japanese-reader.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
 import {
   attachPendingMentionGate,
@@ -32,14 +30,13 @@ import {
   handleMentionKeyDown,
   isMentionQueryPending,
   MENTION_CREATE_ID,
-  resolveFreshDefaultMentionChoice,
   resolveMentionItemChoice,
 } from "./mention-picker-data.ts";
 import { selectReusableMentionQuery, type ActiveMentionQuery } from "./use-mention-query.ts";
 import { recentNodesForWorkspace, recordRecentNode, type RecentNodesByWorkspace } from "./navigation-history.ts";
-import { readOutlineRowState } from "./outline-row-reads.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { buildTagOptions } from "./tag-picker-data.ts";
+import { createTestEditorWorkspace } from "./test-editor-transport.ts";
 
 const tEn = createTranslator("en");
 const tZh = createTranslator("zh-CN");
@@ -48,7 +45,7 @@ function keyEvent(key: string, mods: Partial<SuggestionKeyboardEvent> = {}): Sug
   return { key, altKey: false, ctrlKey: false, metaKey: false, shiftKey: false, isComposing: false, ...mods };
 }
 
-test("buildMentionOptions orders [Create, ...matches] with defaultActiveId on first match, retains matching entries while in-flight, and handles empty recents, local fallback, and stale hosts", () => {
+test("buildMentionOptions orders [Create, ...matches] with defaultActiveId on first match, retains matching entries while in-flight, and handles empty recents, daemon fallback, and stale hosts", () => {
   const w = Workspace.create(1n);
   try {
     const { home, library } = w.system;
@@ -68,39 +65,40 @@ test("buildMentionOptions orders [Create, ...matches] with defaultActiveId on fi
     recents = recordRecentNode(recents, w.id, exact);
     recents = recordRecentNode(recents, w.id, ownerField);
     recents = recordRecentNode(recents, w.id, home);
-    const empty = buildMentionOptions(w, host, home, "", undefined, recentNodesForWorkspace(recents, w.id, home), tEn);
+    const recentList = recentNodesForWorkspace(recents, w.id, home);
+    const emptySuggestions = executeEditorQuery(w, {
+      kind: "mentionSuggestions",
+      host,
+      parent: home,
+      query: "",
+      recentNodes: recentList,
+      limit: 30,
+    });
+    const empty = buildMentionOptions("", emptySuggestions, tEn);
     deepStrictEqual(
       empty.items.map((item) => item.id),
       [exact, prefix],
     );
     strictEqual(empty.defaultActiveId, exact);
 
-    // Non-empty query while in-flight with no previous entries offers Create; with recent nodes it retains matching recents instead of flashing down to Create alone.
-    const inflight = buildMentionOptions(w, host, home, "Al", undefined, [], tEn);
+    // Non-empty query while in-flight with no previous items offers Create; with previous items it retains matching entries.
+    const inflight = buildMentionOptions("Al", undefined, tEn);
     deepStrictEqual(
       inflight.items.map((item) => item.id),
       [MENTION_CREATE_ID],
     );
     strictEqual(inflight.defaultActiveId, MENTION_CREATE_ID);
-    const inflightFromRecent = buildMentionOptions(
-      w,
-      host,
-      home,
-      "Al",
-      undefined,
-      recentNodesForWorkspace(recents, w.id, home),
-      tEn,
-    );
+    const inflightFromPrevious = buildMentionOptions("Al", undefined, tEn, undefined, emptySuggestions.items);
     deepStrictEqual(
-      inflightFromRecent.items.map((item) => item.id),
+      inflightFromPrevious.items.map((item) => item.id),
       [MENTION_CREATE_ID, exact, prefix],
     );
-    strictEqual(inflightFromRecent.defaultActiveId, exact);
+    strictEqual(inflightFromPrevious.defaultActiveId, exact);
 
     // `#` tag completion retains matching previousEntries while in-flight instead of flashing empty.
     const projectTag = w.execute(createSupertag, "Project");
     const taskTag = w.execute(createSupertag, "Task");
-    const retainedTags = buildTagOptions(w, host, "Pro", undefined, (name) => tEn("tag.create", name), [
+    const retainedTags = buildTagOptions("Pro", undefined, undefined, (name) => tEn("tag.create", name), [
       { node: projectTag, name: "Project", tags: [], isSupertag: true },
       { node: taskTag, name: "Task", tags: [], isSupertag: true },
     ]);
@@ -110,11 +108,8 @@ test("buildMentionOptions orders [Create, ...matches] with defaultActiveId on fi
     );
 
     // Refining `@Al` -> `@Ali` while daemon is in-flight retains still-matching `Alice` as defaultActiveId.
-    const previousEntries = [
-      { node: exact, name: "Al", tags: [], isSupertag: false },
-      { node: prefix, name: "Alice", tags: [], isSupertag: false },
-    ];
-    const retained = buildMentionOptions(w, host, home, "Ali", undefined, [], tEn, undefined, previousEntries);
+    const previousItems = [buildPickerNodeData(w, exact), buildPickerNodeData(w, prefix)];
+    const retained = buildMentionOptions("Ali", undefined, tEn, undefined, previousItems);
     deepStrictEqual(
       retained.items.map((item) => item.id),
       [MENTION_CREATE_ID, prefix],
@@ -122,29 +117,36 @@ test("buildMentionOptions orders [Create, ...matches] with defaultActiveId on fi
     strictEqual(retained.defaultActiveId, prefix);
 
     // Ready daemon results place Create first even with an exact match, while defaulting active to the first match.
-    const ready = buildMentionOptions(
-      w,
+    const readySuggestions = executeEditorQuery(w, {
+      kind: "mentionSuggestions",
       host,
-      home,
-      "Al",
-      {
-        status: "ready",
-        kind: "mentions",
-        version: w.version(),
-        entries: [...previousEntries, { node: "missing-node" as NodeId, name: "Stale", tags: [], isSupertag: false }],
-        canCreate: true,
-      },
-      [],
-      tEn,
-    );
+      parent: home,
+      query: "Al",
+      recentNodes: [],
+      limit: 30,
+      entries: [
+        { node: exact, name: "Al", tags: [], isSupertag: false },
+        { node: prefix, name: "Alice", tags: [], isSupertag: false },
+        { node: "missing-node" as NodeId, name: "Stale", tags: [], isSupertag: false },
+      ],
+    });
+    const ready = buildMentionOptions("Al", readySuggestions, tEn);
     deepStrictEqual(
       ready.items.map((item) => item.id),
       [MENTION_CREATE_ID, exact, prefix],
     );
     strictEqual(ready.defaultActiveId, exact);
 
-    // Unavailable daemon falls back to Core local ranking with identical [Create, exact, prefix] + defaultActiveId=exact.
-    const fallback = buildMentionOptions(w, host, home, "Al", { status: "unavailable" }, [], tEn);
+    // Without pre-fetched search entries, daemon `mentionSuggestions` falls back to Core local ranking with identical order.
+    const fallbackSuggestions = executeEditorQuery(w, {
+      kind: "mentionSuggestions",
+      host,
+      parent: home,
+      query: "Al",
+      recentNodes: [],
+      limit: 30,
+    });
+    const fallback = buildMentionOptions("Al", fallbackSuggestions, tEn);
     deepStrictEqual(
       fallback.items.map((item) => item.id),
       [MENTION_CREATE_ID, exact, prefix],
@@ -152,15 +154,16 @@ test("buildMentionOptions orders [Create, ...matches] with defaultActiveId on fi
     strictEqual(fallback.defaultActiveId, exact);
 
     // Zero matches defaults directly to Create.
-    const noMatch = buildMentionOptions(
-      w,
+    const noMatchSuggestions = executeEditorQuery(w, {
+      kind: "mentionSuggestions",
       host,
-      home,
-      "BrandNew",
-      { status: "ready", kind: "mentions", version: w.version(), entries: [], canCreate: true },
-      [],
-      tEn,
-    );
+      parent: home,
+      query: "BrandNew",
+      recentNodes: [],
+      limit: 30,
+      entries: [],
+    });
+    const noMatch = buildMentionOptions("BrandNew", noMatchSuggestions, tEn);
     deepStrictEqual(
       noMatch.items.map((item) => item.id),
       [MENTION_CREATE_ID],
@@ -169,15 +172,23 @@ test("buildMentionOptions orders [Create, ...matches] with defaultActiveId on fi
 
     // Deleting host makes (host, home) stale -> no options and null default.
     ok(w.execute(deleteOccurrence, { parent: home, node: host }));
-    const stale = buildMentionOptions(w, host, home, "Al", { status: "unavailable" }, [], tEn);
+    const staleSuggestions = executeEditorQuery(w, {
+      kind: "mentionSuggestions",
+      host,
+      parent: home,
+      query: "Al",
+      recentNodes: [],
+      limit: 30,
+    });
+    const stale = buildMentionOptions("Al", staleSuggestions, tEn);
     deepStrictEqual(stale, { items: [], defaultActiveId: null });
   } finally {
     w.close();
   }
 });
 
-test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, routes Ctrl/Cmd+Enter to Create, resolves in-flight Enter without mis-creating, and passes empty-list Enter to the editor", () => {
-  const w = Workspace.create(1n);
+test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, routes Ctrl/Cmd+Enter to Create, resolves in-flight Enter without mis-creating, and passes empty-list Enter to the editor", async () => {
+  const { workspace: w, editor, close } = createTestEditorWorkspace("MentionKeyboard");
   try {
     const { home, library } = w.system;
     const al = w.execute(create, library)!;
@@ -188,7 +199,15 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
     const host = w.execute(create, home)!;
     w.execute(editText, host, [{ insert: "See @Ali" }]);
 
-    const { items, defaultActiveId } = buildMentionOptions(w, host, home, "Ali", { status: "unavailable" }, [], tEn);
+    const suggestions = executeEditorQuery(w, {
+      kind: "mentionSuggestions",
+      host,
+      parent: home,
+      query: "Ali",
+      recentNodes: [],
+      limit: 30,
+    });
+    const { items, defaultActiveId } = buildMentionOptions("Ali", suggestions, tEn);
     const aliceItem = items[1]!;
     strictEqual(aliceItem.kind, "existing");
     strictEqual(defaultActiveId, alice);
@@ -237,9 +256,9 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
       { choice: { kind: "create", name: "Ali" }, forceInline: true },
     ]);
 
-    // Untouched in-flight Enter (`selectedId === null`, e.g. quick confirm after typing or backspace) resolves fresh local match.
+    // Untouched in-flight Enter (`selectedId === null`, e.g. quick confirm after typing or backspace) routes to authoritative resolution.
     let freshDefaultForceInline: boolean | undefined;
-    const onlyCreate = buildMentionOptions(w, host, home, "Ali", undefined, [], tEn);
+    const onlyCreate = buildMentionOptions("Ali", undefined, tEn);
     strictEqual(onlyCreate.defaultActiveId, MENTION_CREATE_ID);
     strictEqual(
       handleMentionKeyDown(keyEvent("Enter"), {
@@ -256,19 +275,62 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
       true,
     );
     strictEqual(freshDefaultForceInline, false);
-    deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "Ali"), { kind: "existing", node: alice });
-    deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "Al"), { kind: "existing", node: al });
-    deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "BrandNew"), { kind: "create", name: "BrandNew" });
 
-    // Fast Enter on `@cjzd` while Daemon is in-flight resolves existing Chinese node `创建字段` instead of mis-creating `cjzd`.
+    // Authoritative resolution via daemon fallback resolves existing matches (including Chinese pinyin) without mis-creating.
     const zhFieldNode = w.execute(create, home)!;
     w.execute(editText, zhFieldNode, [{ insert: "创建字段" }]);
-    deepStrictEqual(resolveFreshDefaultMentionChoice(w, host, home, "cjzd"), { kind: "existing", node: zhFieldNode });
+    const unavailableSessions = {
+      searchMentions: () => Promise.resolve({ status: "unavailable" } as SearchResult),
+    };
+    deepStrictEqual(
+      await resolveAuthoritativeMentionChoice({
+        sessions: unavailableSessions,
+        replica: editor,
+        host,
+        parent: home,
+        query: "Ali",
+        signal: new AbortController().signal,
+      }),
+      { kind: "existing", node: alice },
+    );
+    deepStrictEqual(
+      await resolveAuthoritativeMentionChoice({
+        sessions: unavailableSessions,
+        replica: editor,
+        host,
+        parent: home,
+        query: "Al",
+        signal: new AbortController().signal,
+      }),
+      { kind: "existing", node: al },
+    );
+    deepStrictEqual(
+      await resolveAuthoritativeMentionChoice({
+        sessions: unavailableSessions,
+        replica: editor,
+        host,
+        parent: home,
+        query: "cjzd",
+        signal: new AbortController().signal,
+      }),
+      { kind: "existing", node: zhFieldNode },
+    );
+    deepStrictEqual(
+      await resolveAuthoritativeMentionChoice({
+        sessions: unavailableSessions,
+        replica: editor,
+        host,
+        parent: home,
+        query: "BrandNew",
+        signal: new AbortController().signal,
+      }),
+      { kind: "create", name: "BrandNew" },
+    );
 
-    // Backspace `pick @Ali` -> `pick @Al`, ArrowUp to Create then ArrowDown back to Alice (`selectedId === alice` == `defaultActiveId`):
+    // Backspace `pick @Ali` -> `pick @Al`, ArrowUp to Create then ArrowDown back to Alice (`selectedId === alice`):
     // Enter and Tab while loading MUST honor Cairn's explicit `selectedId` (Alice) instead of substituting `Al`.
-    const retainedAfterBackspace = buildMentionOptions(w, host, home, "Al", undefined, [], tEn, undefined, [
-      { node: alice, name: "Alice", tags: [], isSupertag: false },
+    const retainedAfterBackspace = buildMentionOptions("Al", undefined, tEn, undefined, [
+      buildPickerNodeData(w, alice, { showPath: true }),
     ]);
     strictEqual(retainedAfterBackspace.defaultActiveId, alice);
     let forwardedExplicit = 0;
@@ -360,11 +422,11 @@ test("keyboard vs pointer acceptance keeps Ctrl+Click on the clicked item, route
     strictEqual(completed.caret, 5);
     ok(w.readOutline(library).rows.some((row) => row.node === completed.target));
   } finally {
-    w.close();
+    close();
   }
 });
 
-test("ordinary typing in one outline row does not invalidate sibling row subscriptions", () => {
+test("ordinary typing in one outline row emits a minimal single-row rowsPatch without replacing unchanged sibling rows", () => {
   const w = Workspace.create(1n);
   try {
     const { home } = w.system;
@@ -373,38 +435,17 @@ test("ordinary typing in one outline row does not invalidate sibling row subscri
       w.execute(editText, node, [{ insert: `Row ${String(index)}` }]);
       return node;
     });
-    const outlineRows = w.readOutline(home).rows;
-    const invalidations = new Map<NodeId, number>();
-    const unsubscribes = outlineRows.map((line) => {
-      const tracked = w.trackRead(() =>
-        readOutlineRowState(
-          w,
-          { line, expanded: false, nodeView: undefined },
-          { fieldDefForIcon: undefined, closing: false, isTrashRoot: false },
-        ),
-      );
-      tracked.read();
-      return tracked.subscribe(() => {
-        const id = storedNode(line.node);
-        invalidations.set(id, (invalidations.get(id) ?? 0) + 1);
-        tracked.read();
-      });
-    });
-    try {
-      const firstLine = outlineRows[0]!;
-      for (let i = 0; i < 4; i++) {
-        w.execute(editLineText, firstLine, [{ retain: 5 + i }, { insert: "x" }]);
-      }
-      // Only the edited row itself invalidates (4 edits -> 1 affected row); zero sibling rows recompute.
-      strictEqual(invalidations.size, 1);
-      strictEqual(invalidations.get(rows[0]!), 4);
-      for (const sibling of rows.slice(1)) {
-        strictEqual(invalidations.get(sibling) ?? 0, 0);
-      }
-    } finally {
-      for (const unsub of unsubscribes) {
-        unsub();
-      }
+    const query = { kind: "outlineTree", root: home, expandedPaths: [] as const } as const;
+    let prev = executeEditorQuery(w, query);
+    const firstLine = w.readOutline(home).rows[0]!;
+    for (let i = 0; i < 4; i++) {
+      w.execute(editLineText, firstLine, [{ retain: 5 + i }, { insert: "x" }]);
+      const next = executeEditorQuery(w, query);
+      const patch = computeEditorPatch(query, prev, next);
+      ok(patch !== undefined && patch.kind === "rowsPatch");
+      strictEqual(patch.updatedRows.length, 1);
+      strictEqual(patch.updatedRows[0]!.line.node, rows[0]);
+      prev = next;
     }
   } finally {
     w.close();
@@ -418,15 +459,23 @@ test("Library special container localizes labels, is never untitled, and shows W
     const item = w.execute(create, library)!;
     w.execute(editText, item, [{ insert: "Reference Note" }]);
 
-    strictEqual(isUntitledNode(w, library), false);
-    strictEqual(nodeDisplayLabel(w, library, "en", tEn), "Library");
-    strictEqual(nodeDisplayLabel(w, library, "zh-CN", tZh), "资料库");
+    const libHeader = w.readNodeHeader(library);
+    strictEqual(isUntitledNode(w.system, library, libHeader.name), false);
+    strictEqual(nodeDisplayLabel(w.system, library, libHeader.name, undefined, "en", tEn), "Library");
+    strictEqual(nodeDisplayLabel(w.system, library, libHeader.name, undefined, "zh-CN", tZh), "资料库");
 
+    const libPage = executeEditorQuery(w, {
+      kind: "outlinePage",
+      root: library,
+      isSchemaRoot: false,
+      isTrashRoot: false,
+    });
     const libraryCrumbs = buildPageBreadcrumbs(
-      w,
+      w.system,
+      libPage.homeName,
       library,
-      w.readNodeHeader(library),
-      [],
+      libPage.rootHeader,
+      libPage.ancestors,
       false,
       false,
       "en",
@@ -438,11 +487,18 @@ test("Library special container localizes labels, is never untitled, and shows W
       ["Workspace"],
     );
 
+    const itemPage = executeEditorQuery(w, {
+      kind: "outlinePage",
+      root: item,
+      isSchemaRoot: false,
+      isTrashRoot: false,
+    });
     const itemCrumbs = buildPageBreadcrumbs(
-      w,
+      w.system,
+      itemPage.homeName,
       item,
-      w.readNodeHeader(item),
-      [...w.readAncestors(item)].reverse(),
+      itemPage.rootHeader,
+      itemPage.ancestors,
       false,
       false,
       "en",
@@ -458,23 +514,13 @@ test("Library special container localizes labels, is never untitled, and shows W
   }
 });
 
-test("first live Han edit triggers Japanese reader warming and authoritative Enter waits for Daemon/Kanji instead of mis-creating", async () => {
-  registerJapaneseKanjiReader(undefined);
-  clearSearchExpansionCache();
-  const freshWs = Workspace.create(2n, { name: "EnglishFirst" });
+test("authoritative Enter retries Daemon rebuilding without mis-creating and pending query readiness blocks provisional Create", async () => {
+  const { workspace: freshWs, editor, close } = createTestEditorWorkspace("RebuildingMention");
   try {
     const enHost = freshWs.execute(create, freshWs.system.home)!;
     freshWs.execute(editText, enHost, [{ insert: "Hello" }]);
-    let loadTriggers = 0;
-    const stopWatch = watchWorkspacesForHanText([freshWs], () => {
-      loadTriggers += 1;
-      return Promise.resolve(false);
-    });
-    strictEqual(loadTriggers, 0);
     const jaMeeting = freshWs.execute(create, freshWs.system.home)!;
     freshWs.execute(editText, jaMeeting, [{ insert: "会議" }]);
-    strictEqual(loadTriggers, 1);
-    stopWatch();
 
     // 1. Daemon rebuilding -> ready: authoritative Enter resolves existing `会議` without mis-creating `kaigi`.
     let calls = 0;
@@ -495,42 +541,32 @@ test("first live Han edit triggers Japanese reader warming and authoritative Ent
           );
         },
       },
-      replica: freshWs,
+      replica: editor,
       host: enHost,
       parent: freshWs.system.home,
       query: "kaigi",
       signal: new AbortController().signal,
-      ensureKanjiReader: () => Promise.resolve(false),
       retryDelayMs: 1,
     });
     deepStrictEqual(daemonChoice, { kind: "existing", node: jaMeeting });
+    strictEqual(calls, 2);
 
-    // 2. Daemon already returned `unavailable` BEFORE Enter while Kanji reader is still loading:
-    // unified readiness keeps `isMentionQueryPending === true`, clears provisional `Create` default,
-    // routes plain Enter to authoritative resolution (never mis-creating `kaigi`), and keeps explicit Ctrl+Enter creation.
-    const unavailableResult: SearchResult = { status: "unavailable" };
-    strictEqual(isMentionQueryPending(freshWs, "kaigi", unavailableResult), true);
-    const unavailableOpts = buildMentionOptions(
-      freshWs,
-      enHost,
-      freshWs.system.home,
-      "kaigi",
-      unavailableResult,
-      [],
-      tEn,
-    );
-    strictEqual(unavailableOpts.defaultActiveId, null);
-    ok(unavailableOpts.items.some((item) => item.id === MENTION_CREATE_ID));
+    // 2. While daemon result is rebuilding (`isMentionQueryPending === true`), plain Enter routes to authoritative
+    //    resolution instead of accepting Create directly, while explicit Ctrl+Enter creates immediately.
+    const rebuildingResult: SearchResult = { status: "rebuilding" };
+    strictEqual(isMentionQueryPending("kaigi", rebuildingResult, undefined), true);
+    const pendingOpts = buildMentionOptions("kaigi", undefined, tEn);
+    ok(pendingOpts.items.some((item) => item.id === MENTION_CREATE_ID));
 
     let routedAuthoritative = 0;
     let explicitCreated: InlineMentionChoice | undefined;
     strictEqual(
       handleMentionKeyDown(keyEvent("Enter"), {
-        items: unavailableOpts.items,
+        items: pendingOpts.items,
         selectedId: null,
-        loading: isMentionQueryPending(freshWs, "kaigi", unavailableResult),
+        loading: isMentionQueryPending("kaigi", rebuildingResult, undefined),
         onAcceptChoice: () => {
-          throw new Error("plain Enter while unavailable+pending must not accept Create directly");
+          throw new Error("plain Enter while rebuilding must not accept Create directly");
         },
         onAcceptFreshDefault: () => {
           routedAuthoritative += 1;
@@ -543,7 +579,7 @@ test("first live Han edit triggers Japanese reader warming and authoritative Ent
     strictEqual(routedAuthoritative, 1);
     strictEqual(
       handleMentionKeyDown(keyEvent("Enter", { ctrlKey: true }), {
-        items: unavailableOpts.items,
+        items: pendingOpts.items,
         selectedId: null,
         loading: true,
         onAcceptChoice: (choice) => {
@@ -556,47 +592,8 @@ test("first live Han edit triggers Japanese reader warming and authoritative Ent
       true,
     );
     deepStrictEqual(explicitCreated, { kind: "create", name: "kaigi" });
-
-    // 3. Daemon unavailable + Kanji reader failed to load on Han workspace: plain Enter MUST NOT mis-create `kaigi`.
-    const blockedChoice = await resolveAuthoritativeMentionChoice({
-      sessions: { searchMentions: () => Promise.resolve(unavailableResult) },
-      replica: freshWs,
-      host: enHost,
-      parent: freshWs.system.home,
-      query: "kaigi",
-      signal: new AbortController().signal,
-      ensureKanjiReader: () => Promise.resolve(false),
-      initialResult: unavailableResult,
-    });
-    strictEqual(blockedChoice, undefined);
-
-    // 4. Daemon unavailable + Kanji reader loads cleanly: resolves existing `会議` without re-querying Daemon.
-    let extraDaemonCalls = 0;
-    const recoveredChoice = await resolveAuthoritativeMentionChoice({
-      sessions: {
-        searchMentions: () => {
-          extraDaemonCalls += 1;
-          return Promise.resolve(unavailableResult);
-        },
-      },
-      replica: freshWs,
-      host: enHost,
-      parent: freshWs.system.home,
-      query: "kaigi",
-      signal: new AbortController().signal,
-      ensureKanjiReader: () => {
-        registerJapaneseKanjiReader((text) => (text.includes("会議") ? ["カイギ"] : [text]));
-        clearSearchExpansionCache();
-        return Promise.resolve(true);
-      },
-      initialResult: unavailableResult,
-    });
-    deepStrictEqual(recoveredChoice, { kind: "existing", node: jaMeeting });
-    strictEqual(extraDaemonCalls, 0);
   } finally {
-    registerJapaneseKanjiReader(undefined);
-    clearSearchExpansionCache();
-    freshWs.close();
+    close();
   }
 });
 

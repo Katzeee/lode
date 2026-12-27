@@ -1,65 +1,64 @@
 // Purpose: Renders inline type-specific field configuration rows (Node-first instance supertag picker, numeric bounds, and date auto-initialize) inside FieldConfigPage.
 
 import {
-  configureField,
   FIELD_AUTO_INITS,
   type FieldAutoInit,
   type FieldConfig,
   type NodeAddress,
   type NodeId,
-  type Workspace,
-} from "@lode/core";
+} from "@lode/core/client";
+import type { EditorPickerNodeData } from "@lode/daemon/editor-contract";
 import { Button, Chip, Icon, List, PickerPopover, Select, TextField } from "@cairn/ui";
 import { Check, ChevronDown } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { fieldAutoInitLabel } from "./field-helpers.ts";
 import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import { supertagHue } from "./supertag-hue.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText } from "./workspace-helpers.ts";
 
 const NONE_SENTINEL = "__none__";
 
 type FieldConfigureTypeOptionsProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   field: NodeAddress;
   config: FieldConfig;
+  sourceSupertagName: string | undefined;
+  publishedSupertagItems: readonly EditorPickerNodeData[];
   closing: boolean;
 }>;
 
-export function FieldConfigureTypeOptions({ replica, field, config, closing }: FieldConfigureTypeOptionsProps) {
+export function FieldConfigureTypeOptions({
+  replica,
+  field,
+  config,
+  sourceSupertagName,
+  publishedSupertagItems,
+  closing,
+}: FieldConfigureTypeOptionsProps) {
   const { t } = useI18n();
-  const publishedTags = useWorkspaceRead(
-    replica,
-    () => (config.dataType === "instance" ? replica.readPublishedSupertags() : []),
-    [config.dataType],
-  );
 
   const handleBoundChange = (bound: "minValue" | "maxValue", raw: string) => {
     const trimmed = raw.trim();
     if (trimmed === "") {
-      replica.execute(configureField, field, { [bound]: null });
+      void replica.dispatch({ kind: "configureField", fieldAddress: field, patch: { [bound]: null } });
       return;
     }
     const parsed = Number(trimmed);
     if (Number.isFinite(parsed)) {
-      replica.execute(configureField, field, { [bound]: parsed });
+      void replica.dispatch({ kind: "configureField", fieldAddress: field, patch: { [bound]: parsed } });
     }
   };
 
   if (config.dataType === "instance") {
-    const selectedTagName =
-      config.sourceSupertag === undefined
-        ? undefined
-        : plainText(replica.readNodeHeader(config.sourceSupertag).name).trim() || t("nav.untitled");
+    const selectedTagName = config.sourceSupertag === undefined ? undefined : sourceSupertagName || t("nav.untitled");
     const items: readonly NodePickerSuggestionItem[] = [
       {
         id: NONE_SENTINEL,
         label: t("field.sourceSupertagNone"),
         trailing: config.sourceSupertag === undefined ? <Icon glyph={Check} size="xs" /> : undefined,
       },
-      ...publishedTags.map((entry) =>
-        buildNodePickerItem(replica, entry.node, t, {
+      ...publishedSupertagItems.map((entry) =>
+        buildNodePickerItem(entry, t, {
           selected: config.sourceSupertag === entry.node,
         }),
       ),
@@ -73,8 +72,12 @@ export function FieldConfigureTypeOptions({ replica, field, config, closing }: F
             items={items}
             label={t("field.sourceSupertag")}
             onSelect={(item) => {
-              replica.execute(configureField, field, {
-                sourceSupertag: item.id === NONE_SENTINEL ? null : (item.id as NodeId),
+              void replica.dispatch({
+                kind: "configureField",
+                fieldAddress: field,
+                patch: {
+                  sourceSupertag: item.id === NONE_SENTINEL ? null : (item.id as NodeId),
+                },
               });
             }}
             placeholder={t("field.searchSupertagsPlaceholder")}
@@ -142,7 +145,11 @@ export function FieldConfigureTypeOptions({ replica, field, config, closing }: F
             disabled={closing}
             onValueChange={(next) => {
               if (FIELD_AUTO_INITS.includes(next as FieldAutoInit)) {
-                replica.execute(configureField, field, { autoInit: next as FieldAutoInit });
+                void replica.dispatch({
+                  kind: "configureField",
+                  fieldAddress: field,
+                  patch: { autoInit: next as FieldAutoInit },
+                });
               }
             }}
             size="sm"

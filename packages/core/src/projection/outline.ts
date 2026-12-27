@@ -6,7 +6,7 @@ import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress, typ
 import { isPresent } from "../graph/presence.ts";
 import { mergedList, type MergedEntry } from "./merged.ts";
 import { contextOf } from "./proxy.ts";
-import { childrenOf, ownerAt, throughBoundary, type Line } from "./readers.ts";
+import { childrenOf, hasChildrenOf, ownerAt, throughBoundary, type Line } from "./readers.ts";
 import { hasValidTemplateAt, isSupertagAt, templateSourcesAt } from "./tag-reads.ts";
 import { isRetiredProjection, resolveAddress } from "./resolve.ts";
 
@@ -33,6 +33,16 @@ export function outlineLines(graph: Graph, node: NodeAddress): OutlineLine[] {
     ...merged.map((entry) => mergedLine(graph, node, own, entry)),
     ...own.filter((line) => !shown.has(addressKey(line.node))),
   ];
+}
+
+/** Short-circuiting check for whether an outline under `node` has at least one line. */
+export function hasOutlineLines(graph: Graph, node: NodeAddress): boolean {
+  node = resolveAddress(graph, node);
+  return (
+    !(isProjected(node) && isRetiredProjection(graph, node)) &&
+    (hasChildrenOf(graph, node) ||
+      (hasValidTemplateAt(graph, node) && mergedList(graph, node, { kind: "outline" }).length > 0))
+  );
 }
 
 /** A projected node remains editable only while its instance still shows it (in its outline or a projected supertag's homepage). */

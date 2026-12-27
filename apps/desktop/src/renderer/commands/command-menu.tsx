@@ -1,10 +1,11 @@
 // Purpose: Renders any command placement from the unified Command Registry lazily into Cairn ContextMenu or DropdownMenu parts.
 
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useMemo, type ReactNode } from "react";
 import { ContextMenu, DropdownMenu, Icon } from "@cairn/ui";
 import { Check } from "lucide-react";
+import { useEditorQuery } from "../use-editor-query.ts";
 import { resolveMenuGroups } from "./registry.ts";
-import type { CommandContext, CommandPlacement } from "./types.ts";
+import { buildCommandTargetMetaQuery, type CommandContext, type CommandPlacement } from "./types.ts";
 
 type CommandMenuItemsProps = Readonly<{
   placement: CommandPlacement;
@@ -13,7 +14,11 @@ type CommandMenuItemsProps = Readonly<{
 }>;
 
 export function CommandMenuItems({ placement, getContext, surface = "context" }: CommandMenuItemsProps): ReactNode {
-  const groups = resolveMenuGroups(placement, getContext());
+  const baseCtx = getContext();
+  const metaQuery = useMemo(() => buildCommandTargetMetaQuery(baseCtx), [baseCtx]);
+  const meta = useEditorQuery(baseCtx.replica, metaQuery);
+  const ctx = meta === undefined ? baseCtx : { ...baseCtx, meta };
+  const groups = resolveMenuGroups(placement, ctx);
   const Menu = surface === "dropdown" ? DropdownMenu : ContextMenu;
 
   return (

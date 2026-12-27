@@ -1,7 +1,7 @@
 // Purpose: Registers page fallback command context and focus-activated header FocusScopes with CommandHostProvider.
 
 import { useCallback, useEffect, useId, useRef } from "react";
-import type { NodeAddress } from "@lode/core";
+import type { NodeAddress } from "@lode/core/client";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { CommandTarget, CommandViewContext } from "./commands/types.ts";
 

@@ -1,7 +1,7 @@
-// Purpose: Renders lazily-expanded memoized sidebar rows with live capability CommandTargets and unmount-safe focus reporting to the Sidebar FocusScope.
+// Purpose: Renders lazily-expanded memoized sidebar rows with live capability CommandTargets over daemon sidebarRows subscriptions.
 
-import { createContext, memo, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { addressKey, sameAddress, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
+import { createContext, memo, useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { addressKey, sameAddress, type NodeAddress, type OutlineRow } from "@lode/core/client";
 import { AppShell, DropdownMenu, Icon, IconButton, Text } from "@cairn/ui";
 import { Ellipsis } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -10,8 +10,9 @@ import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { PinFor } from "./commands/pin.ts";
 import { buildSidebarNodeTarget } from "./commands/targets.ts";
 import type { CommandTarget } from "./commands/types.ts";
-import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
+import { nodeDisplayLabel } from "./journal-format.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 const maxTreeDepth = 4;
@@ -19,7 +20,7 @@ const maxTreeDepth = 4;
 export type SidebarFocusedEntry = Readonly<{
   id: string;
   getTarget: () => CommandTarget;
-  replica: Workspace;
+  replica: EditorWorkspace;
 }>;
 
 export type SidebarFocusReporter = Readonly<{
@@ -36,7 +37,7 @@ function isEmptySidebarNode(child: OutlineRow): boolean {
 }
 
 type TreeBranchProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   address: NodeAddress;
   activeNode?: NodeAddress;
   label: string;
@@ -94,25 +95,36 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
   const callbacksRef = useRef({ onSelectNode, onOpenToday, onRemoveWorkspace });
   callbacksRef.current = { onSelectNode, onOpenToday, onRemoveWorkspace };
   const key = addressKey(address);
-  const nextPath = new Set(path);
-  nextPath.add(key);
+  const nextPath = useMemo(() => {
+    const set = new Set(path);
+    set.add(key);
+    return set;
+  }, [path, key]);
   const shouldLoadChildren = depth < maxTreeDepth && (expanded || row === undefined);
-  const { children, untitled } = useWorkspaceRead(
-    replica,
-    () => ({
-      children: shouldLoadChildren
-        ? replica
-            .readSidebarRows(address)
-            .filter((child) => !nextPath.has(addressKey(child.node)) && !isEmptySidebarNode(child))
-            .map((child) => ({
-              row: child,
-              label: nodeDisplayLabel(replica, child.node, locale, t, "compact"),
-            }))
-        : [],
-      untitled: isUntitledNode(replica, address) || label.trim() === "",
-    }),
-    [key, shouldLoadChildren, label, locale, t],
+  const rowsQuery = useMemo(
+    () => (shouldLoadChildren ? { kind: "sidebarRows" as const, node: address } : undefined),
+    [shouldLoadChildren, address],
   );
+  const rawRows = useEditorQuery(replica, rowsQuery);
+  const children = useMemo(
+    () =>
+      (rawRows ?? [])
+        .filter((entry) => !nextPath.has(addressKey(entry.row.node)) && !isEmptySidebarNode(entry.row))
+        .map((entry) => ({
+          row: entry.row,
+          label: nodeDisplayLabel(
+            replica.system,
+            entry.row.node,
+            entry.row.name,
+            entry.journalDate,
+            locale,
+            t,
+            "compact",
+          ),
+        })),
+    [rawRows, nextPath, replica.system, locale, t],
+  );
+  const untitled = label.trim() === "" || label === t("nav.untitled");
   const hasChildren = shouldLoadChildren ? children.length > 0 : depth < maxTreeDepth && row?.hasChildren === true;
   const displayLabel = untitled ? <Text tone="subtle">{t("nav.untitled")}</Text> : label;
   const isActive = activeNode !== undefined && sameAddress(address, activeNode);
@@ -134,7 +146,6 @@ export const SidebarTreeBranch = memo(function SidebarTreeBranchImpl({
     onSelect: select,
     onRemoveWorkspace: onRemoveWorkspace === undefined ? undefined : () => callbacksRef.current.onRemoveWorkspace?.(),
   });
-  // Keep a live ref so the Sidebar FocusScope always reads fresh capabilities (e.g. after ArrowRight expand).
   const latestTargetRef = useRef(sidebarTarget);
   latestTargetRef.current = sidebarTarget;
   const reporterRef = useRef(focusReporter);

@@ -6,6 +6,8 @@
   "exports": {
     "./client": "./src/client.ts",
     "./dev-seed": "./src/dev-seed.ts",
+    "./editor-contract": "./src/editor-contract.ts",
+    "./editor-runtime": "./src/editor-runtime.ts",
     "./entry": "./src/daemon-entry.ts",
     "./profile": "./src/profile.ts",
     "./protocol": "./src/protocol.ts",

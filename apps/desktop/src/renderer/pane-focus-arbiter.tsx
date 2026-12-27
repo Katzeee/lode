@@ -1,7 +1,7 @@
 // Purpose: Hosts the isolated Pane-tail focus arbiter leaf that flushes explicit command focus and runs fallback recovery strictly after all child views commit without re-rendering NodeTreeProvider.
 
 import { useEffect, useLayoutEffect, useState } from "react";
-import type { Workspace } from "@lode/core";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { FocusController } from "./focus-controller.ts";
 import type { Focus } from "./line-editor.tsx";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
@@ -10,7 +10,7 @@ import type { PanePinnedEditRow } from "./use-node-tree-focus.ts";
 import type { PaneFocusAnchor } from "./vim-pane-track.ts";
 
 export type FlushAndReconcilePaneFocusArgs = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   focusController: FocusController;
   model: PaneNavigationModel;
   container: HTMLElement | null;
@@ -38,7 +38,7 @@ export function flushAndReconcilePaneFocus(args: FlushAndReconcilePaneFocusArgs)
 }
 
 export type PaneFocusArbiterProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   subscribeFlush: (listener: () => void) => () => void;
   consumePendingCommit: () => void;
   reconcileFocus: () => void;

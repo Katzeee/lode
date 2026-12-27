@@ -1,6 +1,11 @@
 // Purpose: Indexes command labels across all loaded locales and centralized synonyms, scoring queries with finite tiers and Frecency.
 
-import { expandTextForSearch, frecencyBoost, scoreExpandedText, type ExpandedMatchResult } from "@lode/core";
+import {
+  expandTextForSearch,
+  frecencyBoost,
+  scoreExpandedText,
+  type ExpandedMatchResult,
+} from "@lode/core/text-search";
 import { commandSynonymsForKey } from "../../i18n/command-synonyms.ts";
 import { createTranslator, supportedLocales, type Locale, type MessageKey, type Translator } from "../../i18n/index.ts";
 import { readCommandFrecencyScore } from "../command-frecency.ts";

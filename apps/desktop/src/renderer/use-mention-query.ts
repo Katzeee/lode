@@ -1,10 +1,11 @@
-// Purpose: Runs debounced daemon `@` / `[[` mention queries with active-promise reuse and Kanji reader warming.
+// Purpose: Runs debounced daemon `@` / `[[` mention queries with active-promise reuse and suggestion enrichment.
 
 import { useEffect, useRef, useState } from "react";
-import { addressKey, type NodeAddress, type SearchEntry, type Workspace } from "@lode/core";
+import { addressKey, type NodeAddress, type NodeId } from "@lode/core/client";
+import type { EditorMentionSuggestionsData, EditorPickerNodeData } from "@lode/daemon/editor-contract";
 import type { SearchResult } from "@lode/daemon/protocol";
-import { ensureBrowserJapaneseKanjiReader } from "./japanese-reader.ts";
-import { isLocalMentionReadingsMissing, isMentionQueryPending, MENTION_LIMIT } from "./mention-picker-data.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
+import { isMentionQueryPending, MENTION_LIMIT } from "./mention-picker-data.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export type ActiveMentionQuery = {
@@ -36,13 +37,15 @@ export function selectReusableMentionQuery(
 export function useMentionQuery(
   open: boolean,
   sessions: WorkspaceSessions,
-  replica: Workspace,
+  replica: EditorWorkspace,
   host: NodeAddress | undefined,
   parent: NodeAddress | undefined,
   query: string,
+  recentNodes: readonly NodeId[],
 ): {
   result: SearchResult | undefined;
-  previousEntries: readonly SearchEntry[] | undefined;
+  suggestions: EditorMentionSuggestionsData | undefined;
+  previousItems: readonly EditorPickerNodeData[] | undefined;
   loading: boolean;
   captureActiveQuery: () => SearchResult | Promise<SearchResult> | undefined;
 } {
@@ -51,13 +54,18 @@ export function useMentionQuery(
   const parentKey = parent === undefined ? "" : addressKey(parent);
   const scopeKey = `${replica.id}:${hostKey}:${parentKey}`;
   const requestKey = `${scopeKey}:${query}`;
-  const [state, setState] = useState<{ key: string; result: SearchResult }>();
-  const [lastReady, setLastReady] = useState<{ scope: string; entries: readonly SearchEntry[] }>();
+  const recentsKey = recentNodes.join(",");
+  const [state, setState] = useState<{
+    key: string;
+    result?: SearchResult;
+    suggestions?: EditorMentionSuggestionsData;
+  }>();
+  const [lastReady, setLastReady] = useState<{ scope: string; items: readonly EditorPickerNodeData[] }>();
   const activeQueryRef = useRef<ActiveMentionQuery | undefined>(undefined);
   const pendingTimerRef = useRef<(() => void) | undefined>(undefined);
 
   useEffect(() => {
-    if (!open || host === undefined || trimmed === "") {
+    if (!open || host === undefined) {
       return;
     }
     const lifetime = new AbortController();
@@ -70,6 +78,30 @@ export function useMentionQuery(
     };
     pendingTimerRef.current = cancelTimer;
 
+    if (trimmed === "") {
+      void replica
+        .query({
+          kind: "mentionSuggestions",
+          host,
+          parent,
+          query: "",
+          recentNodes,
+          limit: MENTION_LIMIT,
+        })
+        .then((suggestions) => {
+          if (lifetime.signal.aborted) {
+            return;
+          }
+          setState({ key: requestKey, suggestions });
+          setLastReady({ scope: scopeKey, items: suggestions.items });
+        })
+        .catch(() => {});
+      return () => {
+        cancelTimer();
+        lifetime.abort();
+      };
+    }
+
     const load = () => {
       timer = undefined;
       const promise = sessions.searchMentions(replica.id, host, query, {
@@ -79,15 +111,57 @@ export function useMentionQuery(
       });
       const handle: ActiveMentionQuery = { key: requestKey, promise, settled: false, claimed: false, cancelTimer };
       activeQueryRef.current = handle;
-      void promise.then((result) => {
+      void promise.then(async (result) => {
         handle.settled = true;
         if (lifetime.signal.aborted) {
           return;
         }
-        setState({ key: requestKey, result });
         if (result.status === "ready" && result.kind === "mentions") {
-          setLastReady({ scope: scopeKey, entries: result.entries });
+          const suggestions = await replica
+            .query({
+              kind: "mentionSuggestions",
+              host,
+              parent,
+              query,
+              recentNodes: [],
+              limit: MENTION_LIMIT,
+              entries: result.entries,
+            })
+            .catch(() => undefined);
+          if (lifetime.signal.aborted) {
+            return;
+          }
+          const resolved: EditorMentionSuggestionsData | undefined =
+            suggestions === undefined
+              ? undefined
+              : { items: suggestions.items, canCreate: result.canCreate && suggestions.canCreate };
+          setState({ key: requestKey, result, suggestions: resolved });
+          if (resolved !== undefined) {
+            setLastReady({ scope: scopeKey, items: resolved.items });
+          }
+          return;
         }
+        if (result.status === "unavailable") {
+          const fallback = await replica
+            .query({
+              kind: "mentionSuggestions",
+              host,
+              parent,
+              query,
+              recentNodes: [],
+              limit: MENTION_LIMIT,
+            })
+            .catch(() => undefined);
+          if (lifetime.signal.aborted) {
+            return;
+          }
+          setState({ key: requestKey, result, suggestions: fallback });
+          if (fallback !== undefined) {
+            setLastReady({ scope: scopeKey, items: fallback.items });
+          }
+          return;
+        }
+        setState({ key: requestKey, result });
         if (!handle.claimed && (result.status === "rebuilding" || result.status === "notCaughtUp")) {
           timer = setTimeout(load, 150);
         }
@@ -104,25 +178,20 @@ export function useMentionQuery(
         activeQueryRef.current = undefined;
       }
     };
-  }, [open, sessions, replica, host, parent, query, trimmed, scopeKey, requestKey]);
+  }, [open, sessions, replica, host, parent, query, trimmed, scopeKey, requestKey, recentsKey]);
 
-  const matched = state?.key === requestKey ? state.result : undefined;
-
-  useEffect(() => {
-    if (open && matched?.status === "unavailable" && isLocalMentionReadingsMissing(replica)) {
-      void ensureBrowserJapaneseKanjiReader();
-    }
-  }, [open, matched?.status, replica]);
+  const matched = state?.key === requestKey ? state : undefined;
 
   const captureActiveQuery = (): SearchResult | Promise<SearchResult> | undefined => {
     pendingTimerRef.current?.();
-    return selectReusableMentionQuery(requestKey, activeQueryRef.current, matched);
+    return selectReusableMentionQuery(requestKey, activeQueryRef.current, matched?.result);
   };
 
   return {
-    result: matched,
-    previousEntries: lastReady?.scope === scopeKey ? lastReady.entries : undefined,
-    loading: open && isMentionQueryPending(replica, query, matched),
+    result: matched?.result,
+    suggestions: matched?.suggestions,
+    previousItems: lastReady?.scope === scopeKey ? lastReady.items : undefined,
+    loading: open && isMentionQueryPending(query, matched?.result, matched?.suggestions),
     captureActiveQuery,
   };
 }

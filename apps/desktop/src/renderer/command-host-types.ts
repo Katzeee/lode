@@ -1,7 +1,7 @@
 // Purpose: Declares the desktop CommandHostApi, FocusScope region/surface payload, target resolution, and region cycling helpers.
 
 import type { ReactNode } from "react";
-import type { DocId, NodeAddress, NodeId, Workspace } from "@lode/core";
+import type { DocId, NodeAddress, NodeId } from "@lode/core/client";
 import type { FocusScope, FocusScopeRegistry, KeyContext, KeyEventLike } from "@cairn/input";
 import type { VimRegionDirection } from "@cairn/input/vim";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
@@ -16,6 +16,7 @@ import {
   type RegistryCommandId,
 } from "./commands/types.ts";
 import type { ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { InlineTrigger } from "./inline-trigger.ts";
 import type { DesktopActionId } from "./keybindings.ts";
 import type { InlineAnchorRect, InlineCompletionAccepted } from "./use-inline-completion-host.ts";
@@ -36,7 +37,7 @@ export type SurfaceScopeData = Readonly<{
   exitOverlay?: () => boolean;
   hasSelection?: () => boolean;
   getTarget?: () => CommandTarget | undefined;
-  getReplica?: () => Workspace | undefined;
+  getReplica?: () => EditorWorkspace | undefined;
   getView?: () => CommandViewContext | undefined;
   copySelectedRows?: (event: ClipboardEvent) => boolean;
   clearSelection?: () => void;
@@ -56,13 +57,13 @@ export type CommandHostApi = Readonly<{
   inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
   buildContext: (
     target: CommandTarget,
-    replicaOverride?: Workspace,
+    replicaOverride?: EditorWorkspace,
     viewOverride?: CommandViewContext,
   ) => CommandContext;
   executeCommand: (
     id: RegistryCommandId,
     target: CommandTarget,
-    replicaOverride?: Workspace,
+    replicaOverride?: EditorWorkspace,
     viewOverride?: CommandViewContext,
   ) => boolean;
   registerPageContext: (
@@ -74,20 +75,21 @@ export type CommandHostApi = Readonly<{
   clearPageContext: (token: symbol) => void;
   handleInlineTrigger: (
     editorId: symbol,
-    replica: Workspace,
+    replica: EditorWorkspace,
     host: NodeAddress,
     parent: NodeAddress | undefined,
     trigger: InlineTrigger | undefined,
     anchor: InlineAnchorRect | undefined,
     onAccepted: (result: InlineCompletionAccepted) => void,
     onDismissEditor?: () => void,
+    hostKey?: string,
   ) => void;
   clearInlineCompletion: () => void;
 }>;
 
 export type ShellCallbacks = Readonly<{
   sessions: WorkspaceSessions | undefined;
-  activeWorkspace: Workspace | undefined;
+  activeWorkspace: EditorWorkspace | undefined;
   closing: boolean;
   pinFor: PinFor;
   recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
@@ -95,9 +97,9 @@ export type ShellCallbacks = Readonly<{
   canGoForward: boolean;
   onGoBack: () => void;
   onGoForward: () => void;
-  onOpenNode: (workspace: Workspace, node: NodeAddress) => void;
-  onOpenConfigure: (workspace: Workspace, node: NodeAddress) => void;
-  onOpenToday: (workspace?: Workspace) => void;
+  onOpenNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
+  onOpenConfigure: (workspace: EditorWorkspace, node: NodeAddress) => void;
+  onOpenToday: (workspace?: EditorWorkspace) => void;
   onOpenSearch: () => void;
 }>;
 
@@ -106,7 +108,7 @@ export type HostEnv = ShellCallbacks & Readonly<{ toolbar: ViewToolbarController
 
 export type ResolvedScopeCommandTarget = Readonly<{
   target: CommandTarget;
-  replica?: Workspace;
+  replica?: EditorWorkspace;
   view?: CommandViewContext;
 }>;
 
@@ -227,23 +229,23 @@ export type ScopedCommandUiHandlers = Readonly<{
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
   openCommandLine: (
     explicitTarget?: CommandTarget,
-    explicitReplica?: Workspace,
+    explicitReplica?: EditorWorkspace,
     explicitView?: CommandViewContext,
   ) => void;
-  openDebugInspector: (replica: Workspace, node: NodeAddress) => void;
-  openAddTag: (replica: Workspace, hosts: readonly NodeAddress[]) => void;
-  openAlias: (replica: Workspace, target: Parameters<CommandUiActions["openAlias"]>[0]) => void;
-  openCreateSupertag: (replica: Workspace) => void;
-  copyReference: (replica: Workspace, node: NodeAddress, label: string) => void;
-  runHistory: (replica: Workspace, action: "undo" | "redo", closing: boolean) => void;
+  openDebugInspector: (replica: EditorWorkspace, node: NodeAddress) => void;
+  openAddTag: (replica: EditorWorkspace, hosts: readonly NodeAddress[]) => void;
+  openAlias: (replica: EditorWorkspace, target: Parameters<CommandUiActions["openAlias"]>[0]) => void;
+  openCreateSupertag: (replica: EditorWorkspace) => void;
+  copyReference: (replica: EditorWorkspace, node: NodeAddress, label: string) => void;
+  runHistory: (replica: EditorWorkspace, action: "undo" | "redo", closing: boolean) => void;
 }>;
 
 /** Builds a CommandUiActions facade whose workspace-sensitive actions always bind to `resolveReplica()`. */
 export function createScopedCommandUi(
-  resolveReplica: () => Workspace | undefined,
+  resolveReplica: () => EditorWorkspace | undefined,
   handlers: ScopedCommandUiHandlers,
 ): CommandUiActions {
-  const withReplica = (fn: (replica: Workspace) => void) => {
+  const withReplica = (fn: (replica: EditorWorkspace) => void) => {
     const replica = resolveReplica();
     if (replica !== undefined) {
       fn(replica);

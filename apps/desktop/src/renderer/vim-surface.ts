@@ -1,6 +1,6 @@
 // Purpose: Declares the capability-based desktop Vim surface protocol, typed item register payloads, and grapheme-safe UTF-16 helpers.
 
-import type { DocId, NodeAddress } from "@lode/core";
+import type { DocId, NodeAddress } from "@lode/core/client";
 import type { NavDirection } from "@cairn/input";
 import type {
   VimAction,
@@ -62,8 +62,8 @@ export type VimOuterPasteAction =
 
 export type VimOuterExecutionOutcome = VimExecutionOutcome &
   Readonly<{
-    /** Exact occurrence pathKey that receives focus when an outer command opens or replaces a row into Insert mode. */
-    targetEditorId?: string;
+    /** Exact occurrence pathKey (or temporary symbol rebound on creation) that receives focus into Insert mode. */
+    targetEditorId?: string | symbol;
     /** True when the command opened a virtual draft placeholder (nothing written to CRDT until first char). */
     isDraft?: boolean;
   }>;

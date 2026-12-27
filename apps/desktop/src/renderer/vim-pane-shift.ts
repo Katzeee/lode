@@ -1,23 +1,12 @@
-// Purpose: Executes atomic single-step CRDT indent/outdent shifts and Vim 9.1 row joins across Outline and Table.
+// Purpose: Executes atomic single-step daemon indent/outdent shifts, Vim 9.1 row joins, folds, and history steps across Outline and Table.
 
-import {
-  addressKey,
-  editLineText,
-  indentOccurrences,
-  mergeForward,
-  outdentOccurrences,
-  type IndentTarget,
-  type MovedOccurrence,
-  type NodeAddress,
-  type OccurrenceAddress,
-  type OutdentTarget,
-} from "@lode/core";
+import { addressKey, type IndentTarget, type NodeAddress } from "@lode/core/client";
 import type { VimExecutionOutcome, VimFoldAction } from "@cairn/input/vim";
 import { clearSelection, hasSelection, parentPathPrefix } from "./outline-selection.ts";
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
 import { capturePaneFocusAnchor, resolvePaneFocusRecovery, resolvePaneTrack } from "./vim-pane-track.ts";
-import { pathKeyOf, plainText, runsTextLength, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import { pathKeyOf, plainText, runsTextLength, type TreeRow } from "./workspace-helpers.ts";
 
 function ancestorChainForRow(model: PaneNavigationModel, paneRoot: NodeAddress, row: TreeRow): NodeAddress[] {
   const chain: NodeAddress[] = [paneRoot];
@@ -41,85 +30,78 @@ export function runPaneShift(
   repeats: number,
   visualLineCount: number | undefined,
 ): VimExecutionOutcome {
-  const moveSteps: (readonly MovedOccurrence[])[] = [];
-  env.replica.execute((scope) => {
-    if (operator === "indent") {
-      let currentTargets: readonly (OccurrenceAddress | IndentTarget)[] = topLevel.map((row) => ({
-        at: row.line,
-        above: row.previousSibling === undefined ? null : row.previousSibling.node,
-        aboveExpanded: row.previousSiblingExpanded,
-      }));
-      for (let step = 0; step < repeats; step++) {
-        const moved = indentOccurrences(scope, currentTargets);
-        if (moved.length === 0) {
-          break;
-        }
-        moveSteps.push(moved);
-        currentTargets = moved.map((entry) => entry.to);
-      }
-    } else {
-      const chains = new Map<string, NodeAddress[]>(
-        topLevel.map((row) => [
-          `${addressKey(row.line.parent)}=>${addressKey(row.line.node)}`,
-          ancestorChainForRow(model, env.paneRoot, row),
-        ]),
-      );
-      let currentTargets: readonly OutdentTarget[] = topLevel.flatMap((row) =>
-        row.grandparent === undefined ? [] : [{ at: row.line, grandparent: row.grandparent }],
-      );
-      for (let step = 0; step < repeats && currentTargets.length > 0; step++) {
-        const moved = outdentOccurrences(scope, currentTargets);
-        if (moved.length === 0) {
-          break;
-        }
-        moveSteps.push(moved);
-        const nextTargets: OutdentTarget[] = [];
-        for (const entry of moved) {
-          const prevChain = chains.get(`${addressKey(entry.from.parent)}=>${addressKey(entry.from.node)}`);
-          if (prevChain !== undefined && entry.effect === "moved") {
-            const nextChain = prevChain.slice(0, -1);
-            chains.set(`${addressKey(entry.to.parent)}=>${addressKey(entry.to.node)}`, nextChain);
-            const nextGrandparent = nextChain.at(-2);
-            if (nextGrandparent !== undefined) {
-              nextTargets.push({ at: entry.to, grandparent: nextGrandparent });
-            }
-          }
-        }
-        currentTargets = nextTargets;
-      }
-    }
-  });
-  if (moveSteps.length === 0) {
+  const indentTargets: readonly IndentTarget[] | undefined =
+    operator === "indent"
+      ? topLevel.map((row) => ({
+          at: { parent: row.line.parent, node: row.line.node },
+          above: row.previousSibling === undefined ? null : row.previousSibling.node,
+          aboveExpanded: row.previousSiblingExpanded,
+        }))
+      : undefined;
+  const outdentTargets =
+    operator === "outdent"
+      ? topLevel.flatMap((row) =>
+          row.grandparent === undefined
+            ? []
+            : [
+                {
+                  at: { parent: row.line.parent, node: row.line.node },
+                  grandparent: row.grandparent,
+                  ancestorChain: ancestorChainForRow(model, env.paneRoot, row),
+                },
+              ],
+        )
+      : undefined;
+
+  if (
+    (operator === "indent" && (indentTargets === undefined || indentTargets.length === 0)) ||
+    (operator === "outdent" && (outdentTargets === undefined || outdentTargets.length === 0))
+  ) {
     return { applied: false };
   }
+
   const pathByOcc = new Map<string, string>(
     topLevel.map((row) => [`${addressKey(row.line.parent)}=>${addressKey(row.line.node)}`, row.pathKey]),
   );
-  let finalFocusPath: string | undefined;
-  let finalFocusNode: NodeAddress | undefined;
-  for (const moved of moveSteps) {
-    for (const entry of moved) {
-      const prevPath = pathByOcc.get(`${addressKey(entry.from.parent)}=>${addressKey(entry.from.node)}`);
-      if (prevPath !== undefined && entry.effect === "moved") {
-        let nextPath: string;
-        if (operator === "indent") {
-          const newParentPath = `${parentPathPrefix(prevPath)}/${stableAddressKey(env.replica, entry.to.parent)}`;
-          env.setExpanded(newParentPath, true);
-          nextPath = `${newParentPath}/${stableAddressKey(env.replica, entry.to.node)}`;
-        } else {
-          nextPath = `${parentPathPrefix(parentPathPrefix(prevPath))}/${stableAddressKey(env.replica, entry.to.node)}`;
-        }
-        pathByOcc.set(`${addressKey(entry.to.parent)}=>${addressKey(entry.to.node)}`, nextPath);
-        finalFocusPath = nextPath;
-        finalFocusNode = entry.to.node;
-      }
-    }
-  }
+
   env.setSelection(clearSelection(env.getSelection()));
-  if (finalFocusNode !== undefined && finalFocusPath !== undefined) {
-    env.setFocusedPathKey(finalFocusPath);
-    env.directFocus(finalFocusNode, 0, undefined, finalFocusPath);
-  }
+  void env.replica
+    .dispatch({
+      kind: "vimShiftRows",
+      operator,
+      repeats,
+      ...(indentTargets !== undefined ? { indentTargets } : {}),
+      ...(outdentTargets !== undefined ? { outdentTargets } : {}),
+    })
+    .then((moveSteps) => {
+      if (moveSteps === undefined || moveSteps.length === 0) {
+        return;
+      }
+      let finalFocusPath: string | undefined;
+      let finalFocusNode: NodeAddress | undefined;
+      for (const moved of moveSteps) {
+        for (const entry of moved) {
+          const prevPath = pathByOcc.get(`${addressKey(entry.from.parent)}=>${addressKey(entry.from.node)}`);
+          if (prevPath !== undefined && entry.effect === "moved") {
+            let nextPath: string;
+            if (operator === "indent") {
+              const newParentPath = `${parentPathPrefix(prevPath)}/${entry.toParentKey}`;
+              env.setExpanded(newParentPath, true);
+              nextPath = `${newParentPath}/${entry.toNodeKey}`;
+            } else {
+              nextPath = `${parentPathPrefix(parentPathPrefix(prevPath))}/${entry.toNodeKey}`;
+            }
+            pathByOcc.set(`${addressKey(entry.to.parent)}=>${addressKey(entry.to.node)}`, nextPath);
+            finalFocusPath = nextPath;
+            finalFocusNode = entry.to.node;
+          }
+        }
+      }
+      if (finalFocusNode !== undefined && finalFocusPath !== undefined) {
+        env.setFocusedPathKey(finalFocusPath);
+        env.directFocus(finalFocusNode, 0, undefined, finalFocusPath);
+      }
+    });
   return visualLineCount === undefined ? { applied: true } : { applied: true, visualLineCount };
 }
 
@@ -128,7 +110,7 @@ export function runPaneJoinRows(
   focusedKey: string | undefined,
   count: number,
 ): VimExecutionOutcome {
-  const track = resolvePaneTrack(env.replica, env.getModel(), focusedKey);
+  const track = resolvePaneTrack(env.getModel(), focusedKey);
   if (track === undefined) {
     return { applied: false };
   }
@@ -142,37 +124,27 @@ export function runPaneJoinRows(
   if (!primary.line.canEditName) {
     return { applied: false };
   }
-  const joinCaret = env.replica.execute((scope) => {
-    let didJoin = false;
-    let currentNameLen = runsTextLength(primary.line.name);
-    let firstJunction = currentNameLen;
-    for (const nextRow of rows.slice(1)) {
-      const nextText = plainText(nextRow.line.name);
-      if (!mergeForward(scope, primary.line, nextRow.line.node, primary.expanded)) {
-        break;
-      }
-      if (currentNameLen > 0 && nextText.length > 0) {
-        editLineText(scope, primary.line, [{ retain: currentNameLen }, { insert: " " }]);
-        if (!didJoin) {
-          firstJunction = currentNameLen;
-        }
-        currentNameLen += 1;
-      } else if (!didJoin) {
-        firstJunction = currentNameLen;
-      }
-      currentNameLen += nextText.length;
-      didJoin = true;
-    }
-    return didJoin ? firstJunction : undefined;
-  });
-  if (joinCaret === undefined) {
-    return { applied: false };
-  }
   if (hasSelection(env.getSelection())) {
     env.setSelection(clearSelection(env.getSelection()));
   }
-  env.setFocusedPathKey(primary.pathKey);
-  env.directFocus(primary.line.node, joinCaret, undefined, primary.pathKey);
+  void env.replica
+    .dispatch({
+      kind: "vimJoinRows",
+      primary: { parent: primary.line.parent, node: primary.line.node },
+      primaryExpanded: primary.expanded,
+      primaryNameLen: runsTextLength(primary.line.name),
+      mergeNext: rows.slice(1).map((nextRow) => ({
+        node: nextRow.line.node,
+        textLen: plainText(nextRow.line.name).length,
+      })),
+    })
+    .then((joinCaret) => {
+      if (joinCaret === undefined) {
+        return;
+      }
+      env.setFocusedPathKey(primary.pathKey);
+      env.directFocus(primary.line.node, joinCaret, undefined, primary.pathKey);
+    });
   return { applied: true };
 }
 
@@ -241,24 +213,28 @@ export function runPaneHistorySteps(
   kind: "undo" | "redo",
   count: number,
 ): boolean {
-  const beforeModel = env.getModel();
-  const anchor = capturePaneFocusAnchor(env.replica, beforeModel, liveCaretKey);
-  let any = false;
-  for (let i = 0; i < Math.max(1, count); i++) {
-    if (!env.history(kind)) {
-      break;
-    }
-    any = true;
+  const canRun = kind === "undo" ? env.replica.canUndo() : env.replica.canRedo();
+  if (!canRun && !env.replica.hasPendingWrites()) {
+    return false;
   }
-  if (any && anchor !== undefined) {
-    const afterModel = env.getModel();
-    if (!afterModel.byPathKey.has(anchor.key)) {
-      const recovered = resolvePaneFocusRecovery(env.replica, afterModel, anchor);
-      if (recovered !== undefined) {
-        env.setFocusedPathKey(recovered);
-        env.focusPath(recovered, 0);
+  const beforeModel = env.getModel();
+  const anchor = capturePaneFocusAnchor(beforeModel, liveCaretKey);
+  const steps = Math.max(1, count);
+  const promises: Promise<boolean>[] = [];
+  for (let i = 0; i < steps; i++) {
+    promises.push((kind === "undo" ? env.replica.undo() : env.replica.redo()).catch(() => false));
+  }
+  void Promise.all(promises).then((results) => {
+    if (results.some(Boolean) && anchor !== undefined) {
+      const afterModel = env.getModel();
+      if (!afterModel.byPathKey.has(anchor.key)) {
+        const recovered = resolvePaneFocusRecovery(afterModel, anchor);
+        if (recovered !== undefined) {
+          env.setFocusedPathKey(recovered);
+          env.focusPath(recovered, 0);
+        }
       }
     }
-  }
-  return any;
+  });
+  return true;
 }

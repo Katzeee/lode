@@ -1,7 +1,6 @@
 // Purpose: Pure Pane-scoped range walking, Shift+Arrow stepping, click selection, and reconciliation built on resolvePaneVerticalTarget.
 
 import type { MouseEvent as ReactMouseEvent } from "react";
-import type { Workspace } from "@lode/core";
 import { setItemSelection } from "@cairn/input";
 import type { FocusController } from "./focus-controller.ts";
 import {
@@ -30,7 +29,6 @@ const resolvedKey = (model: PaneNavigationModel, target: PaneVerticalTarget | un
 type TrackWalkResult = Readonly<{ trail: readonly string[]; reached: boolean }>;
 
 function walkVerticalTrack(
-  replica: Workspace,
   model: PaneNavigationModel,
   anchorKey: string,
   targetKey: string,
@@ -42,7 +40,7 @@ function walkVerticalTrack(
   const visited = new Set(trail);
   let cursor = anchorKey;
   for (;;) {
-    const nextKey = resolvedKey(model, resolvePaneVerticalTarget(replica, model, cursor, direction));
+    const nextKey = resolvedKey(model, resolvePaneVerticalTarget(model, cursor, direction));
     const nextEntry = nextKey === undefined || visited.has(nextKey) ? undefined : model.byPathKey.get(nextKey);
     if (nextKey === undefined || nextEntry === undefined) {
       return { trail, reached: false };
@@ -69,7 +67,6 @@ function walkVerticalTrack(
 
 /** Selects the exact occurrence-path range from `anchorKey` to `targetKey` along the Pane's vertical track. */
 export function selectPaneRange(
-  replica: Workspace,
   model: PaneNavigationModel,
   anchorKey: string,
   targetKey: string,
@@ -101,7 +98,7 @@ export function selectPaneRange(
     forward = b >= a;
   }
   const dir = forward ? "down" : "up";
-  const walked = walkVerticalTrack(replica, model, anchorKey, targetKey, dir, targetPos, target.viewId);
+  const walked = walkVerticalTrack(model, anchorKey, targetKey, dir, targetPos, target.viewId);
   if (walked.reached) {
     return setItemSelection(
       base,
@@ -125,7 +122,6 @@ export function selectPaneRange(
 
 /** Steps Shift+Arrow selection along the Pane's vertical track, shrinking cleanly back toward the anchor when reversing. */
 export function stepPaneSelection(
-  replica: Workspace,
   selection: OutlineSelection,
   model: PaneNavigationModel,
   fallbackPathKey: string,
@@ -150,14 +146,13 @@ export function stepPaneSelection(
       return setItemSelection(selection, nextKeys, "backward", anchorKey, nextKeys[0]);
     }
   }
-  const targetKey = resolvedKey(model, resolvePaneVerticalTarget(replica, model, focusKey, direction));
+  const targetKey = resolvedKey(model, resolvePaneVerticalTarget(model, focusKey, direction));
   return targetKey === undefined || !model.byPathKey.has(targetKey)
     ? selection
-    : selectPaneRange(replica, model, anchorKey, targetKey, selection);
+    : selectPaneRange(model, anchorKey, targetKey, selection);
 }
 
 export function resolveRowClickSelection(
-  replica: Workspace,
   model: PaneNavigationModel,
   current: OutlineSelection,
   focusedPathKey: string | undefined,
@@ -166,7 +161,7 @@ export function resolveRowClickSelection(
 ): OutlineSelection | undefined {
   if (modifiers.shift) {
     const anchor = (current.selection.kind === "items" ? current.selection.anchorKey : undefined) ?? focusedPathKey;
-    return selectPaneRange(replica, model, anchor ?? rowPathKey, rowPathKey, current);
+    return selectPaneRange(model, anchor ?? rowPathKey, rowPathKey, current);
   }
   if (modifiers.toggle) {
     return toggleSelectedPath(
@@ -220,7 +215,6 @@ export function dismissTextCaret(): void {
 /** Handles left-button row mousedown, applying Shift/Cmd selection modifiers and activating the Pane. */
 export function handlePaneRowMouseDown(
   args: Readonly<{
-    replica: Workspace;
     model: PaneNavigationModel;
     row: TreeRow;
     event: ReactMouseEvent<HTMLDivElement>;
@@ -231,8 +225,7 @@ export function handlePaneRowMouseDown(
     setSelection: (next: OutlineSelection) => void;
   }>,
 ): void {
-  const { replica, model, row, event, focusController, selection, focusedPathKeyRef, activatePane, setSelection } =
-    args;
+  const { model, row, event, focusController, selection, focusedPathKeyRef, activatePane, setSelection } = args;
   if (event.button !== 0) {
     return;
   }
@@ -248,7 +241,7 @@ export function handlePaneRowMouseDown(
     event.stopPropagation();
     dismissTextCaret();
   }
-  const next = resolveRowClickSelection(replica, model, selection, focusedPathKeyRef.current, row.pathKey, {
+  const next = resolveRowClickSelection(model, selection, focusedPathKeyRef.current, row.pathKey, {
     shift,
     toggle,
   });

@@ -6,7 +6,7 @@ import { runs, type Run } from "../store/text.ts";
 import { nameOf } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { inlineNodes } from "../graph/inline.ts";
-import { occurrences } from "../graph/occurrences.ts";
+import { hasOccurrences, occurrences } from "../graph/occurrences.ts";
 import { kindRead } from "../graph/document-type.ts";
 import { ownerOf, sourceRead, tupleDefinitionRead } from "../graph/presence.ts";
 import { isTuple } from "../graph/tuples.ts";
@@ -49,6 +49,16 @@ export function childrenOf(graph: Graph, address: NodeAddress): Line[] {
         : child;
     return { parent: address, node, link: sameAddress(ownerAt(graph, node), address) ? "original" : "reference" };
   });
+}
+
+/** Short-circuiting check for whether `address` has at least one listed child. */
+export function hasChildrenOf(graph: Graph, address: NodeAddress): boolean {
+  address = resolveAddress(graph, address);
+  return !isProjected(address)
+    ? hasOccurrences(graph, address)
+    : !isRetiredProjection(graph, address) &&
+        ((address.mode === "emptyField" && sameAddress(address.source, address.root)) ||
+          hasChildrenOf(graph, address.source));
 }
 
 /**

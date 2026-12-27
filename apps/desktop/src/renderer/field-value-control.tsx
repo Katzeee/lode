@@ -1,20 +1,13 @@
 // Purpose: Renders the unified field value control shared by Outline horizontal tuples, Table cells, templates, and Search expressions, registering non-text controls as Pane navigation sites.
 
-import { useRef } from "react";
-import {
-  addressKey,
-  create,
-  DEFAULT_FIELD_CONFIG,
-  isProjected,
-  sameAddress,
-  toggleCheckboxField,
-  type NodeAddress,
-} from "@lode/core";
+import { useMemo, useRef } from "react";
+import { addressKey, DEFAULT_FIELD_CONFIG, isProjected, type NodeAddress } from "@lode/core/client";
 import { Box, Checkbox, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
 import { ExternalLink, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { FieldDatePopover } from "./field-date-popover.tsx";
 import {
+  extractTupleDateIso,
   extractTupleHttpUrl,
   fieldPlaceholderText,
   isCheckboxTupleChecked,
@@ -26,8 +19,8 @@ import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { isSideSlot, paneSlotSiteKey } from "./pane-navigation.ts";
 import { PaneSideSlotHost } from "./pane-site-host.tsx";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
+import { extendPath, pathKeyOf, type NodePath } from "./workspace-helpers.ts";
 
 type FieldValueControlProps = Readonly<{
   tupleAddress: NodeAddress;
@@ -51,43 +44,30 @@ export function FieldValueControl({
 
   const tupleKey = addressKey(tupleAddress);
   const fieldDefKey = fieldDefinition === undefined ? "" : addressKey(fieldDefinition);
-  const { config, valueNodes, checkboxLabel, checkboxChecked, openableUrl } = useWorkspaceRead(
-    replica,
-    () => {
-      const nextConfig =
-        fieldDefinition === undefined ? DEFAULT_FIELD_CONFIG : replica.readFieldConfig(fieldDefinition);
-      const nextValues = replica.readOutline(tupleAddress).rows.map((row) => row.node);
-      const isCheckbox = nextConfig.dataType === "checkbox" && context !== "search";
-      return {
-        config: nextConfig,
-        valueNodes: nextValues,
-        checkboxLabel: isCheckbox
-          ? fieldDefinition === undefined
-            ? t("field.typeCheckbox")
-            : plainText(replica.readNodeHeader(fieldDefinition).name).trim() || t("field.typeCheckbox")
-          : "",
-        checkboxChecked: isCheckbox ? isCheckboxTupleChecked(replica, tupleAddress) : false,
-        openableUrl:
-          nextConfig.dataType === "url" && nextValues.length > 0
-            ? extractTupleHttpUrl(replica, tupleAddress)
-            : undefined,
-      };
-    },
-    [tupleKey, fieldDefKey, context, t],
-    (a, b) =>
-      a.config.dataType === b.config.dataType &&
-      a.config.cardinality === b.config.cardinality &&
-      a.checkboxLabel === b.checkboxLabel &&
-      a.checkboxChecked === b.checkboxChecked &&
-      a.openableUrl === b.openableUrl &&
-      a.valueNodes.length === b.valueNodes.length &&
-      a.valueNodes.every((node, i) => sameAddress(node, b.valueNodes[i])),
+  const fieldQuery = useMemo(
+    () =>
+      ({
+        kind: "fieldValue",
+        tupleAddress,
+        ...(fieldDefinition !== undefined ? { fieldDefinition } : {}),
+      }) as const,
+    [tupleKey, fieldDefKey],
   );
+  const data = useEditorQuery(replica, fieldQuery);
+  const config = data?.config ?? DEFAULT_FIELD_CONFIG;
+  const valueNodes = data?.outline.rows.map((row) => row.node) ?? [];
+  const isCheckboxControl = config.dataType === "checkbox" && context !== "search";
+  const checkboxLabel = isCheckboxControl ? data?.fieldDefinitionName || t("field.typeCheckbox") : "";
+  const checkboxChecked = isCheckboxControl ? isCheckboxTupleChecked(data?.outline, replica.system) : false;
+  const openableUrl =
+    config.dataType === "url" && valueNodes.length > 0 ? extractTupleHttpUrl(data?.outline) : undefined;
+  const currentDateIso = config.dataType === "date" ? extractTupleDateIso(data?.outline) : "";
+  const firstValueNode = valueNodes[0];
+
   const placeholder = fieldPlaceholderText(config, context, t);
   const hasValues = valueNodes.length > 0;
   const hasValuesRef = useRef(hasValues);
   hasValuesRef.current = hasValues;
-  const isCheckboxControl = config.dataType === "checkbox" && context !== "search";
 
   const restoreTriggerFocusIfDropped = () => {
     const slot = parentInfo !== undefined && isSideSlot(parentInfo.slot) ? parentInfo.slot : undefined;
@@ -104,11 +84,12 @@ export function FieldValueControl({
   };
 
   const addEmptyValue = () => {
-    const created = replica.execute(create, tupleAddress);
-    if (created !== undefined) {
-      const targetPath = pathKeyOf(extendPath(tuplePath, stableAddressKey(replica, created)));
-      pane.directFocus(created, 0, undefined, targetPath);
-    }
+    void replica.dispatch({ kind: "create", parent: tupleAddress }).then((created) => {
+      if (created !== undefined) {
+        const targetPath = pathKeyOf(extendPath(tuplePath, created.key));
+        pane.directFocus(created.node, 0, undefined, targetPath);
+      }
+    });
   };
 
   // Matches the reference `d0 -> sdt`: Checkbox renders an interactive checkbox outside search expressions,
@@ -121,7 +102,7 @@ export function FieldValueControl({
             aria-label={checkboxLabel}
             checked={checkboxChecked}
             disabled={closing}
-            onCheckedChange={() => void replica.execute(toggleCheckboxField, tupleAddress)}
+            onCheckedChange={() => void replica.dispatch({ kind: "toggleCheckboxField", tupleAddress })}
             size="sm"
           />
         </Flex>
@@ -182,6 +163,8 @@ export function FieldValueControl({
     const datePopover = (
       <FieldDatePopover
         closing={closing}
+        currentIso={currentDateIso}
+        firstValueNode={firstValueNode}
         hasValues={hasValues}
         onClose={restoreTriggerFocusIfDropped}
         placeholder={placeholder}

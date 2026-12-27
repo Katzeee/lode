@@ -4,12 +4,13 @@ import { existsSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { BrowserWindow, app, dialog, ipcMain, nativeTheme, shell, type WebContents } from "electron";
 import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
-import { databasePath } from "@lode/store/snapshot";
 import { defaultWorkspaceDirectory, readLastWorkspace, resolveProfile, writeLastWorkspace } from "@lode/daemon/profile";
 import type { MountedWorkspace, Mount } from "@lode/daemon/protocol";
 import type { ExportSnapshotResult, WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { createTranslator, resolveLocale, type Translator } from "../i18n/index.ts";
 import { catalogRequest, ensureDaemon } from "./daemon-process.ts";
+
+const databasePath = (directory: string): string => join(directory, "store.sqlite");
 
 type Selection = { directory: string; create?: Mount["create"] };
 type OpenWindow = {
@@ -28,12 +29,14 @@ function translator(): Translator {
   return createTranslator(resolveLocale([app.getLocale(), ...app.getPreferredSystemLanguages()]));
 }
 
-function openWindow(workspace: Selection | null, extraWorkspaces: Selection[] = []): void {
-  const existing = [...windows.values()].find((entry) => entry.workspace?.directory === workspace?.directory);
-  if (existing !== undefined) {
-    existing.window.restore();
-    existing.window.focus();
-    return;
+function openWindow(workspace: Selection | null, extraWorkspaces: Selection[] = [], forceNew = false): void {
+  if (!forceNew) {
+    const existing = [...windows.values()].find((entry) => entry.workspace?.directory === workspace?.directory);
+    if (existing !== undefined) {
+      existing.window.restore();
+      existing.window.focus();
+      return;
+    }
   }
   const t = translator();
   const window = new BrowserWindow({
@@ -103,7 +106,7 @@ function defaultDirectory(): string {
   return defaultWorkspaceDirectory(resolveProfile(app.getPath("userData")));
 }
 
-function launch(directory?: string, extraDirectories: readonly string[] = []): void {
+function launch(directory?: string, extraDirectories: readonly string[] = [], forceNew = false): void {
   try {
     directory ??= readLastWorkspace(resolveProfile(app.getPath("userData")));
     if (directory !== undefined) {
@@ -115,13 +118,13 @@ function launch(directory?: string, extraDirectories: readonly string[] = []): v
           process.stderr.write(`${String(error)}\n`);
         }
       }
-      openWindow(selectDirectory(directory, false), extraSelections);
+      openWindow(selectDirectory(directory, false), extraSelections, forceNew);
       return;
     }
   } catch (error) {
     process.stderr.write(`${String(error)}\n`);
   }
-  openWindow(null);
+  openWindow(null, [], forceNew);
 }
 
 function registerHandlers(): void {
@@ -262,8 +265,9 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on("second-instance", (_, argv) => {
     const directory = pathArgument(argv);
-    if (directory !== undefined) {
-      launch(directory, extraPathArguments(argv));
+    const forceNew = argv.includes("--new-window");
+    if (directory !== undefined || forceNew) {
+      launch(directory, extraPathArguments(argv), forceNew);
       return;
     }
     const existing = [...windows.values()].at(-1);

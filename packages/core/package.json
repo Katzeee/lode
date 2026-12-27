@@ -3,7 +3,9 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./client": "./src/client.ts",
+    "./text-search": "./src/text-search/index.ts"
   },
   "dependencies": {
     "@patdx/kuromoji": "^1.0.4",

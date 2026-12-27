@@ -1,22 +1,54 @@
-// Purpose: Defines the versioned local daemon protocol for Sync, Search, Handshake, Events, and App API messages.
+// Purpose: Defines the versioned local daemon protocol for Handshake, Search, Events, App API, and Kernel Editor API messages.
 
 import type { AppErrorPayload, AppMethod, AppMethodMap } from "@lode/app/contract";
-import type { DocId, NodeAddress, RankedSearchEntry, SearchEntry, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
-import type { Lease } from "@lode/store";
+import type { DocId, NodeAddress, RankedSearchEntry, SearchEntry, WorkspaceVersion } from "@lode/core/client";
 import daemonPackage from "../package.json" with { type: "json" };
+import type { EditorRequest, EditorResponse, EditorUpdateNotification, UndoStateSummary } from "./editor-contract.ts";
 
-export const protocolVersion = 4;
+export type {
+  EditorCommand,
+  EditorCommandKind,
+  EditorCommandRequest,
+  EditorCommandResultMap,
+  EditorHistoryAction,
+  EditorHistoryRequest,
+  EditorOpenedResponse,
+  EditorOpenRequest,
+  EditorPatch,
+  EditorQuery,
+  EditorQueryKind,
+  EditorQueryRequest,
+  EditorQueryResultMap,
+  EditorRequest,
+  EditorResponse,
+  EditorResultResponse,
+  EditorSubscribedResponse,
+  EditorSubscribeRequest,
+  EditorUnsubscribedResponse,
+  EditorUnsubscribeRequest,
+  EditorUpdateNotification,
+  EditorUpdateSubRequest,
+  UndoStateSummary,
+} from "./editor-contract.ts";
+
+export const protocolVersion = 5;
 export const DAEMON_BUILD = `${daemonPackage.version}-p${protocolVersion}`;
 
 export type ClientRole = "automation" | "interactive";
 
-export type DaemonCapability = "sync" | "search" | "app" | "events" | "stream" | "dryRun";
-export const DAEMON_CAPABILITIES: readonly DaemonCapability[] = ["sync", "search", "app", "events", "stream", "dryRun"];
+export type DaemonCapability = "search" | "app" | "editor" | "events" | "stream" | "dryRun";
+export const DAEMON_CAPABILITIES: readonly DaemonCapability[] = [
+  "search",
+  "app",
+  "editor",
+  "events",
+  "stream",
+  "dryRun",
+];
 
 export type MountedWorkspace = Readonly<{ id: DocId; directory: string }>;
 export type Mount = { type: "mount"; directory: string; create?: { name: string } };
 export type List = { type: "list" };
-export type Attach = { type: "attach"; workspace: DocId };
 
 export type Handshake = {
   type: "handshake";
@@ -39,19 +71,6 @@ export type DaemonInfo = Readonly<{
   workspaces: readonly MountedWorkspace[];
   activeConnections: number;
 }>;
-
-export type Hello = {
-  type: "hello";
-  protocol: number;
-  generation: number;
-  version: WorkspaceVersion;
-  token: string;
-  peer?: number;
-};
-
-export type Sync = { type: "sync"; version: WorkspaceVersion; push?: WorkspaceUpdate };
-export type Release = { type: "release" };
-export type WorkspaceRequest = Hello | Sync | Release;
 
 export type SearchQuery = {
   query: string;
@@ -116,8 +135,6 @@ export type SubscribeRequest = {
 };
 export type UnsubscribeRequest = { type: "unsubscribe"; workspace?: DocId };
 
-export type UndoStateSummary = Readonly<{ canUndo: boolean; canRedo: boolean }>;
-
 export type DaemonEvent =
   | Readonly<{
       kind: "workspaceChanged";
@@ -125,39 +142,27 @@ export type DaemonEvent =
       version: WorkspaceVersion;
       undoState?: UndoStateSummary;
       sourceSessionId?: string;
+      sourceSeq?: number;
     }>
   | Readonly<{ kind: "workspaceMounted"; workspace: MountedWorkspace }>;
 
 export type EventNotification = { type: "event"; event: DaemonEvent };
 
 export type Request =
-  | WorkspaceRequest
-  | Mount
-  | List
-  | Attach
-  | Query
-  | Handshake
-  | Shutdown
-  | AppRequest
-  | SubscribeRequest
-  | UnsubscribeRequest;
-
-export type Opened = { type: "opened"; lease: Lease; updates: WorkspaceUpdate[]; version: WorkspaceVersion };
-export type Ack = { type: "ack"; version: WorkspaceVersion; pull?: WorkspaceUpdate };
+  Mount | List | Query | Handshake | Shutdown | AppRequest | EditorRequest | SubscribeRequest | UnsubscribeRequest;
 
 export type Response =
-  | Opened
-  | Ack
   | SearchResponse
   | AppResultResponse
   | AppChunkResponse
+  | EditorResponse
   | EventNotification
   | { type: "daemonInfo"; info: DaemonInfo }
   | { type: "shuttingDown" }
   | { type: "subscribed" }
   | { type: "unsubscribed" }
-  | { type: "mounted" | "attached"; workspace: MountedWorkspace }
+  | { type: "mounted"; workspace: MountedWorkspace }
   | { type: "workspaces"; workspaces: MountedWorkspace[] }
-  | { type: "refresh" }
-  | { type: "released" }
   | { type: "error"; message: string };
+
+export type { EditorUpdateNotification as DaemonEditorUpdate };

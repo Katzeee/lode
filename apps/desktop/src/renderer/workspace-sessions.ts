@@ -1,70 +1,67 @@
-// Purpose: Owns the independent workspace sessions a desktop window mounts into one node space, publishing mount and save-status updates.
+// Purpose: Manages thin mounted EditorWorkspace clients, shared interactive daemon connection, reconnect recovery, and cross-workspace search.
 
-import {
-  compareRankedSearchEntries,
-  NodeSpace,
-  type DocId,
-  type NodeAddress,
-  type RankedSearchEntry,
-} from "@lode/core";
+import { compareRankedSearchEntries, type DocId, type NodeAddress } from "@lode/core/client";
 import type { SearchResult } from "@lode/daemon/protocol";
-import type { Desktop } from "../bridge.ts";
-import { sameSaveStatus, WorkspaceSession, type SaveStatus } from "./session.ts";
-import type { SearchHit, SearchTarget } from "./session-search.ts";
-import { INITIAL_SAVE_STATUS } from "./session-status.ts";
+import type { Desktop, EditorTransport } from "../bridge.ts";
+import { aggregateStatus, EditorSpace, type SearchHit, type SearchTarget, type WindowSearch } from "./editor-space.ts";
+import { EditorWorkspace } from "./editor-workspace.ts";
+import { INITIAL_SAVE_STATUS, sameSaveStatus, type SaveStatus } from "./session-status.ts";
 
-export type WindowSearch = {
-  entries: (RankedSearchEntry & SearchHit)[];
-  pending: boolean;
-  unavailable: boolean;
-};
-
-function aggregateStatus(statuses: Iterable<SaveStatus>): SaveStatus {
-  const values = [...statuses];
-  if (values.length === 0) {
-    return INITIAL_SAVE_STATUS;
-  }
-  const consecutiveFailures = values.reduce((max, item) => Math.max(max, item.consecutiveFailures), 0);
-  const lastError = values.find((item) => item.lastError !== undefined)?.lastError;
-  return {
-    connected: values.every((item) => item.connected),
-    saving: values.some((item) => item.saving),
-    pendingChanges: values.some((item) => item.pendingChanges),
-    consecutiveFailures,
-    failed: values.some((item) => item.failed),
-    lastError,
-  };
-}
+export { EditorSpace, type SearchHit, type SearchTarget, type WindowSearch } from "./editor-space.ts";
+export { PERSISTENT_FAILURE_THRESHOLD, sameSaveStatus, type SaveStatus } from "./session-status.ts";
 
 export class WorkspaceSessions {
-  readonly space: NodeSpace;
-  readonly #desktop: Desktop;
+  readonly space: EditorSpace;
+  readonly #transport: EditorTransport;
+  readonly #sessionId: string;
   readonly #status = new Map<DocId, SaveStatus>();
   readonly #statusListeners = new Set<() => void>();
   readonly #spaceListeners = new Set<() => void>();
-  readonly #sessions = new Map<DocId, Promise<WorkspaceSession>>();
+  readonly #mounting = new Map<DocId, Promise<EditorWorkspace>>();
+  readonly #stopUpdate: () => void;
+  readonly #stopDisconnect: () => void;
   #aggregateStatus: SaveStatus = INITIAL_SAVE_STATUS;
   #spaceRevision = 0;
   #finalized = false;
+  #reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  #reconnectDelay = 350;
+  #reconnecting: Promise<boolean> | undefined;
 
-  private constructor(desktop: Desktop, root: WorkspaceSession) {
-    this.#desktop = desktop;
-    this.space = new NodeSpace(root.replica);
-    this.#sessions.set(root.replica.id, Promise.resolve(root));
+  private constructor(transport: EditorTransport, sessionId: string, root: EditorWorkspace) {
+    this.#transport = transport;
+    this.#sessionId = sessionId;
+    this.space = new EditorSpace(root);
+    this.#mounting.set(root.id, Promise.resolve(root));
+    this.#stopUpdate = transport.onUpdate((update) => {
+      this.space.workspace(update.workspace)?.handleUpdate(update);
+    });
+    this.#stopDisconnect = transport.onDisconnect(() => {
+      this.#onDisconnected();
+    });
   }
 
   static async open(desktop: Desktop, id: DocId): Promise<WorkspaceSessions> {
-    let status: SaveStatus | undefined;
+    const transport = desktop.editor();
+    const sessionId = crypto.randomUUID();
+    await transport.connect();
+    const opened = await transport.open(id, sessionId);
+    let initialStatus: SaveStatus | undefined;
     let observe: (next: SaveStatus) => void = (next) => {
-      status = next;
+      initialStatus = next;
     };
-    const root = await WorkspaceSession.open(await desktop.workspace(id), (next) => {
-      observe(next);
+    const root = new EditorWorkspace({
+      id: opened.workspace.id,
+      system: opened.system,
+      version: opened.version,
+      undoState: opened.undoState,
+      transport,
+      sessionId,
+      observeStatus: (next) => observe(next),
     });
-    const sessions = new WorkspaceSessions(desktop, root);
+    const sessions = new WorkspaceSessions(transport, sessionId, root);
     observe = (next) => sessions.#observe(id, next);
-    if (status !== undefined) {
-      sessions.#observe(id, status);
+    if (initialStatus !== undefined) {
+      sessions.#observe(id, initialStatus);
     }
     return sessions;
   }
@@ -93,10 +90,10 @@ export class WorkspaceSessions {
     if (this.#finalized) {
       return;
     }
-    let pending = this.#sessions.get(id);
+    let pending = this.#mounting.get(id);
     if (pending === undefined) {
-      pending = this.#open(id);
-      this.#sessions.set(id, pending);
+      pending = this.#openSecondary(id);
+      this.#mounting.set(id, pending);
     }
     await pending;
   }
@@ -105,19 +102,19 @@ export class WorkspaceSessions {
     if (this.#finalized) {
       return;
     }
-    for (const pending of this.#sessions.values()) {
-      void pending.then((session) => session.retryNow()).catch(() => {});
-    }
+    this.#reconnectDelay = 350;
+    clearTimeout(this.#reconnectTimer);
+    this.#reconnectTimer = undefined;
+    void this.#reconnect();
   }
 
   async searchNodes(query: string, limit: number, signal?: AbortSignal): Promise<WindowSearch> {
+    const workspaces = this.space.workspaces();
     const results = await Promise.all(
-      [...this.#sessions]
-        .filter(([id]) => this.space.workspace(id) !== undefined)
-        .map(async ([workspace, session]) => ({
-          workspace,
-          result: await (await session).search({ type: "searchNodes", query, limit }, signal),
-        })),
+      workspaces.map(async (ws) => ({
+        workspace: ws.id,
+        result: await ws.search({ type: "searchNodes", query, limit }, signal),
+      })),
     );
     const merged = results
       .flatMap(({ workspace, result }) =>
@@ -135,8 +132,8 @@ export class WorkspaceSessions {
   }
 
   async searchTags(workspace: DocId, host: NodeAddress, query: string, signal?: AbortSignal): Promise<SearchResult> {
-    const session = await this.#sessions.get(workspace);
-    return session?.search({ type: "searchTags", host, query }, signal) ?? { status: "unavailable" };
+    const ws = this.space.workspace(workspace);
+    return ws?.search({ type: "searchTags", host, query }, signal) ?? { status: "unavailable" };
   }
 
   async searchMentions(
@@ -145,9 +142,9 @@ export class WorkspaceSessions {
     query: string,
     options?: Readonly<{ parent?: NodeAddress; limit?: number; signal?: AbortSignal }>,
   ): Promise<SearchResult> {
-    const session = await this.#sessions.get(workspace);
+    const ws = this.space.workspace(workspace);
     return (
-      session?.search(
+      ws?.search(
         { type: "searchMentions", host, parent: options?.parent, query, limit: options?.limit },
         options?.signal,
       ) ?? { status: "unavailable" }
@@ -155,24 +152,25 @@ export class WorkspaceSessions {
   }
 
   async openSearchHit(hit: SearchHit, signal?: AbortSignal): Promise<SearchTarget> {
-    const session = await this.#sessions.get(hit.workspace);
-    return session?.openSearchHit(hit, signal) ?? { status: "gone" };
+    const ws = this.space.workspace(hit.workspace);
+    if (ws === undefined || signal?.aborted) {
+      return { status: "gone" };
+    }
+    try {
+      const resolved = await ws.query({ kind: "navigationResolve", nodes: [hit.node] });
+      return resolved[0]?.canNavigateTo ? { status: "ready", node: hit.node } : { status: "gone" };
+    } catch {
+      return { status: "gone" };
+    }
   }
 
-  /**
-   * Waits up to `timeoutMs` for all mounted workspaces to flush pending updates and release leases.
-   * Returns true if every workspace closed cleanly, or false if the timeout expired with unsaved work.
-   */
   async attemptClose(timeoutMs = 2500): Promise<boolean> {
     if (this.#finalized) {
       return true;
     }
     const deadline = Date.now() + timeoutMs;
     const results = await Promise.all(
-      [...this.#sessions.values()].map(async (pending) => {
-        const session = await pending.catch(() => undefined);
-        return session === undefined ? true : session.flushForClose(deadline);
-      }),
+      this.space.workspaces().map((ws) => ws.flushForClose(deadline, () => this.#reconnect())),
     );
     if (results.every(Boolean)) {
       this.forceClose();
@@ -186,30 +184,99 @@ export class WorkspaceSessions {
       return;
     }
     this.#finalized = true;
+    clearTimeout(this.#reconnectTimer);
+    this.#stopUpdate();
+    this.#stopDisconnect();
     this.#statusListeners.clear();
     this.#spaceListeners.clear();
-    for (const pending of this.#sessions.values()) {
-      void pending.then((session) => session.finalizeClose()).catch(() => {});
+    for (const ws of this.space.workspaces()) {
+      ws.finalizeClose();
     }
+    this.#transport.disconnect();
   }
 
-  async #open(id: DocId): Promise<WorkspaceSession> {
+  async #openSecondary(id: DocId): Promise<EditorWorkspace> {
     try {
-      const session = await WorkspaceSession.open(await this.#desktop.workspace(id), (next) => this.#observe(id, next));
+      const opened = await this.#transport.open(id, this.#sessionId);
+      const ws = new EditorWorkspace({
+        id: opened.workspace.id,
+        system: opened.system,
+        version: opened.version,
+        undoState: opened.undoState,
+        transport: this.#transport,
+        sessionId: this.#sessionId,
+        observeStatus: (next) => this.#observe(id, next),
+      });
       if (!this.#finalized) {
-        this.space.mount(session.replica);
+        this.space.mount(ws);
         this.#spaceRevision += 1;
         for (const listener of this.#spaceListeners) {
           listener();
         }
       }
-      return session;
+      return ws;
     } catch (error) {
-      this.#sessions.delete(id);
+      this.#mounting.delete(id);
       this.#status.delete(id);
       this.#syncAggregateStatus();
       throw error;
     }
+  }
+
+  #onDisconnected(): void {
+    if (this.#finalized) {
+      return;
+    }
+    for (const ws of this.space.workspaces()) {
+      ws.handleDisconnected("The workspace daemon disconnected");
+    }
+    this.#scheduleReconnect();
+  }
+
+  #scheduleReconnect(): void {
+    if (this.#finalized || this.#reconnectTimer !== undefined || this.#reconnecting !== undefined) {
+      return;
+    }
+    const delayMs = this.#reconnectDelay;
+    this.#reconnectTimer = setTimeout(() => {
+      this.#reconnectTimer = undefined;
+      void this.#reconnect();
+    }, delayMs);
+  }
+
+  #reconnect(): Promise<boolean> {
+    if (this.#finalized) {
+      return Promise.resolve(false);
+    }
+    if (this.#reconnecting !== undefined) {
+      return this.#reconnecting;
+    }
+    const task = (async (): Promise<boolean> => {
+      let failed = false;
+      try {
+        await this.#transport.connect();
+        for (const ws of this.space.workspaces()) {
+          const opened = await this.#transport.open(ws.id, this.#sessionId);
+          ws.handleReconnected(opened.version, opened.undoState);
+        }
+        this.#reconnectDelay = 350;
+        return true;
+      } catch (error) {
+        failed = true;
+        for (const ws of this.space.workspaces()) {
+          ws.recordReconnectFailure(error);
+        }
+        this.#reconnectDelay = Math.min(3500, this.#reconnectDelay * 2);
+        return false;
+      } finally {
+        this.#reconnecting = undefined;
+        if (failed) {
+          this.#scheduleReconnect();
+        }
+      }
+    })();
+    this.#reconnecting = task;
+    return task;
   }
 
   #observe(id: DocId, next: SaveStatus): void {

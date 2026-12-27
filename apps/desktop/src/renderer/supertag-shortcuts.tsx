@@ -1,33 +1,26 @@
 // Purpose: Renders the Shortcuts section inside Configure Supertag as a live Outliner over homepageContainer with note and reference tab helpers.
 
 import { useState } from "react";
-import { addressKey, storedNode, type NodeAddress, type Workspace } from "@lode/core";
+import { storedNode, type NodeAddress } from "@lode/core/client";
+import type { EditorSupertagConfigureData } from "@lode/daemon/editor-contract";
 import { Button, Flex, Icon, List } from "@cairn/ui";
 import { FileText, Link2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { viewAccountFor } from "./node-view-helpers.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { SupertagTabDialogs, type HomepageDialogMode } from "./supertag-tab-dialogs.tsx";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { stableAddressKey } from "./workspace-helpers.ts";
 
 type SupertagShortcutsSectionProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   supertag: NodeAddress;
+  data: EditorSupertagConfigureData;
   closing: boolean;
 }>;
 
-export function SupertagShortcutsSection({ replica, supertag, closing }: SupertagShortcutsSectionProps) {
+export function SupertagShortcutsSection({ replica, supertag, data, closing }: SupertagShortcutsSectionProps) {
   const { t } = useI18n();
   const [dialogMode, setDialogMode] = useState<HomepageDialogMode>();
-  const { homepage, homepageContainer } = useWorkspaceRead(
-    replica,
-    () => ({
-      homepage: replica.readSupertagHomepage(supertag, viewAccountFor(replica)),
-      homepageContainer: replica.readSupertagHomepageContainer(supertag),
-    }),
-    [addressKey(supertag)],
-  );
+  const { homepage, homepageContainer, homepageContainerKey, supertagKey } = data;
   if (homepage === undefined) {
     return null;
   }
@@ -38,12 +31,12 @@ export function SupertagShortcutsSection({ replica, supertag, closing }: Superta
       <List.Section title={t("configure.shortcutsTitle")}>
         <List.Content>
           <Flex direction="column" gap="2">
-            {homepageContainer !== undefined && (
+            {homepageContainer !== undefined && homepageContainerKey !== undefined && (
               <NodeView
                 forceViewType="outline"
                 isTemplateOrConfig
                 node={homepageContainer}
-                nodePath={[stableAddressKey(replica, supertag), stableAddressKey(replica, homepageContainer)]}
+                nodePath={[supertagKey, homepageContainerKey]}
                 title={t("configure.shortcutsTitle")}
               />
             )}

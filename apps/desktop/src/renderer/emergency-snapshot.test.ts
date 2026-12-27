@@ -14,7 +14,7 @@ test("emergency .lode-snapshot preserves unacknowledged edits and reopens cleanl
     const child = live.execute(create, parent)!;
     live.execute(editText, child, [{ insert: "Unacked child" }]);
 
-    const encoded = serializeEmergencySnapshot(live, "EmergencyDemo");
+    const encoded = serializeEmergencySnapshot(live.id, "EmergencyDemo", live.snapshot());
     const parsed = parseEmergencySnapshot(encoded);
     strictEqual(parsed.workspaceId, live.id);
     strictEqual(parsed.workspaceName, "EmergencyDemo");

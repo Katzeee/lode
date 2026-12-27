@@ -1,17 +1,9 @@
-// Purpose: Builds DOM-free first-class Node picker data (Supertag identity, Field data-type/owner metadata, Node tags, optional path) and query matching shared across all node pickers.
+// Purpose: Builds DOM-free first-class Node picker items purely from daemon EditorPickerNodeData and scores queries via @lode/core/text-search.
 
 import type { ReactNode } from "react";
-import {
-  addressKey,
-  expandTextForSearch,
-  scoreExpandedText,
-  type ExpandedMatchResult,
-  type FieldDataType,
-  type NodeAddress,
-  type NodeHeader,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import type { ExpandedMatchResult, FieldDataType, NodeAddress, NodeHeader, NodeId } from "@lode/core/client";
+import { expandTextForSearch, scoreExpandedText } from "@lode/core/text-search";
+import type { EditorPickerNodeData } from "@lode/daemon/editor-contract";
 import type { SuggestionItem } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
 import { fieldDataTypeLabel } from "./field-helpers.ts";
@@ -52,47 +44,27 @@ export type BuildNodePickerOptions = Readonly<{
   trailing?: ReactNode;
 }>;
 
-function compactAncestorPath(replica: Workspace, node: NodeAddress, t: Translator): string | undefined {
-  const ancestors = [...replica.readAncestors(node)].reverse();
-  const labels: string[] = [];
-  for (let i = 0; i < ancestors.length; i += 1) {
-    const ancestor = ancestors[i]!;
-    const header = replica.readNodeHeader(ancestor);
-    if (header.containerRole !== undefined) {
-      continue;
-    }
-    const next: NodeAddress = i + 1 < ancestors.length ? ancestors[i + 1]! : node;
-    const nextHeader = replica.readNodeHeader(next);
-    if (
-      nextHeader.isFieldDefinition &&
-      header.definition !== undefined &&
-      addressKey(header.definition) === addressKey(next)
-    ) {
-      continue;
-    }
-    const raw = plainText(header.name).trim();
-    if (raw === "") {
-      continue;
-    }
-    labels.push(header.isSupertag ? t("outline.tag", raw) : raw);
-  }
-  if (labels.length === 0) {
+function formatAncestorPath(
+  labels: readonly Readonly<{ text: string; isSupertag: boolean }>[] | undefined,
+  t: Translator,
+): string | undefined {
+  if (labels === undefined || labels.length === 0) {
     return undefined;
   }
-  return labels.length > 3 ? `${labels[0]} › … › ${labels.at(-1)}` : labels.join(" › ");
+  const formatted = labels.map((entry) => (entry.isSupertag ? t("outline.tag", entry.text) : entry.text));
+  return formatted.length > 3 ? `${formatted[0]} › … › ${formatted.at(-1)}` : formatted.join(" › ");
 }
 
-/** Builds a DOM-free SuggestionItem carrying full Node identity (Supertag, Field data type, applied tags, optional path). */
+/** Builds a DOM-free SuggestionItem carrying full Node identity purely from daemon `EditorPickerNodeData`. */
 export function buildNodePickerItem(
-  replica: Workspace,
-  node: NodeAddress,
+  data: EditorPickerNodeData,
   t: Translator,
   options: BuildNodePickerOptions = {},
 ): NodePickerSuggestionItem {
-  const header = replica.readNodeHeader(node);
+  const { node, key, header, fieldConfig, ownerTagName, ancestorLabels } = data;
   const rawName = plainText(header.name).trim();
   const name = rawName || t("nav.untitled");
-  const id = options.id ?? addressKey(node);
+  const id = options.id ?? key;
 
   if (header.isSupertag) {
     return {
@@ -106,20 +78,12 @@ export function buildNodePickerItem(
     };
   }
 
-  if (header.isFieldDefinition) {
-    const config = replica.readFieldConfig(node);
-    const typeLabel = fieldDataTypeLabel(config.dataType, t);
-    let ownerHint: string | undefined;
-    if (options.showFieldMeta) {
-      const ancestors = replica.readAncestors(node);
-      const ownerTag = ancestors.find((ancestor) => replica.readNodeHeader(ancestor).isSupertag);
-      if (ownerTag !== undefined) {
-        const tagName = plainText(replica.readNodeHeader(ownerTag).name).trim();
-        if (tagName !== "") {
-          ownerHint = `${typeLabel} · ${t("outline.tag", tagName)}`;
-        }
-      }
-    }
+  if (header.isFieldDefinition && fieldConfig !== undefined) {
+    const typeLabel = fieldDataTypeLabel(fieldConfig.dataType, t);
+    const ownerHint =
+      options.showFieldMeta && ownerTagName !== undefined && ownerTagName !== ""
+        ? `${typeLabel} · ${t("outline.tag", ownerTagName)}`
+        : undefined;
     const meta = ownerHint ?? typeLabel;
     return {
       id,
@@ -128,7 +92,7 @@ export function buildNodePickerItem(
       group: options.group,
       trailing: options.trailing,
       selected: options.selected,
-      nodeVisual: { kind: "field", dataType: config.dataType, name, meta },
+      nodeVisual: { kind: "field", dataType: fieldConfig.dataType, name, meta },
       searchTerms: `${name} ${meta}`,
     };
   }
@@ -138,7 +102,7 @@ export function buildNodePickerItem(
     name: plainText(tag.name).trim() || t("nav.untitled"),
   }));
   const tagText = tags.map((tag) => `#${tag.name}`).join(" ");
-  const path = options.showPath ? compactAncestorPath(replica, node, t) : undefined;
+  const path = options.showPath ? formatAncestorPath(ancestorLabels, t) : undefined;
   const description = header.description?.trim() || undefined;
 
   return {
@@ -162,14 +126,14 @@ export function buildNodePickerItem(
   };
 }
 
-/** Builds a Supertag-chip visual for search results where only `(node, name)` is available without a local replica read. */
+/** Builds a Supertag-chip visual for search results where only `(node, name)` is available. */
 export function supertagPickerVisual(name: string, node?: NodeId): NodePickerVisual {
   return { kind: "supertag", node, name };
 }
 
 /**
- * Scores a `NodePickerSuggestionItem` via the unified text-search kernel, preferring direct label hits
- * (e.g. exact `CF`) over secondary metadata/searchTerms hits (e.g. tags, path, description).
+ * Scores a `NodePickerSuggestionItem` via `@lode/core/text-search`, preferring direct label hits
+ * over secondary metadata/searchTerms hits.
  */
 export function scoreNodePickerQuery(item: NodePickerSuggestionItem, query: string): ExpandedMatchResult | undefined {
   const needle = query.trim();
@@ -215,7 +179,7 @@ export function filterAndRankNodePickerItems<T extends NodePickerSuggestionItem>
   return ranked.map((entry) => entry.item);
 }
 
-/** Matches a query against a NodePickerSuggestionItem via the unified text-search kernel (fuzzy, pinyin, kana/romaji, acronyms). */
+/** Matches a query against a NodePickerSuggestionItem via `@lode/core/text-search`. */
 export function matchesNodePickerQuery(item: NodePickerSuggestionItem, query: string): boolean {
   return query.trim() === "" || scoreNodePickerQuery(item, query) !== undefined;
 }

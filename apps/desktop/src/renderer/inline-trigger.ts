@@ -1,6 +1,6 @@
 // Purpose: Runs the unified event-driven ProseMirror inline completion session for `#tag`, `@mention`, and `[[mention` triggers.
 
-import type { OutlineNameRun } from "@lode/core";
+import type { OutlineNameRun } from "@lode/core/client";
 import type { Node as PMNode } from "prosemirror-model";
 import { Plugin, PluginKey, type EditorState, type Transaction } from "prosemirror-state";
 

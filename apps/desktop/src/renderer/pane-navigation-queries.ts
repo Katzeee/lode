@@ -1,6 +1,6 @@
-// Purpose: Resolves Pane-scoped vertical, sticky-lane, and table-column navigation queries over PaneNavigationModel.
+// Purpose: Resolves Pane-scoped vertical, sticky-lane, and table-column navigation queries purely over PaneNavigationModel and daemon-bundled row/cell metadata.
 
-import type { NodeId, Workspace } from "@lode/core";
+import { addressKey, type NodeId } from "@lode/core/client";
 import {
   effectivePaneSiteSlot,
   laneOfPaneSite,
@@ -14,23 +14,22 @@ import {
   type PaneVerticalTarget,
   type PaneViewSlice,
 } from "./pane-navigation-types.ts";
-import { extendPath, pathKeyOf, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, type TreeRow } from "./workspace-helpers.ts";
 
 function resolveTableCellFallback(
-  replica: Workspace,
+  tableSlice: PaneViewSlice | undefined,
   row: TreeRow,
   fieldId: NodeId,
   direction: "up" | "down",
   withFallback: boolean,
 ): PaneVerticalTarget | undefined {
-  const cellTuple = replica.readTableCellTuple(row.line.node, fieldId);
-  const values = cellTuple === undefined ? undefined : replica.readOutline(cellTuple.tuple).rows;
-  const picked = values === undefined ? undefined : direction === "down" ? values[0]?.node : values.at(-1)?.node;
-  if (cellTuple === undefined || picked === undefined) {
+  const cell = tableSlice?.tableCells?.[`${addressKey(row.line.node)}::${fieldId}`];
+  const pickedKey = cell === undefined ? undefined : direction === "down" ? cell.firstValueKey : cell.lastValueKey;
+  if (cell === undefined || pickedKey === undefined) {
     return undefined;
   }
-  const tuplePath = extendPath(extendPath(row.path, `cell:${fieldId}`), stableAddressKey(replica, cellTuple.tuple));
-  const pathKey = pathKeyOf(extendPath(tuplePath, stableAddressKey(replica, picked)));
+  const tuplePath = extendPath(extendPath(row.path, `cell:${fieldId}`), cell.tupleKey);
+  const pathKey = pathKeyOf(extendPath(tuplePath, pickedKey));
   return withFallback ? { pathKey, fallbackPathKey: row.pathKey } : { pathKey };
 }
 
@@ -57,7 +56,6 @@ function findMountedSlotSite(
 }
 
 function resolveSpineEntryForLane(
-  replica: Workspace,
   model: PaneNavigationModel,
   targetSpine: PaneRowEntry,
   lane: PaneNavLane,
@@ -69,11 +67,11 @@ function resolveSpineEntryForLane(
     if (mounted !== undefined) {
       return { ...mounted, crossedLane: fromSlot !== "value" && fromSlot !== "value:trigger" };
     }
-    const values = replica.readOutline(targetSpine.row.line.node).rows;
-    const picked = direction === "down" ? values[0]?.node : values.at(-1)?.node;
-    if (picked !== undefined) {
+    const values = targetSpine.row.rowState.horizontalValueKeys;
+    const pickedKey = values === undefined ? undefined : direction === "down" ? values[0] : values.at(-1);
+    if (pickedKey !== undefined) {
       return {
-        pathKey: pathKeyOf(extendPath(targetSpine.row.path, stableAddressKey(replica, picked))),
+        pathKey: pathKeyOf(extendPath(targetSpine.row.path, pickedKey)),
         fallbackPathKey: targetSpine.pathKey,
         crossedLane: fromSlot !== "value" && fromSlot !== "value:trigger",
       };
@@ -81,9 +79,10 @@ function resolveSpineEntryForLane(
   }
   if (lane.kind === "table-col" && targetSpine.inTable && targetSpine.viewId === lane.tableViewId) {
     const slot: PaneSideSlot = `cell:${lane.fieldId}`;
+    const tableSlice = model.slicesById.get(targetSpine.viewId);
     const target =
       findMountedSlotSite(model, targetSpine.pathKey, slot, direction) ??
-      resolveTableCellFallback(replica, targetSpine.row, lane.fieldId, direction, true);
+      resolveTableCellFallback(tableSlice, targetSpine.row, lane.fieldId, direction, true);
     if (target !== undefined) {
       return { ...target, crossedLane: tableFieldIdOfSlot(fromSlot) !== lane.fieldId };
     }
@@ -96,7 +95,6 @@ function resolveSpineEntryForLane(
 }
 
 function resolveTableCellNeighbor(
-  replica: Workspace,
   model: PaneNavigationModel,
   tableSlice: PaneViewSlice,
   currentRowPathKey: string,
@@ -116,7 +114,7 @@ function resolveTableCellNeighbor(
     if (nextRow !== undefined) {
       return (
         findMountedSlotSite(model, nextRow.pathKey, `cell:${fieldId}`, direction) ??
-        resolveTableCellFallback(replica, nextRow, fieldId, direction, true) ?? {
+        resolveTableCellFallback(tableSlice, nextRow, fieldId, direction, true) ?? {
           pathKey: nextRow.pathKey,
           crossedLane: true,
         }
@@ -138,7 +136,9 @@ function resolveTableCellNeighbor(
     return outside === undefined ? undefined : { pathKey: outside.pathKey, crossedLane: true };
   }
   for (let i = startIndex + step; i >= 0 && i < rows.length; i += step) {
-    const hit = resolveTableCellFallback(replica, rows[i]!, fieldId, direction, false);
+    const hit =
+      findMountedSlotSite(model, rows[i]!.pathKey, `cell:${fieldId}`, direction) ??
+      resolveTableCellFallback(tableSlice, rows[i]!, fieldId, direction, false);
     if (hit !== undefined) {
       return hit;
     }
@@ -148,7 +148,6 @@ function resolveTableCellNeighbor(
 
 /** Single vertical track resolver for the Pane, shared by caret navigation, Vim motions, selection arrows, and Shift range walks. */
 export function resolvePaneVerticalTarget(
-  replica: Workspace,
   model: PaneNavigationModel,
   fromSiteKey: string,
   direction: "up" | "down",
@@ -180,7 +179,6 @@ export function resolvePaneVerticalTarget(
     return tableSlice === undefined
       ? undefined
       : resolveTableCellNeighbor(
-          replica,
           model,
           tableSlice,
           site.hostRowPathKey,
@@ -200,7 +198,7 @@ export function resolvePaneVerticalTarget(
     }
     return nextSite.kind === "aux"
       ? { pathKey: nextSite.siteKey, isControl: true, crossedLane: true }
-      : resolveSpineEntryForLane(replica, model, nextSite.entry, effectiveLane, direction, effectiveSlot);
+      : resolveSpineEntryForLane(model, nextSite.entry, effectiveLane, direction, effectiveSlot);
   }
 
   const hostEntry =
@@ -208,5 +206,5 @@ export function resolvePaneVerticalTarget(
   const nextSpine = hostEntry?.spineIndex === undefined ? undefined : model.spine[hostEntry.spineIndex + step];
   return nextSpine === undefined
     ? undefined
-    : resolveSpineEntryForLane(replica, model, nextSpine, effectiveLane, direction, effectiveSlot);
+    : resolveSpineEntryForLane(model, nextSpine, effectiveLane, direction, effectiveSlot);
 }

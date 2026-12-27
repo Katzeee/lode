@@ -1,4 +1,4 @@
-// Purpose: Builds the browser-only renderer with Loro WASM, shared Cairn React dependencies, and offline Kuromoji IPADIC dictionary assets.
+// Purpose: Builds the browser-only thin renderer with shared Cairn React dependencies and offline Kuromoji IPADIC dictionary assets.
 
 import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -49,8 +49,7 @@ export default defineConfig({
   base: "./",
   plugins: [kuromojiDictPlugin()],
   resolve: {
-    alias: [{ find: /^loro-crdt$/, replacement: "loro-crdt/base64" }],
     dedupe: ["react", "react-dom"],
   },
-  build: { outDir: "dist/renderer", target: "esnext", chunkSizeWarningLimit: 8000 },
+  build: { outDir: "dist/renderer", target: "esnext" },
 });

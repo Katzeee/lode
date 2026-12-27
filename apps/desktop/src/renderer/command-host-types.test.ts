@@ -3,30 +3,41 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { Workspace, create, editText, type NodeAddress } from "@lode/core";
+import { executeEditorQuery } from "@lode/daemon/editor-runtime";
 import { FocusScopeRegistry } from "@cairn/input";
 import { createTranslator } from "../i18n/index.ts";
 import { createScopedCommandUi, type HostEnv, type SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand } from "./commands/registry.ts";
-import { GLOBAL_COMMAND_TARGET, type CommandContext, type CommandTarget } from "./commands/types.ts";
+import {
+  buildCommandTargetMetaQuery,
+  GLOBAL_COMMAND_TARGET,
+  type CommandContext,
+  type CommandTarget,
+} from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { resolveInnermostFocusedRowPathKey } from "./pane-focus-scope.ts";
 import { findAdjacentSidebarItem } from "./sidebar-navigation.ts";
+import { createTestEditorWorkspace } from "./test-editor-transport.ts";
 
 describe("createScopedCommandUi cross-workspace isolation", () => {
-  it("routes navigation, overlays, Command Line, and history to the target workspace rather than activeWorkspace", () => {
-    const workspaceA = Workspace.create(1n, { name: "WorkspaceA" });
-    const workspaceB = Workspace.create(2n, { name: "WorkspaceB" });
+  it("routes navigation, overlays, Command Line, and history to the target workspace rather than activeWorkspace", async () => {
+    const rawA = Workspace.create(1n, { name: "WorkspaceA" });
+    const rawB = Workspace.create(2n, { name: "WorkspaceB" });
+    const targetNode = rawB.execute(create, rawB.system.home)!;
+    rawB.execute(editText, targetNode, [{ insert: "OtherNote" }]);
+    const harnessA = createTestEditorWorkspace(rawA);
+    const harnessB = createTestEditorWorkspace(rawB);
+    const workspaceA = harnessA.editor;
+    const workspaceB = harnessB.editor;
     try {
-      const targetNode = workspaceB.execute(create, workspaceB.system.home)!;
-      workspaceB.execute(editText, targetNode, [{ insert: "OtherNote" }]);
-
-      const openedNodes: Readonly<{ workspace: Workspace; node: NodeAddress }>[] = [];
-      const openedConfigures: Readonly<{ workspace: Workspace; node: NodeAddress }>[] = [];
-      const openedTodays: (Workspace | undefined)[] = [];
-      const debugged: Readonly<{ workspace: Workspace; node: NodeAddress }>[] = [];
-      const commandLines: Readonly<{ target?: CommandTarget; replica?: Workspace }>[] = [];
-      const addedTags: Readonly<{ workspace: Workspace; hosts: readonly NodeAddress[] }>[] = [];
-      const createdSupertags: Workspace[] = [];
-      const histories: Readonly<{ workspace: Workspace; action: "undo" | "redo" }>[] = [];
+      const openedNodes: Readonly<{ workspace: EditorWorkspace; node: NodeAddress }>[] = [];
+      const openedConfigures: Readonly<{ workspace: EditorWorkspace; node: NodeAddress }>[] = [];
+      const openedTodays: (EditorWorkspace | undefined)[] = [];
+      const debugged: Readonly<{ workspace: EditorWorkspace; node: NodeAddress }>[] = [];
+      const commandLines: Readonly<{ target?: CommandTarget; replica?: EditorWorkspace }>[] = [];
+      const addedTags: Readonly<{ workspace: EditorWorkspace; hosts: readonly NodeAddress[] }>[] = [];
+      const createdSupertags: EditorWorkspace[] = [];
+      const histories: Readonly<{ workspace: EditorWorkspace; action: "undo" | "redo" }>[] = [];
 
       const scopeRegistry = new FocusScopeRegistry<SurfaceScopeData>();
       const env: HostEnv = {
@@ -63,9 +74,9 @@ describe("createScopedCommandUi cross-workspace isolation", () => {
         runHistory: (workspace, action) => {
           histories.push({ workspace, action });
           if (action === "undo") {
-            workspace.undo();
+            void workspace.undo();
           } else {
-            workspace.redo();
+            void workspace.redo();
           }
         },
       });
@@ -74,16 +85,20 @@ describe("createScopedCommandUi cross-workspace isolation", () => {
         describe: { kind: "single", label: "OtherNote" },
         nodes: { addresses: [targetNode], editable: true },
       };
-      const buildCtx = (target: CommandTarget): CommandContext => ({
-        sessions: undefined,
-        replica: workspaceB,
-        closing: false,
-        target,
-        pinFor: env.pinFor,
-        toolbar: env.toolbar,
-        ui,
-        t: env.t,
-      });
+      const buildCtx = (target: CommandTarget): CommandContext => {
+        const base: CommandContext = {
+          sessions: undefined,
+          replica: workspaceB,
+          closing: false,
+          target,
+          pinFor: env.pinFor,
+          toolbar: env.toolbar,
+          ui,
+          t: env.t,
+        };
+        const q = buildCommandTargetMetaQuery(base);
+        return q === undefined ? base : { ...base, meta: executeEditorQuery(harnessB.workspace, q) };
+      };
 
       assert.equal(executeRegistryCommand("nav.openTrash", buildCtx(nodeTarget)), true);
       assert.equal(executeRegistryCommand("nav.openSupertags", buildCtx(nodeTarget)), true);
@@ -93,7 +108,9 @@ describe("createScopedCommandUi cross-workspace isolation", () => {
       assert.equal(executeRegistryCommand("tag.add", buildCtx(nodeTarget)), true);
       assert.equal(executeRegistryCommand("tag.createSupertag", buildCtx(nodeTarget)), true);
       assert.equal(executeRegistryCommand("outline.undo", buildCtx(GLOBAL_COMMAND_TARGET)), true);
+      await harnessB.flush();
       assert.equal(executeRegistryCommand("outline.redo", buildCtx(GLOBAL_COMMAND_TARGET)), true);
+      await harnessB.flush();
       ui.openConfigure(workspaceB.system.schema);
 
       assert.deepEqual(openedNodes, [
@@ -112,8 +129,10 @@ describe("createScopedCommandUi cross-workspace isolation", () => {
         { workspace: workspaceB, action: "redo" },
       ]);
     } finally {
-      workspaceA.close();
-      workspaceB.close();
+      harnessA.close();
+      harnessB.close();
+      harnessA.workspace.close();
+      harnessB.workspace.close();
     }
   });
 });

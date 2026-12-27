@@ -14,9 +14,9 @@ import {
   moveOccurrencesDown,
   setViewType,
 } from "@lode/core";
-import { collectCandidateFields } from "./node-view-helpers.ts";
+import { executeEditorQuery } from "@lode/daemon/editor-runtime";
 import { reconcileTreeRows } from "./tree-reconcile.ts";
-import { buildOutlineTree } from "./workspace-helpers.ts";
+import { buildTestOutlineTree } from "./test-editor-transport.ts";
 
 test("reconcileTreeRows reuses unchanged row instances across single-node text edits", () => {
   const workspace = Workspace.create(1n, { name: "ReconcileTest" });
@@ -28,12 +28,12 @@ test("reconcileTreeRows reuses unchanged row instances across single-node text e
     workspace.execute(editText, b, [{ insert: "Beta" }]);
     workspace.execute(editText, c, [{ insert: "Gamma" }]);
 
-    const before = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const before = buildTestOutlineTree(workspace, workspace.system.home);
     const prevByPath = new Map(before.visible.map((row) => [row.pathKey, row]));
 
     workspace.execute(editLineText, before.roots[0]!.line, [{ retain: 5 }, { insert: "!" }]);
 
-    const after = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const after = buildTestOutlineTree(workspace, workspace.system.home);
     const reconciled = reconcileTreeRows(prevByPath, after.roots);
 
     strictEqual(reconciled.roots[0] === before.roots[0], false);
@@ -62,19 +62,19 @@ test("reconcileTreeRows reuses all leaves inside unchanged expanded subtrees and
     workspace.execute(editText, tableRow, [{ insert: "Row 1" }]);
     workspace.execute(setViewType, tableHost, "table");
 
-    const initial = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const initial = buildTestOutlineTree(workspace, workspace.system.home);
     const expanded = new Map([
       [initial.roots[1]!.pathKey, true],
       [initial.roots[2]!.pathKey, true],
     ]);
-    const before = buildOutlineTree(workspace, workspace.system.home, expanded);
+    const before = buildTestOutlineTree(workspace, workspace.system.home, { expanded });
     strictEqual(before.roots[1]!.children.length, 20);
     strictEqual(before.roots[2]!.viewItems?.items.length, 1);
     const prevByPath = new Map(before.visible.map((row) => [row.pathKey, row]));
 
     workspace.execute(editLineText, before.roots[0]!.line, [{ retain: 6 }, { insert: "!" }]);
 
-    const after = buildOutlineTree(workspace, workspace.system.home, expanded);
+    const after = buildTestOutlineTree(workspace, workspace.system.home, { expanded });
     const reconciled = reconcileTreeRows(prevByPath, after.roots);
 
     strictEqual(reconciled.roots[0] === before.roots[0], false);
@@ -97,14 +97,14 @@ test("reconcileTreeRows refreshes nextSibling after sibling reorder so subsequen
     workspace.execute(editText, b, [{ insert: "B" }]);
     workspace.execute(editText, c, [{ insert: "C" }]);
 
-    const step1 = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const step1 = buildTestOutlineTree(workspace, workspace.system.home);
     const prev1 = new Map(step1.visible.map((row) => [row.pathKey, row]));
 
     // Move B down: A, B, C -> A, C, B
     const rowB = step1.roots[1]!;
     workspace.execute(moveOccurrencesDown, [{ at: rowB.line, neighbor: rowB.nextSibling?.node }]);
 
-    const rawStep2 = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const rawStep2 = buildTestOutlineTree(workspace, workspace.system.home);
     const step2 = reconcileTreeRows(prev1, rawStep2.roots);
     strictEqual(step2.roots.map((r) => r.line.name[0]?.text).join(","), "A,C,B");
     // A's nextSibling must now be C (not stale B).
@@ -114,14 +114,14 @@ test("reconcileTreeRows refreshes nextSibling after sibling reorder so subsequen
     const rowA = step2.roots[0]!;
     workspace.execute(moveOccurrencesDown, [{ at: rowA.line, neighbor: rowA.nextSibling?.node }]);
 
-    const step3 = buildOutlineTree(workspace, workspace.system.home, new Map());
+    const step3 = buildTestOutlineTree(workspace, workspace.system.home);
     strictEqual(step3.roots.map((r) => r.line.name[0]?.text).join(","), "C,A,B");
   } finally {
     workspace.close();
   }
 });
 
-test("readViewItems carries live search metadata so collectCandidateFields never re-evaluates readLiveSearch", () => {
+test("tableView query evaluates live search once and returns candidate fields without duplicate readLiveSearch calls", () => {
   const workspace = Workspace.create(1n, { name: "SingleSearchViewTest" });
   try {
     const taskTag = workspace.execute(create, workspace.system.home)!;
@@ -142,10 +142,6 @@ test("readViewItems carries live search metadata so collectCandidateFields never
       "Tasks",
     );
 
-    const viewItems = workspace.readViewItems(search);
-    strictEqual(viewItems.isSearch, true);
-    strictEqual(viewItems.primarySupertag, taskTag);
-
     const originalReadLiveSearch = workspace.readLiveSearch.bind(workspace);
     let extraSearchCalls = 0;
     workspace.readLiveSearch = (...args) => {
@@ -153,8 +149,10 @@ test("readViewItems carries live search metadata so collectCandidateFields never
       return originalReadLiveSearch(...args);
     };
     try {
-      const fields = collectCandidateFields(workspace, search, viewItems, viewItems.primarySupertag);
-      strictEqual(fields.length > 0, true);
+      const tableData = executeEditorQuery(workspace, { kind: "tableView", node: search });
+      strictEqual(tableData.viewItems.isSearch, true);
+      strictEqual(tableData.viewItems.primarySupertag, taskTag);
+      strictEqual(tableData.candidateFields.length > 0, true);
       strictEqual(extraSearchCalls, 0);
     } finally {
       workspace.readLiveSearch = originalReadLiveSearch;

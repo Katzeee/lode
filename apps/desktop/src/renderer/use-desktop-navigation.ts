@@ -1,16 +1,9 @@
-// Purpose: Manages active workspace view, browsing history, fallback on deletion, and mouse back/forward navigation.
+// Purpose: Manages active EditorWorkspace view, browsing history, fallback on deletion, and mouse back/forward navigation.
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  addressKey,
-  isProjected,
-  sameAddress,
-  type DocId,
-  type NodeAddress,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
-import { useWarmJapaneseReader } from "./japanese-reader.ts";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { isProjected, sameAddress, type DocId, type NodeAddress, type NodeId } from "@lode/core/client";
+import type { EditorSidebarWorkspaceData } from "@lode/daemon/editor-contract";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import {
   findBackIndex,
   findForwardIndex,
@@ -29,38 +22,27 @@ import {
   type RecentNodesByWorkspace,
 } from "./navigation-history.ts";
 import { isFieldWrapperAncestor } from "./page-breadcrumbs.ts";
-import { useSpaceRead } from "./use-workspace-read.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
-export type ActiveView = Readonly<{ workspace: Workspace; node: NodeAddress; mode?: PageMode }>;
+export type ActiveView = Readonly<{ workspace: EditorWorkspace; node: NodeAddress; mode?: PageMode }>;
 type CachedPath = Readonly<{ workspace: DocId; node: NodeAddress; ancestors: readonly NodeId[]; wasInTrash: boolean }>;
-type ViewValidity = Readonly<{
-  hasArea: boolean;
-  canNavigate: boolean;
-  inTrash: boolean;
-  ancestors: readonly NodeId[];
-}>;
 
-function sameViewValidity(a: ViewValidity | undefined, b: ViewValidity | undefined): boolean {
-  return (
-    a === b ||
-    (a !== undefined &&
-      b !== undefined &&
-      a.hasArea === b.hasArea &&
-      a.canNavigate === b.canNavigate &&
-      a.inTrash === b.inTrash &&
-      a.ancestors.length === b.ancestors.length &&
-      a.ancestors.every((id, i) => id === b.ancestors[i]))
-  );
-}
-
-export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, spaceRevision: number) {
+export function useDesktopNavigation(
+  sessions: WorkspaceSessions | undefined,
+  _spaceRevision: number,
+  rootSidebar: EditorSidebarWorkspaceData | undefined,
+) {
   const [view, setView] = useState<ActiveView>();
   const [historyState, setHistoryState] = useState<NavigationHistoryState>();
   const [recentNodes, setRecentNodes] = useState<RecentNodesByWorkspace>({});
   const [globalRecentNodes, setGlobalRecentNodes] = useState<readonly GlobalRecentNode[]>([]);
   const lastPath = useRef<CachedPath | undefined>(undefined);
-  useWarmJapaneseReader(sessions, spaceRevision);
+
+  const areaSet = useMemo(
+    () => new Set((rootSidebar?.sidebarAreas ?? []).map((ref) => ref.workspace)),
+    [rootSidebar?.sidebarAreas],
+  );
 
   const trackRecent = useCallback((workspaceId: DocId, node: NodeAddress) => {
     setRecentNodes((current) => recordRecentNode(current, workspaceId, node));
@@ -68,7 +50,7 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
   }, []);
 
   const initializeView = useCallback(
-    (workspace: Workspace, node: NodeAddress) => {
+    (workspace: EditorWorkspace, node: NodeAddress) => {
       setView({ workspace, node });
       setHistoryState(initialHistory({ workspaceId: workspace.id, node }));
       trackRecent(workspace.id, node);
@@ -81,20 +63,14 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
       if (sessions === undefined) {
         return false;
       }
-      const areaSet = new Set(sessions.space.root.readNavigation("sidebarAreas").map((ref) => ref.workspace));
-      const workspace = areaSet.has(entry.workspaceId) ? sessions.space.workspace(entry.workspaceId) : undefined;
-      return workspace === undefined
-        ? false
-        : isProjected(entry.node) ||
-            sameAddress(entry.node, workspace.system.trash) ||
-            workspace.canNavigateTo(entry.node) ||
-            workspace.readAncestors(entry.node).some((ancestor) => sameAddress(ancestor, workspace.system.trash));
+      const inAreas = areaSet.size === 0 || areaSet.has(entry.workspaceId);
+      return inAreas && sessions.space.workspace(entry.workspaceId) !== undefined;
     },
-    [sessions],
+    [areaSet, sessions],
   );
 
   const selectNode = useCallback(
-    (workspace: Workspace, node: NodeAddress, mode?: PageMode) => {
+    (workspace: EditorWorkspace, node: NodeAddress, mode?: PageMode) => {
       setView({ workspace, node, mode });
       setHistoryState((current) => pushHistory(current, { workspaceId: workspace.id, node, mode }));
       trackRecent(workspace.id, node);
@@ -105,7 +81,10 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
   const stepNav = useCallback(
     (direction: "back" | "forward"): boolean => {
       const stepped = sessions === undefined ? undefined : stepHistory(historyState, direction, isEntryNavigable);
-      const workspace = stepped === undefined ? undefined : sessions?.space.workspace(stepped.entry.workspaceId);
+      const workspace =
+        sessions === undefined || stepped === undefined
+          ? undefined
+          : sessions.space.workspace(stepped.entry.workspaceId);
       if (stepped === undefined || workspace === undefined) {
         return false;
       }
@@ -117,20 +96,48 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
     [historyState, isEntryNavigable, sessions, trackRecent],
   );
 
+  const navQuery = useMemo(() => {
+    if (view === undefined || isProjected(view.node) || sameAddress(view.node, view.workspace.system.trash)) {
+      return undefined;
+    }
+    return {
+      kind: "navigationResolve" as const,
+      nodes: [view.node],
+      includeAncestors: true,
+    };
+  }, [view]);
+  const resolvedNav = useEditorQuery(view?.workspace, navQuery);
+
   const zoomOutOrBack = useCallback(() => {
     if (!stepNav("back") && view !== undefined) {
-      if (view.mode === "configure" && !view.workspace.readNodeHeader(view.node).isFieldDefinition) {
-        selectNode(view.workspace, view.node);
-        return;
-      }
-      const ancestors = view.workspace.readAncestors(view.node);
-      const header = view.workspace.readNodeHeader(view.node);
-      const parent = isFieldWrapperAncestor(view.workspace, view.node, header, ancestors[0])
-        ? ancestors[1]
-        : ancestors[0];
-      if (parent !== undefined) {
-        selectNode(view.workspace, parent);
-      }
+      void (async () => {
+        const entry = !isProjected(view.node)
+          ? (
+              await view.workspace.query({
+                kind: "navigationResolve",
+                nodes: [view.node],
+                includeAncestors: true,
+              })
+            )[0]
+          : undefined;
+        if (view.mode === "configure" && !entry?.header?.isFieldDefinition) {
+          selectNode(view.workspace, view.node);
+          return;
+        }
+        const ancestors = entry?.ancestors ?? [];
+        const firstAncestor = ancestors[0];
+        if (firstAncestor === undefined) {
+          return;
+        }
+        const ancestorHeader = (await view.workspace.query({ kind: "nodeHeader", node: firstAncestor })).header;
+        const parent =
+          entry?.header !== undefined && isFieldWrapperAncestor(view.node, entry.header, ancestorHeader)
+            ? ancestors[1]
+            : firstAncestor;
+        if (parent !== undefined) {
+          selectNode(view.workspace, parent);
+        }
+      })();
     }
   }, [selectNode, stepNav, view]);
 
@@ -150,37 +157,11 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
     };
   }, [sessions, stepNav]);
 
-  const viewKey = view === undefined ? "" : `${view.workspace.id}:${addressKey(view.node)}`;
-  const viewValidity = useSpaceRead<ViewValidity | undefined>(
-    sessions?.space,
-    spaceRevision,
-    () => {
-      if (sessions === undefined || view === undefined) {
-        return undefined;
-      }
-      const hasArea = sessions.space.root
-        .readNavigation("sidebarAreas")
-        .some((ref) => ref.workspace === view.workspace.id);
-      if (!hasArea || isProjected(view.node) || sameAddress(view.node, view.workspace.system.trash)) {
-        return { hasArea, canNavigate: true, inTrash: false, ancestors: [] };
-      }
-      const ancestors = view.workspace.readAncestors(view.node);
-      return {
-        hasArea,
-        canNavigate: view.workspace.canNavigateTo(view.node),
-        inTrash: ancestors.some((ancestor) => sameAddress(ancestor, view.workspace.system.trash)),
-        ancestors,
-      };
-    },
-    [viewKey],
-    sameViewValidity,
-  );
-
   useEffect(() => {
-    if (sessions === undefined || view === undefined || viewValidity === undefined) {
+    if (sessions === undefined || view === undefined) {
       return;
     }
-    if (!viewValidity.hasArea) {
+    if (rootSidebar !== undefined && !areaSet.has(view.workspace.id)) {
       const fallbackHome = sessions.space.root.system.home;
       setView({ workspace: sessions.space.root, node: fallbackHome });
       setHistoryState((current) =>
@@ -192,8 +173,13 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
     if (isProjected(view.node) || sameAddress(view.node, view.workspace.system.trash)) {
       return;
     }
-    const { ancestors, inTrash, canNavigate } = viewValidity;
-    if (canNavigate) {
+    const info = resolvedNav?.[0];
+    if (info === undefined || info.node !== view.node) {
+      return;
+    }
+    const ancestors = info.ancestors ?? [];
+    const inTrash = ancestors.some((ancestor) => sameAddress(ancestor, view.workspace.system.trash));
+    if (info.canNavigateTo) {
       lastPath.current = { workspace: view.workspace.id, node: view.node, ancestors, wasInTrash: false };
       return;
     }
@@ -204,13 +190,23 @@ export function useDesktopNavigation(sessions: WorkspaceSessions | undefined, sp
       lastPath.current = { workspace: view.workspace.id, node: view.node, ancestors, wasInTrash: true };
       return;
     }
-    const fallback = sameAsCached
-      ? (cached.ancestors.find((ancestor) => view.workspace.canNavigateTo(ancestor)) ?? view.workspace.system.home)
-      : view.workspace.system.home;
-    setView({ workspace: view.workspace, node: fallback });
-    setHistoryState((current) => replaceCurrentHistory(current, { workspaceId: view.workspace.id, node: fallback }));
-    trackRecent(view.workspace.id, fallback);
-  }, [sessions, trackRecent, view, viewValidity]);
+    void (async () => {
+      let fallback: NodeId = view.workspace.system.home;
+      if (sameAsCached && cached.ancestors.length > 0) {
+        const checked = await view.workspace.query({
+          kind: "navigationResolve",
+          nodes: cached.ancestors,
+        });
+        const navigable = checked.find((c) => c.canNavigateTo);
+        if (navigable !== undefined) {
+          fallback = navigable.node;
+        }
+      }
+      setView({ workspace: view.workspace, node: fallback });
+      setHistoryState((current) => replaceCurrentHistory(current, { workspaceId: view.workspace.id, node: fallback }));
+      trackRecent(view.workspace.id, fallback);
+    })();
+  }, [areaSet, resolvedNav, rootSidebar, sessions, trackRecent, view]);
 
   const recentNodesFor = useCallback(
     (workspaceId: DocId): readonly NodeId[] =>

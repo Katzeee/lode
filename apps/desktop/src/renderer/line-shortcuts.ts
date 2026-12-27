@@ -145,6 +145,9 @@ export function createLineEditorFocusTarget(
       });
     },
     beforeDispatch: (event: KeyEventLike) => {
+      // Capture-phase keydown runs before ProseMirror's own keydown listener; flush pending DOM
+      // selection changes (e.g. rapid ArrowLeft -> Enter) so active.state.selection stays exact.
+      (active as EditorView & { domObserver?: { flush(): void } }).domObserver?.flush();
       if (ime.phase === "ending") {
         callbacks.flushComposition();
       }

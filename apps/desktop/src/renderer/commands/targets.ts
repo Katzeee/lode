@@ -1,6 +1,7 @@
 // Purpose: Provides single-source capability target builders for page headers and sidebar navigation nodes.
 
-import { deleteOccurrence, type NodeAddress, type OutlineRow, type Workspace } from "@lode/core";
+import type { NodeAddress, OutlineRow } from "@lode/core/client";
+import type { EditorWorkspace } from "../editor-workspace.ts";
 import { pathKeyOf, type NodePath } from "../workspace-helpers.ts";
 import type { CommandTarget, HiddenFieldCommands } from "./types.ts";
 
@@ -30,7 +31,7 @@ export function buildPageHeaderTarget(options: PageHeaderTargetOptions): Command
 }
 
 export type SidebarNodeTargetOptions = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   node: NodeAddress;
   label: string;
   row?: OutlineRow;
@@ -63,7 +64,7 @@ export function buildSidebarNodeTarget(options: SidebarNodeTargetOptions): Comma
         ? {
             count: 1,
             isReference: row.link === "reference",
-            delete: () => void replica.execute(deleteOccurrence, row),
+            delete: () => void replica.dispatch({ kind: "deleteOccurrence", line: row }),
           }
         : undefined,
     expandable:

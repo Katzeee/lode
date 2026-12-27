@@ -1,8 +1,10 @@
 // Purpose: Declares the capability-driven CommandTarget contract, command registry types, placements, and node/row selectors.
 
-import type { EffectiveNodeView, NodeAddress, NodeId, Workspace } from "@lode/core";
+import type { EffectiveNodeView, NodeAddress, NodeId } from "@lode/core/client";
+import type { EditorCommandTargetMetaData, EditorParentHideMeta } from "@lode/daemon/editor-contract";
 import type { IconGlyph } from "@cairn/ui";
 import type { MessageKey, Translator } from "../../i18n/types.ts";
+import type { EditorWorkspace } from "../editor-workspace.ts";
 import type { HideFieldAction } from "../hidden-fields-state.ts";
 import type { CommandId } from "../keybindings.ts";
 import type { LineRange } from "../line-editor-events.ts";
@@ -113,6 +115,7 @@ export type CommandViewContext = Readonly<{
   viewKey: string;
   view: EffectiveNodeView;
   candidateFields: readonly NodeId[];
+  usesPersonalViews?: boolean;
   homepage?: CommandHomepageView;
   configureOpen?: boolean;
   onToggleConfigure?: () => void;
@@ -122,6 +125,7 @@ export type CommandViewContext = Readonly<{
 export type HiddenFieldCommands = Readonly<{
   hideField: (parentPathKey: string, fieldKey: string) => void;
   setHideFieldState: (parent: NodeAddress, parentPathKey: string, action: HideFieldAction) => void;
+  getParentMeta: (parentPathKey: string) => EditorParentHideMeta | undefined;
   findNearestHiddenSection: (path: NodePath) => string | undefined;
   isHiddenSectionExpanded: (parentPathKey: string) => boolean;
   toggleHiddenSectionExpanded: (parentPathKey: string) => void;
@@ -257,10 +261,12 @@ export type CommandUiActions = Readonly<{
 
 export type CommandContext = Readonly<{
   sessions?: WorkspaceSessions;
-  replica: Workspace;
+  replica: EditorWorkspace;
   closing: boolean;
   target: CommandTarget;
   view?: CommandViewContext;
+  /** Daemon-evaluated metadata for the current command target (populated by menus and Command Line). */
+  meta?: EditorCommandTargetMetaData;
   pinFor: PinFor;
   toolbar: ViewToolbarController;
   ui: CommandUiActions;
@@ -323,3 +329,5 @@ export function singleTargetNode(ctx: CommandContext): NodeAddress | undefined {
   const nodes = targetNodeAddresses(ctx);
   return nodes.length === 1 ? nodes[0] : undefined;
 }
+
+export { buildCommandTargetMetaQuery } from "./target-meta.ts";

@@ -1,34 +1,31 @@
 // Purpose: Renders the Configure Field page using uniform Cairn settings sections, inline type controls, usage summary, and lifecycle actions.
 
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import {
   addressKey,
-  configureField,
-  deleteFromOwner,
+  DEFAULT_FIELD_CONFIG,
   FIELD_DATA_TYPES,
   FIELD_HIDE_RULES,
   isProjected,
-  makeFieldDiscoverable,
   type FieldDataType,
   type FieldHideRule,
   type NodeAddress,
-  type Workspace,
-} from "@lode/core";
+} from "@lode/core/client";
 import { Button, Chip, Flex, Icon, List, Page, Select, Switch, Text, toast, type BreadcrumbItem } from "@cairn/ui";
 import { Trash2, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import { buildPageHeaderTarget } from "./commands/targets.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { FieldConfigureOptionsSection } from "./field-configure-options.tsx";
 import { FieldConfigureTypeOptions } from "./field-configure-type-options.tsx";
 import { fieldDataTypeLabel, fieldHideRuleLabel } from "./field-helpers.ts";
 import { OutlinePageBar } from "./outline-header.tsx";
 import { supertagHue } from "./supertag-hue.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { usePageCommandContext } from "./use-page-command-context.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { plainText } from "./workspace-helpers.ts";
 
 type FieldConfigPageProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   field: NodeAddress;
   title: string;
   breadcrumbs: readonly BreadcrumbItem[];
@@ -53,15 +50,9 @@ export function FieldConfigPage({
   onDeleted,
 }: FieldConfigPageProps) {
   const { t } = useI18n();
-  const { header, config, usage } = useWorkspaceRead(
-    replica,
-    () => ({
-      header: replica.readNodeHeader(field),
-      config: replica.readFieldConfig(field),
-      usage: replica.readFieldUsage(field),
-    }),
-    [addressKey(field)],
-  );
+  const fieldKey = addressKey(field);
+  const configureQuery = useMemo(() => ({ kind: "fieldConfigure", fieldAddress: field }) as const, [fieldKey]);
+  const data = useEditorQuery(replica, configureQuery);
 
   const headerTarget = buildPageHeaderTarget({
     node: field,
@@ -70,16 +61,27 @@ export function FieldConfigPage({
   });
   usePageCommandContext(true, headerTarget, undefined);
 
+  const config = data?.config ?? DEFAULT_FIELD_CONFIG;
+  const usage = data?.usage ?? { nodeCount: 0, supertags: [] };
+  const header = data?.header;
+
   const handleMakeDiscoverable = () => {
-    if (replica.execute(makeFieldDiscoverable, field)) {
-      toast({ title: t("field.discoverableDone"), tone: "success" });
-    }
+    void replica.dispatch({ kind: "makeFieldDiscoverable", fieldAddress: field }).then((ok) => {
+      if (ok) {
+        toast({ title: t("field.discoverableDone"), tone: "success" });
+      }
+    });
   };
 
   const handleDelete = () => {
-    if (!isProjected(field) && replica.execute(deleteFromOwner, field)) {
-      onDeleted();
+    if (isProjected(field)) {
+      return;
     }
+    void replica.dispatch({ kind: "deleteFromOwner", node: field }).then((ok) => {
+      if (ok) {
+        onDeleted();
+      }
+    });
   };
 
   return (
@@ -104,7 +106,11 @@ export function FieldConfigPage({
                   disabled={closing}
                   onValueChange={(next) => {
                     if (FIELD_DATA_TYPES.includes(next as FieldDataType)) {
-                      replica.execute(configureField, field, { dataType: next as FieldDataType });
+                      void replica.dispatch({
+                        kind: "configureField",
+                        fieldAddress: field,
+                        patch: { dataType: next as FieldDataType },
+                      });
                     }
                   }}
                   size="sm"
@@ -132,7 +138,11 @@ export function FieldConfigPage({
                     checked={config.cardinality === "list"}
                     disabled={closing}
                     onCheckedChange={(checked) =>
-                      void replica.execute(configureField, field, { cardinality: checked ? "list" : "single" })
+                      void replica.dispatch({
+                        kind: "configureField",
+                        fieldAddress: field,
+                        patch: { cardinality: checked ? "list" : "single" },
+                      })
                     }
                   />
                 }
@@ -141,13 +151,20 @@ export function FieldConfigPage({
               </List.Item>
             )}
 
-            <FieldConfigureTypeOptions closing={closing} config={config} field={field} replica={replica} />
-          </List.Section>
-
-          {config.dataType === "options" && (
-            <FieldConfigureOptionsSection
+            <FieldConfigureTypeOptions
               closing={closing}
               config={config}
+              field={field}
+              publishedSupertagItems={data?.publishedSupertagItems ?? []}
+              replica={replica}
+              sourceSupertagName={data?.sourceSupertagName}
+            />
+          </List.Section>
+
+          {config.dataType === "options" && data !== undefined && (
+            <FieldConfigureOptionsSection
+              closing={closing}
+              data={data}
               field={field}
               onOpenNode={onOpenNode}
               replica={replica}
@@ -162,7 +179,13 @@ export function FieldConfigPage({
                     aria-label={t("field.required")}
                     checked={config.required}
                     disabled={closing}
-                    onCheckedChange={(checked) => void replica.execute(configureField, field, { required: checked })}
+                    onCheckedChange={(checked) =>
+                      void replica.dispatch({
+                        kind: "configureField",
+                        fieldAddress: field,
+                        patch: { required: checked },
+                      })
+                    }
                   />
                 }
               >
@@ -176,7 +199,11 @@ export function FieldConfigPage({
                   disabled={closing}
                   onValueChange={(next) => {
                     if (FIELD_HIDE_RULES.includes(next as FieldHideRule)) {
-                      replica.execute(configureField, field, { hideField: next as FieldHideRule });
+                      void replica.dispatch({
+                        kind: "configureField",
+                        fieldAddress: field,
+                        patch: { hideField: next as FieldHideRule },
+                      });
                     }
                   }}
                   size="sm"
@@ -206,7 +233,7 @@ export function FieldConfigPage({
                 {usage.supertags.length > 0 && (
                   <Flex align="center" gap="1" wrap="wrap">
                     {usage.supertags.map((supertagId) => {
-                      const tagName = plainText(replica.readNodeHeader(supertagId).name).trim() || t("nav.untitled");
+                      const tagName = data?.usageSupertagNames[supertagId] || t("nav.untitled");
                       return (
                         <Chip
                           disabled={closing}
@@ -226,11 +253,11 @@ export function FieldConfigPage({
             </List.Content>
           </List.Section>
 
-          {(header.canMakeDiscoverable || !isProjected(field)) && (
+          {((header?.canMakeDiscoverable ?? false) || !isProjected(field)) && (
             <List.Section title={t("field.actions")}>
               <List.Content>
                 <Flex align="center" gap="2" wrap="wrap">
-                  {header.canMakeDiscoverable && (
+                  {header?.canMakeDiscoverable && (
                     <Button disabled={closing} onClick={handleMakeDiscoverable} size="sm" variant="secondary">
                       <Icon glyph={Upload} size="xs" />
                       {t("field.makeDiscoverable")}

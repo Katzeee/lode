@@ -1,12 +1,13 @@
 // Purpose: Provides the inline `#` supertag completion popup and shared daemon tag query hooks.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { addressKey, tagFromText, type NodeAddress, type SearchEntry, type Workspace } from "@lode/core";
+import { addressKey, type NodeAddress, type SearchEntry } from "@lode/core/client";
+import type { EditorTagSuggestionsData } from "@lode/daemon/editor-contract";
 import type { SearchResult } from "@lode/daemon/protocol";
 import { Icon, SuggestionList, useSuggestionList, type SuggestionKeyboardEvent } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { useJapaneseReaderRevision } from "./japanese-reader.ts";
 import { renderNodePickerItem } from "./node-picker-item.tsx";
 import { buildTagOptions } from "./tag-picker-data.ts";
@@ -22,15 +23,39 @@ export { buildTagOptions, type TagOption } from "./tag-picker-data.ts";
 export function useTagQuery(
   open: boolean,
   sessions: WorkspaceSessions,
-  replica: Workspace,
+  replica: EditorWorkspace,
   host: NodeAddress | undefined,
   query: string,
-): { result: SearchResult | undefined; previousEntries: readonly SearchEntry[] | undefined; loading: boolean } {
+): {
+  result: SearchResult | undefined;
+  fallback: EditorTagSuggestionsData | undefined;
+  previousEntries: readonly SearchEntry[] | undefined;
+  loading: boolean;
+} {
   const hostKey = host === undefined ? "" : addressKey(host);
   const scopeKey = `${replica.id}:${hostKey}`;
   const [state, setState] = useState<{ key: string; result: SearchResult }>();
+  const [fallbackState, setFallbackState] = useState<{ scope: string; data: EditorTagSuggestionsData }>();
   const [lastReady, setLastReady] = useState<{ scope: string; entries: readonly SearchEntry[] }>();
   const requestKey = `${scopeKey}:${query}`;
+
+  useEffect(() => {
+    if (!open || host === undefined) {
+      return;
+    }
+    let cancelled = false;
+    void replica
+      .query({ kind: "tagSuggestions", host, query, limit: 20 })
+      .then((data) => {
+        if (!cancelled) {
+          setFallbackState({ scope: scopeKey, data });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [open, replica, host, query, scopeKey]);
 
   useEffect(() => {
     if (!open || host === undefined) {
@@ -61,6 +86,7 @@ export function useTagQuery(
   const matched = state?.key === requestKey ? state.result : undefined;
   return {
     result: matched,
+    fallback: fallbackState?.scope === scopeKey ? fallbackState.data : undefined,
     previousEntries: lastReady?.scope === scopeKey ? lastReady.entries : undefined,
     loading: open && (matched === undefined || matched.status === "rebuilding" || matched.status === "notCaughtUp"),
   };
@@ -68,7 +94,7 @@ export function useTagQuery(
 
 type InlineTagPopupProps = Readonly<{
   sessions: WorkspaceSessions;
-  replica: Workspace;
+  replica: EditorWorkspace;
   session: InlineCompletionSession;
   onAccepted: (result: InlineCompletionAccepted) => void;
   onDismiss: () => void;
@@ -87,12 +113,11 @@ export function InlineTagPopup({
   useJapaneseReaderRevision();
   const panelRef = useRef<HTMLDivElement>(null);
   const query = session.trigger.query;
-  const { result, previousEntries, loading } = useTagQuery(true, sessions, replica, session.host, query);
+  const { result, fallback, previousEntries, loading } = useTagQuery(true, sessions, replica, session.host, query);
   const items = buildTagOptions(
-    replica,
-    session.host,
     query,
     result,
+    fallback,
     (name) => t("tag.create", name),
     previousEntries,
     <Icon glyph={Plus} size="xs" />,
@@ -102,21 +127,31 @@ export function InlineTagPopup({
     items,
     sessionKey: `${addressKey(session.host)}:${String(session.trigger.start)}`,
     onAccept: (item) => {
-      if (!matchesLiveInlineTrigger(replica.readNodeHeader(session.host).name, session.trigger)) {
-        onDismiss();
-        return;
-      }
       const choice = item.kind === "existing" ? item.node : { create: item.name };
-      const applied = replica.execute(
-        tagFromText,
-        { host: session.host, start: session.trigger.start, end: session.trigger.end },
-        choice,
-      );
-      if (applied !== undefined) {
-        onAccepted({ host: session.host, caret: session.trigger.start });
-      } else {
-        onDismiss();
-      }
+      void replica
+        .dispatch({
+          kind: "tagFromText",
+          host: session.host,
+          range: { start: session.trigger.start, end: session.trigger.end },
+          expectedText: `${session.trigger.prefix}${session.trigger.query}`,
+          tag: choice,
+          parent: session.parent,
+          hostKey: session.hostKey,
+        })
+        .then((applied) => {
+          if (applied?.tag !== undefined) {
+            onAccepted({
+              host: session.host,
+              caret: session.trigger.start,
+              resolvedHost: applied.resolvedHost,
+            });
+          } else {
+            onDismiss();
+          }
+        })
+        .catch(() => {
+          onDismiss();
+        });
     },
     onDismiss,
   });

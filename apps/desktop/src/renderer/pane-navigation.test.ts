@@ -26,7 +26,10 @@ import {
   type PaneViewSlice,
 } from "./pane-navigation.ts";
 import { selectPaneRange, stepPaneSelection } from "./pane-selection-range.ts";
-import { buildOutlineTree, extendPath, pathKeyOf, stableAddressKey, type TreeRow } from "./workspace-helpers.ts";
+import { buildTestOutlineTree } from "./test-editor-transport.ts";
+import { extendPath, pathKeyOf, type TreeRow } from "./workspace-helpers.ts";
+
+const stableAddressKey = (replica: Workspace, address: NodeAddress): string => replica.readStableId(address);
 
 function addNamed(replica: Workspace, parent: NodeAddress, name: string): NodeId {
   const id = replica.execute(create, parent);
@@ -56,7 +59,7 @@ function buildRows(
   rootPath: readonly string[],
   expanded: ReadonlyMap<string, boolean> = new Map(),
 ): readonly TreeRow[] {
-  return buildOutlineTree(replica, root, expanded, { rootPath }).visible;
+  return buildTestOutlineTree(replica, root, { expanded, rootPath }).visible;
 }
 
 function viewSlice(
@@ -113,18 +116,18 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       model.spine.map((entry) => entry.pathKey),
       [beforeKey, gridPathKey, t1Key, t2Key, t3Key, tailKey],
     );
-    assert.equal(resolvePaneVerticalTarget(replica, model, gridPathKey, "down")?.pathKey, t1Key);
-    assert.equal(resolvePaneVerticalTarget(replica, model, t3Key, "down")?.pathKey, tailKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, tailKey, "up")?.pathKey, t3Key);
-    assert.equal(resolvePaneVerticalTarget(replica, model, t1Key, "up")?.pathKey, gridPathKey);
+    assert.equal(resolvePaneVerticalTarget(model, gridPathKey, "down")?.pathKey, t1Key);
+    assert.equal(resolvePaneVerticalTarget(model, t3Key, "down")?.pathKey, tailKey);
+    assert.equal(resolvePaneVerticalTarget(model, tailKey, "up")?.pathKey, t3Key);
+    assert.equal(resolvePaneVerticalTarget(model, t1Key, "up")?.pathKey, gridPathKey);
 
-    const step1 = stepPaneSelection(replica, EMPTY_SELECTION, model, t3Key, "down");
+    const step1 = stepPaneSelection(EMPTY_SELECTION, model, t3Key, "down");
     assert.deepEqual([...selectionPaths(step1)], [t3Key]);
-    const step2 = stepPaneSelection(replica, step1, model, t3Key, "down");
+    const step2 = stepPaneSelection(step1, model, t3Key, "down");
     assert.deepEqual([...selectionPaths(step2)], [t3Key, tailKey]);
-    const shrink = stepPaneSelection(replica, step2, model, t3Key, "up");
+    const shrink = stepPaneSelection(step2, model, t3Key, "up");
     assert.deepEqual([...selectionPaths(shrink)], [t3Key]);
-    const stepUp = stepPaneSelection(replica, shrink, model, t3Key, "up");
+    const stepUp = stepPaneSelection(shrink, model, t3Key, "up");
     assert.deepEqual([...selectionPaths(stepUp)], [t2Key, t3Key]);
 
     const crossRows = [...selectionPaths(step2)].map((p) => model.byPathKey.get(p)!.row.line);
@@ -155,9 +158,9 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       }),
     ]);
 
-    const step1 = stepPaneSelection(replica, EMPTY_SELECTION, model, aliceKey, "down");
+    const step1 = stepPaneSelection(EMPTY_SELECTION, model, aliceKey, "down");
     assert.deepEqual([...selectionPaths(step1)], [aliceKey]);
-    const step2 = stepPaneSelection(replica, step1, model, aliceKey, "down");
+    const step2 = stepPaneSelection(step1, model, aliceKey, "down");
     assert.equal(step2, step1);
     assert.deepEqual([...selectionPaths(step2)], [aliceKey]);
   });
@@ -203,45 +206,45 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       }),
     ]);
 
-    assert.equal(resolvePaneVerticalTarget(replica, model, statusKey, "down")?.pathKey, ownerKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, inProgressKey, "down")?.pathKey, aliceKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, aliceKey, "down")?.pathKey, highKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, highKey, "down")?.pathKey, afterKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, highKey, "up")?.pathKey, aliceKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, aliceKey, "up")?.pathKey, inProgressKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, inProgressKey, "up")?.pathKey, beforeKey);
+    assert.equal(resolvePaneVerticalTarget(model, statusKey, "down")?.pathKey, ownerKey);
+    assert.equal(resolvePaneVerticalTarget(model, inProgressKey, "down")?.pathKey, aliceKey);
+    assert.equal(resolvePaneVerticalTarget(model, aliceKey, "down")?.pathKey, highKey);
+    assert.equal(resolvePaneVerticalTarget(model, highKey, "down")?.pathKey, afterKey);
+    assert.equal(resolvePaneVerticalTarget(model, highKey, "up")?.pathKey, aliceKey);
+    assert.equal(resolvePaneVerticalTarget(model, aliceKey, "up")?.pathKey, inProgressKey);
+    assert.equal(resolvePaneVerticalTarget(model, inProgressKey, "up")?.pathKey, beforeKey);
 
     // Forward 3-value + After expansion and clean shrink back along value track.
-    const f1 = stepPaneSelection(replica, EMPTY_SELECTION, model, inProgressKey, "down");
-    const f2 = stepPaneSelection(replica, f1, model, inProgressKey, "down");
-    const f3 = stepPaneSelection(replica, f2, model, inProgressKey, "down");
-    const f4 = stepPaneSelection(replica, f3, model, inProgressKey, "down");
+    const f1 = stepPaneSelection(EMPTY_SELECTION, model, inProgressKey, "down");
+    const f2 = stepPaneSelection(f1, model, inProgressKey, "down");
+    const f3 = stepPaneSelection(f2, model, inProgressKey, "down");
+    const f4 = stepPaneSelection(f3, model, inProgressKey, "down");
     assert.deepEqual([...selectionPaths(f1)], [inProgressKey]);
     assert.deepEqual([...selectionPaths(f2)], [inProgressKey, aliceKey]);
     assert.deepEqual([...selectionPaths(f3)], [inProgressKey, aliceKey, highKey]);
     assert.deepEqual([...selectionPaths(f4)], [inProgressKey, aliceKey, highKey, afterKey]);
 
-    const fShrink1 = stepPaneSelection(replica, f4, model, inProgressKey, "up");
-    const fShrink2 = stepPaneSelection(replica, fShrink1, model, inProgressKey, "up");
-    const fShrink3 = stepPaneSelection(replica, fShrink2, model, inProgressKey, "up");
+    const fShrink1 = stepPaneSelection(f4, model, inProgressKey, "up");
+    const fShrink2 = stepPaneSelection(fShrink1, model, inProgressKey, "up");
+    const fShrink3 = stepPaneSelection(fShrink2, model, inProgressKey, "up");
     assert.deepEqual([...selectionPaths(fShrink1)], [inProgressKey, aliceKey, highKey]);
     assert.deepEqual([...selectionPaths(fShrink2)], [inProgressKey, aliceKey]);
     assert.deepEqual([...selectionPaths(fShrink3)], [inProgressKey]);
 
     // Backward 3-value + Before expansion and clean shrink back toward High.
-    const b1 = stepPaneSelection(replica, EMPTY_SELECTION, model, highKey, "up");
-    const b2 = stepPaneSelection(replica, b1, model, highKey, "up");
-    const b3 = stepPaneSelection(replica, b2, model, highKey, "up");
-    const b4 = stepPaneSelection(replica, b3, model, highKey, "up");
+    const b1 = stepPaneSelection(EMPTY_SELECTION, model, highKey, "up");
+    const b2 = stepPaneSelection(b1, model, highKey, "up");
+    const b3 = stepPaneSelection(b2, model, highKey, "up");
+    const b4 = stepPaneSelection(b3, model, highKey, "up");
     assert.deepEqual([...selectionPaths(b3)], [inProgressKey, aliceKey, highKey]);
     assert.deepEqual([...selectionPaths(b4)], [beforeKey, inProgressKey, aliceKey, highKey]);
     assert.deepEqual(
-      [...selectionPaths(stepPaneSelection(replica, b4, model, highKey, "down"))],
+      [...selectionPaths(stepPaneSelection(b4, model, highKey, "down"))],
       [inProgressKey, aliceKey, highKey],
     );
 
     // Shift+Click from Alice to Before keeps In Progress as value instead of promoting Status.
-    const ranged = selectPaneRange(replica, model, aliceKey, beforeKey, EMPTY_SELECTION);
+    const ranged = selectPaneRange(model, aliceKey, beforeKey, EMPTY_SELECTION);
     assert.deepEqual([...selectionPaths(ranged)], [beforeKey, inProgressKey, aliceKey]);
 
     // Batch deleting 3 selected values keeps all 3 field hosts intact; single Undo restores all 3 values.
@@ -268,7 +271,7 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
     const h3 = addFieldValue(replica, t3, { id: h1.fieldDefId }, "Chris");
 
     const rootPath = [stableAddressKey(replica, home)];
-    const tableVisible = buildOutlineTree(replica, home, new Map(), {
+    const tableVisible = buildTestOutlineTree(replica, home, {
       rootPath,
       defaultCollapseTopLevel: true,
     }).visible;
@@ -307,46 +310,46 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       }),
     ]);
 
-    assert.equal(resolvePaneVerticalTarget(replica, model, ann.valueKey, "down")?.pathKey, bob.valueKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, bob.valueKey, "down")?.pathKey, chris.valueKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, chris.valueKey, "up")?.pathKey, bob.valueKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, bob.valueKey, "up")?.pathKey, ann.valueKey);
+    assert.equal(resolvePaneVerticalTarget(model, ann.valueKey, "down")?.pathKey, bob.valueKey);
+    assert.equal(resolvePaneVerticalTarget(model, bob.valueKey, "down")?.pathKey, chris.valueKey);
+    assert.equal(resolvePaneVerticalTarget(model, chris.valueKey, "up")?.pathKey, bob.valueKey);
+    assert.equal(resolvePaneVerticalTarget(model, bob.valueKey, "up")?.pathKey, ann.valueKey);
 
     // Forward 3-row column expansion -> {Ann, Bob, Chris} (never T2!), then shrink back to {Ann}.
-    const d1 = stepPaneSelection(replica, EMPTY_SELECTION, model, ann.valueKey, "down");
-    const d2 = stepPaneSelection(replica, d1, model, ann.valueKey, "down");
-    const d3 = stepPaneSelection(replica, d2, model, ann.valueKey, "down");
+    const d1 = stepPaneSelection(EMPTY_SELECTION, model, ann.valueKey, "down");
+    const d2 = stepPaneSelection(d1, model, ann.valueKey, "down");
+    const d3 = stepPaneSelection(d2, model, ann.valueKey, "down");
     assert.deepEqual([...selectionPaths(d1)], [ann.valueKey]);
     assert.deepEqual([...selectionPaths(d2)], [ann.valueKey, bob.valueKey]);
     assert.deepEqual([...selectionPaths(d3)], [ann.valueKey, bob.valueKey, chris.valueKey]);
-    const dShrink1 = stepPaneSelection(replica, d3, model, ann.valueKey, "up");
-    const dShrink2 = stepPaneSelection(replica, dShrink1, model, ann.valueKey, "up");
+    const dShrink1 = stepPaneSelection(d3, model, ann.valueKey, "up");
+    const dShrink2 = stepPaneSelection(dShrink1, model, ann.valueKey, "up");
     assert.deepEqual([...selectionPaths(dShrink1)], [ann.valueKey, bob.valueKey]);
     assert.deepEqual([...selectionPaths(dShrink2)], [ann.valueKey]);
 
     // Reverse 3-row column expansion from Chris -> {Ann, Bob, Chris}, then shrink back to {Chris}.
-    const u1 = stepPaneSelection(replica, EMPTY_SELECTION, model, chris.valueKey, "up");
-    const u2 = stepPaneSelection(replica, u1, model, chris.valueKey, "up");
-    const u3 = stepPaneSelection(replica, u2, model, chris.valueKey, "up");
+    const u1 = stepPaneSelection(EMPTY_SELECTION, model, chris.valueKey, "up");
+    const u2 = stepPaneSelection(u1, model, chris.valueKey, "up");
+    const u3 = stepPaneSelection(u2, model, chris.valueKey, "up");
     assert.deepEqual([...selectionPaths(u3)], [ann.valueKey, bob.valueKey, chris.valueKey]);
     assert.deepEqual(
-      [...selectionPaths(stepPaneSelection(replica, u3, model, chris.valueKey, "down"))],
+      [...selectionPaths(stepPaneSelection(u3, model, chris.valueKey, "down"))],
       [bob.valueKey, chris.valueKey],
     );
 
     // Shift+Click both directions selects {Ann, Bob, Chris}.
     assert.deepEqual(
-      [...selectionPaths(selectPaneRange(replica, model, ann.valueKey, chris.valueKey, EMPTY_SELECTION))],
+      [...selectionPaths(selectPaneRange(model, ann.valueKey, chris.valueKey, EMPTY_SELECTION))],
       [ann.valueKey, bob.valueKey, chris.valueKey],
     );
     assert.deepEqual(
-      [...selectionPaths(selectPaneRange(replica, model, chris.valueKey, ann.valueKey, EMPTY_SELECTION))],
+      [...selectionPaths(selectPaneRange(model, chris.valueKey, ann.valueKey, EMPTY_SELECTION))],
       [ann.valueKey, bob.valueKey, chris.valueKey],
     );
 
     // Cross-boundary Shift+Click from table cell Ann to an outside Tail preserves traversed cell values [Ann, Bob, Chris] and appends only Tail.
     const tail = addNamed(replica, home, "Tail");
-    const withTailVisible = buildOutlineTree(replica, home, new Map(), {
+    const withTailVisible = buildTestOutlineTree(replica, home, {
       rootPath,
       defaultCollapseTopLevel: true,
     }).visible;
@@ -370,9 +373,9 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
       }),
     ]);
     const tailKey = pathKeyOf(extendPath(rootPath, stableAddressKey(replica, tail)));
-    const crossed = selectPaneRange(replica, gridTableModel, ann.valueKey, tailKey, EMPTY_SELECTION);
+    const crossed = selectPaneRange(gridTableModel, ann.valueKey, tailKey, EMPTY_SELECTION);
     assert.deepEqual([...selectionPaths(crossed)], [ann.valueKey, bob.valueKey, chris.valueKey, tailKey]);
-    const shrunkBack = stepPaneSelection(replica, crossed, gridTableModel, ann.valueKey, "up");
+    const shrunkBack = stepPaneSelection(crossed, gridTableModel, ann.valueKey, "up");
     assert.deepEqual([...selectionPaths(shrunkBack)], [ann.valueKey, bob.valueKey, chris.valueKey]);
 
     // Batch deleting {Ann, Bob, Chris} clears all 3 cells while preserving all 3 host rows T1/T2/T3; single Undo restores all 3 values.
@@ -438,12 +441,12 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
     // Sticky field-value lane: Alice -> Done checkbox -> Manager -> ParentNote -> Manager -> Done checkbox -> Alice.
     const lane = laneOfPaneSite(model, aliceKey)!;
     assert.deepEqual(lane, { kind: "field-value" });
-    assert.equal(resolvePaneVerticalTarget(replica, model, aliceKey, "down", { lane })?.pathKey, doneCheckboxKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, doneCheckboxKey, "down", { lane })?.pathKey, managerKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, managerKey, "down", { lane })?.pathKey, noteKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, noteKey, "up", { lane })?.pathKey, managerKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, managerKey, "up", { lane })?.pathKey, doneCheckboxKey);
-    assert.equal(resolvePaneVerticalTarget(replica, model, doneCheckboxKey, "up", { lane })?.pathKey, aliceKey);
+    assert.equal(resolvePaneVerticalTarget(model, aliceKey, "down", { lane })?.pathKey, doneCheckboxKey);
+    assert.equal(resolvePaneVerticalTarget(model, doneCheckboxKey, "down", { lane })?.pathKey, managerKey);
+    assert.equal(resolvePaneVerticalTarget(model, managerKey, "down", { lane })?.pathKey, noteKey);
+    assert.equal(resolvePaneVerticalTarget(model, noteKey, "up", { lane })?.pathKey, managerKey);
+    assert.equal(resolvePaneVerticalTarget(model, managerKey, "up", { lane })?.pathKey, doneCheckboxKey);
+    assert.equal(resolvePaneVerticalTarget(model, doneCheckboxKey, "up", { lane })?.pathKey, aliceKey);
 
     // Horizontal slot switching stays strictly on the same visual row (including Checkbox control).
     assert.equal(resolvePaneHorizontalSlot(model, ownerKey, "right")?.siteKey, aliceKey);
@@ -572,23 +575,23 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
     // Table column vertical navigation lands on empty placeholder control, exits top/bottom onto outer outline, and re-enters same column via sticky lane.
     const stageLane = laneOfPaneSite(model, openKey)!;
     assert.equal(
-      resolvePaneVerticalTarget(replica, model, openKey, "down", { lane: stageLane, exitTable: true })?.pathKey,
+      resolvePaneVerticalTarget(model, openKey, "down", { lane: stageLane, exitTable: true })?.pathKey,
       t2EmptyStageKey,
     );
     assert.equal(
-      resolvePaneVerticalTarget(replica, model, t2EmptyStageKey, "down", { lane: stageLane, exitTable: true })?.pathKey,
+      resolvePaneVerticalTarget(model, t2EmptyStageKey, "down", { lane: stageLane, exitTable: true })?.pathKey,
       tailKey,
     );
     assert.equal(
-      resolvePaneVerticalTarget(replica, model, tailKey, "up", { lane: stageLane, exitTable: true })?.pathKey,
+      resolvePaneVerticalTarget(model, tailKey, "up", { lane: stageLane, exitTable: true })?.pathKey,
       t2EmptyStageKey,
     );
     assert.equal(
-      resolvePaneVerticalTarget(replica, model, openKey, "up", { lane: stageLane, exitTable: true })?.pathKey,
+      resolvePaneVerticalTarget(model, openKey, "up", { lane: stageLane, exitTable: true })?.pathKey,
       gridKey,
     );
     assert.equal(
-      resolvePaneVerticalTarget(replica, model, gridKey, "down", { lane: stageLane, exitTable: true })?.pathKey,
+      resolvePaneVerticalTarget(model, gridKey, "down", { lane: stageLane, exitTable: true })?.pathKey,
       openKey,
     );
 
@@ -777,34 +780,25 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
     assert.equal(resolvePaneHorizontalSlot(model, hidden2Key, "left")?.siteKey, hidden1Key);
 
     // Vertical stepping with includeAuxSpine visits hidden-fields, child, child draft, optional-field, and root draft.
+    assert.equal(resolvePaneVerticalTarget(model, parentKey, "down", { includeAuxSpine: true })?.pathKey, hidden1Key);
+    assert.equal(resolvePaneVerticalTarget(model, hidden2Key, "down", { includeAuxSpine: true })?.pathKey, childKey);
+    assert.equal(resolvePaneVerticalTarget(model, childKey, "down", { includeAuxSpine: true })?.pathKey, childDraftKey);
     assert.equal(
-      resolvePaneVerticalTarget(replica, model, parentKey, "down", { includeAuxSpine: true })?.pathKey,
-      hidden1Key,
-    );
-    assert.equal(
-      resolvePaneVerticalTarget(replica, model, hidden2Key, "down", { includeAuxSpine: true })?.pathKey,
-      childKey,
-    );
-    assert.equal(
-      resolvePaneVerticalTarget(replica, model, childKey, "down", { includeAuxSpine: true })?.pathKey,
-      childDraftKey,
-    );
-    assert.equal(
-      resolvePaneVerticalTarget(replica, model, childDraftKey, "down", { includeAuxSpine: true })?.pathKey,
+      resolvePaneVerticalTarget(model, childDraftKey, "down", { includeAuxSpine: true })?.pathKey,
       optionalKey,
     );
     assert.equal(
-      resolvePaneVerticalTarget(replica, model, optionalKey, "down", { includeAuxSpine: true })?.pathKey,
+      resolvePaneVerticalTarget(model, optionalKey, "down", { includeAuxSpine: true })?.pathKey,
       rootDraftKey,
     );
 
     // Crossing from field-value lane onto a spine row reports crossedLane=true; staying in field-value reports false.
     const fvLane = laneOfPaneSite(model, aliceKey)!;
     assert.equal(
-      resolvePaneVerticalTarget(replica, model, aliceKey, "down", { lane: fvLane, includeAuxSpine: true })?.crossedLane,
+      resolvePaneVerticalTarget(model, aliceKey, "down", { lane: fvLane, includeAuxSpine: true })?.crossedLane,
       false,
     );
-    const crossTarget = resolvePaneVerticalTarget(replica, model, pickerKey, "down", {
+    const crossTarget = resolvePaneVerticalTarget(model, pickerKey, "down", {
       lane: fvLane,
       includeAuxSpine: true,
     });
@@ -1006,7 +1000,7 @@ describe("PaneNavigationModel unified navigation and cross-view Shift selection"
 
     // Value tag preserves field-value vertical lane and `gp` climbs Alice#tag -> Alice -> Owner.
     assert.deepEqual(laneOfPaneSite(model, alicePersonTagKey), { kind: "field-value" });
-    assert.equal(resolvePaneVerticalTarget(replica, model, alicePersonTagKey, "down")?.pathKey, openKey);
+    assert.equal(resolvePaneVerticalTarget(model, alicePersonTagKey, "down")?.pathKey, openKey);
     assert.equal(resolvePaneTreeTarget(model, alicePersonTagKey, "parent")?.pathKey, aliceKey);
     assert.equal(resolvePaneTreeTarget(model, alicePersonTagKey, "parent", 2)?.pathKey, ownerKey);
 

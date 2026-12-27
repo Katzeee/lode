@@ -188,7 +188,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       optionsRef.current.clearPinnedEditRow?.(row.pathKey);
       setSelection((cur) => applyRowFocusSelection(cur, row.pathKey));
       recordFocusedPath(row.pathKey);
-      lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, registry.getModel(), row.pathKey);
+      lastFocusAnchorRef.current = capturePaneFocusAnchor(registry.getModel(), row.pathKey);
       activatePane();
     },
     [activatePane, focusController, recordFocusedPath, registry, replica],
@@ -202,7 +202,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
       const model = registry.getModel();
       const hostKey = model.sitesByKey.get(siteKey)?.hostRowPathKey;
       if (hostKey !== undefined && model.byPathKey.has(hostKey)) {
-        lastFocusAnchorRef.current = capturePaneFocusAnchor(replica, model, hostKey);
+        lastFocusAnchorRef.current = capturePaneFocusAnchor(model, hostKey);
       }
       activatePane();
     },
@@ -212,7 +212,6 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => {
       navLaneRef.current = undefined;
       handlePaneRowMouseDown({
-        replica,
         model: registry.getModel(),
         row,
         event,

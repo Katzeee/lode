@@ -1,7 +1,7 @@
 // Purpose: Renders first-class Node picker items (bullet/hue, Supertag chips, field type metadata, optional path) inside SuggestionList, PickerPopover, and CommandPalette.
 
 import type { ReactNode } from "react";
-import { addressKey } from "@lode/core";
+import { addressKey } from "@lode/core/client";
 import { Chip, Flex, Icon, Text } from "@cairn/ui";
 import { Check } from "lucide-react";
 import { fieldDataTypeIcon } from "./field-helpers.ts";

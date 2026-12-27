@@ -1,13 +1,6 @@
 // Purpose: Declares field configuration, tuple layout, discoverability, field conversion, and LiveSearch conversion/query-builder commands.
 
-import {
-  becomeTuple,
-  convertToPlainNode,
-  convertToSearch,
-  makeFieldDiscoverable,
-  setTupleVertical,
-  type NodeAddress,
-} from "@lode/core";
+import { addressKey, type NodeAddress } from "@lode/core/client";
 import { Columns2, FileText, Rows2, Search, SlidersHorizontal, Upload } from "lucide-react";
 import { canTriggerBecomeTuple } from "../field-helpers.ts";
 import { todayIsoDate } from "../journal-format.ts";
@@ -28,7 +21,7 @@ function fieldDefinitionForContext(ctx: CommandContext): NodeAddress | undefined
     return undefined;
   }
   const node = singleTargetNode(ctx);
-  return node !== undefined && ctx.replica.readNodeHeader(node).isFieldDefinition ? node : undefined;
+  return node !== undefined && ctx.meta?.headers[addressKey(node)]?.isFieldDefinition ? node : undefined;
 }
 
 function searchTargetForContext(ctx: CommandContext): NodeAddress | undefined {
@@ -43,7 +36,15 @@ function searchTargetForContext(ctx: CommandContext): NodeAddress | undefined {
     return undefined;
   }
   const node = singleTargetNode(ctx);
-  return node !== undefined && ctx.replica.readNodeHeader(node).kind === "search" ? node : undefined;
+  return node !== undefined && ctx.meta?.headers[addressKey(node)]?.kind === "search" ? node : undefined;
+}
+
+function isRowTupleVertical(ctx: CommandContext): boolean {
+  if (ctx.meta?.isTupleVertical !== undefined) {
+    return ctx.meta.isTupleVertical;
+  }
+  const row = singleOutlineRow(ctx);
+  return row !== undefined && row.line.kind === "tuple" && !row.isHorizontalTuple;
 }
 
 function canConvertRowToSearch(ctx: CommandContext): boolean {
@@ -85,22 +86,18 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     id: "field.toggleVertical",
     group: "fields",
     placements: ["command-line"],
-    iconFor: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return row !== undefined && ctx.replica.isTupleVertical(row.line.node) ? Columns2 : Rows2;
-    },
-    label: (ctx) => {
-      const row = singleOutlineRow(ctx);
-      return row !== undefined && ctx.replica.isTupleVertical(row.line.node)
-        ? "field.displayHorizontally"
-        : "field.displayVertically";
-    },
+    iconFor: (ctx) => (isRowTupleVertical(ctx) ? Columns2 : Rows2),
+    label: (ctx) => (isRowTupleVertical(ctx) ? "field.displayHorizontally" : "field.displayVertically"),
     when: (ctx) => ctx.target.nodes?.editable === true && singleOutlineRow(ctx)?.line.kind === "tuple",
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const row = singleOutlineRow(ctx);
       if (row !== undefined && row.line.kind === "tuple") {
-        ctx.replica.execute(setTupleVertical, row.line.node, !ctx.replica.isTupleVertical(row.line.node));
+        void ctx.replica.dispatch({
+          kind: "setTupleVertical",
+          tupleAddress: row.line.node,
+          vertical: !isRowTupleVertical(ctx),
+        });
       }
     },
   },
@@ -112,13 +109,13 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     label: () => "field.makeDiscoverable",
     when: (ctx) => {
       const def = fieldDefinitionForContext(ctx);
-      return def !== undefined && ctx.replica.readNodeHeader(def).canMakeDiscoverable;
+      return def !== undefined && ctx.meta?.headers[addressKey(def)]?.canMakeDiscoverable === true;
     },
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const def = fieldDefinitionForContext(ctx);
       if (def !== undefined) {
-        ctx.replica.execute(makeFieldDiscoverable, def);
+        void ctx.replica.dispatch({ kind: "makeFieldDiscoverable", fieldAddress: def });
       }
     },
   },
@@ -144,16 +141,19 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
       if (rc === undefined || row === undefined) {
         return;
       }
-      const converted = ctx.replica.execute(
-        becomeTuple,
-        { parent: row.line.parent, node: row.line.node },
-        { name: "" },
-        "",
-        todayIsoDate(),
-      );
-      if (converted !== undefined) {
-        rc.restoreCaret(converted, { start: 0, end: 0 }, row.pathKey);
-      }
+      void ctx.replica
+        .dispatch({
+          kind: "becomeTuple",
+          line: { parent: row.line.parent, node: row.line.node },
+          field: { name: "" },
+          initialValue: "",
+          todayIso: todayIsoDate(),
+        })
+        .then((converted) => {
+          if (converted !== undefined) {
+            rc.restoreCaret(converted.tuple, { start: 0, end: 0 }, row.pathKey);
+          }
+        });
     },
   },
   {
@@ -170,16 +170,19 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
       if (rc === undefined || row === undefined) {
         return;
       }
-      const converted = ctx.replica.execute(
-        convertToSearch,
-        { parent: row.line.parent, node: row.line.node },
-        [],
-        ctx.t("liveSearch.untitled"),
-      );
-      if (converted !== undefined) {
-        ctx.target.expandable?.setExpanded(true);
-        rc.openQueryEditor?.(row.pathKey);
-      }
+      void ctx.replica
+        .dispatch({
+          kind: "convertToSearch",
+          line: { parent: row.line.parent, node: row.line.node },
+          clauses: [],
+          untitledName: ctx.t("liveSearch.untitled"),
+        })
+        .then((converted) => {
+          if (converted !== undefined) {
+            ctx.target.expandable?.setExpanded(true);
+            rc.openQueryEditor?.(row.pathKey);
+          }
+        });
     },
   },
   {
@@ -203,7 +206,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const target = searchTargetForContext(ctx);
       if (target !== undefined) {
-        ctx.replica.execute(convertToPlainNode, target);
+        void ctx.replica.dispatch({ kind: "convertToPlainNode", node: target });
       }
     },
   },

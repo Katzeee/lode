@@ -3,7 +3,6 @@
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
-  Workspace,
   addTag,
   completeInlineMention,
   create,
@@ -12,17 +11,27 @@ import {
   insertReference,
   setViewType,
   type NodeAddress,
+  type Workspace,
 } from "@lode/core";
+import { executeEditorQuery } from "@lode/daemon/editor-runtime";
 import { createTranslator } from "../../i18n/index.ts";
 import { recordCommandUse, resetCommandFrecency } from "../command-frecency.ts";
-import { viewAccountFor } from "../node-view-helpers.ts";
+import type { EditorWorkspace } from "../editor-workspace.ts";
+import { LOCAL_VIEW_ACCOUNT } from "../node-view-helpers.ts";
 import { distinctRowNodes } from "../outline-selection.ts";
+import { createTestEditorWorkspace } from "../test-editor-transport.ts";
 import type { ViewToolbarController, ViewToolbarPanel } from "../view-toolbar-controller.ts";
-import { buildOutlineTree, plainText, type TreeRow } from "../workspace-helpers.ts";
+import { plainText, type TreeRow } from "../workspace-helpers.ts";
 import { createPinFor } from "./pin.ts";
 import { executeRegistryCommand, resolveCommandLineItems, resolveMenuGroups } from "./registry.ts";
 import { buildPageHeaderTarget, buildSidebarNodeTarget } from "./targets.ts";
-import { GLOBAL_COMMAND_TARGET, type CommandContext, type CommandTarget, type CommandViewContext } from "./types.ts";
+import {
+  buildCommandTargetMetaQuery,
+  GLOBAL_COMMAND_TARGET,
+  type CommandContext,
+  type CommandTarget,
+  type CommandViewContext,
+} from "./types.ts";
 
 function fakeToolbarController(): {
   controller: ViewToolbarController;
@@ -63,13 +72,17 @@ function fakeToolbarController(): {
   };
 }
 
-function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}): CommandContext {
+function makeContext(
+  workspace: Workspace,
+  editor: EditorWorkspace,
+  overrides: Partial<CommandContext> = {},
+): CommandContext {
   const { controller } = fakeToolbarController();
-  return {
-    replica,
+  const base: CommandContext = {
+    replica: editor,
     closing: false,
     target: GLOBAL_COMMAND_TARGET,
-    pinFor: createPinFor(replica),
+    pinFor: createPinFor(editor, workspace.readNavigation("pinned")),
     toolbar: controller,
     ui: {
       openNode: () => {},
@@ -89,11 +102,16 @@ function makeContext(replica: Workspace, overrides: Partial<CommandContext> = {}
       openAlias: () => {},
       openCreateSupertag: () => {},
       copyReference: () => {},
-      history: (action) => (action === "undo" ? replica.undo() : replica.redo()),
+      history: (action) => void (action === "undo" ? editor.undo() : editor.redo()),
     },
     t: createTranslator("en"),
     ...overrides,
   };
+  if (base.meta !== undefined) {
+    return base;
+  }
+  const q = buildCommandTargetMetaQuery(base);
+  return q === undefined ? base : { ...base, meta: executeEditorQuery(workspace, q) };
 }
 
 function makeRowTarget(
@@ -125,8 +143,8 @@ function makeRowTarget(
   };
 }
 
-test("single command registration drives row-menu, header-menu, and Cmd+K Command Line consistently", () => {
-  const replica = Workspace.create(1n, { name: "RegistryTest" });
+test("single command registration drives row-menu, header-menu, and Cmd+K Command Line consistently", async () => {
+  const { workspace: replica, editor, buildTree, flush, close } = createTestEditorWorkspace("RegistryTest");
   try {
     const a = replica.execute(create, replica.system.home)!;
     replica.execute(editText, a, [{ insert: "Alpha" }]);
@@ -135,16 +153,16 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
     const tagId = replica.execute(createSupertag, "Task");
     replica.execute(addTag, [a, b], tagId);
 
-    const { visible } = buildOutlineTree(replica, replica.system.home, new Map());
+    const { visible } = buildTree(replica.system.home);
     const addedTagHosts: NodeAddress[][] = [];
 
-    const multiCtx = makeContext(replica, {
+    const multiCtx = makeContext(replica, editor, {
       target: makeRowTarget(replica.system.home, visible, {
         deletable: { count: visible.length, delete: () => {} },
         selection: { selectedCount: visible.length, selectAll: () => {}, clearSelection: () => {} },
       }),
       ui: {
-        ...makeContext(replica).ui,
+        ...makeContext(replica, editor).ui,
         openAddTag: (hosts) => addedTagHosts.push([...hosts]),
       },
     });
@@ -160,7 +178,7 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
     strictEqual(rowMenuIds.includes("nav.togglePin"), false);
 
     // Single-row context menu keeps the focused core set (View as, Show/Hide view toolbar, Copy/Paste reference, Pin, Delete).
-    const singleCtx = makeContext(replica, {
+    const singleCtx = makeContext(replica, editor, {
       target: makeRowTarget(replica.system.home, [visible[0]!], {
         pasteable: { paste: () => {} },
         deletable: { count: 1, delete: () => {} },
@@ -180,7 +198,7 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
 
     // Debug commands follow the reference system ("Debug node"/"Debug supertag"/"Debug tuple") in Command Line only.
     const inspected: NodeAddress[] = [];
-    const debugCtx = makeContext(replica, {
+    const debugCtx = makeContext(replica, editor, {
       target: singleCtx.target,
       ui: {
         ...singleCtx.ui,
@@ -202,6 +220,7 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
     const removeHits = resolveCommandLineItems(multiCtx, "remove #task");
     ok(removeHits.length >= 1);
     removeHits[0]!.run();
+    await flush();
     deepStrictEqual(
       [a, b].map((n) => replica.readNodeHeader(n).tags.length),
       [0, 0],
@@ -212,12 +231,12 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
       [1, 1],
     );
   } finally {
-    replica.close();
+    close();
   }
 });
 
-test("view commands drive ViewToolbarController and switch Outline/Table from both header-menu and Command Line", () => {
-  const replica = Workspace.create(1n, { name: "ViewCommandsTest" });
+test("view commands drive ViewToolbarController and switch Outline/Table from both header-menu and Command Line", async () => {
+  const { workspace: replica, editor, flush, close } = createTestEditorWorkspace("ViewCommandsTest");
   try {
     const folder = replica.execute(create, replica.system.home)!;
     replica.execute(editText, folder, [{ insert: "Projects" }]);
@@ -225,11 +244,11 @@ test("view commands drive ViewToolbarController and switch Outline/Table from bo
     const buildView = (): CommandViewContext => ({
       address: folder,
       viewKey: `page:${folder}`,
-      view: replica.readNodeView(folder, viewAccountFor(replica)),
+      view: replica.readNodeView(folder, LOCAL_VIEW_ACCOUNT),
       candidateFields: [],
     });
 
-    const ctx = makeContext(replica, {
+    const ctx = makeContext(replica, editor, {
       target: buildPageHeaderTarget({ node: folder, title: "Projects", offersChildInput: true }),
       view: buildView(),
       toolbar: tb.controller,
@@ -250,9 +269,10 @@ test("view commands drive ViewToolbarController and switch Outline/Table from bo
     const tableCmd = resolveCommandLineItems(ctx, "view as table")[0];
     ok(tableCmd !== undefined);
     tableCmd.run();
-    strictEqual(replica.readNodeView(folder, viewAccountFor(replica)).config.viewType, "table");
+    await flush();
+    strictEqual(replica.readNodeView(folder, LOCAL_VIEW_ACCOUNT).config.viewType, "table");
 
-    const tableCtx = makeContext(replica, {
+    const tableCtx = makeContext(replica, editor, {
       target: ctx.target,
       view: buildView(),
       toolbar: tb.controller,
@@ -261,26 +281,26 @@ test("view commands drive ViewToolbarController and switch Outline/Table from bo
     strictEqual(tb.openedPanels.at(-1)?.panel, "columns");
     strictEqual(typeof setViewType, "function");
   } finally {
-    replica.close();
+    close();
   }
 });
 
-test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing-capability guards stay strictly aligned", () => {
-  const replica = Workspace.create(1n, { name: "RegistryCoverageTest" });
+test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing-capability guards stay strictly aligned", async () => {
+  const { workspace: replica, editor, buildTree, flush, close } = createTestEditorWorkspace("RegistryCoverageTest");
   try {
     const tag = replica.execute(createSupertag, "Project");
     const tabA = replica.execute(create, replica.system.home)!;
     const item = replica.execute(create, replica.system.home)!;
     replica.execute(editText, item, [{ insert: "Alpha" }]);
     const item2 = replica.execute(create, replica.system.home)!;
-    const { visible } = buildOutlineTree(replica, replica.system.home, new Map());
+    const { visible } = buildTree(replica.system.home);
 
-    const homepageCtx = makeContext(replica, {
+    const homepageCtx = makeContext(replica, editor, {
       target: buildPageHeaderTarget({ node: tag, title: "Project" }),
       view: {
         address: tabA,
         viewKey: `tab:${tabA}`,
-        view: replica.readNodeView(tabA, viewAccountFor(replica)),
+        view: replica.readNodeView(tabA, LOCAL_VIEW_ACCOUNT),
         candidateFields: [],
         homepage: {
           supertag: tag,
@@ -305,9 +325,9 @@ test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing
     // Sidebar capability target exposes sidebar-menu actions, executes delete cleanly, and hides outline-only commands.
     let openedSidebar = 0;
     const sidebarRow = replica.readSidebarRows(replica.system.home).find((r) => r.node === item)!;
-    const sidebarCtx = makeContext(replica, {
+    const sidebarCtx = makeContext(replica, editor, {
       target: buildSidebarNodeTarget({
-        replica,
+        replica: editor,
         node: item,
         label: "Alpha",
         row: sidebarRow,
@@ -325,6 +345,7 @@ test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing
     strictEqual(executeRegistryCommand("done.toggleShowCheckbox", sidebarCtx), false);
     strictEqual(executeRegistryCommand("outline.indent", sidebarCtx), false);
     strictEqual(executeRegistryCommand("outline.deleteNode", sidebarCtx), true);
+    await flush();
     strictEqual(
       replica.readOutline(replica.system.home).rows.some((r) => r.node === item),
       false,
@@ -334,7 +355,7 @@ test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing
     // outline.escape selects the focused row when nothing is selected, and clears selection when active.
     const selected: string[] = [];
     let cleared = 0;
-    const focusedCtx = makeContext(replica, {
+    const focusedCtx = makeContext(replica, editor, {
       target: makeRowTarget(replica.system.home, [visible[0]!], {
         selection: {
           selectedCount: 0,
@@ -349,7 +370,7 @@ test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing
     strictEqual(executeRegistryCommand("outline.escape", focusedCtx), true);
     deepStrictEqual(selected, [visible[0]!.pathKey]);
 
-    const activeSelCtx = makeContext(replica, {
+    const activeSelCtx = makeContext(replica, editor, {
       target: makeRowTarget(replica.system.home, [visible[0]!], {
         selection: {
           selectedCount: 1,
@@ -364,7 +385,7 @@ test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing
     strictEqual(cleared, 1);
 
     // Without treeEdit / deletable / pasteable / queryEditor capabilities, commands neither appear nor execute silently.
-    const readOnlyCtx = makeContext(replica, {
+    const readOnlyCtx = makeContext(replica, editor, {
       target: makeRowTarget(replica.system.trash, [visible[1]!], { isTrashRoot: true }),
     });
     strictEqual(executeRegistryCommand("outline.indent", readOnlyCtx), false);
@@ -373,12 +394,12 @@ test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing
     strictEqual(executeRegistryCommand("search.toggleQueryEditor", readOnlyCtx), false);
     strictEqual(typeof item2, "string");
   } finally {
-    replica.close();
+    close();
   }
 });
 
-test("done commands include explicitly selected child rows, openLine forwards triggering context, and child-row view commands target the child path instead of the outer page", () => {
-  const replica = Workspace.create(1n, { name: "PathScopedCommandsTest" });
+test("done commands include explicitly selected child rows, openLine forwards triggering context, and child-row view commands target the child path instead of the outer page", async () => {
+  const { workspace: replica, editor, buildTree, flush, close } = createTestEditorWorkspace("PathScopedCommandsTest");
   try {
     const parent = replica.execute(create, replica.system.home)!;
     replica.execute(editText, parent, [{ insert: "Parent" }]);
@@ -386,14 +407,15 @@ test("done commands include explicitly selected child rows, openLine forwards tr
     replica.execute(editText, child, [{ insert: "Child" }]);
 
     const expandedPaths = new Map([[`${replica.system.home}/${parent}`, true]]);
-    const { visible } = buildOutlineTree(replica, replica.system.home, expandedPaths);
+    const { visible } = buildTree(replica.system.home, { expanded: expandedPaths });
     const [rowParent, rowChild] = visible;
     ok(rowParent !== undefined && rowChild !== undefined);
 
-    const parentChildCtx = makeContext(replica, {
+    const parentChildCtx = makeContext(replica, editor, {
       target: makeRowTarget(replica.system.home, [rowParent, rowChild]),
     });
     strictEqual(executeRegistryCommand("outline.cycleDone", parentChildCtx), true);
+    await flush();
     deepStrictEqual(
       [parent, child].map((n) => replica.readDoneState(n).showCheckbox),
       [true, true],
@@ -404,14 +426,14 @@ test("done commands include explicitly selected child rows, openLine forwards tr
     const pageView: CommandViewContext = {
       address: replica.system.home,
       viewKey: `page:${replica.system.home}`,
-      view: replica.readNodeView(replica.system.home, viewAccountFor(replica)),
+      view: replica.readNodeView(replica.system.home, LOCAL_VIEW_ACCOUNT),
       candidateFields: [],
     };
-    const headerCtx = makeContext(replica, {
+    const headerCtx = makeContext(replica, editor, {
       target: headerTarget,
       view: pageView,
       ui: {
-        ...makeContext(replica).ui,
+        ...makeContext(replica, editor).ui,
         openCommandLine: (t, v) => openedArgs.push([t, v]),
       },
     });
@@ -420,7 +442,7 @@ test("done commands include explicitly selected child rows, openLine forwards tr
 
     const tb = fakeToolbarController();
     const expanded: { pathKey: string; open: boolean }[] = [];
-    const childRowCtx = makeContext(replica, {
+    const childRowCtx = makeContext(replica, editor, {
       target: makeRowTarget(replica.system.home, [rowParent], {
         expandable: {
           canExpand: rowParent.canExpand,
@@ -434,7 +456,7 @@ test("done commands include explicitly selected child rows, openLine forwards tr
     deepStrictEqual(expanded, [{ pathKey: rowParent.pathKey, open: true }]);
     deepStrictEqual(tb.openedPanels, [{ key: `${replica.id}:${rowParent.pathKey}`, panel: "sort" }]);
 
-    const fieldHeaderCtx = makeContext(replica, {
+    const fieldHeaderCtx = makeContext(replica, editor, {
       target: buildPageHeaderTarget({ node: child, title: "Untitled" }),
       view: undefined,
     });
@@ -445,9 +467,9 @@ test("done commands include explicitly selected child rows, openLine forwards tr
 
     // Region focus commands execute cleanly from Command Line.
     const regionCalls: string[] = [];
-    const navCtx = makeContext(replica, {
+    const navCtx = makeContext(replica, editor, {
       ui: {
-        ...makeContext(replica).ui,
+        ...makeContext(replica, editor).ui,
         focusSidebar: () => {
           regionCalls.push("sidebar");
           return true;
@@ -467,12 +489,12 @@ test("done commands include explicitly selected child rows, openLine forwards tr
     ok(executeRegistryCommand("nav.focusNextRegion", navCtx));
     deepStrictEqual(regionCalls, ["sidebar", "main", "next"]);
   } finally {
-    replica.close();
+    close();
   }
 });
 
-test("Command Line indexes all locales automatically, highlights matches, renders secondary/synonym aliases, and keeps unlink strictly on inline mention unlinking", () => {
-  const replica = Workspace.create(1n, { name: "CrossLocaleCmdTest" });
+test("Command Line indexes all locales automatically, highlights matches, renders secondary/synonym aliases, and keeps unlink strictly on inline mention unlinking", async () => {
+  const { workspace: replica, editor, buildTree, flush, close } = createTestEditorWorkspace("CrossLocaleCmdTest");
   resetCommandFrecency();
   try {
     const { home } = replica.system;
@@ -493,13 +515,13 @@ test("Command Line indexes all locales automatically, highlights matches, render
     const refParent = replica.execute(create, home)!;
     replica.execute(insertReference, { workspace: replica.id, node: host }, { kind: "insert", parent: refParent });
 
-    const { visible } = buildOutlineTree(replica, home, new Map());
+    const { visible } = buildTree(home);
     const hostRow = visible.find((row) => row.line.node === host)!;
-    const { visible: refVisible } = buildOutlineTree(replica, refParent, new Map());
+    const { visible: refVisible } = buildTree(refParent);
     const refRow = refVisible[0]!;
 
     // 1. Cross-locale search: zh-CN UI searching English `delete` shows `删除节点 (Delete node)` with highlighted alias.
-    const zhCtx = makeContext(replica, {
+    const zhCtx = makeContext(replica, editor, {
       t: createTranslator("zh-CN"),
       target: makeRowTarget(home, [hostRow], { deletable: { count: 1, delete: () => {} } }),
     });
@@ -516,7 +538,7 @@ test("Command Line indexes all locales automatically, highlights matches, render
     strictEqual(zhTrash.matchedAlias?.text, "trash");
 
     // 3. Chinese pinyin initials (`scjd` -> `删除节点`) work even when active UI is English!
-    const enCtx = makeContext(replica, {
+    const enCtx = makeContext(replica, editor, {
       t: createTranslator("en"),
       target: makeRowTarget(home, [hostRow], { deletable: { count: 1, delete: () => {} } }),
     });
@@ -531,7 +553,7 @@ test("Command Line indexes all locales automatically, highlights matches, render
         [refRow, true],
       ] as const) {
         let deleted = false;
-        const ctx = makeContext(replica, {
+        const ctx = makeContext(replica, editor, {
           t: createTranslator(locale),
           target: makeRowTarget(isReference ? refParent : home, [row], {
             deletable: {
@@ -557,6 +579,7 @@ test("Command Line indexes all locales automatically, highlights matches, render
         );
         if (locale === "zh-CN" && !isReference) {
           hits[0]!.run();
+          await flush();
           strictEqual(deleted, false);
           strictEqual(plainText(replica.readNodeHeader(host).name), "Meet Alice tomorrow");
           ok(replica.undo());
@@ -566,7 +589,7 @@ test("Command Line indexes all locales automatically, highlights matches, render
 
     // 5. Frecency promotes habitual commands within the same match tier using stable keys without overriding exact hits.
     const now = 1_700_000_000_000;
-    const baseCtx = makeContext(replica, { t: createTranslator("en") });
+    const baseCtx = makeContext(replica, editor, { t: createTranslator("en") });
     const before = resolveCommandLineItems(baseCtx, "focus", now);
     ok(before.length >= 2);
     const second = before[1]!;
@@ -576,6 +599,6 @@ test("Command Line indexes all locales automatically, highlights matches, render
     strictEqual(after[0]!.id, second.id);
   } finally {
     resetCommandFrecency();
-    replica.close();
+    close();
   }
 });

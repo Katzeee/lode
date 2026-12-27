@@ -1,7 +1,7 @@
 // Purpose: Constructs the ProseMirror EditorView instance and wires DOM events, IME composition, and CRDT commit transactions for LineEditor.
 
 import type { RefObject } from "react";
-import type { OutlineNameRun } from "@lode/core";
+import type { OutlineNameRun } from "@lode/core/client";
 import { EditorState } from "prosemirror-state";
 import { EditorView } from "prosemirror-view";
 import {

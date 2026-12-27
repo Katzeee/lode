@@ -1,7 +1,6 @@
 // Purpose: Hosts the single capture-phase desktop window keydown & copy dispatcher over ConditionalKeymap, FocusScopeRegistry, and DesktopVimHost.
 
 import { useEffect, useMemo } from "react";
-import type { Workspace } from "@lode/core";
 import { KeymapDispatcher, type FocusScopeRegistry } from "@cairn/input";
 import type { ResolvedScopeCommandTarget, SurfaceScopeData } from "./command-host-types.ts";
 import { executeRegistryCommand, isRegistryCommandId } from "./commands/registry.ts";
@@ -12,6 +11,7 @@ import {
   type CommandViewContext,
 } from "./commands/types.ts";
 import { dispatchDesktopKeyDown, type ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { currentPlatform, type DesktopActionId } from "./keybindings.ts";
 import { useActiveDesktopKeymap } from "./user-keybindings.ts";
 import type { DesktopVimHost } from "./vim-host.ts";
@@ -52,7 +52,7 @@ export function isInteractiveControlTarget(target: FocusTargetLike | null): bool
 
 type Options = Readonly<{
   sessions: WorkspaceSessions | undefined;
-  activeWorkspace: Workspace | undefined;
+  activeWorkspace: EditorWorkspace | undefined;
   closing: boolean;
   anyModalOpen: boolean;
   scopeRegistry: FocusScopeRegistry<SurfaceScopeData>;
@@ -61,7 +61,7 @@ type Options = Readonly<{
   resolveActiveCommandTarget: () => ResolvedScopeCommandTarget;
   buildContext: (
     target: CommandTarget,
-    replicaOverride?: Workspace,
+    replicaOverride?: EditorWorkspace,
     viewOverride?: CommandViewContext,
   ) => CommandContext;
   onToggleCommandLine: () => void;

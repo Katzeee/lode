@@ -1,7 +1,8 @@
 // Purpose: Controls per-view toolbar visibility and popover panels so menus, Command Line, and NodeViewToolbar stay in sync.
 
 import { useCallback, useMemo, useState } from "react";
-import type { EffectiveNodeView, NodeAddress, Workspace } from "@lode/core";
+import type { EffectiveNodeView, NodeAddress } from "@lode/core/client";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 
 export type ViewToolbarPanel = "filter" | "sort" | "columns";
 
@@ -19,7 +20,7 @@ export type ViewToolbarController = Readonly<{
   setPanelOpen: (viewKey: string, panel: ViewToolbarPanel, open: boolean) => void;
 }>;
 
-export function viewToolbarKey(replica: Workspace, scopeKey: string): string {
+export function viewToolbarKey(replica: EditorWorkspace, scopeKey: string): string {
   return `${replica.id}:${scopeKey}`;
 }
 
@@ -29,7 +30,7 @@ export function viewToolbarKey(replica: Workspace, scopeKey: string): string {
  * `isViewToolbarVisible`).
  */
 export function defaultViewToolbarVisible(
-  _replica: Workspace,
+  _replica: EditorWorkspace,
   _address: NodeAddress,
   _view: EffectiveNodeView,
 ): boolean {

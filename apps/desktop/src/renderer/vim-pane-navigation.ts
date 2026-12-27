@@ -117,7 +117,7 @@ export function runPaneVerticalStepMove(
   let fallbackKey: string | undefined;
   let crossedLane = false;
   for (let step = 0; step < steps; step++) {
-    const target = resolvePaneVerticalTarget(cb.env.replica, model, cursor, direction, {
+    const target = resolvePaneVerticalTarget(model, cursor, direction, {
       lane: activeLane,
       exitTable: true,
       includeAuxSpine: true,

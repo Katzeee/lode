@@ -1,16 +1,12 @@
-// Purpose: Lazily loads the offline Kuromoji IPADIC dictionary in the renderer on mount or first Han edit, notifying open pickers reactively.
+// Purpose: Lazily loads the offline Kuromoji IPADIC dictionary in the renderer for Command Line and local picker scoring without scanning workspace CRDTs.
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import {
   clearSearchExpansionCache,
-  containsHan,
   hasJapaneseKanjiReader,
   loadKuromojiKanjiReader,
   registerJapaneseKanjiReader,
-  type Workspace,
-} from "@lode/core";
-import { plainText } from "./workspace-helpers.ts";
-import type { WorkspaceSessions } from "./workspace-sessions.ts";
+} from "@lode/core/text-search";
 
 let pendingBrowserLoad: Promise<boolean> | undefined;
 let loadedBrowserReader: Parameters<typeof registerJapaneseKanjiReader>[0];
@@ -40,16 +36,6 @@ export function useJapaneseReaderRevision(): number {
   return useSyncExternalStore(subscribeJapaneseReader, readJapaneseReaderRevision, readJapaneseReaderRevision);
 }
 
-/** Whether `workspace` currently contains any indexed node with Han characters. */
-export function workspaceHasHanText(workspace: Workspace): boolean {
-  for (const node of workspace.searchIndexNodes()) {
-    if (containsHan(plainText(workspace.readNodeHeader(node).name))) {
-      return true;
-    }
-  }
-  return false;
-}
-
 async function decompressIfGzip(bytes: Uint8Array): Promise<ArrayBuffer> {
   if (bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b && typeof DecompressionStream === "function") {
     const stream = new Blob([bytes.slice()]).stream().pipeThrough(new DecompressionStream("gzip"));
@@ -58,10 +44,7 @@ async function decompressIfGzip(bytes: Uint8Array): Promise<ArrayBuffer> {
   return bytes.slice().buffer;
 }
 
-/**
- * Loads the offline IPADIC dictionary from `./kuromoji-dict/` in the renderer and registers the
- * synchronous Kanji reader on `@lode/core` so Command Line and local picker fallbacks match Daemon.
- */
+/** Loads the offline IPADIC dictionary from `./kuromoji-dict/` on demand for local UI command/option search. */
 export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
   if (hasJapaneseKanjiReader()) {
     return true;
@@ -104,61 +87,4 @@ export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
     });
   pendingBrowserLoad = load;
   return load;
-}
-
-/**
- * Watches mounted workspaces and triggers lazy IPADIC loading as soon as Han text exists at mount
- * or is introduced by a live edit, detaching all listeners once loading begins.
- */
-export function watchWorkspacesForHanText(
-  workspaces: readonly Workspace[],
-  triggerLoad: () => Promise<boolean> = ensureBrowserJapaneseKanjiReader,
-): () => void {
-  if (hasJapaneseKanjiReader() || workspaces.length === 0) {
-    return () => {};
-  }
-  for (const workspace of workspaces) {
-    if (workspaceHasHanText(workspace)) {
-      void triggerLoad();
-      return () => {};
-    }
-  }
-  let stopped = false;
-  const stops: (() => void)[] = [];
-  const stopAll = () => {
-    if (stopped) {
-      return;
-    }
-    stopped = true;
-    for (const stop of stops) {
-      stop();
-    }
-  };
-  for (const workspace of workspaces) {
-    const stop = workspace.subscribeChanges((changes) => {
-      if (stopped || hasJapaneseKanjiReader()) {
-        stopAll();
-        return;
-      }
-      for (const node of changes.keys()) {
-        if (containsHan(plainText(workspace.readNodeHeader(node).name))) {
-          stopAll();
-          void triggerLoad();
-          return;
-        }
-      }
-    });
-    stops.push(stop);
-  }
-  return stopAll;
-}
-
-/** React hook attaching `watchWorkspacesForHanText` across all currently mounted workspaces. */
-export function useWarmJapaneseReader(sessions: WorkspaceSessions | undefined, spaceRevision: number): void {
-  useEffect(() => {
-    if (sessions === undefined || hasJapaneseKanjiReader()) {
-      return;
-    }
-    return watchWorkspacesForHanText([...sessions.space.workspaces()]);
-  }, [sessions, spaceRevision]);
 }

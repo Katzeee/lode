@@ -15,7 +15,7 @@ import { canTag, offersConvertToSupertag, offersTagging } from "../operations/ta
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { namedAssociationAt } from "../projection/holders.ts";
 import { lineTextTarget, outlineName, type OutlineNameRun } from "../projection/line-text.ts";
-import { outlineLines, type OutlineLine } from "../projection/outline.ts";
+import { hasOutlineLines, outlineLines, type OutlineLine } from "../projection/outline.ts";
 import { childrenOf, definitionAt, inlineAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { isRetiredProjection, resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt, tagBadgesAt } from "../projection/tag-reads.ts";
@@ -140,7 +140,7 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
     return {
       ...line,
       ...readHeader(graph, target, label, definition, canEditOutlineLineText(graph, line)),
-      hasChildren: outlineLines(graph, target).length > 0 || hasValueInput(graph, target),
+      hasChildren: hasOutlineLines(graph, target) || hasValueInput(graph, target),
       canBecomeTuple: canBecomeTupleRow(graph, node, target),
       offersChildInput: offersChildInput(graph, target),
       canDelete: canDeleteOutlineLine(graph, target, node),

@@ -1,14 +1,5 @@
-// Purpose: Executes atomic, single-step CRDT Vim item mutations (delete, change, yank, open row, join, paste) for any Pane surface.
+// Purpose: Executes atomic, single-step daemon Vim item mutations (delete, change, yank, paste) for any Pane surface.
 
-import {
-  create,
-  createWithText,
-  deleteOccurrences,
-  editLineText,
-  pasteOutlineRows,
-  type NodeAddress,
-  type Workspace,
-} from "@lode/core";
 import { DEFAULT_VIM_REGISTER, type VimController, type VimExecutionOutcome } from "@cairn/input/vim";
 import { clearSelection, hasSelection } from "./outline-selection.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
@@ -27,18 +18,7 @@ import {
   type VimOuterItemAction,
   type VimOuterPasteAction,
 } from "./vim-surface.ts";
-import { extendPath, pathKeyOf, runsTextLength, stableAddressKey } from "./workspace-helpers.ts";
-
-function createTextLineInScope(
-  scope: Parameters<Parameters<Workspace["execute"]>[0]>[0],
-  parent: NodeAddress,
-  text: string,
-  position?: number,
-): NodeAddress | undefined {
-  return text.length > 0
-    ? createWithText(scope, parent, [{ insert: text }], position)
-    : create(scope, parent, position);
-}
+import { extendPath, pathKeyOf, runsTextLength } from "./workspace-helpers.ts";
 
 export function runPaneItemOperator(
   env: PaneVimAdapterEnv,
@@ -52,9 +32,8 @@ export function runPaneItemOperator(
   const model = env.getModel();
   const resolved =
     action.type === "item-operator"
-      ? { rows: resolveRowsForItemOperator(env.replica, model, focusedKey, action), visualLineCount: undefined }
+      ? { rows: resolveRowsForItemOperator(model, focusedKey, action), visualLineCount: undefined }
       : resolveRowsForVisualAction(
-          env.replica,
           model,
           env.getSelection(),
           focusedKey,
@@ -73,7 +52,7 @@ export function runPaneItemOperator(
   if (action.operator === "yank") {
     controller.writeRegister(
       action.register,
-      { kind: "items", payload: toRegisterPayload(env.replica, topLevel) },
+      { kind: "items", payload: toRegisterPayload(env.replica.id, topLevel) },
       "yank",
     );
     if (hasSelection(env.getSelection())) {
@@ -89,22 +68,21 @@ export function runPaneItemOperator(
     if (deletable.length === 0) {
       return { applied: false };
     }
-    const payload = toRegisterPayload(env.replica, deletable);
-    const landing = resolvePostDeleteTarget(env.replica, model, deletable);
-    if (
-      !env.replica.execute(
-        deleteOccurrences,
-        deletable.map((row) => row.line),
-      )
-    ) {
-      return { applied: false };
-    }
+    const payload = toRegisterPayload(env.replica.id, deletable);
+    const landing = resolvePostDeleteTarget(model, deletable);
     controller.writeRegister(action.register, { kind: "items", payload }, "delete");
     env.setSelection(clearSelection(env.getSelection()));
-    if (landing !== undefined) {
-      env.setFocusedPathKey(landing.pathKey);
-      env.directFocus(landing.line.node, 0, undefined, landing.pathKey);
-    }
+    void env.replica
+      .dispatch({
+        kind: "deleteOccurrences",
+        lines: deletable.map((row) => ({ parent: row.line.parent, node: row.line.node })),
+      })
+      .then((deleted) => {
+        if (deleted && landing !== undefined) {
+          env.setFocusedPathKey(landing.pathKey);
+          env.directFocus(landing.line.node, 0, undefined, landing.pathKey);
+        }
+      });
     return finish();
   }
   if (action.operator === "change") {
@@ -113,31 +91,9 @@ export function runPaneItemOperator(
       return { applied: false };
     }
     const extras = topLevel.slice(1).filter((row) => row.line.canDelete);
-    const payload = toRegisterPayload(env.replica, topLevel);
+    const payload = toRegisterPayload(env.replica.id, topLevel);
     const currentLen = runsTextLength(primary.line.name);
     const replacement = action.replayText ?? "";
-    const changed = env.replica.execute((scope) => {
-      let mutated =
-        extras.length > 0 &&
-        deleteOccurrences(
-          scope,
-          extras.map((row) => row.line),
-        );
-      const delta: ({ delete: number } | { insert: string })[] = [];
-      if (currentLen > 0) {
-        delta.push({ delete: currentLen });
-      }
-      if (replacement.length > 0) {
-        delta.push({ insert: replacement });
-      }
-      if (delta.length > 0) {
-        mutated = editLineText(scope, primary.line, delta) !== undefined || mutated;
-      }
-      return mutated || currentLen === 0;
-    });
-    if (!changed) {
-      return { applied: false };
-    }
     controller.writeRegister(action.register, { kind: "items", payload }, "change");
     env.setSelection(clearSelection(env.getSelection()));
     const caret =
@@ -146,6 +102,13 @@ export function runPaneItemOperator(
         : 0;
     env.setFocusedPathKey(primary.pathKey);
     env.directFocus(primary.line.node, caret, undefined, primary.pathKey);
+    void env.replica.dispatch({
+      kind: "vimChangeRows",
+      primary: { parent: primary.line.parent, node: primary.line.node },
+      deleteRest: extras.map((row) => ({ parent: row.line.parent, node: row.line.node })),
+      clearLen: currentLen,
+      ...(replacement.length > 0 ? { replacement } : {}),
+    });
     return { ...finish(), targetEditorId: primary.pathKey };
   }
   const repeats = action.type === "visual-operator" ? Math.max(1, action.count) : 1;
@@ -168,7 +131,6 @@ export function runPanePasteItems(
   const isVisual = action.type === "visual-paste";
   const resolvedVisual = isVisual
     ? resolveRowsForVisualAction(
-        env.replica,
         model,
         env.getSelection(),
         focusedKey,
@@ -189,62 +151,37 @@ export function runPanePasteItems(
   if (anchorRow === undefined) {
     return { applied: false };
   }
-  const replacedPayload = isVisual ? toRegisterPayload(env.replica, replacedTopLevel) : undefined;
+  const replacedPayload = isVisual ? toRegisterPayload(env.replica.id, replacedTopLevel) : undefined;
   const parent = anchorRow.line.parent;
   const parentPath = anchorRow.path.slice(0, -1);
-  const basePosition = isVisual
+  const basePos = isVisual
     ? anchorRow.siblingIndex
     : action.placement === "before"
       ? anchorRow.siblingIndex
       : anchorRow.siblingIndex + 1;
-  const insertedNodes = env.replica.execute((scope) => {
-    if (replacedTopLevel.length > 0) {
-      deleteOccurrences(
-        scope,
-        replacedTopLevel.map((row) => row.line),
-      );
-    }
-    const inserted: NodeAddress[] = [];
-    let cursorPos = basePosition;
-    const append = (node: NodeAddress | undefined) => {
-      if (node !== undefined) {
-        inserted.push(node);
-        cursorPos++;
-      }
-    };
-    for (let c = 0; c < Math.max(1, action.count); c++) {
-      if (regEntry.kind === "items") {
-        for (const item of regEntry.payload) {
-          const pasted = pasteOutlineRows(
-            scope,
-            { workspace: item.workspaceId, nodes: [item.node] },
-            { kind: "insert", parent, position: cursorPos },
-            { atCaret: false },
-          );
-          if (pasted.length > 0) {
-            for (const occ of pasted) {
-              append(occ.node);
-            }
-          } else {
-            append(createTextLineInScope(scope, parent, item.text, cursorPos));
-          }
-        }
-      } else {
-        append(createTextLineInScope(scope, parent, regEntry.text, cursorPos));
-      }
-    }
-    return inserted;
-  });
-  if (insertedNodes.length === 0) {
-    return { applied: false };
-  }
   if (isVisual && !action.preserveRegister && replacedPayload !== undefined) {
     controller.writeRegister(DEFAULT_VIM_REGISTER, { kind: "items", payload: replacedPayload }, "delete");
   }
   env.setSelection(clearSelection(env.getSelection()));
-  const firstNode = insertedNodes[0]!;
-  const firstPath = pathKeyOf(extendPath(parentPath, stableAddressKey(env.replica, firstNode)));
-  env.setFocusedPathKey(firstPath);
-  env.directFocus(firstNode, 0, undefined, firstPath);
+  void env.replica
+    .dispatch({
+      kind: "vimPasteItems",
+      ...(replacedTopLevel.length > 0
+        ? { deleteLines: replacedTopLevel.map((row) => ({ parent: row.line.parent, node: row.line.node })) }
+        : {}),
+      parent,
+      basePos,
+      count: Math.max(1, action.count),
+      payload:
+        regEntry.kind === "items" ? { kind: "items", items: regEntry.payload } : { kind: "text", text: regEntry.text },
+    })
+    .then((first) => {
+      if (first === undefined) {
+        return;
+      }
+      const firstPath = pathKeyOf(extendPath(parentPath, first.key));
+      env.setFocusedPathKey(firstPath);
+      env.directFocus(first.node, 0, undefined, firstPath);
+    });
   return isVisual ? { applied: true, visualLineCount: resolvedVisual!.visualLineCount } : { applied: true };
 }

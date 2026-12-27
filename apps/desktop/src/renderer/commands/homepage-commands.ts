@@ -1,6 +1,5 @@
 // Purpose: Declares Supertag Homepage tab navigation, reordering, and removal commands for both Command Line and tab menu.
 
-import { removeSupertagTab, reorderSupertagTab } from "@lode/core";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Trash2 } from "lucide-react";
 import type { CommandDefinition } from "./types.ts";
 
@@ -29,7 +28,12 @@ export const HOMEPAGE_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const hp = ctx.view?.homepage;
       if (hp !== undefined && hp.tabIndex > 0) {
-        ctx.replica.execute(reorderSupertagTab, hp.supertag, hp.activeTab, hp.tabIndex - 1);
+        void ctx.replica.dispatch({
+          kind: "reorderSupertagTab",
+          supertag: hp.supertag,
+          tab: hp.activeTab,
+          position: hp.tabIndex - 1,
+        });
       }
     },
   },
@@ -47,7 +51,12 @@ export const HOMEPAGE_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const hp = ctx.view?.homepage;
       if (hp !== undefined && hp.tabIndex >= 0 && hp.tabIndex < hp.tabCount - 1) {
-        ctx.replica.execute(reorderSupertagTab, hp.supertag, hp.activeTab, hp.tabIndex + 1);
+        void ctx.replica.dispatch({
+          kind: "reorderSupertagTab",
+          supertag: hp.supertag,
+          tab: hp.activeTab,
+          position: hp.tabIndex + 1,
+        });
       }
     },
   },
@@ -62,8 +71,14 @@ export const HOMEPAGE_COMMANDS: readonly CommandDefinition[] = [
     disabled: (ctx) => ctx.closing,
     run: (ctx) => {
       const hp = ctx.view?.homepage;
-      if (hp !== undefined && ctx.replica.execute(removeSupertagTab, hp.supertag, hp.activeTab)) {
-        hp.onTabRemoved();
+      if (hp !== undefined) {
+        void ctx.replica
+          .dispatch({ kind: "removeSupertagTab", supertag: hp.supertag, tab: hp.activeTab })
+          .then((removed) => {
+            if (removed) {
+              hp.onTabRemoved();
+            }
+          });
       }
     },
   },

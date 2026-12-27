@@ -1,19 +1,12 @@
 // Purpose: Provides the inline `@` / `[[` node mention completion popup with session-bound input-gated pending acceptance.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import {
-  addressKey,
-  completeInlineMention,
-  type DocId,
-  type InlineMentionChoice,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import { addressKey, type DocId, type InlineMentionChoice, type NodeId } from "@lode/core/client";
 import { Icon, SuggestionList, useSuggestionList, type SuggestionKeyboardEvent } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { matchesLiveInlineTrigger } from "./inline-trigger.ts";
-import { ensureBrowserJapaneseKanjiReader, useJapaneseReaderRevision } from "./japanese-reader.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
+import { useJapaneseReaderRevision } from "./japanese-reader.ts";
 import {
   attachPendingMentionGate,
   isEventWithinPendingOwner,
@@ -34,7 +27,6 @@ import {
   type InlineCompletionSession,
 } from "./use-inline-completion-host.ts";
 import { useMentionQuery } from "./use-mention-query.ts";
-import { runsTextLength } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export {
@@ -42,7 +34,6 @@ export {
   handleMentionKeyDown,
   MENTION_CREATE_ID,
   MENTION_KEY_BINDINGS,
-  resolveFreshDefaultMentionChoice,
   resolveMentionItemChoice,
   type MentionKeyContext,
   type MentionOption,
@@ -57,7 +48,7 @@ type PendingAcceptState = Readonly<{
 
 type InlineMentionPopupProps = Readonly<{
   sessions: WorkspaceSessions;
-  replica: Workspace;
+  replica: EditorWorkspace;
   session: InlineCompletionSession;
   recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
   onAccepted: (result: InlineCompletionAccepted) => void;
@@ -84,26 +75,23 @@ export function InlineMentionPopup({
   const query = session.trigger.query;
   const trimmed = query.trim();
   const sessionKey = `${addressKey(session.host)}:${String(session.trigger.start)}:${session.trigger.prefix}:${query}`;
+  const recentNodes = recentNodesFor(replica.id);
 
-  const { result, previousEntries, loading, captureActiveQuery } = useMentionQuery(
+  const { result, suggestions, previousItems, loading, captureActiveQuery } = useMentionQuery(
     true,
     sessions,
     replica,
     session.host,
     session.parent,
     query,
-  );
-  const recentNodes = recentNodesFor(replica.id);
-  const { items, defaultActiveId } = buildMentionOptions(
-    replica,
-    session.host,
-    session.parent,
-    query,
-    result,
     recentNodes,
+  );
+  const { items, defaultActiveId } = buildMentionOptions(
+    query,
+    suggestions,
     t,
     <Icon glyph={Plus} size="xs" />,
-    previousEntries,
+    previousItems,
   );
 
   const cancelPendingAccept = () => {
@@ -128,35 +116,46 @@ export function InlineMentionPopup({
     if (isSessionActive !== undefined && !isSessionActive()) {
       return;
     }
-    if (!matchesLiveInlineTrigger(replica.readNodeHeader(session.host).name, session.trigger)) {
-      dismissPopup();
-      return;
-    }
-    const completed = replica.execute(
-      completeInlineMention,
-      {
+    void replica
+      .dispatch({
+        kind: "completeInlineMention",
         host: session.host,
         parent: session.parent,
-        start: session.trigger.start,
-        end: session.trigger.end,
+        range: { start: session.trigger.start, end: session.trigger.end },
         expectedText: `${session.trigger.prefix}${session.trigger.query}`,
-      },
-      choice,
-      { query: session.trigger.query, forceInline },
-    );
-    if (completed === undefined) {
-      dismissPopup();
-      return;
-    }
-    if (completed.kind === "inline") {
-      onAccepted({ host: completed.host, caret: completed.caret });
-    } else {
-      onAccepted({
-        host: session.host,
-        caret: runsTextLength(replica.readNodeHeader(completed.node).name),
-        replacedWith: completed.reused ? undefined : completed.node,
+        choice,
+        query: session.trigger.query,
+        forceInline,
+        hostKey: session.hostKey,
+      })
+      .then((completed) => {
+        if (isSessionActive !== undefined && !isSessionActive()) {
+          return;
+        }
+        const inner = completed?.result;
+        if (completed === undefined || inner === undefined) {
+          dismissPopup();
+          return;
+        }
+        if (inner.kind === "inline") {
+          onAccepted({
+            host: inner.host,
+            caret: inner.caret,
+            resolvedHost: completed.resolvedHost,
+          });
+        } else {
+          onAccepted({
+            host: session.host,
+            caret: completed.plainRefNameLen ?? 0,
+            replacedWith: inner.reused ? undefined : inner.node,
+            replacedWithKey: inner.reused ? undefined : completed.replacedWithKey,
+            resolvedHost: completed.resolvedHost,
+          });
+        }
+      })
+      .catch(() => {
+        dismissPopup();
       });
-    }
   };
 
   const visibleItems = pendingAccept ? [] : items;
@@ -215,7 +214,6 @@ export function InlineMentionPopup({
           parent: session.parent,
           query: session.trigger.query,
           signal: abort.signal,
-          ensureKanjiReader: ensureBrowserJapaneseKanjiReader,
           initialResult,
         })
           .then((choice) => {

@@ -1,44 +1,32 @@
 // Purpose: Handles caret-local outline editor actions, selection-mode keyboard dispatch, and logical vertical navigation through the FocusScope stack.
 
-import {
-  deleteOccurrence,
-  enter,
-  mergeBackward,
-  mergeForward,
-  sameAddress,
-  type NodeAddress,
-  type Workspace,
-} from "@lode/core";
+import { sameAddress, type NodeAddress } from "@lode/core/client";
 import { isRegistryCommandId } from "./commands/registry.ts";
 import type { RegistryCommandId } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { DesktopActionId } from "./keybindings.ts";
 import type { LineAction, LineRange } from "./line-editor.tsx";
 import { hasSelection, type OutlineSelection } from "./outline-selection.ts";
 import type { PanePinnedEditRow } from "./use-node-tree-focus.ts";
-import {
-  extendPath,
-  pathKeyOf,
-  plainText,
-  runsTextLength,
-  stableAddressKey,
-  type NodePath,
-  type TreeRow,
-} from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, runsTextLength, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
-/** Runs workspace Undo/Redo only while the window is open, blocking mutations during close flush. */
-export function runWorkspaceHistory(replica: Workspace, action: "undo" | "redo", closing: boolean): boolean {
+/** Runs device-level workspace Undo/Redo via the daemon while the window is open, blocking mutations during close flush. */
+export function runWorkspaceHistory(replica: EditorWorkspace, action: "undo" | "redo", closing: boolean): boolean {
   if (closing) {
     return false;
   }
-  return action === "undo" ? replica.undo() : replica.redo();
+  const canRun = action === "undo" ? replica.canUndo() : replica.canRedo();
+  void (action === "undo" ? replica.undo() : replica.redo()).catch(() => {});
+  return canRun;
 }
 
 export type DraftActionContext = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   root: NodeAddress;
   visible: readonly TreeRow[];
   closing: boolean;
-  spawnDraft: (parent: NodeAddress) => NodeAddress | undefined;
+  isSearchParent?: boolean;
+  spawnDraft: (parent: NodeAddress) => Promise<Readonly<{ node: NodeAddress; key: string }> | undefined>;
   history: (action: "undo" | "redo") => void;
   clearDraft: () => void;
   directFocus: (node: NodeAddress, offset: number, end?: number, pathKey?: string) => void;
@@ -74,17 +62,18 @@ export function runDraftAction(
   action: LineAction,
   context: DraftActionContext,
 ): boolean {
-  const { replica, root, visible, closing, spawnDraft, history, clearDraft, directFocus, onZoomOut } = context;
+  const { root, visible, closing, isSearchParent, spawnDraft, history, clearDraft, directFocus, onZoomOut } = context;
   if (action === "outline.enter") {
-    if (closing || replica.readNodeHeader(parent).kind === "search") {
+    if (closing || isSearchParent) {
       return true;
     }
-    const created = spawnDraft(parent);
-    if (created !== undefined) {
-      clearDraft();
-      const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, created)));
-      directFocus(created, 0, undefined, targetPath);
-    }
+    void spawnDraft(parent).then((created) => {
+      if (created !== undefined) {
+        clearDraft();
+        const targetPath = pathKeyOf(extendPath(parentPath, created.key));
+        directFocus(created.node, 0, undefined, targetPath);
+      }
+    });
     return true;
   }
   if (action === "outline.undo" || action === "outline.redo") {
@@ -154,7 +143,7 @@ export function executeSelectedRowsAction(action: DesktopActionId, options: Sele
 }
 
 export type ActionContext = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   visible: readonly TreeRow[];
   visibleIndex: ReadonlyMap<string, number>;
   selection?: OutlineSelection;
@@ -202,19 +191,15 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       if (hasMulti) {
         onClearSelection?.();
       }
-      const node = replica.execute(enter, line, range, expanded);
-      if (node !== undefined) {
-        const nodeKey = stableAddressKey(replica, node);
-        const isDirectChild = replica.readOutline(line.node).rows.some((entry) => sameAddress(entry.node, node));
-        const parentRows = isDirectChild ? undefined : replica.readOutline(line.parent).rows;
-        const newIdx = parentRows?.findIndex((entry) => sameAddress(entry.node, node)) ?? -1;
-        const anchorIdx = parentRows?.findIndex((entry) => sameAddress(entry.node, line.node)) ?? -1;
-        const isSibling = !isDirectChild && newIdx >= 0;
+      void replica.dispatch({ kind: "outlineEnter", line, range, expanded }).then((res) => {
+        if (res === undefined) {
+          return;
+        }
+        const { node, nodeKey, isDirectChild, isSibling, insertBefore } = res;
         const targetParentPath = isDirectChild ? path : isSibling ? parentPath : undefined;
         const targetPath =
           targetParentPath === undefined ? undefined : pathKeyOf(extendPath(targetParentPath, nodeKey));
         if (targetParentPath !== undefined && targetPath !== undefined) {
-          const insertBefore = isDirectChild || (isSibling && anchorIdx >= 0 && newIdx < anchorIdx);
           context.pinEditRow?.({
             parentPathKey: pathKeyOf(targetParentPath),
             owner: isDirectChild ? line.node : line.parent,
@@ -227,7 +212,7 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
           });
         }
         directFocus(node, 0, undefined, targetPath);
-      }
+      });
       break;
     }
     case "outline.backspaceStart": {
@@ -239,16 +224,20 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
       if (plainText(line.name) === "" && !line.hasChildren) {
         const target = previous ?? visible[index + 1];
         const caret = previous === undefined ? 0 : runsTextLength(previous.line.name);
-        if (replica.execute(deleteOccurrence, line) && target !== undefined) {
-          directFocus(target.line.node, caret, undefined, target.pathKey);
-        }
+        void replica.dispatch({ kind: "deleteOccurrence", line }).then((deleted) => {
+          if (deleted && target !== undefined) {
+            directFocus(target.line.node, caret, undefined, target.pathKey);
+          }
+        });
         break;
       }
       if (previous !== undefined) {
         const caret = runsTextLength(previous.line.name);
-        if (replica.execute(mergeBackward, line, previous.line.node)) {
-          directFocus(previous.line.node, caret, undefined, previous.pathKey);
-        }
+        void replica.dispatch({ kind: "mergeBackward", line, previous: previous.line.node }).then((merged) => {
+          if (merged) {
+            directFocus(previous.line.node, caret, undefined, previous.pathKey);
+          }
+        });
       }
       break;
     }
@@ -258,8 +247,12 @@ export function runOutlineAction(action: LineAction, row: TreeRow, range: LineRa
         break;
       }
       const next = index >= 0 ? visible[index + 1] : undefined;
-      if (next !== undefined && replica.execute(mergeForward, line, next.line.node, expanded)) {
-        directFocus(line.node, range.start, undefined, row.pathKey);
+      if (next !== undefined) {
+        void replica.dispatch({ kind: "mergeForward", line, next: next.line.node, expanded }).then((merged) => {
+          if (merged) {
+            directFocus(line.node, range.start, undefined, row.pathKey);
+          }
+        });
       }
       break;
     }

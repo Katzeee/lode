@@ -1,6 +1,6 @@
 // Purpose: Declares block reference copy/paste, promotion, alias editing, and inline mention commands.
 
-import { isProjected, promote, removeAlias, sameAddress, unlink } from "@lode/core";
+import { addressKey, isProjected, sameAddress } from "@lode/core/client";
 import { ArrowUpRight, ClipboardPaste, Copy, LocateFixed, PencilLine, Unlink } from "lucide-react";
 import type { Translator } from "../../i18n/types.ts";
 import { inlineMentionItems } from "../line-document.ts";
@@ -24,7 +24,11 @@ function labelForCopy(ctx: CommandContext): string {
     return plainText(row.line.name);
   }
   const node = singleTargetNode(ctx);
-  return node === undefined ? "" : plainText(ctx.replica.readNodeHeader(node).name);
+  if (node === undefined) {
+    return "";
+  }
+  const header = ctx.meta?.headers[addressKey(node)];
+  return header === undefined ? "" : plainText(header.name);
 }
 
 export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
@@ -62,7 +66,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const row = singleOutlineRow(ctx);
       if (row !== undefined) {
-        ctx.replica.execute(promote, { parent: row.line.parent, node: row.line.node });
+        void ctx.replica.dispatch({ kind: "promote", line: { parent: row.line.parent, node: row.line.node } });
       }
     },
   },
@@ -97,7 +101,7 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const row = singleOutlineRow(ctx);
       if (row !== undefined) {
-        ctx.replica.execute(removeAlias, row.line.parent, row.line.node);
+        void ctx.replica.dispatch({ kind: "removeAlias", host: row.line.parent, subject: row.line.node });
       }
     },
   },
@@ -139,10 +143,13 @@ export const REFERENCE_COMMANDS: readonly CommandDefinition[] = [
               },
               icon: Unlink,
               run: () =>
-                void ctx.replica.execute(unlink, {
-                  host: row.line.node,
-                  start: mention.offset,
-                  end: mention.offset + 1,
+                void ctx.replica.dispatch({
+                  kind: "unlink",
+                  range: {
+                    host: row.line.node,
+                    start: mention.offset,
+                    end: mention.offset + 1,
+                  },
                 }),
             }))
           : []),

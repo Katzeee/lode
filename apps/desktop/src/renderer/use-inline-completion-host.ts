@@ -1,14 +1,16 @@
 // Purpose: Manages the single floating inline completion popup state (`#tag` and `@`/`[[` mention) across all outlines, scoped by owning LineEditor instance ID.
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { sameAddress, type NodeAddress, type Workspace } from "@lode/core";
+import { sameAddress, type NodeAddress } from "@lode/core/client";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { InlineTrigger } from "./inline-trigger.ts";
 
 export type InlineAnchorRect = Readonly<{ left: number; top: number; bottom: number }>;
 
 export type InlineCompletionSession = Readonly<{
   host: NodeAddress;
+  hostKey?: string;
   parent?: NodeAddress;
   trigger: InlineTrigger;
   anchor: InlineAnchorRect;
@@ -19,12 +21,15 @@ export type InlineCompletionAccepted = Readonly<{
   caret: number;
   /** Set when whole-line `@` / `[[` replaced the row in place with a plain reference to another node. */
   replacedWith?: NodeAddress;
+  replacedWithKey?: string;
+  /** Set when completing on a projected node materialized a concrete stored host. */
+  resolvedHost?: NodeAddress;
 }>;
 
 export type InlineCompletionHostState = Readonly<{
   sessionId: symbol;
   editorId: symbol;
-  replica: Workspace;
+  replica: EditorWorkspace;
   session: InlineCompletionSession;
 }>;
 
@@ -38,11 +43,12 @@ export type InlineCompletionCallbacks = Readonly<{
 export function nextInlineCompletionHostState(
   current: InlineCompletionHostState | undefined,
   editorId: symbol,
-  replica: Workspace,
+  replica: EditorWorkspace,
   host: NodeAddress,
   parent: NodeAddress | undefined,
   trigger: InlineTrigger | undefined,
   anchor: InlineAnchorRect | undefined,
+  hostKey?: string,
 ): InlineCompletionHostState | undefined {
   if (trigger === undefined || anchor === undefined) {
     return current !== undefined && current.editorId === editorId ? undefined : current;
@@ -55,7 +61,12 @@ export function nextInlineCompletionHostState(
     current.session.trigger.kind === trigger.kind &&
     current.session.trigger.start === trigger.start;
   const sessionId = sameSession ? current.sessionId : Symbol("inline-completion-session");
-  return { sessionId, editorId, replica, session: { host, parent, trigger, anchor } };
+  return {
+    sessionId,
+    editorId,
+    replica,
+    session: { host, ...(hostKey !== undefined ? { hostKey } : {}), parent, trigger, anchor },
+  };
 }
 
 /**
@@ -97,7 +108,7 @@ export function positionInlinePopup(panel: HTMLElement, anchor: InlineAnchorRect
   panel.style.top = `${String(top)}px`;
 }
 
-export function useInlineCompletionHost(activeWorkspace: Workspace | undefined) {
+export function useInlineCompletionHost(activeWorkspace: EditorWorkspace | undefined) {
   const [inlineCompletion, setInlineCompletion] = useState<InlineCompletionHostState>();
   const hostStateRef = useRef<InlineCompletionHostState | undefined>(undefined);
   const activeSessionRef = useRef<InlineCompletionCallbacks | undefined>(undefined);
@@ -115,16 +126,17 @@ export function useInlineCompletionHost(activeWorkspace: Workspace | undefined) 
   const handleInlineTrigger = useCallback(
     (
       editorId: symbol,
-      replica: Workspace,
+      replica: EditorWorkspace,
       host: NodeAddress,
       parent: NodeAddress | undefined,
       trigger: InlineTrigger | undefined,
       anchor: InlineAnchorRect | undefined,
       onAccepted: (result: InlineCompletionAccepted) => void,
       onDismissEditor?: () => void,
+      hostKey?: string,
     ) => {
       const prev = hostStateRef.current;
-      const next = nextInlineCompletionHostState(prev, editorId, replica, host, parent, trigger, anchor);
+      const next = nextInlineCompletionHostState(prev, editorId, replica, host, parent, trigger, anchor, hostKey);
       hostStateRef.current = next;
       if (next === undefined) {
         if (prev !== undefined) {

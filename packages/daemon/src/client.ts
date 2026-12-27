@@ -3,7 +3,15 @@
 import { createConnection, type Socket } from "node:net";
 import { daemonEndpoint } from "./endpoint.ts";
 import { receive, send } from "./framing.ts";
-import type { AppChunkResponse, AppRequest, DaemonEvent, Request, Response } from "./protocol.ts";
+import type {
+  AppChunkResponse,
+  AppRequest,
+  DaemonEvent,
+  EditorRequest,
+  EditorUpdateNotification,
+  Request,
+  Response,
+} from "./protocol.ts";
 
 export type ConnectOptions = Readonly<{ timeoutMs?: number }>;
 export type RequestOptions = Readonly<{ timeoutMs?: number }>;
@@ -19,6 +27,7 @@ export class DaemonConnection {
   #pendingControl: PromiseWithResolvers<Response> | undefined;
   readonly #pendingApp = new Map<string, PendingAppRequest>();
   readonly #eventListeners = new Set<(event: DaemonEvent) => void>();
+  readonly #editorUpdateListeners = new Set<(update: EditorUpdateNotification) => void>();
 
   private constructor(socket: Socket) {
     this.#socket = socket;
@@ -30,7 +39,19 @@ export class DaemonConnection {
         }
         return;
       }
-      if (response.type === "appResult") {
+      if (response.type === "editorUpdate") {
+        for (const listener of this.#editorUpdateListeners) {
+          listener(response);
+        }
+        return;
+      }
+      if (
+        response.type === "appResult" ||
+        response.type === "editorOpened" ||
+        response.type === "editorResult" ||
+        response.type === "editorSubscribed" ||
+        response.type === "editorUnsubscribed"
+      ) {
         const entry = this.#pendingApp.get(response.id);
         if (entry === undefined) {
           return;
@@ -94,8 +115,17 @@ export class DaemonConnection {
   }
 
   async request(message: Request, options: RequestOptions = {}): Promise<Response> {
-    if (message.type === "app") {
-      return this.#sendApp(message, undefined, options.timeoutMs ?? 15_000);
+    if (
+      message.type === "app" ||
+      message.type === "editorOpen" ||
+      message.type === "editorQuery" ||
+      message.type === "editorSubscribe" ||
+      message.type === "editorUpdateSub" ||
+      message.type === "editorUnsubscribe" ||
+      message.type === "editorCommand" ||
+      message.type === "editorHistory"
+    ) {
+      return this.#sendMultiplexed(message, undefined, options.timeoutMs ?? 15_000);
     }
     if (this.#socket.destroyed || this.#pendingControl !== undefined) {
       throw new Error("The workspace daemon is unavailable");
@@ -120,11 +150,11 @@ export class DaemonConnection {
     onChunk: (chunk: AppChunkResponse) => void,
     options: RequestOptions = {},
   ): Promise<Response> {
-    return this.#sendApp(message, onChunk, options.timeoutMs ?? 30_000);
+    return this.#sendMultiplexed(message, onChunk, options.timeoutMs ?? 30_000);
   }
 
-  async #sendApp(
-    message: AppRequest,
+  async #sendMultiplexed(
+    message: AppRequest | EditorRequest,
     onChunk: ((chunk: AppChunkResponse) => void) | undefined,
     timeoutMs: number,
   ): Promise<Response> {
@@ -156,6 +186,11 @@ export class DaemonConnection {
   onEvent(listener: (event: DaemonEvent) => void): () => void {
     this.#eventListeners.add(listener);
     return () => this.#eventListeners.delete(listener);
+  }
+
+  onEditorUpdate(listener: (update: EditorUpdateNotification) => void): () => void {
+    this.#editorUpdateListeners.add(listener);
+    return () => this.#editorUpdateListeners.delete(listener);
   }
 
   onDisconnect(listener: () => void): void {

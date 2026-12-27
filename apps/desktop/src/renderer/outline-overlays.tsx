@@ -1,29 +1,29 @@
-// Purpose: Renders the single shell-level overlay host for inline completion, Add Tag, Alias, Create Supertag, and Debug Inspector scoped to each overlay's originating workspace.
+// Purpose: Renders the single shell-level overlay host for inline completion, Add Tag, Alias, Create Supertag, and Debug Inspector over EditorWorkspace.
 
-import type { DocId, NodeAddress, NodeId, Workspace } from "@lode/core";
+import type { DocId, NodeAddress, NodeId } from "@lode/core/client";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import { AddTagDialog } from "./add-tag-dialog.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { InlineMentionPopup } from "./mention-picker.tsx";
 import { NodeInspectorDialog } from "./node-inspector-dialog.tsx";
 import { AliasDialog, type AliasEditTarget } from "./reference-dialogs.tsx";
 import { CreateSupertagDialog } from "./schema-panel.tsx";
 import { InlineTagPopup } from "./tag-picker.tsx";
 import type { InlineCompletionAccepted, InlineCompletionHostState } from "./use-inline-completion-host.ts";
-import { runsTextLength } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
-export type ScopedAddTag = Readonly<{ replica: Workspace; hosts: readonly NodeAddress[] }>;
-export type ScopedAlias = Readonly<{ replica: Workspace; target: AliasEditTarget }>;
-export type ScopedDebugInspector = Readonly<{ replica: Workspace; node: NodeAddress }>;
+export type ScopedAddTag = Readonly<{ replica: EditorWorkspace; hosts: readonly NodeAddress[] }>;
+export type ScopedAlias = Readonly<{ replica: EditorWorkspace; target: AliasEditTarget }>;
+export type ScopedDebugInspector = Readonly<{ replica: EditorWorkspace; node: NodeAddress }>;
 
 type OutlineOverlaysProps = Readonly<{
   sessions: WorkspaceSessions;
-  replica: Workspace;
+  replica: EditorWorkspace;
   inlineCompletion: InlineCompletionHostState | undefined;
   recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
   addTag: ScopedAddTag | undefined;
   alias: ScopedAlias | undefined;
-  createSupertagReplica: Workspace | undefined;
+  createSupertagReplica: EditorWorkspace | undefined;
   debugInspector: ScopedDebugInspector | undefined;
   inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
   onInlineCompletionAccepted: (result: InlineCompletionAccepted, sessionId?: symbol) => void;
@@ -34,7 +34,7 @@ type OutlineOverlaysProps = Readonly<{
   onClearDebugInspector: () => void;
   onInspectNode: (next: ScopedDebugInspector) => void;
   onClearCreateSupertag: () => void;
-  onCreatedSupertag: (node: NodeAddress, caret: number) => void;
+  onCreatedSupertag: (node: NodeAddress, caret: number, nodeKey?: string) => void;
 }>;
 
 export function OutlineOverlays({
@@ -104,8 +104,8 @@ export function OutlineOverlays({
         target={alias?.target}
       />
       <CreateSupertagDialog
-        onCreated={(node) => {
-          onCreatedSupertag(node, runsTextLength(createReplica.readNodeHeader(node).name));
+        onCreated={(node, nameLength) => {
+          onCreatedSupertag(node, nameLength, typeof node === "string" ? node : undefined);
         }}
         onOpenChange={(open) => {
           if (!open) {

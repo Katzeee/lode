@@ -1,6 +1,6 @@
 // Purpose: Declares reference-aligned Debug commands (Debug node/field/supertag/tuple and Copy node ID) in Command Line without polluting page routing.
 
-import { storedNode } from "@lode/core";
+import { addressKey, storedNode } from "@lode/core/client";
 import { toast } from "@cairn/ui";
 import { Bug, ClipboardCopy } from "lucide-react";
 import {
@@ -12,11 +12,24 @@ import {
 } from "./types.ts";
 
 function inspectLabelFor(ctx: CommandContext): LabelSpec {
+  const row = singleOutlineRow(ctx);
+  if (row !== undefined) {
+    if (row.line.kind === "tuple") {
+      return "debug.inspectTuple";
+    }
+    if (row.line.isFieldDefinition) {
+      return "debug.inspectField";
+    }
+    return row.line.isSupertag ? "debug.inspectSupertag" : "debug.inspectNode";
+  }
   const node = singleTargetNode(ctx);
   if (node === undefined) {
     return "debug.inspectNode";
   }
-  const header = ctx.replica.readNodeHeader(node);
+  const header = ctx.meta?.headers[addressKey(node)];
+  if (header === undefined) {
+    return "debug.inspectNode";
+  }
   if (header.kind === "tuple") {
     return "debug.inspectTuple";
   }

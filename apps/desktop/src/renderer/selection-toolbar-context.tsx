@@ -1,7 +1,7 @@
 // Purpose: Provides the single window-level selection formatting toolbar context, one-shot pointer reveal, and overlay mount.
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Workspace } from "@lode/core";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import {
   dismissSelectionToolbarModel,
@@ -21,7 +21,7 @@ export type SelectionToolbarController = Readonly<{
 const SelectionToolbarContext = createContext<SelectionToolbarController | undefined>(undefined);
 
 type SelectionToolbarProviderProps = Readonly<{
-  activeWorkspace: Workspace | undefined;
+  activeWorkspace: EditorWorkspace | undefined;
   closing: boolean;
   children: ReactNode;
 }>;

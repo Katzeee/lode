@@ -1,7 +1,7 @@
 // Purpose: Reads a parent's ordered occurrences, whether each is an original or a reference, and maps visible positions to listing entry indexes.
 
 import type { NodeId } from "../store/node-id.ts";
-import { listingEntries } from "../store/listings.ts";
+import { listingEntries, listingEntriesView } from "../store/listings.ts";
 import { isForeignTarget } from "../store/reference.ts";
 import type { Graph } from "./graph.ts";
 import { isPresent, ownerOf } from "./presence.ts";
@@ -28,6 +28,19 @@ export function occurrences(graph: Graph, parent: NodeId): Occurrence[] {
     node: target,
     link: ownerOf(graph, target) === parent ? "original" : "reference",
   }));
+}
+
+/** Short-circuiting check for whether `parent` shows at least one visible occurrence. */
+export function hasOccurrences(graph: Graph, parent: NodeId): boolean {
+  if (!isPresent(graph, parent)) {
+    return false;
+  }
+  for (const target of listingEntriesView(graph.store, parent)) {
+    if (!isForeignTarget(target) && shown(graph, parent, target)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function listedNodes(graph: Graph, parent: NodeId): NodeId[] {

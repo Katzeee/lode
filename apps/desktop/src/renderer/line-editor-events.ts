@@ -1,6 +1,6 @@
 // Purpose: Handles ProseMirror DOM events, IME composition flushing, clipboard reference copy/paste, and tag trigger emission.
 
-import { sameAddress, type OutlineNameRun, type PasteOutlineOptions } from "@lode/core";
+import { sameAddress, type OutlineNameRun, type PasteOutlineOptions } from "@lode/core/client";
 import { clampNormalOffset, type VimMode } from "@cairn/input/vim";
 import type { Node as PMNode } from "prosemirror-model";
 import { EditorState, TextSelection } from "prosemirror-state";
@@ -54,6 +54,10 @@ export type LineEditorProps = {
   focusPathKey?: string;
   focusNodeKey?: string;
   needsCaretX?: () => boolean;
+  /** Returns true while a local optimistic edit for this line is awaiting daemon acknowledgment. */
+  hasPendingEdit?: () => boolean;
+  /** Workspace revision tick so reconciled authoritative runs replace rolled-back optimistic text once pending edits drain. */
+  syncTick?: number;
   writable: boolean;
   inline?: boolean;
   inlineTriggers?: InlineTriggerPolicy;

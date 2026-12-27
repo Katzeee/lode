@@ -1,22 +1,15 @@
 // Purpose: Provides Schema page controls for creating supertags and configuring journal default supertags.
 
-import { useEffect, useRef, useState } from "react";
-import {
-  addJournalDefaultTag,
-  createSupertag,
-  removeJournalDefaultTag,
-  type JournalGranularity,
-  type NodeAddress,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import { useEffect, useMemo, useRef, useState } from "react";
+import type { JournalGranularity, NodeAddress, NodeId } from "@lode/core/client";
 import { Button, Chip, Dialog, Flex, Icon, List, PickerPopover, TextField } from "@cairn/ui";
 import { Hash, Plus, Sparkles } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { MessageKey } from "../i18n/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { buildNodePickerItem, renderNodePickerItem } from "./node-picker-item.tsx";
 import { supertagHue } from "./supertag-hue.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 const GRANULARITIES: readonly Readonly<{ key: JournalGranularity; labelKey: MessageKey; defaultTagName: string }>[] = [
@@ -29,8 +22,8 @@ const GRANULARITIES: readonly Readonly<{ key: JournalGranularity; labelKey: Mess
 type CreateSupertagDialogProps = Readonly<{
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  replica: Workspace;
-  onCreated: (node: NodeId) => void;
+  replica: EditorWorkspace;
+  onCreated: (node: NodeId, nameLength: number) => void;
 }>;
 
 export function CreateSupertagDialog({ open, onOpenChange, replica, onCreated }: CreateSupertagDialogProps) {
@@ -50,9 +43,12 @@ export function CreateSupertagDialog({ open, onOpenChange, replica, onCreated }:
     if (trimmed === "") {
       return;
     }
-    const created = replica.execute(createSupertag, trimmed);
     onOpenChange(false);
-    onCreated(created);
+    void replica.dispatch({ kind: "createSupertag", name: trimmed }).then((created) => {
+      if (created !== undefined) {
+        onCreated(created, trimmed.length);
+      }
+    });
   };
 
   return (
@@ -92,48 +88,51 @@ export function CreateSupertagDialog({ open, onOpenChange, replica, onCreated }:
 }
 
 type JournalDefaultsSectionProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   closing: boolean;
   onOpenNode: (node: NodeAddress) => void;
 }>;
 
 export function JournalDefaultsSection({ replica, closing, onOpenNode }: JournalDefaultsSectionProps) {
   const { t } = useI18n();
-  const { published, rows, needsPreset } = useWorkspaceRead(replica, () => {
-    const nextPublished = replica.readPublishedSupertags();
-    const nextRows = GRANULARITIES.map(({ key, labelKey }) => {
-      const configured = replica.readJournalDefaultTags(key);
-      const configuredSet = new Set(configured);
-      return {
-        key,
-        labelKey,
-        configured: configured.map((tagId) => ({
-          tagId,
-          tagName: plainText(replica.readNodeHeader(tagId).name).trim() || t("nav.untitled"),
-        })),
-        available: nextPublished.filter((entry) => !configuredSet.has(entry.node)),
-      };
-    });
+  const schemaQuery = useMemo(() => ({ kind: "schemaPanel" }) as const, []);
+  const data = useEditorQuery(replica, schemaQuery);
+
+  const published = data?.publishedSupertags ?? [];
+  const publishedItems = data?.publishedSupertagItems ?? [];
+  const rows = GRANULARITIES.map(({ key, labelKey }) => {
+    const configured = (data?.journalDefaultTags[key] ?? []).map((entry) => ({
+      tagId: entry.id,
+      tagName: plainText(entry.header.name).trim() || t("nav.untitled"),
+    }));
+    const configuredSet = new Set(configured.map((entry) => entry.tagId));
     return {
-      published: nextPublished,
-      rows: nextRows,
-      needsPreset: nextRows.some((row) => row.configured.length === 0),
+      key,
+      labelKey,
+      configured,
+      available: publishedItems.filter((entry) => typeof entry.node === "string" && !configuredSet.has(entry.node)),
     };
-  }, [t]);
+  });
+  const needsPreset = data !== undefined && rows.some((row) => row.configured.length === 0);
 
   const setupDefaults = () => {
-    const byName = new Map(published.map((entry) => [entry.name.trim().toLowerCase(), entry.node]));
-    for (const { key, defaultTagName } of GRANULARITIES) {
-      if (replica.readJournalDefaultTags(key).length > 0) {
-        continue;
+    void (async () => {
+      const byName = new Map(published.map((entry) => [entry.name.trim().toLowerCase(), entry.node]));
+      for (const { key, defaultTagName } of GRANULARITIES) {
+        if ((data?.journalDefaultTags[key].length ?? 0) > 0) {
+          continue;
+        }
+        let tag = byName.get(defaultTagName);
+        if (tag === undefined) {
+          tag = await replica.dispatch({ kind: "createSupertag", name: defaultTagName });
+          if (tag === undefined) {
+            continue;
+          }
+          byName.set(defaultTagName, tag);
+        }
+        await replica.dispatch({ kind: "addJournalDefaultTag", granularity: key, tag });
       }
-      let tag = byName.get(defaultTagName);
-      if (tag === undefined) {
-        tag = replica.execute(createSupertag, defaultTagName);
-        byName.set(defaultTagName, tag);
-      }
-      replica.execute(addJournalDefaultTag, key, tag);
-    }
+    })();
   };
 
   return (
@@ -150,7 +149,11 @@ export function JournalDefaultsSection({ replica, closing, onOpenNode }: Journal
                     hue={supertagHue(tagId, tagName)}
                     inline
                     key={tagId}
-                    onRemove={closing ? undefined : () => void replica.execute(removeJournalDefaultTag, key, tagId)}
+                    onRemove={
+                      closing
+                        ? undefined
+                        : () => void replica.dispatch({ kind: "removeJournalDefaultTag", granularity: key, tag: tagId })
+                    }
                     onSelect={() => onOpenNode(tagId)}
                     prefix="#"
                     removeLabel={t("tag.remove", tagName)}
@@ -161,9 +164,11 @@ export function JournalDefaultsSection({ replica, closing, onOpenNode }: Journal
                 <PickerPopover
                   align="end"
                   emptyLabel={t("schema.noAvailableTags")}
-                  items={available.map((entry) => buildNodePickerItem(replica, entry.node, t))}
+                  items={available.map((entry) => buildNodePickerItem(entry, t))}
                   label={t("schema.addDefaultTag")}
-                  onSelect={(item) => void replica.execute(addJournalDefaultTag, key, item.id as NodeId)}
+                  onSelect={(item) =>
+                    void replica.dispatch({ kind: "addJournalDefaultTag", granularity: key, tag: item.id as NodeId })
+                  }
                   placeholder={t("field.searchSupertagsPlaceholder")}
                   renderItem={renderNodePickerItem}
                   trigger={

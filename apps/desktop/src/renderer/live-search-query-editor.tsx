@@ -1,25 +1,18 @@
 // Purpose: Renders the generic LiveSearch Query Builder (vertical AND rail + embedded expression container outline + operator/tag/field quick-insert bar + human-readable summary) mounted on any Search node.
 
-import {
-  addressKey,
-  appendSearchClause,
-  create,
-  ensureSearchExpression,
-  type NodeAddress,
-  type NodeId,
-  type SearchClauseSpec,
-  type Workspace,
-} from "@lode/core";
+import { useMemo } from "react";
+import { addressKey, type NodeAddress, type NodeId, type SearchClauseSpec } from "@lode/core/client";
 import { Badge, Box, Button, Card, DropdownMenu, Flex, Icon, Outline, Separator, Text } from "@cairn/ui";
 import { Hash, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { extendPath, pathKeyOf, plainText, stableAddressKey, type NodePath } from "./workspace-helpers.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
+import { extendPath, pathKeyOf, plainText, type NodePath } from "./workspace-helpers.ts";
 
 type LiveSearchQueryEditorProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   searchNode: NodeAddress;
   searchPath: NodePath;
   open: boolean;
@@ -37,67 +30,56 @@ export function LiveSearchQueryEditor({
 }: LiveSearchQueryEditorProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
-  const queryState = useWorkspaceRead(replica, () => {
-    if (!open) {
-      return undefined;
-    }
-    const liveSearch = replica.readLiveSearch(searchNode);
-    if (liveSearch === undefined) {
-      return undefined;
-    }
-    const fieldMap = new Map<NodeId, string>();
-    for (const entry of replica.readPublishedFields()) {
-      fieldMap.set(entry.node, entry.name.trim() || t("nav.untitled"));
-    }
-    if (liveSearch.primarySupertag !== undefined) {
-      for (const fieldId of replica.readCandidateFields(liveSearch.primarySupertag)) {
-        if (!fieldMap.has(fieldId)) {
-          fieldMap.set(fieldId, plainText(replica.readNodeHeader(fieldId).name).trim() || t("nav.untitled"));
-        }
-      }
-    }
-    return {
-      liveSearch,
-      summary: replica.describeSearchExpression(searchNode),
-      publishedTags: replica.readPublishedSupertags(),
-      availableFields: [...fieldMap.entries()],
-    };
-  }, [open, addressKey(searchNode), t]);
+  const nodeKey = addressKey(searchNode);
+  const query = useMemo(
+    () => (open ? ({ kind: "liveSearchQuery", node: searchNode } as const) : undefined),
+    [open, nodeKey],
+  );
+  const data = useEditorQuery(replica, query);
 
-  if (queryState === undefined) {
+  if (!open || data === undefined || data.liveSearch === undefined) {
     return null;
   }
-  const { liveSearch, summary, publishedTags, availableFields } = queryState;
-  const expressionContainer = liveSearch.expressionContainer;
+  const { liveSearch, expressionContainer, expressionContainerKey, expressionDescription: summary } = data;
+  const publishedTags = data.publishedSupertags;
+  const fieldMap = new Map<NodeId, string>();
+  for (const entry of data.publishedFields) {
+    fieldMap.set(entry.node, entry.name.trim() || t("nav.untitled"));
+  }
+  for (const entry of data.candidateFields) {
+    if (!fieldMap.has(entry.id)) {
+      fieldMap.set(entry.id, plainText(entry.header.name).trim() || t("nav.untitled"));
+    }
+  }
+  const availableFields = [...fieldMap.entries()];
 
   const expressionPath =
-    expressionContainer === undefined
-      ? undefined
-      : extendPath(searchPath, stableAddressKey(replica, expressionContainer));
+    expressionContainer !== undefined && expressionContainerKey !== undefined
+      ? extendPath(searchPath, expressionContainerKey)
+      : undefined;
 
   const appendClause = (clause: SearchClauseSpec) => {
-    const created = replica.execute(appendSearchClause, searchNode, clause);
-    if (created !== undefined) {
-      const container = replica.readSearchExpressionContainer(searchNode);
-      if (container !== undefined) {
-        const containerPath = extendPath(searchPath, stableAddressKey(replica, container));
-        const targetPath = pathKeyOf(extendPath(containerPath, stableAddressKey(replica, created)));
-        pane.directFocus(created, 0, undefined, targetPath);
+    void replica.dispatch({ kind: "appendSearchClause", node: searchNode, clause }).then((created) => {
+      if (created !== undefined && created.containerKey !== undefined) {
+        const containerPath = extendPath(searchPath, created.containerKey);
+        const targetPath = pathKeyOf(extendPath(containerPath, created.key));
+        pane.directFocus(created.node, 0, undefined, targetPath);
       }
-    }
+    });
   };
 
   const handleStartEmptyExpression = () => {
-    const container = replica.execute(ensureSearchExpression, searchNode);
-    if (container === undefined) {
-      return;
-    }
-    const created = replica.execute(create, container);
-    if (created !== undefined) {
-      const containerPath = extendPath(searchPath, stableAddressKey(replica, container));
-      const targetPath = pathKeyOf(extendPath(containerPath, stableAddressKey(replica, created)));
-      pane.directFocus(created, 0, undefined, targetPath);
-    }
+    void replica.dispatch({ kind: "ensureSearchExpression", node: searchNode }).then(async (ensured) => {
+      if (ensured === undefined) {
+        return;
+      }
+      const created = await replica.dispatch({ kind: "create", parent: ensured.container });
+      if (created !== undefined) {
+        const containerPath = extendPath(searchPath, ensured.key);
+        const targetPath = pathKeyOf(extendPath(containerPath, created.key));
+        pane.directFocus(created.node, 0, undefined, targetPath);
+      }
+    });
   };
 
   return (

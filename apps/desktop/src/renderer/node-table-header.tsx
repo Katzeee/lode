@@ -1,29 +1,24 @@
 // Purpose: Renders Table column headers (Title and inline-editable field headers) with right-click sort/configure/hide menus and active sort indicators.
 
-import {
-  type NodeAddress,
-  type NodeHeader,
-  type NodeId,
-  type ViewSort,
-  type ViewSortField,
-  type Workspace,
-} from "@lode/core";
+import type { NodeAddress, NodeHeader, NodeId, ViewSort, ViewSortField } from "@lode/core/client";
 import { Box, ContextMenu, Flex, Icon, IconButton, Table, Tooltip } from "@cairn/ui";
 import { ArrowDown, ArrowUp, EyeOff, Hash, SlidersHorizontal, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { ColumnHeaderEditor } from "./node-table-cell.tsx";
 import { applyViewSortDirection, clearViewSort, sortDirectionFor, toggleViewSort } from "./node-view-helpers.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type ActiveSortButtonProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   tableNode: NodeAddress;
   sort: readonly ViewSort[];
   sortField: ViewSortField;
+  viewAccount: string | undefined;
   closing: boolean;
 }>;
 
-function ActiveSortButton({ replica, tableNode, sort, sortField, closing }: ActiveSortButtonProps) {
+function ActiveSortButton({ replica, tableNode, sort, sortField, viewAccount, closing }: ActiveSortButtonProps) {
   const { t } = useI18n();
   const dir = sortDirectionFor(sort, sortField);
   if (dir === "none") {
@@ -37,7 +32,7 @@ function ActiveSortButton({ replica, tableNode, sort, sortField, closing }: Acti
         disabled={closing}
         onClick={(event) => {
           event.stopPropagation();
-          toggleViewSort(replica, tableNode, sortField, sort);
+          toggleViewSort(replica, tableNode, sortField, sort, viewAccount);
         }}
         size="sm"
         variant="ghost"
@@ -49,14 +44,15 @@ function ActiveSortButton({ replica, tableNode, sort, sortField, closing }: Acti
 }
 
 type TableTitleHeadProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   tableNode: NodeAddress;
   sort: readonly ViewSort[];
   queryTagName: string | undefined;
+  viewAccount: string | undefined;
   closing: boolean;
 }>;
 
-export function TableTitleHead({ replica, tableNode, sort, queryTagName, closing }: TableTitleHeadProps) {
+export function TableTitleHead({ replica, tableNode, sort, queryTagName, viewAccount, closing }: TableTitleHeadProps) {
   const { t } = useI18n();
   const sortField: ViewSortField = { type: "name" };
   const dir = sortDirectionFor(sort, sortField);
@@ -80,20 +76,21 @@ export function TableTitleHead({ replica, tableNode, sort, queryTagName, closing
               sort={sort}
               sortField={sortField}
               tableNode={tableNode}
+              viewAccount={viewAccount}
             />
           </Flex>
         </ContextMenu.Trigger>
         <ContextMenu.Content>
           <ContextMenu.Item
             disabled={closing}
-            onSelect={() => applyViewSortDirection(replica, tableNode, sortField, "asc")}
+            onSelect={() => applyViewSortDirection(replica, tableNode, sortField, "asc", viewAccount)}
           >
             <Icon glyph={ArrowUp} size="sm" />
             {t("view.sortAscending")}
           </ContextMenu.Item>
           <ContextMenu.Item
             disabled={closing}
-            onSelect={() => applyViewSortDirection(replica, tableNode, sortField, "desc")}
+            onSelect={() => applyViewSortDirection(replica, tableNode, sortField, "desc", viewAccount)}
           >
             <Icon glyph={ArrowDown} size="sm" />
             {t("view.sortDescending")}
@@ -101,7 +98,7 @@ export function TableTitleHead({ replica, tableNode, sort, queryTagName, closing
           {dir !== "none" && (
             <>
               <ContextMenu.Separator />
-              <ContextMenu.Item disabled={closing} onSelect={() => clearViewSort(replica, tableNode)}>
+              <ContextMenu.Item disabled={closing} onSelect={() => clearViewSort(replica, tableNode, viewAccount)}>
                 <Icon glyph={X} size="sm" />
                 {t("view.clearSort")}
               </ContextMenu.Item>
@@ -114,12 +111,13 @@ export function TableTitleHead({ replica, tableNode, sort, queryTagName, closing
 }
 
 type TableFieldColumnHeadProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   tableNode: NodeAddress;
   fieldId: NodeId;
   fieldHeader: NodeHeader;
   canEditName: boolean;
   sort: readonly ViewSort[];
+  viewAccount: string | undefined;
   autoFocus: boolean;
   closing: boolean;
   onAutoFocused: () => void;
@@ -134,6 +132,7 @@ export function TableFieldColumnHead({
   fieldHeader,
   canEditName,
   sort,
+  viewAccount,
   autoFocus,
   closing,
   onAutoFocused,
@@ -166,6 +165,7 @@ export function TableFieldColumnHead({
               sort={sort}
               sortField={sortField}
               tableNode={tableNode}
+              viewAccount={viewAccount}
             />
           </Flex>
         </ContextMenu.Trigger>
@@ -177,20 +177,20 @@ export function TableFieldColumnHead({
           <ContextMenu.Separator />
           <ContextMenu.Item
             disabled={closing}
-            onSelect={() => applyViewSortDirection(replica, tableNode, sortField, "asc")}
+            onSelect={() => applyViewSortDirection(replica, tableNode, sortField, "asc", viewAccount)}
           >
             <Icon glyph={ArrowUp} size="sm" />
             {t("view.sortAscending")}
           </ContextMenu.Item>
           <ContextMenu.Item
             disabled={closing}
-            onSelect={() => applyViewSortDirection(replica, tableNode, sortField, "desc")}
+            onSelect={() => applyViewSortDirection(replica, tableNode, sortField, "desc", viewAccount)}
           >
             <Icon glyph={ArrowDown} size="sm" />
             {t("view.sortDescending")}
           </ContextMenu.Item>
           {dir !== "none" && (
-            <ContextMenu.Item disabled={closing} onSelect={() => clearViewSort(replica, tableNode)}>
+            <ContextMenu.Item disabled={closing} onSelect={() => clearViewSort(replica, tableNode, viewAccount)}>
               <Icon glyph={X} size="sm" />
               {t("view.clearSort")}
             </ContextMenu.Item>

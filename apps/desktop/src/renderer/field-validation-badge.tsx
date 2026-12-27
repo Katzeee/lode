@@ -1,38 +1,29 @@
 // Purpose: Renders the self-subscribing non-blocking field validation warning/error indicator beside a tuple value.
 
-import { addressKey, type FieldValidationResult, type NodeAddress, type Workspace } from "@lode/core";
+import { useMemo } from "react";
+import { addressKey, type NodeAddress } from "@lode/core/client";
 import { Icon, Text, Tooltip } from "@cairn/ui";
 import { AlertTriangle, CircleAlert } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { formatValidationMessage } from "./field-helpers.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 
 type FieldValidationBadgeProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   tupleAddress: NodeAddress;
   suppressed?: boolean;
 }>;
 
-function sameValidation(a: FieldValidationResult | undefined, b: FieldValidationResult | undefined): boolean {
-  return (
-    a === b ||
-    (a !== undefined &&
-      b !== undefined &&
-      a.severity === b.severity &&
-      a.code === b.code &&
-      a.min === b.min &&
-      a.max === b.max)
-  );
-}
-
 export function FieldValidationBadge({ replica, tupleAddress, suppressed = false }: FieldValidationBadgeProps) {
   const { t } = useI18n();
-  const validation = useWorkspaceRead(
-    replica,
-    () => (suppressed ? undefined : replica.validateFieldValue(tupleAddress)),
-    [addressKey(tupleAddress), suppressed],
-    sameValidation,
+  const tupleKey = addressKey(tupleAddress);
+  const query = useMemo(
+    () => (suppressed ? undefined : ({ kind: "fieldValue", tupleAddress } as const)),
+    [tupleKey, suppressed],
   );
+  const data = useEditorQuery(replica, query);
+  const validation = data?.validation;
   if (validation === undefined) {
     return null;
   }

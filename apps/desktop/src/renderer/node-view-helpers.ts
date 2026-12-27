@@ -1,16 +1,7 @@
-// Purpose: Shared helpers for generic Node View sorting, field discovery, and live-search supertag resolution.
+// Purpose: Shared helpers for generic Node View sorting and toolbar capability resolution over EditorWorkspace.
 
-import {
-  isProjected,
-  setViewSort,
-  type NodeAddress,
-  type NodeId,
-  type NodeViewItems,
-  type ViewSort,
-  type ViewSortField,
-  type ViewType,
-  type Workspace,
-} from "@lode/core";
+import type { NodeAddress, ViewSort, ViewSortField, ViewType } from "@lode/core/client";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 
 export type ViewToolbarCapabilities = Readonly<{
   textFilter: boolean;
@@ -31,12 +22,9 @@ export function viewToolbarCapabilities(viewType: ViewType): ViewToolbarCapabili
 
 export const LOCAL_VIEW_ACCOUNT = "local";
 
-/**
- * Matches the reference system's `shouldCreateUserView()`: multi-editor workspaces edit personal
- * drafts (`LOCAL_VIEW_ACCOUNT`), whereas single-user workspaces write directly to shared defaults.
- */
-export function viewAccountFor(replica: Workspace): string | undefined {
-  return replica.usesPersonalViews() ? LOCAL_VIEW_ACCOUNT : undefined;
+/** Returns `LOCAL_VIEW_ACCOUNT` when the workspace uses personal views (`>= 2` registered editors). */
+export function viewAccountFromFlag(usesPersonalViews: boolean | undefined): string | undefined {
+  return usesPersonalViews === true ? LOCAL_VIEW_ACCOUNT : undefined;
 }
 
 export function sameSortField(a: ViewSortField, b: ViewSortField): boolean {
@@ -49,78 +37,43 @@ export function sortDirectionFor(sort: readonly ViewSort[], field: ViewSortField
 }
 
 export function toggleViewSort(
-  replica: Workspace,
+  workspace: EditorWorkspace,
   address: NodeAddress,
   field: ViewSortField,
   currentSort: readonly ViewSort[],
+  accountId?: string,
 ): void {
   const existing = currentSort.find((entry) => sameSortField(entry.field, field));
   const defaultDirection = field.type === "createdAt" || field.type === "doneAt" ? "desc" : "asc";
   const nextDirection = existing === undefined ? defaultDirection : existing.direction === "asc" ? "desc" : "asc";
-  replica.execute(setViewSort, address, [{ field, direction: nextDirection }], viewAccountFor(replica));
+  void workspace.dispatch({
+    kind: "setViewSort",
+    address,
+    sort: [{ field, direction: nextDirection }],
+    accountId,
+  });
 }
 
 export function applyViewSortDirection(
-  replica: Workspace,
+  workspace: EditorWorkspace,
   address: NodeAddress,
   field: ViewSortField,
   direction: "asc" | "desc",
+  accountId?: string,
 ): void {
-  replica.execute(setViewSort, address, [{ field, direction }], viewAccountFor(replica));
+  void workspace.dispatch({
+    kind: "setViewSort",
+    address,
+    sort: [{ field, direction }],
+    accountId,
+  });
 }
 
-export function clearViewSort(replica: Workspace, address: NodeAddress): void {
-  replica.execute(setViewSort, address, [], viewAccountFor(replica));
-}
-
-export function collectCandidateFields(
-  replica: Workspace,
-  address: NodeAddress,
-  viewItems: NodeViewItems,
-  extraSupertag?: NodeAddress,
-): NodeId[] {
-  const seen = new Set<NodeId>();
-  const fields: NodeId[] = [];
-  const push = (field: NodeId) => {
-    if (!seen.has(field)) {
-      seen.add(field);
-      fields.push(field);
-    }
-  };
-  for (const col of viewItems.view.config.columns ?? []) {
-    push(col);
-  }
-  if (extraSupertag !== undefined) {
-    for (const field of replica.readCandidateFields(extraSupertag)) {
-      push(field);
-    }
-  }
-  const queryTag = viewItems.primarySupertag;
-  if (queryTag !== undefined) {
-    for (const field of replica.readCandidateFields(queryTag)) {
-      push(field);
-    }
-  }
-  for (const field of replica.readCandidateFields(address)) {
-    push(field);
-  }
-  for (const item of viewItems.items) {
-    for (const field of replica.readCandidateFields(item.address)) {
-      push(field);
-    }
-  }
-  return fields;
-}
-
-/** Lists workspace-discoverable field definitions published under `Schema` (aligned with the reference `limitToSchemaOrShared`). */
-export function collectDiscoverableFields(replica: Workspace): NodeId[] {
-  const seen = new Set<NodeId>();
-  const fields: NodeId[] = [];
-  for (const row of replica.readOutline(replica.system.schema).rows) {
-    if (!isProjected(row.node) && row.isFieldDefinition && !seen.has(row.node)) {
-      seen.add(row.node);
-      fields.push(row.node);
-    }
-  }
-  return fields;
+export function clearViewSort(workspace: EditorWorkspace, address: NodeAddress, accountId?: string): void {
+  void workspace.dispatch({
+    kind: "setViewSort",
+    address,
+    sort: [],
+    accountId,
+  });
 }

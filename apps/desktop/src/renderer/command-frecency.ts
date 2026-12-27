@@ -6,7 +6,7 @@ import {
   readFrecencyScore,
   recordFrecencyUse,
   type FrecencyTable,
-} from "@lode/core";
+} from "@lode/core/text-search";
 
 const STORAGE_KEY = "lode:command-frecency:v1";
 const MAX_ENTRIES = 300;

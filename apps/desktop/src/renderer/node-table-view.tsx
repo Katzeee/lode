@@ -1,15 +1,8 @@
 // Purpose: Renders the registered "table" NodeView whose rows reuse OutlineRow, headers delegate to TableTitleHead/TableFieldColumnHead, and cells delegate to TableFieldCell.
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
-import {
-  addBlankTableColumn,
-  addressKey,
-  sameAddress,
-  setViewColumns,
-  type NodeAddress,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import { addressKey, type NodeAddress, type NodeId } from "@lode/core/client";
+import type { EditorTableCellData } from "@lode/daemon/editor-contract";
 import { Outline, Table, Text } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
@@ -17,41 +10,19 @@ import { PaneViewParentProvider } from "./focus-scope.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { TableFieldColumnHead, TableTitleHead } from "./node-table-header.tsx";
 import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
+import { LOCAL_VIEW_ACCOUNT, viewAccountFromFlag } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import type { ActionContext } from "./outline-actions.ts";
 import { OutlineRow, type RowInteractionHandlers } from "./outline-row.tsx";
 import { isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { useOutlineTree } from "./use-outline-tree.tsx";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
-
-type RowCellTuple = Readonly<{
-  fieldId: NodeId;
-  address: NodeAddress | undefined;
-  definition: NodeAddress | undefined;
-}>;
-
-function sameRowCellTuples(a: readonly RowCellTuple[], b: readonly RowCellTuple[]): boolean {
-  return (
-    a.length === b.length &&
-    a.every(
-      (entry, i) =>
-        entry.fieldId === b[i]!.fieldId &&
-        (entry.address === undefined || b[i]!.address === undefined
-          ? entry.address === b[i]!.address
-          : sameAddress(entry.address, b[i]!.address)) &&
-        (entry.definition === undefined || b[i]!.definition === undefined
-          ? entry.definition === b[i]!.definition
-          : sameAddress(entry.definition, b[i]!.definition)),
-    )
-  );
-}
+import { pathKeyOf, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 type NodeTableRowProps = Readonly<{
-  replica: Workspace;
   row: TreeRow;
   columns: readonly NodeId[];
+  cellsByKey: Readonly<Record<string, EditorTableCellData>>;
   closing: boolean;
   selection: OutlineSelection;
   actionContextRef: RefObject<ActionContext>;
@@ -61,9 +32,9 @@ type NodeTableRowProps = Readonly<{
 }>;
 
 const NodeTableRow = memo(function NodeTableRowImpl({
-  replica,
   row,
   columns,
+  cellsByKey,
   closing,
   selection,
   actionContextRef,
@@ -71,22 +42,7 @@ const NodeTableRow = memo(function NodeTableRowImpl({
   renderPlaceholder,
   onRowFocus,
 }: NodeTableRowProps) {
-  const columnsKey = columns.join(",");
   const rowNodeKey = addressKey(row.line.node);
-  const cells = useWorkspaceRead(
-    replica,
-    (): readonly RowCellTuple[] => {
-      if (columns.length === 0) {
-        return [];
-      }
-      return columns.map((fieldId) => {
-        const resolved = replica.readTableCellTuple(row.line.node, fieldId);
-        return { fieldId, address: resolved?.tuple, definition: resolved?.definition };
-      });
-    },
-    [rowNodeKey, columnsKey],
-    sameRowCellTuples,
-  );
   const rowSelected = isRowEffectivelySelected(selection, row.pathKey);
   const rowContextAnchored = selection.contextAnchor === row.pathKey;
   return (
@@ -117,18 +73,22 @@ const NodeTableRow = memo(function NodeTableRowImpl({
           />
         </Outline.Root>
       </Table.Cell>
-      {cells.map((cell) => (
-        <Table.Cell key={cell.fieldId} minWidth="sm">
-          <PaneViewParentProvider value={{ hostRowPathKey: row.pathKey, slot: `cell:${cell.fieldId}` }}>
-            <TableFieldCell
-              fieldId={cell.fieldId}
-              rowPath={row.path}
-              tupleAddress={cell.address}
-              tupleDefinition={cell.definition}
-            />
-          </PaneViewParentProvider>
-        </Table.Cell>
-      ))}
+      {columns.map((fieldId) => {
+        const cell = cellsByKey[`${rowNodeKey}::${fieldId}`];
+        return (
+          <Table.Cell key={fieldId} minWidth="sm">
+            <PaneViewParentProvider value={{ hostRowPathKey: row.pathKey, slot: `cell:${fieldId}` }}>
+              <TableFieldCell
+                fieldId={fieldId}
+                rowPath={row.path}
+                tupleAddress={cell?.tuple.tuple}
+                tupleDefinition={cell?.tuple.definition}
+                tupleKey={cell?.tupleKey}
+              />
+            </PaneViewParentProvider>
+          </Table.Cell>
+        );
+      })}
       <Table.Cell />
     </Table.Row>
   );
@@ -150,33 +110,31 @@ export function NodeTableView({
   const [focusColumnId, setFocusColumnId] = useState<NodeId>();
   const clearFocusColumn = useCallback(() => setFocusColumnId(undefined), []);
   const nodeKey = addressKey(node);
-  const { viewAccount, viewItems, columnHeaders, queryTag, queryTagName, resolvedTitle } =
-    useWorkspaceRead(replica, () => {
-      const account = viewAccountFor(replica);
-      const items = providedViewItems ?? replica.readViewItems(node, account);
-      const cols = items.view.config.columns ?? [];
-      const tag = items.primarySupertag;
-      return {
-        viewAccount: account,
-        viewItems: items,
-        columnHeaders: cols.map((fieldId) => ({
-          fieldId,
-          header: replica.readNodeHeader(fieldId),
-          canEditName: replica.canEditTableColumnName(node, fieldId, homepageSupertag),
-        })),
-        queryTag: tag,
-        queryTagName:
-          tag === undefined ? undefined : plainText(replica.readNodeHeader(tag).name).trim() || t("nav.untitled"),
-        resolvedTitle: title ?? (plainText(replica.readNodeHeader(node).name).trim() || t("nav.untitled")),
-      };
-    }, [nodeKey, providedViewItems, title, t]);
-  const { view } = viewItems;
-  const rawColumns = view.config.columns ?? [];
+  const homepageKey = homepageSupertag === undefined ? "" : addressKey(homepageSupertag);
+  const tableQuery = useMemo(
+    () =>
+      ({
+        kind: "tableView",
+        node,
+        accountId: LOCAL_VIEW_ACCOUNT,
+        ...(homepageSupertag !== undefined ? { homepageSupertag } : {}),
+      }) as const,
+    [nodeKey, homepageKey],
+  );
+  const tableData = useEditorQuery(replica, tableQuery);
+  const viewItems = providedViewItems ?? tableData?.viewItems;
+  const viewAccount = viewAccountFromFlag(tableData?.usesPersonalViews);
+  const rawColumns = viewItems?.view.config.columns ?? [];
   const columnsKey = rawColumns.join(",");
   const columns = useMemo(() => rawColumns, [columnsKey]);
   const columnSet = useMemo(() => new Set(columns), [columns]);
-  const canAddRow = viewItems.isSearch !== true || queryTag !== undefined;
-  const resolveCandidateFields = () => collectCandidateFields(replica, node, viewItems, queryTag);
+  const queryTag = viewItems?.primarySupertag;
+  const queryTagName = queryTag === undefined ? undefined : tableData?.queryTagName || t("nav.untitled");
+  const resolvedTitle = title ?? (tableData?.nodeName || t("nav.untitled"));
+  const canAddRow = viewItems?.isSearch !== true || queryTag !== undefined;
+  const columnHeaders = tableData?.columns ?? [];
+  const candidateFields = tableData?.candidateFields ?? [];
+  const cellsByKey = tableData?.cells ?? {};
 
   const tree = useOutlineTree({
     root: node,
@@ -186,6 +144,7 @@ export function NodeTableView({
     excludeFieldDefinitions: columnSet,
     inTable: true,
     tableColumns: columns,
+    tableCells: tableData?.cells,
     rootTupleMode: excludeOwnFields ? "exclude" : "all",
   });
 
@@ -209,16 +168,25 @@ export function NodeTableView({
         ? columns
         : [...columns, fieldId]
       : columns.filter((col) => col !== fieldId);
-    replica.execute(setViewColumns, node, next, viewAccount);
+    void replica.dispatch({ kind: "setViewColumns", address: node, columns: next, accountId: viewAccount });
   };
 
   const addBlankColumn = () => {
-    const created = replica.execute(addBlankTableColumn, node, viewAccount, homepageSupertag);
-    if (created !== undefined) {
-      setFocusColumnId(created);
-    }
+    void replica
+      .dispatch({
+        kind: "addBlankTableColumn",
+        tableNode: node,
+        supertag: homepageSupertag,
+        accountId: viewAccount,
+      })
+      .then((created) => {
+        if (created !== undefined) {
+          setFocusColumnId(created);
+        }
+      });
   };
 
+  const sort = viewItems?.view.config.sort ?? [];
   const totalColumns = columns.length + 2;
 
   return (
@@ -230,10 +198,11 @@ export function NodeTableView({
               closing={closing}
               queryTagName={queryTagName}
               replica={replica}
-              sort={view.config.sort}
+              sort={sort}
               tableNode={node}
+              viewAccount={viewAccount}
             />
-            {columnHeaders.map(({ fieldId, header: fieldHeader, canEditName: canEditColumnName }) => (
+            {columnHeaders.map(({ id: fieldId, header: fieldHeader, canEditName: canEditColumnName }) => (
               <TableFieldColumnHead
                 autoFocus={focusColumnId === fieldId}
                 canEditName={canEditColumnName}
@@ -245,18 +214,18 @@ export function NodeTableView({
                 onConfigureField={(id) => pane.onOpenConfigure(id)}
                 onHideColumn={(id) => toggleColumn(id, false)}
                 replica={replica}
-                sort={view.config.sort}
+                sort={sort}
                 tableNode={node}
+                viewAccount={viewAccount}
               />
             ))}
             <TableAddColumnHead
-              candidateFields={resolveCandidateFields}
+              candidateFields={candidateFields}
               closing={closing}
               columnSet={columnSet}
               isSupertagTable={homepageSupertag !== undefined}
               onAddBlankColumn={addBlankColumn}
               onToggleColumn={toggleColumn}
-              replica={replica}
             />
           </Table.Row>
         </Table.Header>
@@ -273,13 +242,13 @@ export function NodeTableView({
             tree.roots.map((row) => (
               <NodeTableRow
                 actionContextRef={tree.actionContextRef}
+                cellsByKey={cellsByKey}
                 closing={closing}
                 columns={columns}
                 interactions={tree.rowInteractions}
                 key={row.pathKey}
                 onRowFocus={tree.onRowFocus}
                 renderPlaceholder={tree.renderPlaceholder}
-                replica={replica}
                 row={row}
                 selection={tree.selection}
               />

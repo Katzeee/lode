@@ -1,6 +1,7 @@
 // Purpose: Carries an outline copy or an explicit reference through the desktop clipboard.
 
-import type { DocId, NodeAddress, NodeId, NodeReference, OutlineCopySource, Workspace } from "@lode/core";
+import type { DocId, NodeAddress, NodeId, NodeReference, OutlineCopySource } from "@lode/core/client";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { plainText, type TreeRow } from "./workspace-helpers.ts";
 
 const ROW_ATTRIBUTE = "data-lode-row";
@@ -93,7 +94,7 @@ export function readOutlineClipboard(): OutlineClipboard | undefined {
 
 export function writeCopiedRows(
   event: Readonly<{ clipboardData: Pick<DataTransfer, "setData"> | null; preventDefault: () => void }>,
-  replica: Workspace,
+  replica: EditorWorkspace,
   selected: readonly TreeRow[],
   focused?: TreeRow,
 ): boolean {

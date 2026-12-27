@@ -1,7 +1,7 @@
 // Purpose: Provides Pane-scoped navigation, selection stepping, select-all, and row-copy callbacks bound to a live PaneSiteRegistry.
 
 import { useCallback, type Dispatch, type MutableRefObject, type RefObject, type SetStateAction } from "react";
-import type { Workspace } from "@lode/core";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { LineRange } from "./line-editor.tsx";
 import type { OutlineSelection } from "./outline-selection.ts";
 import { resolveInnermostFocusedRowPathKey } from "./pane-focus-scope.ts";
@@ -21,7 +21,7 @@ import type { TreeRow } from "./workspace-helpers.ts";
 
 export function usePaneNavigation(
   args: Readonly<{
-    replica: Workspace;
+    replica: EditorWorkspace;
     paneRef: RefObject<HTMLDivElement | null>;
     registry: PaneSiteRegistry;
     optionsRef: MutableRefObject<PaneSelectionOptions>;
@@ -86,13 +86,7 @@ export function usePaneNavigation(
 
   const stepSelection = useCallback(
     (fallbackPathKey: string, direction: "up" | "down"): boolean => {
-      const stepped = stepPaneSelectionWithCaret(
-        replica,
-        registry.getModel(),
-        selectionRef.current,
-        fallbackPathKey,
-        direction,
-      );
+      const stepped = stepPaneSelectionWithCaret(registry.getModel(), selectionRef.current, fallbackPathKey, direction);
       if (stepped.next !== undefined) {
         setSelection(stepped.next);
         if (stepped.focusKey !== undefined) {
@@ -101,7 +95,7 @@ export function usePaneNavigation(
       }
       return true;
     },
-    [focusedPathKeyRef, registry, replica, selectionRef, setSelection],
+    [focusedPathKeyRef, registry, selectionRef, setSelection],
   );
 
   const selectAll = useCallback(

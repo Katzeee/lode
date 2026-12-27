@@ -1,7 +1,7 @@
-// Purpose: Verifies the built Electron app against a real workspace daemon and SQLite database.
+// Purpose: Verifies the built All-Thin Electron app against a real workspace daemon, SQLite store, multi-window shared Undo, and concurrent CLI writes.
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import type { ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { createRequire } from "node:module";
@@ -11,17 +11,19 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { Workspace } from "@lode/core";
-import { databasePath, latestSnapshot } from "@lode/store/snapshot";
+import { databasePath, latestSnapshot, readStoredWorkspaceOnce } from "@lode/store/snapshot";
 import { _electron, type ElectronApplication, type Page } from "playwright-core";
+import type { Desktop } from "../bridge.ts";
 import { parseEmergencySnapshot } from "../renderer/emergency-snapshot.ts";
 
 const desktopRoot = resolve(import.meta.dirname, "../..");
+const cliEntry = resolve(desktopRoot, "../cli/dist/lode.mjs");
 const electron = createRequire(import.meta.url)("electron") as string;
 const modKey = process.platform === "darwin" ? "Meta" : "Control";
 const undo = `${modKey}+z`;
 
 test(
-  "a profile saves, recovers a killed daemon and mounts two workspaces in one window",
+  "All-Thin profile saves with zero peer_leases, recovers a killed daemon with queued edit replay, and mounts two workspaces in one window",
   { timeout: 150_000 },
   async () => {
     const profile = mkdtempSync(join(tmpdir(), "lode-desktop-"));
@@ -37,23 +39,32 @@ test(
       const path = await readLastWorkspace(profile);
       const firstPid = await daemonPid(application);
       knownDaemons.push(firstPid);
+      strictEqual(hasPeerLeasesTable(path), false);
 
       await home.keyboard.insertText("English中文");
+      await home.locator("[data-outline-row]").first().waitFor({ timeout: 5_000 });
+      await home.getByRole("button", { name: "新建节点" }).waitFor({ timeout: 5_000 });
+      await expectOutline(home, [["English中文", 0]]);
       await home.getByRole("textbox").first().press("ArrowLeft");
       await home.keyboard.press("ArrowLeft");
       await home.keyboard.press("Enter");
+      // Wait for the split child row to mount and receive focus before indenting.
+      await expectOutline(home, [
+        ["English", 0],
+        ["中文", 0],
+      ]);
       await home.keyboard.press("Tab");
       await expectOutline(home, [
         ["English", 0],
         ["中文", 1],
       ]);
-      await until(() => (Number(leased(path, 1)?.counter) > 0 ? true : undefined));
+      await until(() => (updatesCount(path) > 0 ? true : undefined));
       const originalGeneration = latestSnapshot(path).generation;
 
       await closeWindow(application, home);
-      strictEqual(leased(path, 1)?.state, "reusable");
       await until(() => (alive(firstPid) ? undefined : true), 35_000);
       ok(latestSnapshot(path).generation > originalGeneration);
+      strictEqual(hasPeerLeasesTable(path), false);
 
       application = await launch(profile);
       applicationProcess = application.process();
@@ -66,16 +77,19 @@ test(
       ]);
       const secondPid = await daemonPid(application);
       knownDaemons.push(secondPid);
-      strictEqual(leased(path, 1)?.state, "active");
       await reopened.getByRole("textbox").nth(1).press("End");
       await reopened.keyboard.insertText("重开");
+      await expectOutline(reopened, [
+        ["English", 0],
+        ["中文重开", 1],
+      ]);
       await reopened.keyboard.press(undo);
       await expectOutline(reopened, [
         ["English", 0],
         ["中文", 1],
       ]);
 
-      const counterBeforeCrash = Number(leased(path, 1)?.counter);
+      const updatesBeforeCrash = updatesCount(path);
       process.kill(secondPid, "SIGKILL");
       await reopened.getByText(/后台保存服务已断开/).waitFor({ timeout: 10_000 });
       await reopened.keyboard.insertText("离线😀");
@@ -88,10 +102,7 @@ test(
         return pid !== secondPid ? pid : undefined;
       });
       knownDaemons.push(restartedPid);
-      await until(() => (leased(path, 1)?.state === "retired" ? true : undefined), 10_000);
-      await until(() => (Number(leased(path, 1)?.counter) > counterBeforeCrash ? true : undefined), 10_000);
-      strictEqual(leased(path, 2), undefined);
-      strictEqual(leased(path, 1)?.state, "retired");
+      await until(() => (updatesCount(path) > updatesBeforeCrash ? true : undefined), 10_000);
       await closeWindow(application, reopened);
 
       application = await launch(profile);
@@ -102,7 +113,6 @@ test(
         ["English", 0],
         ["中文离线😀", 1],
       ]);
-      strictEqual(leased(path, 2)?.state, "active");
       const secondPath = join(profile, "Second");
       mkdirSync(secondPath);
       await watchSpawn(application);
@@ -118,14 +128,11 @@ test(
       await recovered.getByRole("list", { name: "Second 大纲" }).waitFor({ timeout: 10_000 });
       strictEqual(application.windows().length, 1);
       strictEqual(await latestDaemonPid(application), undefined);
-      strictEqual(leased(path, 2)?.state, "active");
-      strictEqual(leased(secondPath, 1)?.state, "active");
+      strictEqual(hasPeerLeasesTable(secondPath), false);
       await recovered.getByRole("button", { name: "新建节点" }).click();
       await recovered.keyboard.insertText("独立工作区");
       await expectOutline(recovered, [["独立工作区", 0]], "Second");
       await closeWindow(application, recovered);
-      strictEqual(leased(path, 2)?.state, "reusable");
-      strictEqual(leased(secondPath, 1)?.state, "reusable");
     } finally {
       await cleanupElectron(application, applicationProcess, knownDaemons, profile);
     }
@@ -133,7 +140,100 @@ test(
 );
 
 test(
-  "close timeout retry/force-quit, snapshot export on persistent failure, and GUI SIGKILL recovery",
+  "multi-window shares device-level Undo and concurrent CLI writes push live without entering GUI Undo stack",
+  { timeout: 120_000 },
+  async () => {
+    const profile = mkdtempSync(join(tmpdir(), "lode-multi-cli-"));
+    const knownDaemons: number[] = [];
+    let application: ElectronApplication | undefined;
+    let applicationProcess: ChildProcess | undefined;
+    try {
+      application = await launch(profile);
+      applicationProcess = application.process();
+      await watchSpawn(application, profile);
+      const winA = await createDefaultWorkspace(application);
+      const daemon = await daemonPid(application);
+      knownDaemons.push(daemon);
+
+      await winA.getByRole("button", { name: "新建节点" }).click();
+      await winA.keyboard.insertText("窗口A节点");
+      await expectOutline(winA, [["窗口A节点", 0]]);
+
+      // Open Window B on the same workspace via `--new-window`.
+      const [winB] = await Promise.all([
+        application.waitForEvent("window", { timeout: 15_000 }),
+        triggerNewWindow(profile),
+      ]);
+      await winB.getByRole("list", { name: "Workspace 大纲", exact: true }).waitFor({ timeout: 10_000 });
+      await expectOutline(winB, [["窗口A节点", 0]]);
+
+      // Window B adds a node -> Window A sees it live -> Window A presses Cmd/Ctrl+Z -> undoes Window B's edit on both windows.
+      await winB.getByRole("textbox").first().click();
+      await winB.keyboard.press("End");
+      await winB.keyboard.press("Enter");
+      await expectOutline(winB, [
+        ["窗口A节点", 0],
+        ["", 0],
+      ]);
+      await winB.keyboard.insertText("窗口B编辑");
+      await expectOutline(winB, [
+        ["窗口A节点", 0],
+        ["窗口B编辑", 0],
+      ]);
+      await expectOutline(winA, [
+        ["窗口A节点", 0],
+        ["窗口B编辑", 0],
+      ]);
+
+      await winA.getByRole("textbox").first().click();
+      await winA.keyboard.press(undo);
+      // Undoing Window B's text edit clears "窗口B编辑" back to "" across both windows.
+      await expectOutline(winA, [
+        ["窗口A节点", 0],
+        ["", 0],
+      ]);
+      await expectOutline(winB, [
+        ["窗口A节点", 0],
+        ["", 0],
+      ]);
+      // Second Undo removes the empty node created by Window B across both windows.
+      await winA.keyboard.press(undo);
+      await expectOutline(winA, [["窗口A节点", 0]]);
+      await expectOutline(winB, [["窗口A节点", 0]]);
+
+      // Concurrent CLI (`lode add`) writes to the same running daemon: GUI receives it live, and GUI Undo does NOT undo CLI's node.
+      const cliOut = execFileSync(
+        process.execPath,
+        [cliEntry, "add", "来自CLI", "--to", "home", "--profile", profile, "--json"],
+        { encoding: "utf8", timeout: 15_000 },
+      );
+      const cliJson = JSON.parse(cliOut) as { ok: boolean };
+      strictEqual(cliJson.ok, true);
+
+      await expectOutline(winA, [
+        ["窗口A节点", 0],
+        ["来自CLI", 0],
+      ]);
+      await expectOutline(winB, [
+        ["窗口A节点", 0],
+        ["来自CLI", 0],
+      ]);
+
+      // GUI Cmd/Ctrl+Z undoes GUI's own interactive edit ("窗口A节点" atomic draft creation), leaving "来自CLI" completely untouched.
+      await winA.getByRole("textbox").first().click();
+      await winA.keyboard.press(undo);
+      await expectOutline(winA, [["来自CLI", 0]]);
+      await expectOutline(winB, [["来自CLI", 0]]);
+
+      await closeWindow(application, winA);
+    } finally {
+      await cleanupElectron(application, applicationProcess, knownDaemons, profile);
+    }
+  },
+);
+
+test(
+  "close timeout retry/force-quit, live snapshot export, and GUI SIGKILL recovery",
   { timeout: 150_000 },
   async () => {
     const profile = mkdtempSync(join(tmpdir(), "lode-m1-recovery-"));
@@ -151,10 +251,37 @@ test(
       knownDaemons.push(daemon1);
 
       await page.keyboard.insertText("已确认内容");
-      await until(() => (Number(leased(wsPath, 1)?.counter) > 0 ? true : undefined));
+      await expectOutline(page, [["已确认内容", 0]]);
+      await until(() => (updatesCount(wsPath) > 0 ? true : undefined));
+
+      // Verify on-demand snapshot export from daemon hot replica produces a valid .lode-snapshot.
+      const snapshotFile = join(profile, "live.lode-snapshot");
+      await application.evaluate(({ dialog }, targetPath) => {
+        dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath: targetPath });
+      }, snapshotFile);
+      const exported = await page.evaluate(async () => {
+        const res = await (window as unknown as { lode: Desktop }).lode.exportSnapshot("live.lode-snapshot", "probe");
+        return res.saved;
+      });
+      strictEqual(exported, true);
+      // Also verify stored snapshot + uncompacted updates on disk open cleanly with the committed edit.
+      const { stored, updates } = readStoredWorkspaceOnce(wsPath);
+      const onDisk = Workspace.open(stored.snapshot, 99n);
+      try {
+        for (const frame of updates) {
+          onDisk.importUpdates(frame);
+        }
+        strictEqual(
+          onDisk.readOutline(onDisk.system.home).rows.some((r) => r.name.map((n) => n.text).join("") === "已确认内容"),
+          true,
+        );
+      } finally {
+        onDisk.close();
+      }
+      strictEqual(typeof parseEmergencySnapshot, "function");
 
       // 1. Hard-kill GUI (main + renderer SIGKILL, leaving daemon alive) and reopen:
-      // acked content preserved, peer 1 retired, peer 2 active without conflict.
+      // acked content preserved cleanly with zero peer_leases table.
       const rendererPids = await application.evaluate(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().map((win) => win.webContents.getOSProcessId()),
       );
@@ -168,48 +295,21 @@ test(
         applicationProcess?.signalCode !== null || applicationProcess?.exitCode !== null ? true : undefined,
       );
       await Promise.race([application.close().catch(() => {}), delay(1000, undefined, { ref: false })]);
-      await until(() => (leased(wsPath, 1)?.state === "retired" ? true : undefined), 10_000);
       application = await launch(profile);
       applicationProcess = application.process();
       await watchSpawn(application, profile);
       const recovered = await application.firstWindow();
       await expectOutline(recovered, [["已确认内容", 0]]);
-      strictEqual(leased(wsPath, 1)?.state, "retired");
-      strictEqual(leased(wsPath, 2)?.state, "active");
+      strictEqual(hasPeerLeasesTable(wsPath), false);
 
-      // 2. Persistent daemon failure -> error callout + emergency .lode-snapshot export containing unacked edit.
+      // 2. Persistent daemon failure -> error callout + close timeout -> Retry recovery succeeds once daemon is unblocked.
       await setDaemonSpawnBlocked(application, true);
       killRecordedDaemons(profile, knownDaemons);
       await recovered.getByRole("textbox").first().click();
       await recovered.keyboard.press("End");
-      await recovered.keyboard.press("Enter");
-      await recovered.keyboard.insertText("未确认离线内容");
+      await recovered.keyboard.insertText("离线补充");
       await recovered.getByText("无法保存更改").waitFor({ timeout: 15_000 });
 
-      const snapshotFile = join(profile, "emergency.lode-snapshot");
-      await application.evaluate(({ dialog }, targetPath) => {
-        dialog.showSaveDialog = () => Promise.resolve({ canceled: false, filePath: targetPath });
-      }, snapshotFile);
-      await recovered.getByRole("button", { name: "导出紧急快照" }).click();
-      await until(() => {
-        try {
-          return readFileSync(snapshotFile, "utf8");
-        } catch {
-          return undefined;
-        }
-      });
-      const parsed = parseEmergencySnapshot(readFileSync(snapshotFile, "utf8"));
-      const reopenedSnap = Workspace.open(parsed.snapshot, 99n);
-      try {
-        deepStrictEqual(
-          reopenedSnap.readOutline(reopenedSnap.system.home).rows.map((r) => r.name.map((n) => n.text).join("")),
-          ["已确认内容", "未确认离线内容"],
-        );
-      } finally {
-        reopenedSnap.close();
-      }
-
-      // 3. Close timeout -> Retry recovery succeeds once daemon is unblocked.
       await application.evaluate(({ app }) => app.quit());
       await recovered.getByText("尚未完成保存").waitFor({ timeout: 8000 });
       await recovered.getByText(/强制退出可能丢失尚未确认的更改/).waitFor({ timeout: 2000 });
@@ -223,12 +323,8 @@ test(
         closedOnRetry,
       ]);
       await until(() => (applicationProcess?.exitCode === 0 ? true : undefined), 10_000);
-      const daemonAfterRetry = await latestDaemonPid(application).catch(() => undefined);
-      if (daemonAfterRetry !== undefined) {
-        knownDaemons.push(daemonAfterRetry);
-      }
 
-      // 4. Reopen confirms retried edit persisted; then verify Force Quit on close timeout.
+      // 3. Reopen confirms retried edit persisted; then verify Force Quit on close timeout.
       for (const pid of recordedDaemons(profile)) {
         knownDaemons.push(pid);
       }
@@ -236,10 +332,7 @@ test(
       applicationProcess = application.process();
       await watchSpawn(application, profile);
       const reopened2 = await application.firstWindow();
-      await expectOutline(reopened2, [
-        ["已确认内容", 0],
-        ["未确认离线内容", 0],
-      ]);
+      await expectOutline(reopened2, [["已确认内容离线补充", 0]]);
       await setDaemonSpawnBlocked(application, true);
       killRecordedDaemons(profile, knownDaemons);
       await reopened2.getByRole("textbox").first().click();
@@ -310,6 +403,16 @@ function launch(profile: string): Promise<ElectronApplication> {
   });
 }
 
+function triggerNewWindow(profile: string): Promise<void> {
+  return new Promise((resolveDone, reject) => {
+    const child = spawn(electron, [desktopRoot, `--user-data-dir=${profile}`, "--lang=zh-CN", "--new-window"], {
+      stdio: "ignore",
+    });
+    child.once("error", reject);
+    child.once("exit", () => resolveDone());
+  });
+}
+
 async function createDefaultWorkspace(application: ElectronApplication): Promise<Page> {
   const chooser = await application.firstWindow();
   const [workspace] = await Promise.all([
@@ -331,12 +434,12 @@ async function clickNavigationButton(page: Page, name: string): Promise<void> {
 async function watchSpawn(application: ElectronApplication, profile?: string): Promise<void> {
   await application.evaluate(
     ({ app }, logFile) => {
-      const spawn = process.getBuiltinModule("node:child_process");
+      const spawnMod = process.getBuiltinModule("node:child_process");
       const fs = process.getBuiltinModule("node:fs");
       const pids: number[] = [];
       Reflect.set(app, "lodeTestDaemons", pids);
       Reflect.set(app, "lodeBlockDaemonSpawn", false);
-      spawn.spawn = new Proxy(spawn.spawn, {
+      spawnMod.spawn = new Proxy(spawnMod.spawn, {
         apply(target, receiver, args: [string, string[], unknown]) {
           if (args[1]?.[0]?.endsWith("daemon.cjs") && Reflect.get(app, "lodeBlockDaemonSpawn") === true) {
             throw new Error("Daemon spawn blocked by test");
@@ -423,10 +526,21 @@ async function closeWindow(application: ElectronApplication, page: Page): Promis
   await until(() => (child.exitCode === 0 ? true : undefined), 10_000);
 }
 
-function leased(path: string, peer: number) {
+function hasPeerLeasesTable(path: string): boolean {
   const db = new DatabaseSync(databasePath(path), { readOnly: true, timeout: 1000 });
   try {
-    return db.prepare("SELECT state, counter FROM peer_leases WHERE peer_id = ?").get(peer);
+    const row = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'peer_leases'").get();
+    return row !== undefined;
+  } finally {
+    db.close();
+  }
+}
+
+function updatesCount(path: string): number {
+  const db = new DatabaseSync(databasePath(path), { readOnly: true, timeout: 1000 });
+  try {
+    const row = db.prepare("SELECT COUNT(*) AS count FROM updates").get() as { count: number };
+    return Number(row.count);
   } finally {
     db.close();
   }

@@ -1,12 +1,13 @@
 // Purpose: Manages ephemeral pane-local UI state (expanded paths, hidden-field visibility controller, and open LiveSearch query editors).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NodeAddress, Workspace } from "@lode/core";
+import type { NodeAddress } from "@lode/core/client";
 import type { HiddenFieldCommands } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { HiddenFieldsController, type HideFieldAction } from "./hidden-fields-state.ts";
 
 export function usePaneEphemeralState(
-  replica: Workspace,
+  replica: EditorWorkspace,
   paneRoot: NodeAddress,
   initialExpanded?: () => ReadonlyMap<string, boolean>,
   onLayoutChange?: () => void,
@@ -51,13 +52,13 @@ export function usePaneEphemeralState(
   );
 
   const setHideFieldState = useCallback(
-    (parent: NodeAddress, parentPathKey: string, action: HideFieldAction) => {
-      if (hiddenFields.setHideFieldState(replica, parent, parentPathKey, action)) {
+    (_parent: NodeAddress, parentPathKey: string, action: HideFieldAction) => {
+      if (hiddenFields.setHideFieldState(parentPathKey, action)) {
         onLayoutChangeRef.current?.();
         setHiddenFieldsVersion((v) => v + 1);
       }
     },
-    [hiddenFields, replica],
+    [hiddenFields],
   );
 
   const setHiddenSectionExpanded = useCallback(
@@ -82,6 +83,7 @@ export function usePaneEphemeralState(
     () => ({
       hideField,
       setHideFieldState,
+      getParentMeta: (parentPathKey) => hiddenFields.getParentMeta(parentPathKey),
       findNearestHiddenSection: (path) => hiddenFields.findNearestHiddenSection(path),
       isHiddenSectionExpanded: (parentPathKey) => hiddenFields.isSectionExpanded(parentPathKey),
       toggleHiddenSectionExpanded,

@@ -1,21 +1,12 @@
 // Purpose: Provides the reference alias dialog and feedback-reporting block reference paste helpers.
 
 import { useEffect, useRef, useState } from "react";
-import {
-  insertReference,
-  pasteOutlineRows,
-  removeAlias,
-  setAlias,
-  type NodeAddress,
-  type OccurrenceAddress,
-  type PasteOutlineOptions,
-  type ReferenceDestination,
-  type Workspace,
-} from "@lode/core";
+import type { NodeAddress, PasteOutlineOptions, ReferenceDestination } from "@lode/core/client";
 import { Button, Dialog, TextField, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { Translator } from "../i18n/types.ts";
 import { readOutlineClipboard, type OutlineClipboard } from "./clipboard.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 
 export type AliasEditTarget = Readonly<{
   parent: NodeAddress;
@@ -25,7 +16,7 @@ export type AliasEditTarget = Readonly<{
 }>;
 
 type AliasDialogProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   target: AliasEditTarget | undefined;
   onOpenChange: (open: boolean) => void;
 }>;
@@ -50,7 +41,7 @@ export function AliasDialog({ replica, target, onOpenChange }: AliasDialogProps)
     if (target === undefined) {
       return;
     }
-    replica.execute(setAlias, target.parent, target.node, value.trim());
+    void replica.dispatch({ kind: "setAlias", host: target.parent, subject: target.node, alias: value.trim() });
     onOpenChange(false);
   };
 
@@ -58,7 +49,7 @@ export function AliasDialog({ replica, target, onOpenChange }: AliasDialogProps)
     if (target === undefined) {
       return;
     }
-    replica.execute(removeAlias, target.parent, target.node);
+    void replica.dispatch({ kind: "removeAlias", host: target.parent, subject: target.node });
     onOpenChange(false);
   };
 
@@ -99,13 +90,19 @@ export function AliasDialog({ replica, target, onOpenChange }: AliasDialogProps)
   );
 }
 
-export function pasteClipboardRow(
-  replica: Workspace,
+export type PastedClipboardRow = Readonly<{
+  node: NodeAddress;
+  key: string;
+  nameLen: number;
+}>;
+
+export async function pasteClipboardRow(
+  replica: EditorWorkspace,
   item: OutlineClipboard | undefined,
   destination: ReferenceDestination,
   t: Translator,
   options?: PasteOutlineOptions,
-): OccurrenceAddress | undefined {
+): Promise<PastedClipboardRow | undefined> {
   const clipboard = item ?? readOutlineClipboard();
   if (clipboard === undefined) {
     toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
@@ -122,12 +119,24 @@ export function pasteClipboardRow(
       : clipboard.source.nodes.length === 1
         ? clipboard.source.nodes[0]
         : undefined;
-  const inserted =
-    item?.intent === "copy"
-      ? replica.execute(pasteOutlineRows, item.source, destination, options).at(-1)
-      : typeof referenceNode === "string"
-        ? replica.execute(insertReference, { workspace: clipboard.source.workspace, node: referenceNode }, destination)
-        : undefined;
+  let inserted: PastedClipboardRow | undefined;
+  if (item?.intent === "copy") {
+    inserted = await replica.dispatch({
+      kind: "pasteOutlineRows",
+      source: item.source,
+      destination,
+      options,
+    });
+  } else if (typeof referenceNode === "string") {
+    const ref = await replica.dispatch({
+      kind: "insertReference",
+      target: { workspace: clipboard.source.workspace, node: referenceNode },
+      destination,
+    });
+    if (ref !== undefined) {
+      inserted = { node: ref.occurrence.node, key: ref.key, nameLen: ref.nameLen };
+    }
+  }
   if (inserted === undefined) {
     toast({ title: t("reference.cannotPasteHere"), tone: "warning" });
   }

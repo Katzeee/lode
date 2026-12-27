@@ -15,8 +15,9 @@ import {
   type NodeAddress,
 } from "@lode/core";
 import { HiddenFieldsController } from "./hidden-fields-state.ts";
+import { buildTestOutlineTree, createTestEditorWorkspace } from "./test-editor-transport.ts";
 import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
-import { buildOutlineTree, plainText } from "./workspace-helpers.ts";
+import { plainText } from "./workspace-helpers.ts";
 
 test("recursive default content stays collapsed in the template and instance, including horizontal field values", (t) => {
   const workspace = Workspace.create(1n, { name: "Recursive template" });
@@ -47,7 +48,7 @@ test("recursive default content stays collapsed in the template and instance, in
 
     for (const host of [tag, instance]) {
       reads = 0;
-      const outline = buildOutlineTree(workspace, host, new Map());
+      const outline = buildTestOutlineTree(workspace, host);
       deepStrictEqual(
         outline.visible.map((row) => plainText(row.line.name)),
         ["Recursive item", "Field"],
@@ -58,7 +59,7 @@ test("recursive default content stays collapsed in the template and instance, in
 
       // A horizontal field mounts a separate outline rooted at the tuple and uses the same occurrence path.
       const values = (expanded: ReadonlyMap<string, boolean>) =>
-        buildOutlineTree(workspace, tupleRow.line.node, expanded, { rootPath: tupleRow.path });
+        buildTestOutlineTree(workspace, tupleRow.line.node, { expanded, rootPath: tupleRow.path });
       const collapsed = values(new Map());
       deepStrictEqual(
         collapsed.visible.map((row) => plainText(row.line.name)),
@@ -75,7 +76,7 @@ test("recursive default content stays collapsed in the template and instance, in
       );
       ok(nestedItem?.canExpand && !nestedItem.expanded);
       notStrictEqual(nestedItem.pathKey, itemRow.pathKey);
-      const nestedValues = buildOutlineTree(workspace, nestedField!.line.node, new Map(), {
+      const nestedValues = buildTestOutlineTree(workspace, nestedField!.line.node, {
         rootPath: nestedField!.path,
       });
       strictEqual(nestedValues.visible.length, 1);
@@ -89,7 +90,7 @@ test("recursive default content stays collapsed in the template and instance, in
 });
 
 test("shows trailing child input for expanded tagged nodes, trailing horizontal fields, and supertag configure outlines", () => {
-  const workspace = Workspace.create(1n, { name: "TrailingPlaceholder" });
+  const { workspace, editor, buildTree, close } = createTestEditorWorkspace("TrailingPlaceholder");
   try {
     const { home, trash } = workspace.system;
 
@@ -110,16 +111,16 @@ test("shows trailing child input for expanded tagged nodes, trailing horizontal 
 
     // Supertag Configure Default content root always offers child input (empty, field-only, or with plain children).
     const blankTag = workspace.execute(createSupertag, "BlankTag");
-    strictEqual(buildOutlineTree(workspace, blankTag, new Map()).showsChildInput, true);
-    strictEqual(buildOutlineTree(workspace, emptyFieldTag, new Map()).showsChildInput, true);
-    strictEqual(buildOutlineTree(workspace, plainTemplateTag, new Map()).showsChildInput, true);
+    strictEqual(buildTree(blankTag).showsChildInput, true);
+    strictEqual(buildTree(emptyFieldTag).showsChildInput, true);
+    strictEqual(buildTree(plainTemplateTag).showsChildInput, true);
 
     // Nested tagged node inside Supertag Configure Default content also shows child input when expanded.
     const nestedTemplateChild = workspace.execute(create, plainTemplateTag)!;
     workspace.execute(editText, nestedTemplateChild, [{ insert: "Sub" }]);
     workspace.execute(addTag, [nestedTemplateChild], emptyFieldTag);
     const configExpanded = new Map([[`${plainTemplateTag}/${nestedTemplateChild}`, true]]);
-    const configTree = buildOutlineTree(workspace, plainTemplateTag, configExpanded);
+    const configTree = buildTree(plainTemplateTag, { expanded: configExpanded });
     const nestedRow = configTree.roots.find((row) => row.line.node === nestedTemplateChild)!;
     strictEqual(nestedRow.children.length, 1);
     strictEqual(nestedRow.showsChildInput, true);
@@ -142,7 +143,7 @@ test("shows trailing child input for expanded tagged nodes, trailing horizontal 
       [`${home}/${instDefault}`, true],
       [`${home}/${instPlain}`, true],
     ]);
-    const tree1 = buildOutlineTree(workspace, home, expanded);
+    const tree1 = buildTree(home, { expanded });
     strictEqual(tree1.showsChildInput, true);
     const emptyRow = tree1.roots.find((row) => row.line.node === instEmpty)!;
     const defaultRow = tree1.roots.find((row) => row.line.node === instDefault)!;
@@ -162,7 +163,7 @@ test("shows trailing child input for expanded tagged nodes, trailing horizontal 
     const sub3 = workspace.execute(create, instPlain)!;
     workspace.execute(editText, sub3, [{ insert: "Own child" }]);
 
-    const tree2 = buildOutlineTree(workspace, home, expanded);
+    const tree2 = buildTree(home, { expanded });
     strictEqual(tree2.roots.find((row) => row.line.node === instEmpty)!.showsChildInput, false);
     strictEqual(tree2.roots.find((row) => row.line.node === instDefault)!.showsChildInput, false);
     strictEqual(tree2.roots.find((row) => row.line.node === instPlain)!.showsChildInput, false);
@@ -181,12 +182,12 @@ test("shows trailing child input for expanded tagged nodes, trailing horizontal 
 
     const adHocExpanded = new Map([[`${home}/${adHocHost}`, true]]);
     const cacheRef: { current: ReconcileCache | undefined } = { current: undefined };
-    const beforeToggle = applyTreeReconcile(cacheRef, workspace, buildOutlineTree(workspace, home, adHocExpanded));
+    const beforeToggle = applyTreeReconcile(cacheRef, editor, buildTree(home, { expanded: adHocExpanded }));
     const hostBefore = beforeToggle.roots.find((row) => row.line.node === adHocHost)!;
     strictEqual(hostBefore.showsChildInput, true);
 
     workspace.execute(setTupleVertical, adHocTuple, true);
-    const afterToggle = applyTreeReconcile(cacheRef, workspace, buildOutlineTree(workspace, home, adHocExpanded));
+    const afterToggle = applyTreeReconcile(cacheRef, editor, buildTree(home, { expanded: adHocExpanded }));
     const hostAfter = afterToggle.roots.find((row) => row.line.node === adHocHost)!;
     notStrictEqual(hostAfter, hostBefore);
     strictEqual(hostAfter.showsChildInput, false);
@@ -210,7 +211,7 @@ test("shows trailing child input for expanded tagged nodes, trailing horizontal 
     const verticalInst = workspace.execute(create, home)!;
     workspace.execute(editText, verticalInst, [{ insert: "Vertical Instance" }]);
     workspace.execute(addTag, [verticalInst], verticalTag);
-    const verticalTree = buildOutlineTree(workspace, home, new Map([[`${home}/${verticalInst}`, true]]));
+    const verticalTree = buildTree(home, { expanded: new Map([[`${home}/${verticalInst}`, true]]) });
     const verticalInstRow = verticalTree.roots.find((row) => row.line.node === verticalInst)!;
     strictEqual(verticalInstRow.showsChildInput, true);
     const projectedVerticalField = verticalInstRow.children[0]!;
@@ -219,24 +220,24 @@ test("shows trailing child input for expanded tagged nodes, trailing horizontal 
     strictEqual(projectedVerticalField.showsChildInput, false);
     // Writing into the projected vertical field keeps the instance's trailing child input until an ordinary child is added.
     workspace.execute(editText, projectedVerticalField.children[0]!.line.node, [{ insert: "First note" }]);
-    const afterFieldVal = buildOutlineTree(workspace, home, new Map([[`${home}/${verticalInst}`, true]]));
+    const afterFieldVal = buildTree(home, { expanded: new Map([[`${home}/${verticalInst}`, true]]) });
     const verticalInstAfter = afterFieldVal.roots.find((row) => row.line.node === verticalInst)!;
     strictEqual(verticalInstAfter.showsChildInput, true);
     strictEqual(verticalInstAfter.children[0]!.showsChildInput, false);
     const verticalInstChild = workspace.execute(create, verticalInst)!;
     workspace.execute(editText, verticalInstChild, [{ insert: "Ordinary child" }]);
-    const afterInstChild = buildOutlineTree(workspace, home, new Map([[`${home}/${verticalInst}`, true]]));
+    const afterInstChild = buildTree(home, { expanded: new Map([[`${home}/${verticalInst}`, true]]) });
     strictEqual(afterInstChild.roots.find((row) => row.line.node === verticalInst)!.showsChildInput, false);
 
     // Trash root and live search nodes (root and nested) never offer child input.
-    strictEqual(buildOutlineTree(workspace, trash, new Map()).showsChildInput, false);
+    strictEqual(buildTree(trash).showsChildInput, false);
     const search = workspace.execute(create, home)!;
     workspace.execute(convertToSearch, { parent: home, node: search }, [], "Query");
-    strictEqual(buildOutlineTree(workspace, search, new Map()).showsChildInput, false);
-    const nestedSearchTree = buildOutlineTree(workspace, home, new Map([[`${home}/${search}`, true]]));
+    strictEqual(buildTree(search).showsChildInput, false);
+    const nestedSearchTree = buildTree(home, { expanded: new Map([[`${home}/${search}`, true]]) });
     strictEqual(nestedSearchTree.roots.find((row) => row.line.node === search)!.showsChildInput, false);
   } finally {
-    workspace.close();
+    close();
   }
 });
 
@@ -294,7 +295,7 @@ test("hidden-field visibility toggles never change trailing child input on expan
       [`${home}/${hostSoleHiddenVert}`, true],
     ]);
 
-    const whileHidden = buildOutlineTree(workspace, home, expanded, { hiddenFields });
+    const whileHidden = buildTestOutlineTree(workspace, home, { expanded, hiddenFields });
     const row1Hidden = whileHidden.roots.find((row) => row.line.node === hostHorizThenHiddenVert)!;
     const row2Hidden = whileHidden.roots.find((row) => row.line.node === hostNoteThenHiddenHoriz)!;
     const row3Hidden = whileHidden.roots.find((row) => row.line.node === hostSoleHiddenVert)!;
@@ -316,7 +317,7 @@ test("hidden-field visibility toggles never change trailing child input on expan
     hiddenFields.showField(row2Hidden.pathKey, row2Hidden.hiddenFields[0]!.fieldKey);
     hiddenFields.showField(row3Hidden.pathKey, row3Hidden.hiddenFields[0]!.fieldKey);
 
-    const afterReveal = buildOutlineTree(workspace, home, expanded, { hiddenFields });
+    const afterReveal = buildTestOutlineTree(workspace, home, { expanded, hiddenFields });
     const row1Shown = afterReveal.roots.find((row) => row.line.node === hostHorizThenHiddenVert)!;
     const row2Shown = afterReveal.roots.find((row) => row.line.node === hostNoteThenHiddenHoriz)!;
     const row3Shown = afterReveal.roots.find((row) => row.line.node === hostSoleHiddenVert)!;

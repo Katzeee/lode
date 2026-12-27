@@ -81,9 +81,6 @@ importers:
       '@lode/store':
         specifier: workspace:*
         version: link:../../packages/store
-      loro-crdt:
-        specifier: ^1.17.1
-        version: 1.17.1
       lucide-react:
         specifier: ^1.39.0
         version: 1.87.0(@types/react@19.3.3)(react@19.2.3)

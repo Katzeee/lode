@@ -1,37 +1,26 @@
 // Purpose: Renders the Options-type field configuration sections (pre-determined options Outliner, Node-first option sources picker, and tagged reference-list autocollected values).
 
 import { useState } from "react";
-import {
-  addressKey,
-  addFieldOption,
-  addFieldOptionSource,
-  configureField,
-  isProjected,
-  sameAddress,
-  type FieldConfig,
-  type NodeAddress,
-  type NodeHeader,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import type { NodeAddress, NodeHeader, NodeId } from "@lode/core/client";
+import type { EditorFieldConfigureData } from "@lode/daemon/editor-contract";
 import { Button, Flex, Icon, List, Outline, PickerPopover, Switch, Text } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { nodeIconFor } from "./node-line.tsx";
 import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
-import { extendPath, pathKeyOf, plainText, stableAddressKey } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText } from "./workspace-helpers.ts";
 
 const AUTOCOLLECT_DISPLAY_CAP = 100;
 
 type FieldConfigureOptionsSectionProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   field: NodeAddress;
-  config: FieldConfig;
+  data: EditorFieldConfigureData;
   closing: boolean;
   onOpenNode: (node: NodeAddress) => void;
 }>;
@@ -45,7 +34,7 @@ type AutoCollectedItem = Readonly<{
 export function FieldConfigureOptionsSection({
   replica,
   field,
-  config,
+  data,
   closing,
   onOpenNode,
 }: FieldConfigureOptionsSectionProps) {
@@ -53,57 +42,27 @@ export function FieldConfigureOptionsSection({
   const pane = useNodeTreePane();
   const [sourcePickerOpen, setSourcePickerOpen] = useState(false);
 
-  const { optionsContainer, optionSourcesContainer, autoCollectedValues, eligibleSources } =
-    useWorkspaceRead(replica, () => {
-      const nextOptions = replica.readFieldOptionsContainer(field);
-      const nextSources = replica.readFieldOptionSourcesContainer(field);
-      const existingSourceIds = new Set(
-        nextSources === undefined
-          ? []
-          : replica
-              .readOutline(nextSources)
-              .rows.filter((row) => !isProjected(row.node))
-              .map((row) => row.node as NodeId),
-      );
-      return {
-        optionsContainer: nextOptions,
-        optionSourcesContainer: nextSources,
-        autoCollectedValues: replica.readAutoCollectedFieldValues(field).map((id): AutoCollectedItem => {
-          const header = replica.readNodeHeader(id);
-          return {
-            id,
-            header,
-            label: plainText(header.name).trim() || t("nav.untitled"),
-          };
-        }),
-        eligibleSources: replica
-          .readOutline(replica.system.home)
-          .rows.filter(
-            (row) =>
-              !isProjected(row.node) &&
-              row.kind !== "tuple" &&
-              !sameAddress(row.node, field) &&
-              !existingSourceIds.has(row.node),
-          )
-          .map((row): NodePickerSuggestionItem =>
-            buildNodePickerItem(replica, row.node as NodeId, t, { showPath: true }),
-          ),
-      };
-    }, [addressKey(field), t]);
-
+  const { config, fieldKey, optionsContainer, optionsContainerKey, optionSourcesContainer, optionSourcesContainerKey } =
+    data;
+  const autoCollectedValues: AutoCollectedItem[] = data.autoCollected.map(({ node, header }) => ({
+    id: node,
+    header,
+    label: plainText(header.name).trim() || t("nav.untitled"),
+  }));
+  const eligibleSources: NodePickerSuggestionItem[] = data.eligibleSourceItems.map((entry) =>
+    buildNodePickerItem(entry, t, { showPath: true }),
+  );
   const visibleCollected = autoCollectedValues.slice(0, AUTOCOLLECT_DISPLAY_CAP);
 
   const handleAddOption = () => {
-    const created = replica.execute(addFieldOption, field, "");
-    if (created === undefined) {
-      return;
-    }
-    const nextContainer = replica.readFieldOptionsContainer(field);
-    if (nextContainer !== undefined) {
-      const basePath = [stableAddressKey(replica, field), stableAddressKey(replica, nextContainer)];
-      const targetPath = pathKeyOf(extendPath(basePath, stableAddressKey(replica, created)));
-      pane.directFocus(created, 0, undefined, targetPath);
-    }
+    void replica.dispatch({ kind: "addFieldOption", fieldAddress: field, name: "" }).then((created) => {
+      if (created === undefined || created.optionsContainerKey === undefined) {
+        return;
+      }
+      const basePath = [fieldKey, created.optionsContainerKey];
+      const targetPath = pathKeyOf(extendPath(basePath, created.key));
+      pane.directFocus(created.node, 0, undefined, targetPath);
+    });
   };
 
   return (
@@ -111,12 +70,12 @@ export function FieldConfigureOptionsSection({
       <List.Section title={t("field.predeterminedOptions")}>
         <List.Content>
           <Flex direction="column" gap="2">
-            {optionsContainer !== undefined ? (
+            {optionsContainer !== undefined && optionsContainerKey !== undefined ? (
               <NodeView
                 forceViewType="outline"
                 isTemplateOrConfig
                 node={optionsContainer}
-                nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionsContainer)]}
+                nodePath={[fieldKey, optionsContainerKey]}
                 title={t("field.predeterminedOptions")}
               />
             ) : (
@@ -137,12 +96,12 @@ export function FieldConfigureOptionsSection({
       <List.Section title={t("field.optionSources")}>
         <List.Content>
           <Flex direction="column" gap="2">
-            {optionSourcesContainer !== undefined ? (
+            {optionSourcesContainer !== undefined && optionSourcesContainerKey !== undefined ? (
               <NodeView
                 forceViewType="outline"
                 isTemplateOrConfig
                 node={optionSourcesContainer}
-                nodePath={[stableAddressKey(replica, field), stableAddressKey(replica, optionSourcesContainer)]}
+                nodePath={[fieldKey, optionSourcesContainerKey]}
                 title={t("field.optionSources")}
               />
             ) : (
@@ -161,7 +120,13 @@ export function FieldConfigureOptionsSection({
                 items={eligibleSources}
                 label={t("field.addOptionSource")}
                 onOpenChange={setSourcePickerOpen}
-                onSelect={(item) => void replica.execute(addFieldOptionSource, field, item.id as NodeId)}
+                onSelect={(item) =>
+                  void replica.dispatch({
+                    kind: "addFieldOptionSource",
+                    fieldAddress: field,
+                    source: item.id as NodeId,
+                  })
+                }
                 open={sourcePickerOpen}
                 placeholder={t("field.searchSourcesPlaceholder")}
                 renderItem={renderNodePickerItem}
@@ -185,7 +150,9 @@ export function FieldConfigureOptionsSection({
               aria-label={t("field.autocollectInclude")}
               checked={config.autocollect}
               disabled={closing}
-              onCheckedChange={(checked) => void replica.execute(configureField, field, { autocollect: checked })}
+              onCheckedChange={(checked) =>
+                void replica.dispatch({ kind: "configureField", fieldAddress: field, patch: { autocollect: checked } })
+              }
             />
           }
         >

@@ -1,27 +1,19 @@
-// Purpose: Provides modular row-level controls (optional field insert menu, search query toggle button, row focus matching, and tuple/field keyboard interception) for OutlineRow.
+// Purpose: Provides modular row-level controls (optional field insert menu, search query toggle button, and tuple/field keyboard interception) over EditorWorkspace.
 
 import type { ReactNode } from "react";
-import { becomeTuple, createTuple, insertOptionalField, type NodeAddress, type OptionalFieldEntry } from "@lode/core";
+import type { NodeAddress, OptionalFieldEntry, OutlineRow } from "@lode/core/client";
 import { Box, Button, DropdownMenu, Icon, IconButton, Tooltip } from "@cairn/ui";
 import { Plus, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { canTriggerBecomeTuple, canTriggerDraftBecomeTuple } from "./field-helpers.ts";
+import { canTriggerBecomeTuple } from "./field-helpers.ts";
 import { HiddenFieldsSection } from "./hidden-fields-section.tsx";
 import { todayIsoDate } from "./journal-format.ts";
 import { LiveSearchQueryEditor } from "./live-search-query-editor.tsx";
 import type { NodeTreePane } from "./node-tree-context.tsx";
-import { collectCandidateFields, viewAccountFor } from "./node-view-helpers.ts";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
 import { PaneSiteHost } from "./pane-site-host.tsx";
-import {
-  extendPath,
-  pathKeyOf,
-  plainText,
-  stableAddressKey,
-  type NodePath,
-  type TreeRow,
-} from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
 /** Handles first-key `>` field conversion on an empty ordinary row from text insertion (layout/modifier agnostic). */
 export function interceptRowTextInput(
@@ -34,18 +26,18 @@ export function interceptRowTextInput(
   if (closing || text !== ">" || !canTriggerBecomeTuple(row, options.inTable || options.inTableCell, isTrashRoot)) {
     return false;
   }
-  const converted = replica.execute(
-    becomeTuple,
-    { parent: row.line.parent, node: row.line.node },
-    { name: "" },
-    "",
-    todayIsoDate(),
-  );
-  if (converted !== undefined) {
-    pane.directFocus(converted, 0, undefined, row.pathKey);
-    return true;
-  }
-  return false;
+  void replica
+    .dispatch({
+      kind: "becomeTuple",
+      line: { parent: row.line.parent, node: row.line.node },
+      field: { name: "" },
+    })
+    .then((converted) => {
+      if (converted !== undefined) {
+        pane.directFocus(converted.tuple, 0, undefined, row.pathKey);
+      }
+    });
+  return true;
 }
 
 /** Handles first-key `>` field creation on a draft placeholder row using the same guard and focus path as existing rows. */
@@ -57,33 +49,42 @@ export function interceptDraftTextInput(
   options: Readonly<{ inTable: boolean; inTableCell: boolean; hasCustomDraftFactory?: boolean }>,
 ): boolean {
   const { replica, closing, isTrashRoot } = pane;
-  if (closing || text !== ">") {
-    return false;
-  }
   if (
-    !canTriggerDraftBecomeTuple(replica, parent, {
-      inTable: options.inTable || options.inTableCell,
-      isTrashRoot,
-      hasCustomDraftFactory: options.hasCustomDraftFactory,
-    })
+    closing ||
+    text !== ">" ||
+    options.inTable ||
+    options.inTableCell ||
+    isTrashRoot ||
+    options.hasCustomDraftFactory
   ) {
     return false;
   }
-  const created = replica.execute(createTuple, parent, { name: "" }, "", todayIsoDate());
-  if (created === undefined) {
-    return false;
-  }
-  pane.clearDraft();
-  const targetPath = pathKeyOf(extendPath(parentPath, stableAddressKey(replica, created)));
-  pane.directFocus(created, 0, undefined, targetPath);
+  void replica
+    .dispatch({
+      kind: "createTuple",
+      parent,
+      field: { name: "" },
+      initialValue: "",
+      todayIso: todayIsoDate(),
+    })
+    .then((created) => {
+      if (created === undefined) {
+        return;
+      }
+      pane.clearDraft();
+      const targetPath = pathKeyOf(extendPath(parentPath, created.key));
+      pane.directFocus(created.tuple, 0, undefined, targetPath);
+    });
   return true;
 }
+
+type OptionalFieldItem = OptionalFieldEntry & Readonly<{ name: OutlineRow["name"] }>;
 
 type OptionalFieldInsertMenuProps = Readonly<{
   pane: NodeTreePane;
   host: NodeAddress;
   hostPathKey: string;
-  entries: readonly OptionalFieldEntry[];
+  entries: readonly OptionalFieldItem[];
 }>;
 
 export function OptionalFieldInsertMenu({ pane, host, hostPathKey, entries }: OptionalFieldInsertMenuProps) {
@@ -114,9 +115,9 @@ export function OptionalFieldInsertMenu({ pane, host, hostPathKey, entries }: Op
             {entries.map((entry) => (
               <DropdownMenu.Item
                 key={entry.field}
-                onSelect={() => void pane.replica.execute(insertOptionalField, host, entry.field)}
+                onSelect={() => void pane.replica.dispatch({ kind: "insertOptionalField", host, field: entry.field })}
               >
-                {plainText(pane.replica.readNodeHeader(entry.field).name).trim() || t("nav.untitled")}
+                {plainText(entry.name).trim() || t("nav.untitled")}
               </DropdownMenu.Item>
             ))}
           </DropdownMenu.Content>
@@ -166,7 +167,7 @@ type OutlineRowChildrenProps = Readonly<{
   hasCustomChildView: boolean;
   insideSearch: boolean;
   childTemplateOrConfig: boolean;
-  availableOptional: readonly OptionalFieldEntry[];
+  availableOptional: readonly OptionalFieldItem[];
   renderChildRow: (child: TreeRow) => ReactNode;
   renderPlaceholder: (parent: NodeAddress, parentPath: NodePath) => ReactNode;
 }>;
@@ -192,13 +193,6 @@ export function OutlineRowChildren({
     rowView === undefined ? undefined : (
       <NodeViewToolbar
         address={line.node}
-        candidateFields={() =>
-          collectCandidateFields(
-            replica,
-            line.node,
-            inlineView ?? replica.readViewItems(line.node, viewAccountFor(replica)),
-          )
-        }
         closing={closing}
         inline
         replica={replica}

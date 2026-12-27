@@ -1,12 +1,12 @@
 // Purpose: Declares the single NodeView registry and dispatcher (outline, table, and future views) used uniformly by pages, tabs, expanded rows, and table cells.
 
-import type { ComponentType, ReactNode } from "react";
-import { addressKey, type NodeAddress, type NodeId, type NodeViewItems, type ViewType } from "@lode/core";
+import { useMemo, type ComponentType, type ReactNode } from "react";
+import { addressKey, type NodeAddress, type NodeId, type NodeViewItems, type ViewType } from "@lode/core/client";
 import type { OutlineInset } from "@cairn/ui";
 import { NodeOwnFields } from "./node-own-fields.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { viewAccountFor } from "./node-view-helpers.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
+import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import type { NodePath } from "./workspace-helpers.ts";
 
 export type NodeViewProps = Readonly<{
@@ -61,11 +61,16 @@ export function nodeViewSeparatesOwnFields(viewType: ViewType): boolean {
 export function NodeView(props: NodeViewProps): ReactNode {
   const { replica } = useNodeTreePane();
   const explicitViewType = props.forceViewType ?? props.viewItems?.view.config.viewType;
-  const effectiveViewType = useWorkspaceRead<ViewType>(
-    replica,
-    () => explicitViewType ?? replica.readNodeView(props.node, viewAccountFor(replica)).config.viewType,
-    [explicitViewType, addressKey(props.node)],
+  const nodeKey = addressKey(props.node);
+  const viewQuery = useMemo(
+    () =>
+      explicitViewType === undefined
+        ? ({ kind: "nodeView", node: props.node, accountId: LOCAL_VIEW_ACCOUNT } as const)
+        : undefined,
+    [explicitViewType, nodeKey],
   );
+  const viewData = useEditorQuery(replica, viewQuery);
+  const effectiveViewType: ViewType = explicitViewType ?? viewData?.view.config.viewType ?? "outline";
   const entry = registry.get(effectiveViewType) ?? registry.get("outline");
   if (entry === undefined) {
     return null;

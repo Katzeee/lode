@@ -1,11 +1,11 @@
 // Purpose: Registers the Sidebar FocusScope with live targets, narrow-drawer open/exit coordination, declarative KeyContext/action dispatch, and workspace-aware Undo/Redo.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent } from "react";
-import type { Workspace } from "@lode/core";
 import type { AppShellNavigationHandle } from "@cairn/ui";
 import { useCommandHost } from "./command-host-context.tsx";
 import { GLOBAL_COMMAND_TARGET } from "./commands/types.ts";
 import type { ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import {
   findAdjacentSidebarItem,
   findDisclosureButton,
@@ -29,7 +29,7 @@ export function useSidebarScope() {
   const fallbackNeighborRef = useRef<HTMLElement | null>(null);
   const lastFocusedIndexRef = useRef(0);
   const focusedEntryRef = useRef<SidebarFocusedEntry | undefined>(undefined);
-  const lastReplicaRef = useRef<Workspace | undefined>(undefined);
+  const lastReplicaRef = useRef<EditorWorkspace | undefined>(undefined);
 
   const focusSidebarItem = useCallback(
     (options?: Readonly<{ stayInCurrentWorkspace?: boolean }>): boolean => {

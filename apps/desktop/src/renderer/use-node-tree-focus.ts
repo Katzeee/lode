@@ -1,13 +1,14 @@
 // Purpose: Manages pane-scoped imperative focus scheduling, goal-column vertical navigation, and inline draft activation.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { NodeAddress, Workspace } from "@lode/core";
+import { addressKey, type NodeAddress } from "@lode/core/client";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { draftFocusKey, FocusController, leafKeyOf } from "./focus-controller.ts";
 import type { InlineSession } from "./inline-trigger.ts";
 import type { FocusFallback, LineRange } from "./line-editor.tsx";
 import type { DesktopVimHost } from "./vim-host.ts";
 import type { VimVerticalTarget } from "./vim-surface.ts";
-import { stableAddressKey, type PinnedOutlineRow } from "./workspace-helpers.ts";
+import type { PinnedOutlineRow } from "./workspace-helpers.ts";
 
 /** Tracks a freshly created editing row (from `New node`/`New row`, Vim `o`/`O`, or `Enter`) for filtered-view pinning and Undo/Esc focus recovery. */
 export type PanePinnedEditRow = PinnedOutlineRow &
@@ -18,7 +19,7 @@ export type PanePinnedEditRow = PinnedOutlineRow &
   }>;
 
 type Options = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   paneRoot: NodeAddress;
   vimHost: DesktopVimHost;
   clearInlineCompletion: () => void;
@@ -101,7 +102,7 @@ export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineComple
       const wait = pendingCommitRef.current;
       focusController.focusAfterCommit(
         {
-          key: stableAddressKey(replica, node),
+          key: pathKey !== undefined ? leafKeyOf(pathKey) : addressKey(node),
           pathKey,
           offset,
           end,
@@ -117,7 +118,7 @@ export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineComple
         }
       }
     },
-    [focusController, replica],
+    [focusController],
   );
 
   const focusPath = useCallback(
@@ -146,7 +147,7 @@ export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineComple
     (node: NodeAddress, direction: "up" | "down", range: LineRange, pathKey?: string) => {
       const goal = (goalColumn.current ??= { x: range.caretX, column: range.start });
       focusController.focusNow({
-        key: stableAddressKey(replica, node),
+        key: pathKey !== undefined ? leafKeyOf(pathKey) : addressKey(node),
         pathKey,
         offset: goal.stickyEnd ? Number.MAX_SAFE_INTEGER : goal.column,
         targetX: goal.stickyEnd ? undefined : goal.x,
@@ -154,7 +155,7 @@ export function useNodeTreeFocus({ replica, paneRoot, vimHost, clearInlineComple
         sequence: ++focusSequence.current,
       });
     },
-    [focusController, replica],
+    [focusController],
   );
 
   const moveFocusVerticalPath = useCallback(

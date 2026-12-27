@@ -1,10 +1,10 @@
 // Purpose: Builds the pure Sidebar VimOuterSurface and its DOM-backed wiring helper for useSidebarScope.
 
-import type { Workspace } from "@lode/core";
 import type { NavDirection } from "@cairn/input";
 import type { VimExecutionOutcome, VimFoldAction } from "@cairn/input/vim";
 import type { CommandHostApi } from "./command-host-types.ts";
 import { GLOBAL_COMMAND_TARGET } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import {
   findAdjacentSidebarItem,
   findDisclosureButton,
@@ -117,7 +117,7 @@ export type DomSidebarVimRefs = Readonly<{
   getLastFocusedItem: () => HTMLElement | null;
   setFallbackNeighbor: (el: HTMLElement | null) => void;
   getFocusedEntry: () => SidebarFocusedEntry | undefined;
-  getLastReplica: () => Workspace | undefined;
+  getLastReplica: () => EditorWorkspace | undefined;
   focusSidebarItem: (options?: Readonly<{ stayInCurrentWorkspace?: boolean }>) => boolean;
 }>;
 

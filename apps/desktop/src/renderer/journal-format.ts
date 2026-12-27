@@ -1,6 +1,13 @@
-// Purpose: Formats structured journal dates into localized display labels while respecting user-renamed journal nodes.
+// Purpose: Formats structured journal dates into localized display labels purely from node headers and journal dates.
 
-import { sameAddress, type JournalDate, type JournalGranularity, type NodeAddress, type Workspace } from "@lode/core";
+import {
+  sameAddress,
+  type JournalDate,
+  type JournalGranularity,
+  type NodeAddress,
+  type OutlineNameRun,
+  type SystemNodes,
+} from "@lode/core/client";
 import type { Locale, Translator } from "../i18n/types.ts";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -71,36 +78,38 @@ export function isCustomJournalName(journal: JournalDate, rawName: string): bool
   return trimmed !== "" && trimmed !== canonicalJournalName(journal);
 }
 
-export function isUntitledNode(replica: Workspace, address: NodeAddress): boolean {
-  if (
-    sameAddress(address, replica.system.trash) ||
-    sameAddress(address, replica.system.home) ||
-    sameAddress(address, replica.system.schema) ||
-    sameAddress(address, replica.system.library)
-  ) {
-    return false;
-  }
-  const raw = plainText(replica.readNodeHeader(address).name);
-  return replica.readJournalDate(address) === undefined && raw.trim() === "";
+export function isUntitledNode(
+  system: SystemNodes,
+  address: NodeAddress,
+  name: readonly OutlineNameRun[],
+  journalDate?: JournalDate,
+): boolean {
+  return sameAddress(address, system.trash) ||
+    sameAddress(address, system.home) ||
+    sameAddress(address, system.schema) ||
+    sameAddress(address, system.library)
+    ? false
+    : journalDate === undefined && plainText(name).trim() === "";
 }
 
 export function nodeDisplayLabel(
-  replica: Workspace,
+  system: SystemNodes,
   address: NodeAddress,
+  name: readonly OutlineNameRun[],
+  journalDate: JournalDate | undefined,
   locale: Locale,
   t: Translator,
   style: "full" | "compact" = "full",
 ): string {
-  if (sameAddress(address, replica.system.trash)) {
+  if (sameAddress(address, system.trash)) {
     return t("nav.trash");
   }
-  if (sameAddress(address, replica.system.library)) {
+  if (sameAddress(address, system.library)) {
     return t("nav.library");
   }
-  const raw = plainText(replica.readNodeHeader(address).name);
-  const journal = replica.readJournalDate(address);
-  if (journal !== undefined && !isCustomJournalName(journal, raw)) {
-    return formatJournalDate(journal, locale, t, style);
+  const raw = plainText(name);
+  if (journalDate !== undefined && !isCustomJournalName(journalDate, raw)) {
+    return formatJournalDate(journalDate, locale, t, style);
   }
   return raw.trim() === "" ? t("nav.untitled") : raw;
 }

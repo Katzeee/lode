@@ -1,9 +1,10 @@
 // Purpose: Builds the Pane's capability-bearing CommandTarget and batch ActionContext from live PaneNavigationModel and selection state.
 
 import type { RefObject } from "react";
-import type { NodeAddress, Workspace } from "@lode/core";
+import type { NodeAddress } from "@lode/core/client";
 import type { CommandHostApi } from "./command-host-types.ts";
 import type { CommandTarget, HiddenFieldCommands } from "./commands/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { FocusController } from "./focus-controller.ts";
 import type { LineRange } from "./line-editor.tsx";
 import type { ActionContext } from "./outline-actions.ts";
@@ -31,7 +32,7 @@ export type RegisteredPaneView = PaneViewSlice &
 
 export type PaneSelectionOptions = Readonly<{
   host: CommandHostApi;
-  replica: Workspace;
+  replica: EditorWorkspace;
   paneRoot: NodeAddress;
   paneRef: RefObject<HTMLDivElement | null>;
   closing: boolean;
@@ -72,7 +73,7 @@ export type PaneSelectionOptions = Readonly<{
 
 export type BuildPaneRowsTargetEnv = Readonly<{
   host: CommandHostApi;
-  replica: Workspace;
+  replica: EditorWorkspace;
   paneRoot: NodeAddress;
   isTrashRoot: boolean;
   hiddenFieldCommands: HiddenFieldCommands;

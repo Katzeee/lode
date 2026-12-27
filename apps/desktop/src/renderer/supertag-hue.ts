@@ -1,6 +1,6 @@
 // Purpose: Assigns deterministic Cairn palette hues to supertags and resolves the bullet tint for tagged or supertag rows.
 
-import { isProjected, type NodeAddress, type NodeHeader } from "@lode/core";
+import { isProjected, type NodeAddress, type NodeHeader } from "@lode/core/client";
 import type { Hue } from "@cairn/ui";
 import { plainText } from "./workspace-helpers.ts";
 

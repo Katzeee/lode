@@ -1,6 +1,7 @@
 // Purpose: Renders the independent read-only Node Debug Inspector dialog showing physical ownership, CRDT facts, hidden containers, and raw children without affecting page routing.
 
-import { addressKey, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
+import { useMemo } from "react";
+import { addressKey, type NodeAddress, type NodeId } from "@lode/core/client";
 import {
   Badge,
   Button,
@@ -18,12 +19,13 @@ import {
 } from "@cairn/ui";
 import { AlertTriangle, ClipboardCopy } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import { viewAccountFor } from "./node-view-helpers.ts";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
+import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 type NodeInspectorDialogProps = Readonly<{
-  replica: Workspace;
+  replica: EditorWorkspace;
   node: NodeAddress | undefined;
   onSelectInspectNode: (node: NodeAddress) => void;
   onClose: () => void;
@@ -36,17 +38,18 @@ function formatJson(value: unknown): string {
 export function NodeInspectorDialog({ replica, node, onSelectInspectNode, onClose }: NodeInspectorDialogProps) {
   const { t } = useI18n();
   const nodeKey = node === undefined ? "" : addressKey(node);
-  const snapshot = useWorkspaceRead(
-    replica,
-    () => (node === undefined ? undefined : replica.readNodeDebugSnapshot(node, viewAccountFor(replica))),
+  const debugQuery = useMemo(
+    () => (node === undefined ? undefined : ({ kind: "nodeDebug", node, accountId: LOCAL_VIEW_ACCOUNT } as const)),
     [nodeKey],
   );
+  const data = useEditorQuery(replica, debugQuery);
 
-  if (node === undefined || snapshot === undefined) {
+  if (node === undefined || data === undefined) {
     return null;
   }
 
-  const labelFor = (id: NodeId): string => plainText(replica.readNodeHeader(id).name).trim() || id;
+  const { snapshot, labels } = data;
+  const labelFor = (id: NodeId): string => labels[id] ?? id;
   const titleKind =
     snapshot.kind === "tuple"
       ? t("debug.inspectTuple")

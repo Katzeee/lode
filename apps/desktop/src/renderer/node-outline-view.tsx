@@ -1,14 +1,15 @@
 // Purpose: Renders the registered "outline" NodeView backed by the pane's shared NodeTreeContext, multi-selection, hidden-field strip, and drag-box selection.
 
-import { addressKey } from "@lode/core";
+import { useMemo } from "react";
+import { addressKey } from "@lode/core/client";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { HiddenFieldsSection } from "./hidden-fields-section.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import { OutlineRow } from "./outline-row.tsx";
+import { useEditorQuery } from "./use-editor-query.ts";
 import { useOutlineTree } from "./use-outline-tree.tsx";
-import { useWorkspaceRead } from "./use-workspace-read.ts";
 import { pathKeyOf } from "./workspace-helpers.ts";
 
 export function NodeOutlineView({
@@ -27,20 +28,12 @@ export function NodeOutlineView({
   const { t } = useI18n();
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
-  const { effectiveSearchExpression, effectiveTemplateOrConfig } = useWorkspaceRead(
-    replica,
-    () => {
-      const inSearch = inSearchExpression || replica.isInsideSearchExpression(node);
-      return {
-        effectiveSearchExpression: inSearch,
-        effectiveTemplateOrConfig: isTemplateOrConfig || inSearch || replica.readNodeHeader(node).isSupertag,
-      };
-    },
-    [addressKey(node), inSearchExpression, isTemplateOrConfig],
-    (a, b) =>
-      a.effectiveSearchExpression === b.effectiveSearchExpression &&
-      a.effectiveTemplateOrConfig === b.effectiveTemplateOrConfig,
-  );
+  const nodeKey = addressKey(node);
+  const metaQuery = useMemo(() => ({ kind: "nodeOutlineMeta", node }) as const, [nodeKey]);
+  const meta = useEditorQuery(replica, metaQuery);
+  const effectiveSearchExpression = inSearchExpression || (meta?.isInsideSearchExpression ?? false);
+  const effectiveTemplateOrConfig =
+    isTemplateOrConfig || effectiveSearchExpression || (meta?.header.isSupertag ?? false);
   const tree = useOutlineTree({
     root: node,
     rootPath: nodePath,

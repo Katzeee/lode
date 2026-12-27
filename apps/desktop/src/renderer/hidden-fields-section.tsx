@@ -1,5 +1,6 @@
 // Purpose: Renders the reference-aligned hidden-fields strip above visible fields, registering its toggle and reveal buttons as PaneAuxSites.
 
+import { addressKey } from "@lode/core/client";
 import { Button, Icon, Outline } from "@cairn/ui";
 import { CirclePlus, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -7,7 +8,7 @@ import type { HiddenFieldItem } from "./hidden-fields-state.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { PaneSiteHost } from "./pane-site-host.tsx";
 import { useUiPreferences } from "./ui-preferences.ts";
-import { extendPath, pathKeyOf, plainText, stableAddressKey } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText } from "./workspace-helpers.ts";
 
 type HiddenFieldsSectionProps = Readonly<{
   parentPathKey: string;
@@ -30,19 +31,30 @@ export function HiddenFieldsSection({ parentPathKey, hiddenItems, closing }: Hid
   const revealAndFocus = (item: HiddenFieldItem) => {
     const { replica } = pane;
     pane.showHiddenField(parentPathKey, item.fieldKey);
-    if (replica.isTupleVertical(item.line.node)) {
-      pane.setExpanded(item.pathKey, true);
-    }
-    const firstValue = replica.readOutline(item.line.node).rows[0]?.node;
-    if (firstValue !== undefined) {
-      const valuePath = pathKeyOf(extendPath(item.path, stableAddressKey(replica, firstValue)));
-      pane.directFocus(firstValue, 0, undefined, valuePath, {
-        key: stableAddressKey(replica, item.line.node),
-        pathKey: item.pathKey,
+    void replica
+      .query({ kind: "fieldValue", tupleAddress: item.line.node })
+      .then((fv) => {
+        if (fv.isVertical) {
+          pane.setExpanded(item.pathKey, true);
+        }
+        const firstValue = fv.outline.rows[0]?.node;
+        const tupleKey = fv.stableIds[addressKey(item.line.node)] ?? item.path.at(-1) ?? "";
+        if (firstValue !== undefined) {
+          const firstValueKey = fv.stableIds[addressKey(firstValue)];
+          if (firstValueKey !== undefined) {
+            const valuePath = pathKeyOf(extendPath(item.path, firstValueKey));
+            pane.directFocus(firstValue, 0, undefined, valuePath, {
+              key: tupleKey,
+              pathKey: item.pathKey,
+            });
+            return;
+          }
+        }
+        pane.directFocus(item.line.node, 0, undefined, item.pathKey);
+      })
+      .catch(() => {
+        pane.directFocus(item.line.node, 0, undefined, item.pathKey);
       });
-      return;
-    }
-    pane.directFocus(item.line.node, 0, undefined, item.pathKey);
   };
 
   const section = (
