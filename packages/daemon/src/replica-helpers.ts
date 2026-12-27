@@ -21,3 +21,56 @@ export function openAuthorityReplica(snapshot: WorkspaceSnapshot, updates: reado
   const leaseAuthority: PeerLeaseAuthority = () => ({ previous, close() {} });
   return Workspace.open(snapshot, authorityPeer, leaseAuthority, updates);
 }
+
+/**
+ * Coordinates the single active device-level UndoGroup on one workspace replica.
+ * Guarantees only one interactive connection owns coalescing at a time: a foreign connection
+ * starting a group or running an interactive command closes the previous owner's group first,
+ * and ending or disconnecting a connection only releases a group it actually owns.
+ */
+export class AuthorityUndoGroup {
+  #active: { owner: symbol; groupId: string; end: () => void } | undefined;
+
+  begin(owner: symbol, groupId: string, start: () => () => void): void {
+    if (this.#active?.owner === owner && this.#active.groupId === groupId) {
+      return;
+    }
+    this.clear();
+    this.#active = { owner, groupId, end: start() };
+  }
+
+  end(owner: symbol, groupId: string): void {
+    if (this.#active?.owner === owner && this.#active.groupId === groupId) {
+      this.clear();
+    }
+  }
+
+  releaseOwner(owner: symbol): void {
+    if (this.#active?.owner === owner) {
+      this.clear();
+    }
+  }
+
+  breakIfForeign(owner: symbol): void {
+    if (this.#active !== undefined && this.#active.owner !== owner) {
+      this.clear();
+    }
+  }
+
+  clear(): void {
+    const current = this.#active;
+    if (current === undefined) {
+      return;
+    }
+    this.#active = undefined;
+    try {
+      current.end();
+    } catch {
+      // Ignore cleanup failures if the replica already closed or reloaded.
+    }
+  }
+
+  reset(): void {
+    this.#active = undefined;
+  }
+}

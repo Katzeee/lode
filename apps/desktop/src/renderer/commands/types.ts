@@ -1,7 +1,7 @@
 // Purpose: Declares the capability-driven CommandTarget contract, command registry types, placements, and node/row selectors.
 
 import type { EffectiveNodeView, NodeAddress, NodeId } from "@lode/core/client";
-import type { EditorCommandTargetMetaData, EditorParentHideMeta } from "@lode/daemon/editor-contract";
+import type { EditorCommandTargetMetaData, EditorParentHideMeta } from "@lode/protocol";
 import type { IconGlyph } from "@cairn/ui";
 import type { MessageKey, Translator } from "../../i18n/types.ts";
 import type { EditorWorkspace } from "../editor-workspace.ts";

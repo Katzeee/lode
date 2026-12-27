@@ -78,6 +78,9 @@ importers:
       '@lode/daemon':
         specifier: workspace:*
         version: link:../../packages/daemon
+      '@lode/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
       '@lode/store':
         specifier: workspace:*
         version: link:../../packages/store
@@ -215,6 +218,9 @@ importers:
       '@lode/daemon':
         specifier: workspace:*
         version: link:../daemon
+      '@lode/protocol':
+        specifier: workspace:*
+        version: link:../protocol
     devDependencies:
       '@types/node':
         specifier: ^24.0.0
@@ -244,12 +250,28 @@ importers:
       '@lode/core':
         specifier: workspace:*
         version: link:../core
+      '@lode/protocol':
+        specifier: workspace:*
+        version: link:../protocol
       '@lode/store':
         specifier: workspace:*
         version: link:../store
       loro-crdt:
         specifier: ^1.17.1
         version: 1.17.1
+    devDependencies:
+      '@types/node':
+        specifier: ^24.0.0
+        version: 24.19.2
+
+  packages/protocol:
+    dependencies:
+      '@lode/app':
+        specifier: workspace:*
+        version: link:../app
+      '@lode/core':
+        specifier: workspace:*
+        version: link:../core
     devDependencies:
       '@types/node':
         specifier: ^24.0.0

@@ -1,6 +1,6 @@
 // Purpose: Applies incremental Kernel Editor API patches (including outline rowsPatch) while preserving referential identity of untouched rows.
 
-import type { EditorOutlineTreeData, EditorOutlineTreeRow, EditorPatch } from "@lode/daemon/editor-contract";
+import type { EditorOutlineTreeData, EditorOutlineTreeRow, EditorPatch } from "@lode/protocol";
 
 type RowUpdate = Extract<EditorPatch, { kind: "rowsPatch" }>["updatedRows"][number];
 

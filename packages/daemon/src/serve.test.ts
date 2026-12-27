@@ -16,17 +16,19 @@ import {
   type SystemNodes,
   type WorkspaceVersion,
 } from "@lode/core";
+import {
+  protocolVersion,
+  type EditorCommand,
+  type EditorCommandResultMap,
+  type EditorOpenData,
+  type EditorQuery,
+  type EditorQueryResultMap,
+  type MountedWorkspace,
+  type SearchRequest,
+} from "@lode/protocol";
 import { WorkspaceStore } from "@lode/store";
 import { databasePath, latestSnapshot } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
-import type {
-  EditorCommand,
-  EditorCommandResultMap,
-  EditorOpenData,
-  EditorQuery,
-  EditorQueryResultMap,
-} from "./editor-contract.ts";
-import { protocolVersion, type MountedWorkspace, type SearchRequest } from "./protocol.ts";
 import { serve } from "./serve.ts";
 
 let nextReq = 1;

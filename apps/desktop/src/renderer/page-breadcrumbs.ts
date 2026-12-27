@@ -1,7 +1,7 @@
 // Purpose: Builds presentation-layer page breadcrumbs purely from daemon-supplied ancestor info, hiding anonymous wrapper tuples and prefixing Supertags.
 
 import { sameAddress, type NodeAddress, type NodeHeader, type SystemNodes } from "@lode/core/client";
-import type { EditorAncestorInfo } from "@lode/daemon/editor-contract";
+import type { EditorAncestorInfo } from "@lode/protocol";
 import type { BreadcrumbItem } from "@cairn/ui";
 import type { Locale, Translator } from "../i18n/types.ts";
 import { nodeDisplayLabel } from "./journal-format.ts";

@@ -2,8 +2,7 @@
 
 import { compareNodeId, type NodeId, type SearchEntry } from "@lode/core/client";
 import { expandTextForSearch, scoreExpandedText } from "@lode/core/text-search";
-import type { EditorTagSuggestionsData } from "@lode/daemon/editor-contract";
-import type { SearchResult } from "@lode/daemon/protocol";
+import type { EditorTagSuggestionsData, SearchResult } from "@lode/protocol";
 import { supertagPickerVisual, type NodePickerSuggestionItem } from "./node-picker-data.ts";
 
 export type TagOption = NodePickerSuggestionItem &

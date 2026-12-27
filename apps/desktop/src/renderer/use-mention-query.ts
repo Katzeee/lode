@@ -2,8 +2,7 @@
 
 import { useRef } from "react";
 import { addressKey, type NodeAddress, type NodeId } from "@lode/core/client";
-import type { EditorMentionSuggestionsData, EditorPickerNodeData } from "@lode/daemon/editor-contract";
-import type { SearchResult } from "@lode/daemon/protocol";
+import type { EditorMentionSuggestionsData, EditorPickerNodeData, SearchResult } from "@lode/protocol";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { isMentionQueryPending, MENTION_LIMIT } from "./mention-picker-data.ts";
 import { useWorkspaceSearchQuery } from "./use-workspace-search-query.ts";

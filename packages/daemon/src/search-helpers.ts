@@ -21,7 +21,7 @@ import {
   type TextTagSuggestions,
   type WorkspaceVersion,
 } from "@lode/core";
-import type { SearchRequest, SearchResult } from "./protocol.ts";
+import type { SearchRequest, SearchResult } from "@lode/protocol";
 import type { PreparedNodeRecord } from "./search-schema.ts";
 
 export type SearchReplicaSource = Readonly<{

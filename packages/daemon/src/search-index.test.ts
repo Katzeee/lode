@@ -21,7 +21,7 @@ import {
   type NodeId,
 } from "@lode/core";
 import { ensureNodeJapaneseKanjiReader } from "./japanese-reader.ts";
-import type { SearchRequest } from "./protocol.ts";
+import type { SearchRequest } from "@lode/protocol";
 import { SearchIndex } from "./search-index.ts";
 import type { PreparedNodeRecord } from "./search-schema.ts";
 

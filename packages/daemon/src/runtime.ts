@@ -2,9 +2,12 @@
 
 import { spawn } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
+import { protocolVersion, type ClientRole, type DaemonInfo } from "@lode/protocol";
+import { DAEMON_BUILD } from "./build.ts";
 import { DaemonConnection } from "./client.ts";
 import { resolveProfile } from "./profile.ts";
-import { DAEMON_BUILD, protocolVersion, type ClientRole, type DaemonInfo } from "./protocol.ts";
+
+export { DAEMON_BUILD };
 
 export const DEFAULT_DAEMON_START_TIMEOUT_MS = 30_000;
 export const DEFAULT_DESKTOP_IDLE_MS = 30_000;

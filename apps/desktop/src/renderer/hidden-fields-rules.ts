@@ -1,7 +1,7 @@
 // Purpose: Pure reference-aligned field-visibility key and command-eligibility guards operating solely on daemon-supplied field-hide metadata.
 
 import type { OutlineRow } from "@lode/core/client";
-import type { EditorParentHideMeta } from "@lode/daemon/editor-contract";
+import type { EditorParentHideMeta } from "@lode/protocol";
 
 export type HideFieldAction = "hide-all" | "show-all" | "show-non-empty" | "reset";
 

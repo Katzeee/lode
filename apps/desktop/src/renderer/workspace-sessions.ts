@@ -1,8 +1,7 @@
 // Purpose: Manages thin mounted EditorWorkspace clients, shared interactive daemon connection, reconnect recovery, and cross-workspace search.
 
 import { compareRankedSearchEntries, type DocId, type NodeAddress } from "@lode/core/client";
-import type { EditorOpenData } from "@lode/daemon/editor-contract";
-import type { SearchResult } from "@lode/daemon/protocol";
+import type { EditorOpenData, SearchResult } from "@lode/protocol";
 import type { Desktop, EditorTransport } from "../bridge.ts";
 import { aggregateStatus, EditorSpace, type SearchHit, type SearchTarget, type WindowSearch } from "./editor-space.ts";
 import { EditorWorkspace } from "./editor-workspace.ts";

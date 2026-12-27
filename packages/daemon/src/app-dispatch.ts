@@ -14,7 +14,7 @@ import {
 } from "@lode/app";
 import type { WorkspaceVersion } from "@lode/core";
 import { sendSafe } from "./framing.ts";
-import type { AppChunkResponse, AppRequest } from "./protocol.ts";
+import type { AppChunkResponse, AppRequest } from "@lode/protocol";
 import type { HostedWorkspace, WorkspaceHost } from "./workspace-host.ts";
 
 const APP_SEARCH_WAIT_MS = 10_000;

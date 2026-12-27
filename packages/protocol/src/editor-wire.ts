@@ -2,9 +2,9 @@
 
 import type { AppErrorPayload } from "@lode/app/contract";
 import type { DocId, SystemNodes, WorkspaceVersion } from "@lode/core/client";
-import type { EditorCommand } from "./editor-contract-commands.ts";
-import type { EditorPatch, UndoStateSummary } from "./editor-contract-outline.ts";
-import type { EditorQuery } from "./editor-contract-queries.ts";
+import type { EditorCommand } from "./editor-commands.ts";
+import type { EditorPatch, UndoStateSummary } from "./editor-outline.ts";
+import type { EditorQuery } from "./editor-queries.ts";
 
 export type EditorHistoryAction = "undo" | "redo" | "beginUndoGroup" | "endUndoGroup";
 

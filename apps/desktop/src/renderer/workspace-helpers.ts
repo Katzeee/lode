@@ -9,7 +9,7 @@ import {
   type OutlineNameRun,
   type OutlineRow,
 } from "@lode/core/client";
-import type { EditorOutlineTreeData, EditorOutlineTreeRow, EditorRowReadState } from "@lode/daemon/editor-contract";
+import type { EditorOutlineTreeData, EditorOutlineTreeRow, EditorRowReadState } from "@lode/protocol";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { HiddenFieldItem, HiddenFieldsController } from "./hidden-fields-state.ts";
 import { sameRuns } from "./line-editor-events.ts";

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isProjected, sameAddress, type DocId, type NodeAddress, type NodeId } from "@lode/core/client";
-import type { EditorSidebarWorkspaceData } from "@lode/daemon/editor-contract";
+import type { EditorSidebarWorkspaceData } from "@lode/protocol";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import {
   findBackIndex,

@@ -15,7 +15,7 @@ import {
   setSearchExpression,
   setViewType,
 } from "@lode/core";
-import type { EditorOutlineTreeData, EditorPatch } from "@lode/daemon/editor-contract";
+import type { EditorOutlineTreeData, EditorPatch } from "@lode/protocol";
 import { computeEditorPatch, evaluateOutlineTreeQuery, executeEditorQuery } from "@lode/daemon/editor-runtime";
 import { applyEditorPatch } from "./editor-patch.ts";
 import { buildTestOutlineTree } from "./test-editor-transport.ts";

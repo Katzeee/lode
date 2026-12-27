@@ -14,7 +14,7 @@ import {
   type SearchEntry,
   type WorkspaceVersion,
 } from "@lode/core";
-import type { SearchRequest } from "./protocol.ts";
+import type { SearchRequest } from "@lode/protocol";
 import { isCorruptSqliteError, parseEntryExpansion, removeSearchIndexFiles } from "./search-helpers.ts";
 import { rankRecalledNodes, rankRecalledTags, type RecalledRow } from "./search-ranking.ts";
 import {

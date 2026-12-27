@@ -2,7 +2,7 @@
 
 import { useCallback, useId, useLayoutEffect, useMemo, useRef } from "react";
 import type { NodeAddress, NodeId, NodeViewItems } from "@lode/core/client";
-import type { EditorQuery, EditorTableCellData } from "@lode/daemon/editor-contract";
+import type { EditorQuery, EditorTableCellData } from "@lode/protocol";
 import { useCommandHost } from "./command-host-context.tsx";
 import type { RegistryCommandId } from "./commands/types.ts";
 import type { HiddenFieldItem } from "./hidden-fields-state.ts";

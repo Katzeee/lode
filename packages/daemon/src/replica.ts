@@ -16,8 +16,8 @@ import {
 } from "@lode/core";
 import { WorkspaceStore, type IdempotencyRecord } from "@lode/store";
 import type { StoredWorkspacePayload } from "@lode/store/snapshot";
-import type { UndoStateSummary } from "./protocol.ts";
-import { authorityPeer, authorityPeerKey, openAuthorityReplica } from "./replica-helpers.ts";
+import type { UndoStateSummary } from "@lode/protocol";
+import { AuthorityUndoGroup, authorityPeer, authorityPeerKey, openAuthorityReplica } from "./replica-helpers.ts";
 
 export type CommitNotification = Readonly<{
   version: WorkspaceVersion;
@@ -32,6 +32,8 @@ export type ExecuteAppRequest<T> = Readonly<{
   fingerprint?: string;
   sessionId?: string;
   sourceSeq?: number;
+  undoOwner?: symbol;
+  clearUndoGroup?: boolean;
   mutating: boolean;
   dryRun?: boolean;
   run: (workspace: Workspace) => Promise<T> | T;
@@ -44,6 +46,7 @@ export class Authority {
   readonly #assertOwnership: () => void;
   readonly #activeRuns = new Set<Promise<unknown>>();
   readonly #reloadListeners = new Set<() => void>();
+  readonly #undoGroup = new AuthorityUndoGroup();
   #writeChain: Promise<void> = Promise.resolve();
   #closing = false;
   #rev = 0;
@@ -108,9 +111,19 @@ export class Authority {
     };
   }
 
-  /** Coalesces subsequent interactive commands on the hot replica into one device Undo step. */
-  beginUndoGroup(): () => void {
-    return this.#replica.beginUndoGroup();
+  /** Coalesces subsequent interactive commands from `owner` into one device Undo step, preempting any foreign group. */
+  beginUndoGroup(owner: symbol, groupId: string): void {
+    this.#undoGroup.begin(owner, groupId, () => this.#replica.beginUndoGroup());
+  }
+
+  /** Ends the active UndoGroup only when owned by `(owner, groupId)`. */
+  endUndoGroup(owner: symbol, groupId: string): void {
+    this.#undoGroup.end(owner, groupId);
+  }
+
+  /** Releases any active UndoGroup owned by `owner` (called when an interactive socket closes). */
+  releaseUndoGroups(owner: symbol): void {
+    this.#undoGroup.releaseOwner(owner);
   }
 
   /**
@@ -136,6 +149,8 @@ export class Authority {
     fingerprint = "",
     sessionId,
     sourceSeq,
+    undoOwner,
+    clearUndoGroup,
     mutating,
     dryRun,
     run,
@@ -172,6 +187,11 @@ export class Authority {
       let result: T;
       let after: WorkspaceVersion;
       try {
+        if (clearUndoGroup) {
+          this.#undoGroup.clear();
+        } else if (undoOwner !== undefined) {
+          this.#undoGroup.breakIfForeign(undoOwner);
+        }
         result = await run(this.#replica);
         after = this.#replica.version();
         const afterEnd = after.histories[authorityPeerKey]?.end ?? 0;
@@ -265,6 +285,7 @@ export class Authority {
     } catch {
       // Ignore close failure when replacing a damaged in-memory replica from durable storage.
     }
+    this.#undoGroup.reset();
     this.#replica = this.#load();
     this.#rev += 1;
     for (const listener of this.#reloadListeners) {
@@ -296,6 +317,7 @@ export class Authority {
   close(): void {
     this.#closing = true;
     clearImmediate(this.#maintenance);
+    this.#undoGroup.reset();
     this.#replica.close();
     this.store.close();
   }

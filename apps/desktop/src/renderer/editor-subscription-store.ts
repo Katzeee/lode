@@ -1,12 +1,7 @@
 // Purpose: Manages ref-counted, deduplicated Kernel Editor query subscriptions with monotonic rev/epoch fencing and grace disposal.
 
 import type { DocId, WorkspaceVersion } from "@lode/core/client";
-import type {
-  EditorQuery,
-  EditorQueryResultMap,
-  EditorUpdateNotification,
-  UndoStateSummary,
-} from "@lode/daemon/editor-contract";
+import type { EditorQuery, EditorQueryResultMap, EditorUpdateNotification, UndoStateSummary } from "@lode/protocol";
 import type { EditorTransport } from "../bridge.ts";
 import { applyEditorPatch } from "./editor-patch.ts";
 
@@ -205,6 +200,8 @@ export class EditorSubscriptionStore {
     const tasks: Promise<void>[] = [];
     for (const sub of this.#bySubId.values()) {
       if (!sub.disposed) {
+        // Daemon may have restarted with a reset rev counter; clear per-sub rev fence before re-subscribing.
+        sub.rev = 0;
         tasks.push(this.#sendSubscribe(sub, false));
       }
     }
@@ -295,9 +292,8 @@ export class EditorSubscriptionStore {
         return;
       }
       if (response.ok) {
-        if (response.rev !== undefined && response.rev >= entry.rev) {
-          entry.rev = response.rev;
-        }
+        // Each subscribe/updateSub returns a fresh full snapshot for this monotonic epoch; accept its rev unconditionally.
+        entry.rev = response.rev ?? 0;
         this.#host.applyMeta(response.version, response.undoState, response.rev);
         entry.data = response.data;
         for (const listener of entry.listeners) {

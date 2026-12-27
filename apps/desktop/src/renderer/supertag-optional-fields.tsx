@@ -1,7 +1,7 @@
 // Purpose: Renders the Optional fields section as a true Outliner over optionalFieldsContainer plus inherited optional field references and symmetric field creation actions.
 
 import type { FieldDataType, NodeAddress, NodeId } from "@lode/core/client";
-import type { EditorSupertagConfigureData } from "@lode/daemon/editor-contract";
+import type { EditorSupertagConfigureData } from "@lode/protocol";
 import { Chip, Flex, List, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";

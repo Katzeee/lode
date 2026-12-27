@@ -3,13 +3,12 @@
 import type { Socket } from "node:net";
 import { LodeAppError, toAppErrorPayload } from "@lode/app/contract";
 import type { Workspace } from "@lode/core";
+import type { ClientRole, EditorOpenData, EditorRequest } from "@lode/protocol";
 import { computeRequestFingerprint } from "./app-dispatch.ts";
 import { executeEditorCommand } from "./editor-commands.ts";
-import type { EditorOpenData, EditorRequest } from "./editor-contract.ts";
 import { executeEditorQuery } from "./editor-queries.ts";
 import type { EditorConnectionState } from "./editor-subscriptions.ts";
 import { sendSafe } from "./framing.ts";
-import type { ClientRole } from "./protocol.ts";
 import type { Authority } from "./replica.ts";
 import type { WorkspaceHost } from "./workspace-host.ts";
 
@@ -146,6 +145,7 @@ export async function handleEditorRequest(
           fingerprint,
           sessionId: message.sessionId,
           sourceSeq: message.seq,
+          undoOwner: editorState.owner,
           mutating: true,
           run: (workspace) => executeEditorCommand(workspace, message.command, "user"),
         });
@@ -172,7 +172,7 @@ export async function handleEditorRequest(
               if (message.action === "beginUndoGroup") {
                 editorState.beginUndoGroup(groupId, hosted.authority);
               } else {
-                editorState.endUndoGroup(groupId);
+                editorState.endUndoGroup(groupId, hosted.authority);
               }
               return true;
             },
@@ -196,6 +196,7 @@ export async function handleEditorRequest(
           requestId: message.requestId,
           fingerprint,
           sessionId: message.sessionId,
+          clearUndoGroup: true,
           mutating: true,
           run: (workspace: Workspace) => (message.action === "undo" ? workspace.undo() : workspace.redo()),
         });

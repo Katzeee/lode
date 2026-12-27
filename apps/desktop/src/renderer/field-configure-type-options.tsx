@@ -7,7 +7,7 @@ import {
   type NodeAddress,
   type NodeId,
 } from "@lode/core/client";
-import type { EditorPickerNodeData } from "@lode/daemon/editor-contract";
+import type { EditorPickerNodeData } from "@lode/protocol";
 import { Button, Chip, Icon, List, PickerPopover, Select, TextField } from "@cairn/ui";
 import { Check, ChevronDown } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";

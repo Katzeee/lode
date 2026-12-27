@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { create, createSupertag, editText } from "@lode/core";
-import type { EditorCommand, EditorOutlineTreeData } from "@lode/daemon/editor-contract";
+import type { EditorCommand, EditorOutlineTreeData } from "@lode/protocol";
 import { applyEditorPatch } from "./editor-patch.ts";
 import { FocusController } from "./focus-controller.ts";
 import { flushAndReconcilePaneFocus } from "./pane-focus-reconcile.ts";
@@ -25,25 +25,38 @@ function walkTsFiles(dir: string): string[] {
   return out;
 }
 
-test("renderer production modules, preload, and main import zero loro-crdt or @lode/core root-barrel modules", () => {
+test("renderer production modules, preload, and main import zero loro-crdt or @lode/core root-barrel modules, and renderer imports zero @lode/daemon modules", () => {
   const rendererDir = import.meta.dirname;
   const preloadFile = join(rendererDir, "../main/preload.ts");
   const mainFile = join(rendererDir, "../main/main.ts");
-  const files = [...walkTsFiles(rendererDir), preloadFile, mainFile].filter(
+  const rendererFiles = walkTsFiles(rendererDir).filter(
     (file) => !file.endsWith("test-editor-transport.ts") && !file.endsWith("test-editor-harness.ts"),
   );
-  const forbidden = /\bfrom\s+["'](?:loro-crdt(?:\/[^"']*)?|@lode\/core|@lode\/store(?:\/[^"']*)?)["']/;
-  const offenders: string[] = [];
-  for (const file of files) {
+  const forbiddenCrdt = /\bfrom\s+["'](?:loro-crdt(?:\/[^"']*)?|@lode\/core|@lode\/store(?:\/[^"']*)?)["']/;
+  const forbiddenDaemon = /\bfrom\s+["']@lode\/daemon(?:\/[^"']*)?["']/;
+  const crdtOffenders: string[] = [];
+  const daemonOffenders: string[] = [];
+  for (const file of [...rendererFiles, preloadFile, mainFile]) {
     const content = readFileSync(file, "utf8");
-    if (forbidden.test(content)) {
-      offenders.push(file);
+    if (forbiddenCrdt.test(content)) {
+      crdtOffenders.push(file);
+    }
+  }
+  for (const file of rendererFiles) {
+    const content = readFileSync(file, "utf8");
+    if (forbiddenDaemon.test(content)) {
+      daemonOffenders.push(file);
     }
   }
   deepStrictEqual(
-    offenders,
+    crdtOffenders,
     [],
-    `Forbidden CRDT/store imports found in renderer/preload/main: ${offenders.join(", ")}`,
+    `Forbidden CRDT/store imports found in renderer/preload/main: ${crdtOffenders.join(", ")}`,
+  );
+  deepStrictEqual(
+    daemonOffenders,
+    [],
+    `Forbidden @lode/daemon imports found in renderer (use @lode/protocol instead): ${daemonOffenders.join(", ")}`,
   );
 });
 
@@ -121,6 +134,52 @@ test("EditorWorkspace queues commands across transient disconnect and replays th
 
     strictEqual(editor.hasPendingEditForNode(node), false);
     strictEqual(plainText(workspace.readNodeHeader(node).name), "Offline Edit");
+  } finally {
+    harness.close();
+  }
+});
+
+test("EditorSubscriptionStore resets per-subscription rev fence after daemon restart so lower-rev patches apply", async () => {
+  const harness = createTestEditorWorkspace("DaemonRestartRevTest");
+  try {
+    const { workspace, editor, transport, flush } = harness;
+    const a = workspace.execute(create, workspace.system.home)!;
+    workspace.execute(editText, a, [{ insert: "Alpha" }]);
+    const b = workspace.execute(create, workspace.system.home)!;
+    workspace.execute(editText, b, [{ insert: "Beta" }]);
+
+    const sub = editor.createQuerySubscription({
+      kind: "outlineTree",
+      root: workspace.system.home,
+      expandedPaths: [],
+    });
+    const stop = sub.subscribe(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+
+    // Advance daemon rev well above 1 before restart.
+    for (let i = 1; i <= 5; i++) {
+      await editor.dispatch({ kind: "editText", address: a, delta: [{ retain: 5 + (i - 1) }, { insert: String(i) }] });
+    }
+    await flush();
+    ok(editor.rev >= 5);
+    strictEqual(plainText(sub.getSnapshot()!.roots[0]!.line.name), "Alpha12345");
+
+    // Simulate daemon restart: socket drops and Authority.#rev restarts at 0.
+    transport.simulateDisconnect({ resetRev: true });
+    editor.handleDisconnected();
+    transport.setConnected(true);
+    editor.handleReconnected(workspace.version(), { canUndo: workspace.canUndo(), canRedo: workspace.canRedo() }, 0);
+    await new Promise((r) => setTimeout(r, 15));
+    strictEqual(editor.rev, 0);
+
+    // Next edit on the restarted daemon emits a rowsPatch at rev = 1 (< pre-restart rev 5).
+    await editor.dispatch({ kind: "editText", address: b, delta: [{ retain: 4 }, { insert: "!" }] });
+    await flush();
+    strictEqual(editor.rev, 1);
+    strictEqual(plainText(sub.getSnapshot()!.roots[1]!.line.name), "Beta!");
+
+    stop();
+    sub.dispose();
   } finally {
     harness.close();
   }

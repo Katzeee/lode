@@ -9,7 +9,7 @@ import type {
   EditorTableCellData,
   EditorTableViewData,
   EditorViewToolbarMetaData,
-} from "./editor-contract.ts";
+} from "@lode/protocol";
 import { collectCandidateFieldIds, plainText, readSchemaFieldIds } from "./editor-queries-pickers.ts";
 
 export function evaluateOutlinePageQuery(

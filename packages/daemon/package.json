@@ -6,11 +6,9 @@
   "exports": {
     "./client": "./src/client.ts",
     "./dev-seed": "./src/dev-seed.ts",
-    "./editor-contract": "./src/editor-contract.ts",
     "./editor-runtime": "./src/editor-runtime.ts",
     "./entry": "./src/daemon-entry.ts",
     "./profile": "./src/profile.ts",
-    "./protocol": "./src/protocol.ts",
     "./run": "./src/run-process.ts",
     "./runtime": "./src/runtime.ts",
     "./serve": "./src/serve.ts",
@@ -19,6 +17,7 @@
   "dependencies": {
     "@lode/app": "workspace:*",
     "@lode/core": "workspace:*",
+    "@lode/protocol": "workspace:*",
     "@lode/store": "workspace:*",
     "loro-crdt": "^1.17.1"
   },

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { NodeAddress, NodeHeader, NodeId } from "@lode/core/client";
-import type { EditorFieldConfigureData } from "@lode/daemon/editor-contract";
+import type { EditorFieldConfigureData } from "@lode/protocol";
 import { Button, Flex, Icon, List, Outline, PickerPopover, Switch, Text } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";

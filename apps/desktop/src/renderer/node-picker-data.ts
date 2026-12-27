@@ -3,7 +3,7 @@
 import type { ReactNode } from "react";
 import type { ExpandedMatchResult, FieldDataType, NodeAddress, NodeHeader, NodeId } from "@lode/core/client";
 import { expandTextForSearch, scoreExpandedText } from "@lode/core/text-search";
-import type { EditorPickerNodeData } from "@lode/daemon/editor-contract";
+import type { EditorPickerNodeData } from "@lode/protocol";
 import type { SuggestionItem } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
 import { fieldDataTypeLabel } from "./field-helpers.ts";

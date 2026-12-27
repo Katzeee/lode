@@ -5,7 +5,7 @@ import { outlineCommandHandlers, type EditorCommandHandlers, type EditorExec } f
 import { schemaCommandHandlers } from "./editor-commands-schema.ts";
 import { viewsCommandHandlers } from "./editor-commands-views.ts";
 import { vimCommandHandlers } from "./editor-commands-vim.ts";
-import type { EditorCommand, EditorCommandResultMap } from "./editor-contract.ts";
+import type { EditorCommand, EditorCommandResultMap } from "@lode/protocol";
 
 const EDITOR_COMMAND_HANDLERS: EditorCommandHandlers = {
   ...outlineCommandHandlers,

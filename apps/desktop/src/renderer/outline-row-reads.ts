@@ -1,7 +1,7 @@
 // Purpose: Re-exports daemon-bundled row read-state types and derives pure inline mention eligibility for OutlineRow.
 
 import type { OutlineRow } from "@lode/core/client";
-import type { EditorRowReadState } from "@lode/daemon/editor-contract";
+import type { EditorRowReadState } from "@lode/protocol";
 
 export type OutlineRowReadState = EditorRowReadState;
 

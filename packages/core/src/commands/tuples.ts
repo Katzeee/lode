@@ -2,6 +2,7 @@
 
 import { syncDoneState } from "../done/sync.ts";
 import { isTupleVertical, readFieldConfig } from "../fields/reads.ts";
+import type { FieldConfigPatch } from "../fields/types.ts";
 import { nameOf, writableName } from "../graph/content.ts";
 import { isEmptyByValue } from "../graph/emptiness.ts";
 import { isFieldConfigContainer } from "../graph/field-containers.ts";
@@ -31,6 +32,7 @@ import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
 import { createAt, visiblePositionAt } from "./outline.ts";
+import { configureField } from "./fields.ts";
 import { replaceFieldValue } from "./values.ts";
 
 export type BecomeTupleField = { readonly id: NodeId } | { readonly name: string };
@@ -89,6 +91,7 @@ export function createTuple(
   initialValue = "",
   todayIso?: string,
   position?: number,
+  configPatch?: FieldConfigPatch,
 ): NodeId | undefined {
   const { graph } = writer;
   const parent = resolveAddress(graph, parentAddress);
@@ -108,7 +111,14 @@ export function createTuple(
     return undefined;
   }
   const tuple = createAt(writer, owner, () => visiblePositionAt(graph, owner, position));
-  return populateTuple(writer, tuple, field, initialValue, todayIso);
+  const populated = populateTuple(writer, tuple, field, initialValue, todayIso);
+  if (configPatch !== undefined) {
+    const def = tupleDefinitionRead(graph, populated);
+    if (def !== undefined) {
+      configureField(writer, def, configPatch);
+    }
+  }
+  return populated;
 }
 
 /**

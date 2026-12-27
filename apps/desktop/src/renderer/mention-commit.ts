@@ -1,7 +1,7 @@
 // Purpose: Resolves in-flight `@` / `[[` mention acceptance authoritatively via daemon queries and gates source-editor input while resolving.
 
 import type { InlineMentionChoice, NodeAddress } from "@lode/core/client";
-import type { SearchResult } from "@lode/daemon/protocol";
+import type { SearchResult } from "@lode/protocol";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { MENTION_LIMIT } from "./mention-picker-data.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";

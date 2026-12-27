@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { BrowserWindow, app, dialog, ipcMain, nativeTheme, shell, type WebContents } from "electron";
 import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
 import { defaultWorkspaceDirectory, readLastWorkspace, resolveProfile, writeLastWorkspace } from "@lode/daemon/profile";
-import type { MountedWorkspace, Mount } from "@lode/daemon/protocol";
+import type { MountedWorkspace, Mount } from "@lode/protocol";
 import type { ExportSnapshotResult, WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { createTranslator, resolveLocale, type Translator } from "../i18n/index.ts";
 import { catalogRequest, ensureDaemon } from "./daemon-process.ts";

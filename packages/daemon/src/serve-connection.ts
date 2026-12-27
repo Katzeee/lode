@@ -5,7 +5,7 @@ import { handleAppRequest } from "./app-dispatch.ts";
 import { handleEditorRequest } from "./editor-request.ts";
 import { EditorConnectionState } from "./editor-subscriptions.ts";
 import { receive, sendSafe } from "./framing.ts";
-import { DAEMON_CAPABILITIES, protocolVersion, type ClientRole, type Request, type Response } from "./protocol.ts";
+import { DAEMON_CAPABILITIES, protocolVersion, type ClientRole, type Request, type Response } from "@lode/protocol";
 import type { Authority } from "./replica.ts";
 import { addSubscriber, removeSubscriber, type SubscriberMap } from "./serve-helpers.ts";
 import type { WorkspaceHost } from "./workspace-host.ts";

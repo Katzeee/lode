@@ -1,8 +1,14 @@
 // Purpose: Defines the renderer's thin daemon Editor API bridge, recovery, clipboard, and window operations with zero local snapshot access.
 
 import type { DocId } from "@lode/core/client";
-import type { EditorOp, EditorResultResponse, EditorUpdateNotification } from "@lode/daemon/editor-contract";
-import type { MountedWorkspace, SearchRequest, SearchResult } from "@lode/daemon/protocol";
+import type {
+  EditorOp,
+  EditorResultResponse,
+  EditorUpdateNotification,
+  MountedWorkspace,
+  SearchRequest,
+  SearchResult,
+} from "@lode/protocol";
 
 export type WorkspaceAction = "create-default" | "create-in" | "open";
 

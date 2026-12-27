@@ -5,9 +5,9 @@ import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
 import { LodeAppError, type AppMethod, type AppMethodMap, type DocId, type DryRunResult } from "@lode/app/contract";
 import { defaultWorkspaceDirectory, readLastWorkspace, writeLastWorkspace } from "@lode/daemon/profile";
-import { DAEMON_BUILD, type AppRequest, type ClientRole, type MountedWorkspace } from "@lode/daemon/protocol";
-import { DEFAULT_CLI_IDLE_MS, type EnsureDaemonOptions } from "@lode/daemon/runtime";
+import { DAEMON_BUILD, DEFAULT_CLI_IDLE_MS, type EnsureDaemonOptions } from "@lode/daemon/runtime";
 import { defaultDaemonSpawn } from "@lode/daemon/spawn";
+import type { AppRequest, ClientRole, MountedWorkspace } from "@lode/protocol";
 
 export type LodeClientOptions = Readonly<{
   profile?: string;

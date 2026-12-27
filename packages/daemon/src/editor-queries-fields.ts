@@ -9,7 +9,7 @@ import type {
   EditorQuery,
   EditorSupertagConfigureData,
   EditorSupertagPageData,
-} from "./editor-contract.ts";
+} from "@lode/protocol";
 import {
   buildPickerNodeData,
   collectCandidateFieldIds,

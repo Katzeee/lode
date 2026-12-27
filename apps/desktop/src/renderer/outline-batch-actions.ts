@@ -1,7 +1,7 @@
 // Purpose: Executes single-row and multi-selection outline batch operations via daemon EditorCommands with exact path selection remapping.
 
 import { addressKey, type IndentTarget, type MoveTarget, type OutdentTarget } from "@lode/core/client";
-import type { EditorMovedOccurrenceResult } from "@lode/daemon/editor-contract";
+import type { EditorMovedOccurrenceResult } from "@lode/protocol";
 import type { LineRange } from "./line-editor.tsx";
 import type { ActionContext } from "./outline-actions.ts";
 import { parentPathPrefix, remapMovedSelectionPaths } from "./outline-selection.ts";

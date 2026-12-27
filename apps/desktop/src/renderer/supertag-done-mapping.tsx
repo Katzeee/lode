@@ -1,7 +1,7 @@
 // Purpose: Renders the bidirectional Done-state field mapping editor inside Configure Supertag using unified Cairn pickers.
 
 import type { DoneMappingRule, EffectiveDoneMapping, NodeAddress, NodeId } from "@lode/core/client";
-import type { EditorPickerNodeData } from "@lode/daemon/editor-contract";
+import type { EditorPickerNodeData } from "@lode/protocol";
 import { Button, DropdownMenu, Flex, Icon, IconButton, PickerPopover, Text } from "@cairn/ui";
 import { ChevronDown, Plus, Trash2, X } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";

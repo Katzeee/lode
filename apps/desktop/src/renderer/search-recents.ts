@@ -1,7 +1,7 @@
 // Purpose: Resolves DOM-free cross-workspace recently viewed entries for empty Cmd+S queries via daemon navigationResolve.
 
 import { sameAddress, type DocId, type NodeId } from "@lode/core/client";
-import type { EditorNavigationResolveEntry } from "@lode/daemon/editor-contract";
+import type { EditorNavigationResolveEntry } from "@lode/protocol";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import type { GlobalRecentNode } from "./navigation-history.ts";
 import { plainText } from "./workspace-helpers.ts";

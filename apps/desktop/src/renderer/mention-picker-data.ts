@@ -1,8 +1,7 @@
 // Purpose: Builds DOM-free `@` / `[[` mention suggestions, unified query readiness, default active IDs, and keyboard/pointer routing.
 
 import type { InlineMentionChoice, NodeId } from "@lode/core/client";
-import type { EditorMentionSuggestionsData, EditorPickerNodeData } from "@lode/daemon/editor-contract";
-import type { SearchResult } from "@lode/daemon/protocol";
+import type { EditorMentionSuggestionsData, EditorPickerNodeData, SearchResult } from "@lode/protocol";
 import type { SuggestionKeyBinding, SuggestionKeyboardEvent, SuggestionModifiers } from "@cairn/ui";
 import type { Translator } from "../i18n/types.ts";
 import {

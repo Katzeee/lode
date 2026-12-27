@@ -1,7 +1,7 @@
 // Purpose: Builds daemon commandTargetMeta query descriptors from a CommandContext for menus and Command Line.
 
 import { addressKey, type NodeAddress } from "@lode/core/client";
-import type { EditorQuery } from "@lode/daemon/editor-contract";
+import type { EditorQuery } from "@lode/protocol";
 import { stableQueryKey } from "../editor-workspace.ts";
 import { LOCAL_VIEW_ACCOUNT } from "../node-view-helpers.ts";
 import { executeRegistryCommand } from "./registry.ts";

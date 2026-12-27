@@ -1,7 +1,7 @@
 // Purpose: Declares the Pane navigation graph types, slot/lane helpers, and vertical/Tab query result contracts.
 
 import type { NodeId } from "@lode/core/client";
-import type { EditorTableCellData } from "@lode/daemon/editor-contract";
+import type { EditorTableCellData } from "@lode/protocol";
 import type { TreeRow } from "./workspace-helpers.ts";
 
 export type PaneViewSlot = "root" | "child-view" | "value" | `cell:${NodeId}`;

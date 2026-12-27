@@ -1,7 +1,7 @@
 // Purpose: Manages reference-aligned per-pane hidden-field visibility sets purely over daemon-delivered field-hide metadata with zero CRDT reads.
 
 import type { FieldHideRule, OutlineRow } from "@lode/core/client";
-import type { EditorOutlineTreeRow, EditorParentHideMeta } from "@lode/daemon/editor-contract";
+import type { EditorOutlineTreeRow, EditorParentHideMeta } from "@lode/protocol";
 import type { HideFieldAction } from "./hidden-fields-rules.ts";
 import { extendPath, pathKeyOf, type NodePath } from "./workspace-helpers.ts";
 

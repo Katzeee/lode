@@ -4,15 +4,16 @@ import { randomUUID } from "node:crypto";
 import { clipboard, contextBridge, ipcRenderer } from "electron";
 import type { DocId } from "@lode/core/client";
 import type { DaemonConnection } from "@lode/daemon/client";
-import type { EditorOp, EditorResultResponse, EditorUpdateNotification } from "@lode/daemon/editor-contract";
+import { DAEMON_BUILD, connectExistingDaemon, DaemonVersionMismatchError } from "@lode/daemon/runtime";
 import {
-  DAEMON_BUILD,
   protocolVersion,
+  type EditorOp,
+  type EditorResultResponse,
+  type EditorUpdateNotification,
   type MountedWorkspace,
   type SearchRequest,
   type SearchResult,
-} from "@lode/daemon/protocol";
-import { connectExistingDaemon, DaemonVersionMismatchError } from "@lode/daemon/runtime";
+} from "@lode/protocol";
 import type { Desktop, EditorTransport, ExportSnapshotResult, WindowStartup } from "../bridge.ts";
 
 let pendingClose = false;

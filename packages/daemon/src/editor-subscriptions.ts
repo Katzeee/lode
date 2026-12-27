@@ -8,14 +8,16 @@ import type {
   EditorQuery,
   EditorUpdateNotification,
   UndoStateSummary,
-} from "./editor-contract.ts";
+} from "@lode/protocol";
 import { deepEqual, diffOutlineTreeData } from "./editor-outline-diff.ts";
 import { executeEditorQuery } from "./editor-queries.ts";
 
 export type EditorAuthorityAdapter = Readonly<{
   trackEditorRead<T>(read: (workspace: Workspace) => T): TrackedRead<T>;
   onReplicaReload(listener: () => void): () => void;
-  beginUndoGroup(): () => void;
+  beginUndoGroup(owner: symbol, groupId: string): void;
+  endUndoGroup(owner: symbol, groupId: string): void;
+  releaseUndoGroups(owner: symbol): void;
 }>;
 
 type ActiveEditorSub<A extends EditorAuthorityAdapter = EditorAuthorityAdapter> = {
@@ -31,15 +33,11 @@ type ActiveEditorSub<A extends EditorAuthorityAdapter = EditorAuthorityAdapter> 
   lastValue: unknown;
 };
 
-type ActiveUndoGroup = {
-  end: () => void;
-  stopReload: () => void;
-};
-
 export class EditorConnectionState<A extends EditorAuthorityAdapter = EditorAuthorityAdapter> {
+  readonly owner = Symbol("editor-connection");
   readonly #sendUpdate: (update: EditorUpdateNotification) => void;
   readonly #subs = new Map<string, ActiveEditorSub<A>>();
-  readonly #undoGroups = new Map<string, ActiveUndoGroup>();
+  readonly #undoAuthorities = new Set<A>();
   #closed = false;
 
   constructor(sendUpdate: (update: EditorUpdateNotification) => void) {
@@ -98,26 +96,20 @@ export class EditorConnectionState<A extends EditorAuthorityAdapter = EditorAuth
   }
 
   beginUndoGroup(groupId: string, authority: A): void {
-    if (this.#closed || this.#undoGroups.has(groupId)) {
+    if (this.#closed) {
       return;
     }
-    const end = authority.beginUndoGroup();
-    const stopReload = authority.onReplicaReload(() => {
-      const current = this.#undoGroups.get(groupId);
-      if (current?.end === end) {
-        current.stopReload();
-        this.#undoGroups.delete(groupId);
-      }
-    });
-    this.#undoGroups.set(groupId, { end, stopReload });
+    this.#undoAuthorities.add(authority);
+    authority.beginUndoGroup(this.owner, groupId);
   }
 
-  endUndoGroup(groupId: string): void {
-    const group = this.#undoGroups.get(groupId);
-    if (group !== undefined) {
-      this.#undoGroups.delete(groupId);
-      group.stopReload();
-      group.end();
+  endUndoGroup(groupId: string, authority?: A): void {
+    if (authority !== undefined) {
+      authority.endUndoGroup(this.owner, groupId);
+      return;
+    }
+    for (const candidate of this.#undoAuthorities) {
+      candidate.endUndoGroup(this.owner, groupId);
     }
   }
 
@@ -184,15 +176,14 @@ export class EditorConnectionState<A extends EditorAuthorityAdapter = EditorAuth
       sub.stopReload();
     }
     this.#subs.clear();
-    for (const group of this.#undoGroups.values()) {
-      group.stopReload();
+    for (const authority of this.#undoAuthorities) {
       try {
-        group.end();
+        authority.releaseUndoGroups(this.owner);
       } catch {
         // Ignore cleanup errors if authority already closed.
       }
     }
-    this.#undoGroups.clear();
+    this.#undoAuthorities.clear();
   }
 
   #createSub(workspace: DocId, authority: A, subId: string, query: EditorQuery, epoch: number): ActiveEditorSub<A> {

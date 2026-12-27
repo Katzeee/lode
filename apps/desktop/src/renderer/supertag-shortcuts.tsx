@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { storedNode, type NodeAddress } from "@lode/core/client";
-import type { EditorSupertagConfigureData } from "@lode/daemon/editor-contract";
+import type { EditorSupertagConfigureData } from "@lode/protocol";
 import { Button, Flex, Icon, List } from "@cairn/ui";
 import { FileText, Link2 } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";

@@ -1,30 +1,11 @@
-// Purpose: Defines the versioned local daemon protocol for Handshake, Search, Events, App API, and Kernel Editor API messages.
+// Purpose: Defines the versioned local kernel wire protocol envelopes for Handshake, Search, Events, App API, and Editor API.
 
 import type { AppErrorPayload, AppMethod, AppMethodMap } from "@lode/app/contract";
 import type { DocId, NodeAddress, RankedSearchEntry, SearchEntry, WorkspaceVersion } from "@lode/core/client";
-import daemonPackage from "../package.json" with { type: "json" };
-import type { EditorRequest, EditorResponse, UndoStateSummary } from "./editor-contract.ts";
-
-export type {
-  EditorCommand,
-  EditorCommandKind,
-  EditorCommandResultMap,
-  EditorHistoryAction,
-  EditorOp,
-  EditorOpenData,
-  EditorPatch,
-  EditorQuery,
-  EditorQueryKind,
-  EditorQueryResultMap,
-  EditorRequest,
-  EditorResponse,
-  EditorResultResponse,
-  EditorUpdateNotification,
-  UndoStateSummary,
-} from "./editor-contract.ts";
+import type { UndoStateSummary } from "./editor-outline.ts";
+import type { EditorRequest, EditorResponse } from "./editor-wire.ts";
 
 export const protocolVersion = 6;
-export const DAEMON_BUILD = `${daemonPackage.version}-p${protocolVersion}`;
 
 export type ClientRole = "automation" | "interactive";
 

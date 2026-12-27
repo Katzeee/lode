@@ -2,8 +2,7 @@
 
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { addressKey, type NodeAddress, type SearchEntry } from "@lode/core/client";
-import type { EditorTagSuggestionsData } from "@lode/daemon/editor-contract";
-import type { SearchResult } from "@lode/daemon/protocol";
+import type { EditorTagSuggestionsData, SearchResult } from "@lode/protocol";
 import { Icon, SuggestionList, useSuggestionList, type SuggestionKeyboardEvent } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";

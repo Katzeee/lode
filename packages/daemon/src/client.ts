@@ -13,7 +13,7 @@ import type {
   Response,
   SearchCancelRequest,
   SearchWireRequest,
-} from "./protocol.ts";
+} from "@lode/protocol";
 
 export type ConnectOptions = Readonly<{ timeoutMs?: number }>;
 export type RequestOptions = Readonly<{ timeoutMs?: number }>;

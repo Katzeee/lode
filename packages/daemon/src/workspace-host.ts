@@ -6,7 +6,7 @@ import type { DocId } from "@lode/core";
 import { readStoredWorkspaceOnce, type StoredWorkspacePayload } from "@lode/store/snapshot";
 import { lockWorkspace, type LockHandle } from "./lock.ts";
 import { catalogDatabasePath } from "./profile.ts";
-import type { DaemonEvent, MountedWorkspace, Mount } from "./protocol.ts";
+import type { DaemonEvent, MountedWorkspace, Mount } from "@lode/protocol";
 import { Authority } from "./replica.ts";
 import { SearchService, type SearchWorkerFile } from "./search-service.ts";
 

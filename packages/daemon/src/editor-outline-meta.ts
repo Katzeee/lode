@@ -16,7 +16,7 @@ import type {
   EditorPinnedRowSpec,
   EditorRowReadState,
   EditorTupleHideMeta,
-} from "./editor-contract.ts";
+} from "@lode/protocol";
 
 export type LevelInputPolicy = Readonly<{
   offersChildInput: boolean;

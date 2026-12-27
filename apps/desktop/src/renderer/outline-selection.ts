@@ -1,7 +1,7 @@
 // Purpose: Bridges @cairn/input three-state SurfaceSelectionState with Lode's occurrence-path outline multi-selection, top-level filtering, and path remapping.
 
 import { addressKey, type NodeAddress } from "@lode/core/client";
-import type { EditorMovedOccurrenceResult } from "@lode/daemon/editor-contract";
+import type { EditorMovedOccurrenceResult } from "@lode/protocol";
 import {
   clearSelection,
   EMPTY_SURFACE_STATE,

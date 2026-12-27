@@ -1,12 +1,7 @@
 // Purpose: Serializes FIFO interactive commands and history operations with per-node sync ticks, durable undo idempotency, and disconnect replay.
 
 import { addressKey, type DocId, type WorkspaceVersion } from "@lode/core/client";
-import type {
-  EditorCommand,
-  EditorCommandResultMap,
-  EditorResultResponse,
-  UndoStateSummary,
-} from "@lode/daemon/editor-contract";
+import type { EditorCommand, EditorCommandResultMap, EditorResultResponse, UndoStateSummary } from "@lode/protocol";
 import type { EditorTransport } from "../bridge.ts";
 
 type QueuedCommand = {

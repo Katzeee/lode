@@ -3,7 +3,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { Worker } from "node:worker_threads";
 import { coversVersion, type DocId, type NodeChanges, type NodeId, type WorkspaceVersion } from "@lode/core";
-import type { SearchRequest, SearchResult } from "./protocol.ts";
+import type { SearchRequest, SearchResult } from "@lode/protocol";
 import {
   caughtUp,
   collectDeltaInputs,

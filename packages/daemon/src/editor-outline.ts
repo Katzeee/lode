@@ -8,12 +8,7 @@ import {
   type OutlineRow,
   type Workspace,
 } from "@lode/core";
-import type {
-  EditorOutlineTreeData,
-  EditorOutlineTreeRow,
-  EditorParentHideMeta,
-  EditorQuery,
-} from "./editor-contract.ts";
+import type { EditorOutlineTreeData, EditorOutlineTreeRow, EditorParentHideMeta, EditorQuery } from "@lode/protocol";
 import {
   filterDisplayedColumnTuples,
   insertPinnedRow,

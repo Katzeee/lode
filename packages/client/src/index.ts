@@ -70,6 +70,13 @@ export {
 export { defaultProfileDirectory, readLastWorkspace, resolveProfile, writeLastWorkspace } from "@lode/daemon/profile";
 export {
   DAEMON_BUILD,
+  DEFAULT_CLI_IDLE_MS,
+  DEFAULT_DAEMON_START_TIMEOUT_MS,
+  DaemonVersionMismatchError,
+  type DaemonSpawnSpec,
+  type EnsureDaemonOptions,
+} from "@lode/daemon/runtime";
+export {
   DAEMON_CAPABILITIES,
   protocolVersion,
   type AppChunkResponse,
@@ -79,14 +86,7 @@ export {
   type DaemonInfo,
   type MountedWorkspace,
   type UndoStateSummary,
-} from "@lode/daemon/protocol";
-export {
-  DEFAULT_CLI_IDLE_MS,
-  DEFAULT_DAEMON_START_TIMEOUT_MS,
-  DaemonVersionMismatchError,
-  type DaemonSpawnSpec,
-  type EnsureDaemonOptions,
-} from "@lode/daemon/runtime";
+} from "@lode/protocol";
 export {
   LodeClient,
   type AppCallOptions,

@@ -2,13 +2,14 @@
 
 import { join } from "node:path";
 import { app } from "electron";
-import { DAEMON_BUILD, type List, type Mount, type Response } from "@lode/daemon/protocol";
 import {
+  DAEMON_BUILD,
   DEFAULT_DESKTOP_IDLE_MS,
   connectDaemon,
   ensureDaemon as ensureProfileDaemon,
   type EnsureDaemonOptions,
 } from "@lode/daemon/runtime";
+import type { List, Mount, Response } from "@lode/protocol";
 
 function desktopDaemonOptions(): EnsureDaemonOptions {
   return {

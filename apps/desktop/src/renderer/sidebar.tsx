@@ -2,7 +2,7 @@
 
 import { memo } from "react";
 import { sameAddress, type DocId, type NodeAddress } from "@lode/core/client";
-import type { EditorSidebarWorkspaceData } from "@lode/daemon/editor-contract";
+import type { EditorSidebarWorkspaceData } from "@lode/protocol";
 import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Library, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";

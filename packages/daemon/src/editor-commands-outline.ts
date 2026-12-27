@@ -39,7 +39,7 @@ import type {
   EditorCommandKind,
   EditorCommandResultMap,
   EditorMovedOccurrenceResult,
-} from "./editor-contract.ts";
+} from "@lode/protocol";
 
 export type EditorExec = <Args extends readonly unknown[], Result>(
   cmd: Command<Args, Result> & (Extract<NoInfer<Result>, PromiseLike<unknown>> extends never ? unknown : never),

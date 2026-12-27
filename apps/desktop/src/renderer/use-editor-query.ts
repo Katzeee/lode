@@ -1,7 +1,7 @@
 // Purpose: Bridges Kernel Editor API subscriptions into React useSyncExternalStore hooks with pure render semantics and per-node sync ticks.
 
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import type { EditorQuery, EditorQueryResultMap } from "@lode/daemon/editor-contract";
+import type { EditorQuery, EditorQueryResultMap } from "@lode/protocol";
 import { stableQueryKey, type EditorWorkspace, type QuerySubscriptionHandle } from "./editor-workspace.ts";
 
 export const NOOP_SUBSCRIBE = () => () => {};

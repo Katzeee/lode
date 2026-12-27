@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { addressKey, type NodeAddress, type NodeId } from "@lode/core/client";
-import type { EditorTableCellData } from "@lode/daemon/editor-contract";
+import type { EditorTableCellData } from "@lode/protocol";
 import { Outline, Table, Text } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";

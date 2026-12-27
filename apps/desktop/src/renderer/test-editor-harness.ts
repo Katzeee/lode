@@ -1,7 +1,7 @@
 // Purpose: Provides outline tree builder and EditorWorkspace harness helpers for DOM-free thin-client tests.
 
 import { Workspace, type NodeAddress, type NodeId } from "@lode/core";
-import type { EditorOutlineTreeData, EditorPinnedRowSpec } from "@lode/daemon/editor-contract";
+import type { EditorOutlineTreeData, EditorPinnedRowSpec } from "@lode/protocol";
 import { evaluateOutlineTreeQuery } from "@lode/daemon/editor-runtime";
 import { EditorWorkspace } from "./editor-workspace.ts";
 import type { HiddenFieldItem, HiddenFieldsController } from "./hidden-fields-state.ts";

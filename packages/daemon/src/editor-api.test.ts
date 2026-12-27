@@ -1,7 +1,6 @@
 // Purpose: Verifies the Kernel Editor/Workspace API over real daemon sockets: subscriptions, row patches, multi-window Undo, automation exclusion, undo groups, and role guards.
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,10 +8,15 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import type { DocId, NodeId, SystemNodes } from "@lode/core/client";
+import {
+  protocolVersion,
+  type EditorOpenData,
+  type EditorOutlineTreeData,
+  type EditorUpdateNotification,
+} from "@lode/protocol";
 import { databasePath } from "@lode/store/snapshot";
+import { DAEMON_BUILD } from "./build.ts";
 import { DaemonConnection } from "./client.ts";
-import type { EditorOpenData, EditorOutlineTreeData, EditorUpdateNotification } from "./editor-contract.ts";
-import { DAEMON_BUILD, protocolVersion } from "./protocol.ts";
 import { serve } from "./serve.ts";
 
 async function openConn(profile: string, role: "interactive" | "automation"): Promise<DaemonConnection> {
@@ -34,28 +38,6 @@ async function openConn(profile: string, role: "interactive" | "automation"): Pr
   }
   throw new Error("Timed out connecting to daemon");
 }
-
-test("editor-contract loads with zero loro-crdt runtime imports", () => {
-  const contractUrl = new URL("./editor-contract.ts", import.meta.url).href;
-  const script = `
-    import { registerHooks } from "node:module";
-    const loaded = [];
-    registerHooks({
-      resolve(specifier, context, nextResolve) {
-        const res = nextResolve(specifier, context);
-        loaded.push(res.url);
-        return res;
-      },
-    });
-    await import(${JSON.stringify(contractUrl)});
-    const forbidden = loaded.filter((u) => /(loro-crdt|workspace\\/workspace\\.ts|store\\/store\\.ts)/.test(u));
-    if (forbidden.length > 0) {
-      throw new Error("Forbidden runtime imports: " + forbidden.join(", "));
-    }
-    console.log("OK");
-  `;
-  strictEqual(execFileSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8" }).trim(), "OK");
-});
 
 test(
   "Editor API supports subscriptions, minimal rowsPatch, multi-window shared device Undo, CLI automation exclusion, and undo-group cleanup",
@@ -362,6 +344,165 @@ test(
       winA?.close();
       winB?.close();
       cli?.close();
+      await daemon;
+      rmSync(profile, { recursive: true, force: true });
+    }
+  },
+);
+
+test(
+  "Authority isolates concurrent multi-window UndoGroups: foreign group/command seals prior group and stale end/disconnect cannot close another window's group",
+  { timeout: 20_000 },
+  async () => {
+    const profile = realpathSync(mkdtempSync(join(tmpdir(), "lode-editor-undo-group-")));
+    const wsDir = join(profile, "ws");
+    mkdirSync(wsDir);
+    const daemon = serve(profile, { idleMs: 150 });
+    let winA: DaemonConnection | undefined;
+    let winB: DaemonConnection | undefined;
+    try {
+      winA = await openConn(profile, "interactive");
+      winB = await openConn(profile, "interactive");
+
+      const mounted = await winA.request({ type: "mount", directory: wsDir, create: { name: "UndoGroupRace" } });
+      ok(mounted.type === "mounted");
+      const wsId: DocId = mounted.workspace.id;
+
+      const opened = await winA.request({
+        type: "editor",
+        op: "open",
+        id: "open-a",
+        workspace: wsId,
+        sessionId: "win-a",
+      });
+      ok(opened.type === "editorResult" && opened.ok);
+      const system: SystemNodes = (opened.data as EditorOpenData).system;
+
+      const created = await winA.request({
+        type: "editor",
+        op: "command",
+        id: "create-n",
+        sessionId: "win-a",
+        workspace: wsId,
+        command: { kind: "createWithText", parent: system.home, delta: [{ insert: "Base" }] },
+      });
+      ok(created.type === "editorResult" && created.ok);
+      const node = (created.data as { node: NodeId }).node;
+
+      const readName = async (conn: DaemonConnection, id: string): Promise<string> => {
+        const res = await conn.request({
+          type: "editor",
+          op: "query",
+          id,
+          workspace: wsId,
+          query: { kind: "nodeHeader", node },
+        });
+        ok(res.type === "editorResult" && res.ok);
+        return (res.data as { header: { name: { text: string }[] } }).header.name.map((r) => r.text).join("");
+      };
+
+      const append = async (conn: DaemonConnection, sessionId: string, id: string, pos: number, text: string) => {
+        const res = await conn.request({
+          type: "editor",
+          op: "command",
+          id,
+          sessionId,
+          workspace: wsId,
+          command: { kind: "editText", address: node, delta: [{ retain: pos }, { insert: text }] },
+        });
+        ok(res.type === "editorResult" && res.ok);
+      };
+
+      // 1. Window A starts group A and makes two edits -> "BaseA1A2".
+      ok(
+        (
+          await winA.request({
+            type: "editor",
+            op: "history",
+            id: "beg-a",
+            sessionId: "win-a",
+            workspace: wsId,
+            action: "beginUndoGroup",
+            groupId: "g-a",
+          })
+        ).type === "editorResult",
+      );
+      await append(winA, "win-a", "a1", 4, "A1");
+      await append(winA, "win-a", "a2", 6, "A2");
+
+      // 2. Window B starts group B (preempts and seals group A) and edits -> "BaseA1A2B1".
+      ok(
+        (
+          await winB.request({
+            type: "editor",
+            op: "history",
+            id: "beg-b",
+            sessionId: "win-b",
+            workspace: wsId,
+            action: "beginUndoGroup",
+            groupId: "g-b",
+          })
+        ).type === "editorResult",
+      );
+      await append(winB, "win-b", "b1", 8, "B1");
+
+      // 3. Stale endUndoGroup from Window A (and even disconnecting Window A) must NOT close Window B's group!
+      await winA.request({
+        type: "editor",
+        op: "history",
+        id: "end-a-stale",
+        sessionId: "win-a",
+        workspace: wsId,
+        action: "endUndoGroup",
+        groupId: "g-a",
+      });
+      winA.close();
+      winA = undefined;
+      await delay(20);
+
+      // 4. Window B edits again -> still coalesces into group B ("BaseA1A2B1B2").
+      await append(winB, "win-b", "b2", 10, "B2");
+
+      // 5. New Window A connects and runs an ungrouped interactive edit -> seals Window B's group before writing ("BaseA1A2B1B2X").
+      winA = await openConn(profile, "interactive");
+      await append(winA, "win-a2", "a3", 12, "X");
+      strictEqual(await readName(winB, "q0"), "BaseA1A2B1B2X");
+
+      // Undo #1 removes only ungrouped "X" (proving X was NOT absorbed into group B).
+      await winB.request({
+        type: "editor",
+        op: "history",
+        id: "u1",
+        sessionId: "win-b",
+        workspace: wsId,
+        action: "undo",
+      });
+      strictEqual(await readName(winB, "q1"), "BaseA1A2B1B2");
+
+      // Undo #2 removes B1B2 together (proving A's stale end/disconnect did NOT split group B).
+      await winB.request({
+        type: "editor",
+        op: "history",
+        id: "u2",
+        sessionId: "win-b",
+        workspace: wsId,
+        action: "undo",
+      });
+      strictEqual(await readName(winB, "q2"), "BaseA1A2");
+
+      // Undo #3 removes A1A2 together (proving group A stayed cleanly separated from group B).
+      await winB.request({
+        type: "editor",
+        op: "history",
+        id: "u3",
+        sessionId: "win-b",
+        workspace: wsId,
+        action: "undo",
+      });
+      strictEqual(await readName(winB, "q3"), "Base");
+    } finally {
+      winA?.close();
+      winB?.close();
       await daemon;
       rmSync(profile, { recursive: true, force: true });
     }

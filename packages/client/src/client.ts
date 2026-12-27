@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { APP_MUTATION_METHODS, LodeAppError, type AppMethod, type AppMethodMap, type DocId } from "@lode/app/contract";
 import type { DaemonConnection } from "@lode/daemon/client";
 import { resolveProfile, writeLastWorkspace } from "@lode/daemon/profile";
+import { DAEMON_BUILD, connectDaemon, ensureDaemon, probeDaemon, stopDaemon } from "@lode/daemon/runtime";
 import {
-  DAEMON_BUILD,
   protocolVersion,
   type AppChunkResponse,
   type ClientRole,
@@ -14,8 +14,7 @@ import {
   type DaemonEvent,
   type DaemonInfo,
   type MountedWorkspace,
-} from "@lode/daemon/protocol";
-import { connectDaemon, ensureDaemon, probeDaemon, stopDaemon } from "@lode/daemon/runtime";
+} from "@lode/protocol";
 import {
   buildAppRequest,
   initProfileWorkspace,

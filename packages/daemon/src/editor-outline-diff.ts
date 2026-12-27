@@ -1,7 +1,7 @@
 // Purpose: Computes minimal structural or per-row patches between consecutive outline tree snapshots via zero-stringify deep equality.
 
 import { sameAddress, type NodeAddress } from "@lode/core";
-import type { EditorOutlineTreeData, EditorOutlineTreePatch, EditorOutlineTreeRow } from "./editor-contract.ts";
+import type { EditorOutlineTreeData, EditorOutlineTreePatch, EditorOutlineTreeRow } from "@lode/protocol";
 
 function flattenRows(rows: readonly EditorOutlineTreeRow[], out: EditorOutlineTreeRow[] = []): EditorOutlineTreeRow[] {
   for (const row of rows) {

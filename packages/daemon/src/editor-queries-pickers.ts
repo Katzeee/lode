@@ -19,7 +19,7 @@ import type {
   EditorPickerNodeData,
   EditorQuery,
   EditorTagSuggestionsData,
-} from "./editor-contract.ts";
+} from "@lode/protocol";
 
 /** Deduplicates candidate field IDs across host/supertag addresses plus explicit column or extra IDs. */
 export function collectCandidateFieldIds(

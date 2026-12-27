@@ -3,7 +3,7 @@
 import type { Socket } from "node:net";
 import type { DocId } from "@lode/core/client";
 import { sendSafe } from "./framing.ts";
-import type { DaemonEvent } from "./protocol.ts";
+import type { DaemonEvent } from "@lode/protocol";
 
 export type SubscriberState = {
   filter: Set<DocId> | "all";

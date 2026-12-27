@@ -16,6 +16,7 @@
     "@cairn/ui": "workspace:*",
     "@lode/core": "workspace:*",
     "@lode/daemon": "workspace:*",
+    "@lode/protocol": "workspace:*",
     "@lode/store": "workspace:*",
     "lucide-react": "^1.39.0",
     "prosemirror-model": "^1.25.4",

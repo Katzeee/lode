@@ -1,7 +1,7 @@
 // Purpose: Renders the shared New field + Insert existing field footer bar for Default content and Optional fields Outliners.
 
 import { FIELD_DATA_TYPES, type FieldDataType, type NodeId } from "@lode/core/client";
-import type { EditorPickerNodeData } from "@lode/daemon/editor-contract";
+import type { EditorPickerNodeData } from "@lode/protocol";
 import { Button, Flex, Icon, PickerPopover } from "@cairn/ui";
 import { ChevronDown, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";

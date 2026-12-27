@@ -7,9 +7,10 @@ import type {
   EditorQuery,
   EditorQueryResultMap,
   EditorUpdateNotification,
+  SearchQuery,
+  SearchResult,
   UndoStateSummary,
-} from "@lode/daemon/editor-contract";
-import type { SearchQuery, SearchResult } from "@lode/daemon/protocol";
+} from "@lode/protocol";
 import type { EditorTransport } from "../bridge.ts";
 import { EditorCommandQueue } from "./editor-command-queue.ts";
 import { EditorSubscriptionStore, stableQueryKey, type QuerySubscriptionHandle } from "./editor-subscription-store.ts";

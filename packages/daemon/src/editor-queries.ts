@@ -1,7 +1,7 @@
 // Purpose: Dispatches all typed Kernel Editor/Workspace API queries via one exhaustive handler registry.
 
 import { addressKey, type JournalGranularity, type Workspace } from "@lode/core";
-import type { EditorQuery, EditorQueryKind, EditorQueryResultMap } from "./editor-contract.ts";
+import type { EditorQuery, EditorQueryKind, EditorQueryResultMap } from "@lode/protocol";
 import { evaluateOutlineTreeQuery } from "./editor-outline.ts";
 import {
   evaluateFieldConfigureQuery,

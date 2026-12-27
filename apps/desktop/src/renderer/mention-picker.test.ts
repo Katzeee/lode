@@ -16,7 +16,7 @@ import {
   type NodeId,
 } from "@lode/core";
 import { buildPickerNodeData, computeEditorPatch, executeEditorQuery } from "@lode/daemon/editor-runtime";
-import type { SearchResult } from "@lode/daemon/protocol";
+import type { SearchResult } from "@lode/protocol";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import { createTranslator } from "../i18n/index.ts";
 import { isUntitledNode, nodeDisplayLabel } from "./journal-format.ts";
