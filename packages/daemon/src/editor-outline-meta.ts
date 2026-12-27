@@ -194,7 +194,7 @@ export function readRowState(
   nodeView: EditorOutlineTreeRow["nodeView"],
   isHorizontalTuple: boolean,
   unfilteredIndex: number,
-  options: Readonly<{ accountId?: string; closing: boolean; isTrashRoot: boolean }>,
+  options: Readonly<{ accountId?: string; isTrashRoot: boolean }>,
 ): EditorRowReadState {
   const isTuple = line.kind === "tuple";
   const fieldDefForIcon = isTuple ? line.definition : line.isFieldDefinition ? line.node : undefined;
@@ -204,7 +204,7 @@ export function readRowState(
   return {
     fieldDataType: fieldDefForIcon === undefined ? undefined : workspace.readFieldConfig(fieldDefForIcon).dataType,
     journalDate: line.kind === "journalPart" ? workspace.readJournalDate(line.node) : undefined,
-    canInlineTag: !options.closing && !line.hasAlias && !isTuple && workspace.canTagFromText(line.node),
+    canInlineTag: !line.hasAlias && !isTuple && workspace.canTagFromText(line.node),
     doneState: !options.isTrashRoot && !isTuple ? workspace.readDoneState(line.node) : undefined,
     availableOptional:
       expanded && !options.isTrashRoot && !isTuple

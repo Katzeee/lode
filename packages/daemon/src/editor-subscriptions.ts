@@ -1,20 +1,28 @@
-// Purpose: Manages per-socket Editor API dependency-tracked subscriptions, minimal patch delivery, and undo-group lifecycle on the daemon.
+// Purpose: Manages per-connection Editor API dependency-tracked subscriptions, minimal patch delivery, and undo-group lifecycle.
 
-import type { Socket } from "node:net";
-import { LodeAppError } from "@lode/app/contract";
-import type { DocId, TrackedRead, WorkspaceVersion } from "@lode/core";
-import type { EditorOutlineTreeData, EditorPatch, EditorQuery, UndoStateSummary } from "./editor-contract.ts";
-import { diffOutlineTreeData } from "./editor-outline.ts";
+import { LodeAppError, toAppErrorPayload } from "@lode/app/contract";
+import type { DocId, TrackedRead, Workspace, WorkspaceVersion } from "@lode/core";
+import type {
+  EditorOutlineTreeData,
+  EditorPatch,
+  EditorQuery,
+  EditorUpdateNotification,
+  UndoStateSummary,
+} from "./editor-contract.ts";
+import { deepEqual, diffOutlineTreeData } from "./editor-outline-diff.ts";
 import { executeEditorQuery } from "./editor-queries.ts";
-import { sendEditorSafe } from "./editor-request.ts";
-import type { Authority } from "./replica.ts";
 
-export { handleEditorRequest } from "./editor-request.ts";
+export type EditorAuthorityAdapter = Readonly<{
+  trackEditorRead<T>(read: (workspace: Workspace) => T): TrackedRead<T>;
+  onReplicaReload(listener: () => void): () => void;
+  beginUndoGroup(): () => void;
+}>;
 
-type ActiveEditorSub = {
+type ActiveEditorSub<A extends EditorAuthorityAdapter = EditorAuthorityAdapter> = {
   subId: string;
+  epoch: number;
   workspace: DocId;
-  authority: Authority;
+  authority: A;
   query: EditorQuery;
   tracked: TrackedRead<unknown>;
   stopTracked: () => void;
@@ -23,35 +31,60 @@ type ActiveEditorSub = {
   lastValue: unknown;
 };
 
-export class EditorConnectionState {
-  readonly #socket: Socket;
-  readonly #subs = new Map<string, ActiveEditorSub>();
-  readonly #undoGroups = new Map<string, () => void>();
+type ActiveUndoGroup = {
+  end: () => void;
+  stopReload: () => void;
+};
+
+export class EditorConnectionState<A extends EditorAuthorityAdapter = EditorAuthorityAdapter> {
+  readonly #sendUpdate: (update: EditorUpdateNotification) => void;
+  readonly #subs = new Map<string, ActiveEditorSub<A>>();
+  readonly #undoGroups = new Map<string, ActiveUndoGroup>();
   #closed = false;
 
-  constructor(socket: Socket) {
-    this.#socket = socket;
+  constructor(sendUpdate: (update: EditorUpdateNotification) => void) {
+    this.#sendUpdate = sendUpdate;
   }
 
   /** Subscribes `subId` to `query` on `authority`, returning the initial snapshot value. */
-  subscribe(workspace: DocId, authority: Authority, subId: string, query: EditorQuery): unknown {
-    this.unsubscribe(subId);
-    const entry = this.#createSub(workspace, authority, subId, query);
-    this.#subs.set(subId, entry);
-    return entry.lastValue;
+  subscribe(workspace: DocId, authority: A, subId: string, query: EditorQuery, epoch = 0): unknown {
+    if (this.#closed) {
+      throw new LodeAppError("CONFLICT", "Editor connection is closed");
+    }
+    const next = this.#createSub(workspace, authority, subId, query, epoch);
+    const previous = this.#subs.get(subId);
+    this.#subs.set(subId, next);
+    if (previous !== undefined) {
+      previous.stopTracked();
+      previous.stopReload();
+    }
+    return next.lastValue;
   }
 
-  /** Atomically replaces the query of an existing `subId` in place without losing the subscription slot. */
-  updateSubscription(subId: string, query: EditorQuery): { workspace: DocId; authority: Authority; data: unknown } {
+  /** Atomically replaces the query of an existing `subId`; if evaluating the new query throws, the old subscription stays live. */
+  updateSubscription(
+    subId: string,
+    query: EditorQuery,
+    epoch?: number,
+  ): { workspace: DocId; authority: A; data: unknown } {
+    if (this.#closed) {
+      throw new LodeAppError("CONFLICT", "Editor connection is closed");
+    }
     const existing = this.#subs.get(subId);
     if (existing === undefined) {
       throw new LodeAppError("NOT_FOUND", `Editor subscription "${subId}" does not exist`);
     }
-    const { workspace, authority } = existing;
-    this.unsubscribe(subId);
-    const next = this.#createSub(workspace, authority, subId, query);
+    const nextEpoch = epoch ?? existing.epoch + 1;
+    const next = this.#createSub(existing.workspace, existing.authority, subId, query, nextEpoch);
     this.#subs.set(subId, next);
-    return { workspace, authority, data: next.lastValue };
+    existing.stopTracked();
+    existing.stopReload();
+    return { workspace: existing.workspace, authority: existing.authority, data: next.lastValue };
+  }
+
+  /** Looks up the authority currently hosting `subId`, if subscribed. */
+  authorityOf(subId: string): A | undefined {
+    return this.#subs.get(subId)?.authority;
   }
 
   unsubscribe(subId: string): void {
@@ -64,31 +97,40 @@ export class EditorConnectionState {
     this.#subs.delete(subId);
   }
 
-  beginUndoGroup(groupId: string, authority: Authority): void {
-    if (this.#undoGroups.has(groupId)) {
+  beginUndoGroup(groupId: string, authority: A): void {
+    if (this.#closed || this.#undoGroups.has(groupId)) {
       return;
     }
     const end = authority.beginUndoGroup();
-    this.#undoGroups.set(groupId, end);
+    const stopReload = authority.onReplicaReload(() => {
+      const current = this.#undoGroups.get(groupId);
+      if (current?.end === end) {
+        current.stopReload();
+        this.#undoGroups.delete(groupId);
+      }
+    });
+    this.#undoGroups.set(groupId, { end, stopReload });
   }
 
   endUndoGroup(groupId: string): void {
-    const end = this.#undoGroups.get(groupId);
-    if (end !== undefined) {
+    const group = this.#undoGroups.get(groupId);
+    if (group !== undefined) {
       this.#undoGroups.delete(groupId);
-      end();
+      group.stopReload();
+      group.end();
     }
   }
 
-  /** Flushes any subscriptions invalidated by a commit on `workspace`, emitting minimal patches immediately. */
+  /** Flushes any subscriptions invalidated by a commit or reload on `workspace`, emitting minimal patches or errors. */
   flushDirty(
     workspace: DocId,
     version: WorkspaceVersion,
+    rev: number,
     undoState: UndoStateSummary,
     sourceSessionId?: string,
     sourceSeq?: number,
   ): void {
-    if (this.#closed || this.#socket.destroyed || !this.#socket.writable) {
+    if (this.#closed) {
       return;
     }
     for (const sub of this.#subs.values()) {
@@ -103,18 +145,31 @@ export class EditorConnectionState {
           continue;
         }
         sub.lastValue = nextValue;
-        sendEditorSafe(this.#socket, {
+        this.#sendUpdate({
           type: "editorUpdate",
           subId: sub.subId,
+          subEpoch: sub.epoch,
           workspace,
+          rev,
           patch,
           version,
           undoState,
           ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
           ...(sourceSeq !== undefined ? { sourceSeq } : {}),
         });
-      } catch {
-        // Subscription evaluation errors (e.g. deleted root node) are ignored; caller navigates or resubscribes.
+      } catch (error) {
+        this.#sendUpdate({
+          type: "editorUpdate",
+          subId: sub.subId,
+          subEpoch: sub.epoch,
+          workspace,
+          rev,
+          error: toAppErrorPayload(error),
+          version,
+          undoState,
+          ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
+          ...(sourceSeq !== undefined ? { sourceSeq } : {}),
+        });
       }
     }
   }
@@ -129,9 +184,10 @@ export class EditorConnectionState {
       sub.stopReload();
     }
     this.#subs.clear();
-    for (const end of this.#undoGroups.values()) {
+    for (const group of this.#undoGroups.values()) {
+      group.stopReload();
       try {
-        end();
+        group.end();
       } catch {
         // Ignore cleanup errors if authority already closed.
       }
@@ -139,9 +195,10 @@ export class EditorConnectionState {
     this.#undoGroups.clear();
   }
 
-  #createSub(workspace: DocId, authority: Authority, subId: string, query: EditorQuery): ActiveEditorSub {
-    const entry: ActiveEditorSub = {
+  #createSub(workspace: DocId, authority: A, subId: string, query: EditorQuery, epoch: number): ActiveEditorSub<A> {
+    const entry: ActiveEditorSub<A> = {
       subId,
+      epoch,
       workspace,
       authority,
       query,
@@ -159,12 +216,18 @@ export class EditorConnectionState {
         entry.dirty = true;
       });
     };
-    bind();
-    entry.lastValue = entry.tracked.read();
-    entry.stopReload = authority.onReplicaReload(() => {
+    try {
       bind();
-      entry.dirty = true;
-    });
+      entry.lastValue = entry.tracked.read();
+      entry.stopReload = authority.onReplicaReload(() => {
+        bind();
+        entry.dirty = true;
+      });
+    } catch (error) {
+      entry.stopTracked();
+      entry.stopReload();
+      throw error;
+    }
     return entry;
   }
 }
@@ -173,7 +236,5 @@ export function computeEditorPatch(query: EditorQuery, previous: unknown, next: 
   if (query.kind === "outlineTree") {
     return diffOutlineTreeData(previous as EditorOutlineTreeData, next as EditorOutlineTreeData);
   }
-  return Object.is(previous, next) || JSON.stringify(previous) === JSON.stringify(next)
-    ? undefined
-    : { kind: "full", data: next };
+  return deepEqual(previous, next) ? undefined : { kind: "full", data: next };
 }

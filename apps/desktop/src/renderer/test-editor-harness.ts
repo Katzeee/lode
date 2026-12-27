@@ -7,7 +7,7 @@ import { EditorWorkspace } from "./editor-workspace.ts";
 import type { HiddenFieldItem, HiddenFieldsController } from "./hidden-fields-state.ts";
 import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import { createInProcessEditorTransport, type InProcessEditorTransport } from "./test-editor-transport.ts";
-import { buildTreeFromOutlineData, type NodePath, type TreeRow } from "./workspace-helpers.ts";
+import { buildTreeFromOutlineData, type NodePath, type TreeBuildCache, type TreeRow } from "./workspace-helpers.ts";
 
 export type TestOutlineTreeOptions = Readonly<{
   rootPath?: NodePath;
@@ -22,6 +22,8 @@ export type TestOutlineTreeOptions = Readonly<{
   pinnedRow?: EditorPinnedRowSpec;
   hiddenFields?: HiddenFieldsController;
   suppressHiddenFields?: boolean;
+  workspace?: EditorWorkspace;
+  cacheRef?: { current: TreeBuildCache | undefined };
 }>;
 
 export type TestOutlineTreeResult = Readonly<{
@@ -66,6 +68,8 @@ export function buildTestOutlineTree(
     hiddenFields: options.hiddenFields,
     suppressHiddenFields: options.suppressHiddenFields,
     rootTupleMode: options.rootTupleMode,
+    workspace: options.workspace,
+    cacheRef: options.cacheRef,
   });
   return { ...built, data };
 }

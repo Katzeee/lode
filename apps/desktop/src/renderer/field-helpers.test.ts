@@ -64,10 +64,16 @@ import { buildNodePickerItem, filterAndRankNodePickerItems, matchesNodePickerQue
 import { viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { buildTestOutlineTree, createTestEditorWorkspace } from "./test-editor-transport.ts";
-import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import { readUiPreferences, resetUiPreferences } from "./ui-preferences.ts";
 import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
-import { pathKeyOf, plainText, runsTextLength, type NodePath, type TreeRow } from "./workspace-helpers.ts";
+import {
+  pathKeyOf,
+  plainText,
+  runsTextLength,
+  type NodePath,
+  type TreeBuildCache,
+  type TreeRow,
+} from "./workspace-helpers.ts";
 
 function rowTarget(
   root: NodeAddress,
@@ -215,16 +221,12 @@ test("HiddenFieldsController and buildTestOutlineTree unify visible rows, preser
     ok(replica.execute(configureField, directDef, { hideField: "when-not-empty" }));
 
     const controller = new HiddenFieldsController();
-    const cacheRef: { current: ReconcileCache | undefined } = { current: undefined };
+    const cacheRef: { current: TreeBuildCache | undefined } = { current: undefined };
     const expanded = new Map([[pathKeyOf([replica.system.home, inst]), true]]);
 
     // Initial build: both `when-default` template fields (empty projection + materialized "High") are hidden
     // and omitted from `visible`, while `Daily notes` and empty `Scratch` stay visible.
-    const step1 = applyTreeReconcile(
-      cacheRef,
-      editor,
-      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
-    );
+    const step1 = buildTree(replica.system.home, { expanded, hiddenFields: controller, workspace: editor, cacheRef });
     const instRow1 = step1.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
       instRow1.children.map((r) => plainText(r.line.name)),
@@ -245,11 +247,7 @@ test("HiddenFieldsController and buildTestOutlineTree unify visible rows, preser
     // Typing into initially-visible `Scratch` (when-not-empty) keeps it visible instead of hiding mid-keystroke.
     const scratchVal = replica.readOutline(directTuple).rows[0]!.node;
     replica.execute(editText, scratchVal, [{ insert: "Draft" }]);
-    const step2 = applyTreeReconcile(
-      cacheRef,
-      editor,
-      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
-    );
+    const step2 = buildTree(replica.system.home, { expanded, hiddenFields: controller, workspace: editor, cacheRef });
     const instRow2 = step2.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
       instRow2.children.map((r) => plainText(r.line.name)),
@@ -259,11 +257,7 @@ test("HiddenFieldsController and buildTestOutlineTree unify visible rows, preser
     // Clicking `+ Notes` reveals it by definition key and invalidates parent TreeRow reference in reconcile.
     const notesItem = instRow2.hiddenFields.find((i) => plainText(i.line.name) === "Notes")!;
     ok(controller.showField(instRow2.pathKey, notesItem.fieldKey));
-    const step3 = applyTreeReconcile(
-      cacheRef,
-      editor,
-      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
-    );
+    const step3 = buildTree(replica.system.home, { expanded, hiddenFields: controller, workspace: editor, cacheRef });
     const instRow3 = step3.roots.find((row) => row.line.node === inst)!;
     ok(instRow3 !== instRow2);
     deepStrictEqual(
@@ -279,11 +273,7 @@ test("HiddenFieldsController and buildTestOutlineTree unify visible rows, preser
     const projectedNotes = instRow3.children[0]!.line.node;
     const projectedNotesVal = replica.readOutline(projectedNotes).rows[0]!.node;
     replica.execute(editText, projectedNotesVal, [{ insert: "Important" }]);
-    const step4 = applyTreeReconcile(
-      cacheRef,
-      editor,
-      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
-    );
+    const step4 = buildTree(replica.system.home, { expanded, hiddenFields: controller, workspace: editor, cacheRef });
     const instRow4 = step4.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
       instRow4.children.map((r) => plainText(r.line.name)),
@@ -292,11 +282,7 @@ test("HiddenFieldsController and buildTestOutlineTree unify visible rows, preser
 
     // `Reset hide field state` re-evaluates rules from scratch: `Scratch` (now non-empty) hides, `Notes` (non-default) stays visible.
     ok(controller.setHideFieldState(instRow4.pathKey, "reset"));
-    const step5 = applyTreeReconcile(
-      cacheRef,
-      editor,
-      buildTree(replica.system.home, { expanded, hiddenFields: controller }),
-    );
+    const step5 = buildTree(replica.system.home, { expanded, hiddenFields: controller, workspace: editor, cacheRef });
     const instRow5 = step5.roots.find((row) => row.line.node === inst)!;
     deepStrictEqual(
       instRow5.children.map((r) => plainText(r.line.name)),

@@ -1,6 +1,7 @@
 // Purpose: Manages thin mounted EditorWorkspace clients, shared interactive daemon connection, reconnect recovery, and cross-workspace search.
 
 import { compareRankedSearchEntries, type DocId, type NodeAddress } from "@lode/core/client";
+import type { EditorOpenData } from "@lode/daemon/editor-contract";
 import type { SearchResult } from "@lode/daemon/protocol";
 import type { Desktop, EditorTransport } from "../bridge.ts";
 import { aggregateStatus, EditorSpace, type SearchHit, type SearchTarget, type WindowSearch } from "./editor-space.ts";
@@ -44,16 +45,21 @@ export class WorkspaceSessions {
     const transport = desktop.editor();
     const sessionId = crypto.randomUUID();
     await transport.connect();
-    const opened = await transport.open(id, sessionId);
+    const opened = await transport.invoke({ op: "open", workspace: id, sessionId });
+    if (!opened.ok || opened.version === undefined || opened.undoState === undefined) {
+      throw new Error(opened.ok ? "Invalid editor open response" : opened.error.message);
+    }
+    const openData = opened.data as EditorOpenData;
     let initialStatus: SaveStatus | undefined;
     let observe: (next: SaveStatus) => void = (next) => {
       initialStatus = next;
     };
     const root = new EditorWorkspace({
-      id: opened.workspace.id,
-      system: opened.system,
+      id: openData.workspace.id,
+      system: openData.system,
       version: opened.version,
       undoState: opened.undoState,
+      rev: opened.rev,
       transport,
       sessionId,
       observeStatus: (next) => observe(next),
@@ -197,12 +203,17 @@ export class WorkspaceSessions {
 
   async #openSecondary(id: DocId): Promise<EditorWorkspace> {
     try {
-      const opened = await this.#transport.open(id, this.#sessionId);
+      const opened = await this.#transport.invoke({ op: "open", workspace: id, sessionId: this.#sessionId });
+      if (!opened.ok || opened.version === undefined || opened.undoState === undefined) {
+        throw new Error(opened.ok ? "Invalid editor open response" : opened.error.message);
+      }
+      const openData = opened.data as EditorOpenData;
       const ws = new EditorWorkspace({
-        id: opened.workspace.id,
-        system: opened.system,
+        id: openData.workspace.id,
+        system: openData.system,
         version: opened.version,
         undoState: opened.undoState,
+        rev: opened.rev,
         transport: this.#transport,
         sessionId: this.#sessionId,
         observeStatus: (next) => this.#observe(id, next),
@@ -256,8 +267,11 @@ export class WorkspaceSessions {
       try {
         await this.#transport.connect();
         for (const ws of this.space.workspaces()) {
-          const opened = await this.#transport.open(ws.id, this.#sessionId);
-          ws.handleReconnected(opened.version, opened.undoState);
+          const opened = await this.#transport.invoke({ op: "open", workspace: ws.id, sessionId: this.#sessionId });
+          if (!opened.ok || opened.version === undefined || opened.undoState === undefined) {
+            throw new Error(opened.ok ? "Invalid editor open response" : opened.error.message);
+          }
+          ws.handleReconnected(opened.version, opened.undoState, opened.rev);
         }
         this.#reconnectDelay = 350;
         return true;

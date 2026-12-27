@@ -1,126 +1,147 @@
-// Purpose: Dispatches Editor API RPC requests (open, query, subscribe, command, history) on a daemon client socket.
+// Purpose: Dispatches unified Kernel Editor API RPC requests through Authority gating with correlated responses.
 
 import type { Socket } from "node:net";
 import { LodeAppError, toAppErrorPayload } from "@lode/app/contract";
-import type { DocId, Workspace, WorkspaceVersion } from "@lode/core";
+import type { Workspace } from "@lode/core";
 import { computeRequestFingerprint } from "./app-dispatch.ts";
 import { executeEditorCommand } from "./editor-commands.ts";
-import type { EditorRequest, EditorResponse, UndoStateSummary } from "./editor-contract.ts";
+import type { EditorOpenData, EditorRequest } from "./editor-contract.ts";
 import { executeEditorQuery } from "./editor-queries.ts";
 import type { EditorConnectionState } from "./editor-subscriptions.ts";
-import { send } from "./framing.ts";
+import { sendSafe } from "./framing.ts";
 import type { ClientRole } from "./protocol.ts";
+import type { Authority } from "./replica.ts";
 import type { WorkspaceHost } from "./workspace-host.ts";
 
-export function sendEditorSafe(socket: Socket, response: EditorResponse | { type: "error"; message: string }): void {
-  if (!socket.destroyed && socket.writable) {
-    try {
-      send(socket, response);
-    } catch {
-      socket.destroy();
-    }
+function requireInteractiveRole(role: ClientRole, label: string): void {
+  if (role !== "interactive") {
+    throw new LodeAppError("FORBIDDEN", `${label} require an interactive client session`, {
+      hint: "Handshake with clientRole: 'interactive' to run interactive editor mutations or history.",
+    });
   }
 }
 
 export async function handleEditorRequest(
   socket: Socket,
   host: WorkspaceHost,
-  editorState: EditorConnectionState,
+  editorState: EditorConnectionState<Authority>,
   message: EditorRequest,
   role: ClientRole,
-  flushAllSubscribers: (
-    workspace: DocId,
-    version: WorkspaceVersion,
-    undoState: UndoStateSummary,
-    sourceSessionId?: string,
-    sourceSeq?: number,
-  ) => void,
+  signal: AbortSignal,
 ): Promise<void> {
   try {
-    switch (message.type) {
-      case "editorOpen": {
+    if (signal.aborted) {
+      return;
+    }
+    switch (message.op) {
+      case "open": {
         const hosted = host.attach(message.workspace);
-        const { result, version } = await hosted.authority.executeApp({
+        const { result, version, rev } = await hosted.authority.executeApp({
           mutating: false,
           run: (workspace) => ({
+            workspace: hosted.workspace,
             system: workspace.system,
             undoState: hosted.authority.undoState(),
           }),
         });
-        sendEditorSafe(socket, {
-          type: "editorOpened",
+        if (signal.aborted) {
+          return;
+        }
+        const data: EditorOpenData = { workspace: result.workspace, system: result.system };
+        sendSafe(socket, {
+          type: "editorResult",
           id: message.id,
-          workspace: hosted.workspace,
-          system: result.system,
+          ok: true,
+          data,
           version,
+          rev,
           undoState: result.undoState,
         });
         return;
       }
-      case "editorQuery": {
+      case "query": {
         const hosted = host.attach(message.workspace);
-        const { result, version } = await hosted.authority.executeApp({
+        const { result, version, rev } = await hosted.authority.executeApp({
           mutating: false,
           run: (workspace) => executeEditorQuery(workspace, message.query),
         });
-        sendEditorSafe(socket, {
+        if (signal.aborted) {
+          return;
+        }
+        sendSafe(socket, {
           type: "editorResult",
           id: message.id,
           ok: true,
           data: result,
           version,
+          rev,
           undoState: hosted.authority.undoState(),
         });
         return;
       }
-      case "editorSubscribe": {
+      case "subscribe": {
         const hosted = host.attach(message.workspace);
-        const data = editorState.subscribe(message.workspace, hosted.authority, message.subId, message.query);
-        sendEditorSafe(socket, {
-          type: "editorSubscribed",
+        const { result, version, rev } = await hosted.authority.executeApp({
+          mutating: false,
+          run: () =>
+            editorState.subscribe(message.workspace, hosted.authority, message.subId, message.query, message.epoch),
+        });
+        if (signal.aborted) {
+          editorState.unsubscribe(message.subId);
+          return;
+        }
+        sendSafe(socket, {
+          type: "editorResult",
           id: message.id,
-          subId: message.subId,
           ok: true,
-          data,
-          version: hosted.authority.version(),
+          data: result,
+          version,
+          rev,
           undoState: hosted.authority.undoState(),
         });
         return;
       }
-      case "editorUpdateSub": {
-        const { authority, data } = editorState.updateSubscription(message.subId, message.query);
-        sendEditorSafe(socket, {
-          type: "editorSubscribed",
+      case "updateSub": {
+        const authority = editorState.authorityOf(message.subId);
+        if (authority === undefined) {
+          throw new LodeAppError("NOT_FOUND", `Editor subscription "${message.subId}" does not exist`);
+        }
+        const { result, version, rev } = await authority.executeApp({
+          mutating: false,
+          run: () => editorState.updateSubscription(message.subId, message.query, message.epoch).data,
+        });
+        if (signal.aborted) {
+          return;
+        }
+        sendSafe(socket, {
+          type: "editorResult",
           id: message.id,
-          subId: message.subId,
           ok: true,
-          data,
-          version: authority.version(),
+          data: result,
+          version,
+          rev,
           undoState: authority.undoState(),
         });
         return;
       }
-      case "editorUnsubscribe": {
+      case "unsubscribe": {
         editorState.unsubscribe(message.subId);
-        sendEditorSafe(socket, {
-          type: "editorUnsubscribed",
+        sendSafe(socket, {
+          type: "editorResult",
           id: message.id,
-          subId: message.subId,
+          ok: true,
+          data: undefined,
         });
         return;
       }
-      case "editorCommand": {
-        if (role !== "interactive") {
-          throw new LodeAppError("FORBIDDEN", "Editor commands require an interactive client session", {
-            hint: "Handshake with clientRole: 'interactive' to run interactive editor commands.",
-          });
-        }
+      case "command": {
+        requireInteractiveRole(role, "Editor commands");
         const hosted = host.attach(message.workspace);
         const fingerprint =
           message.requestId !== undefined
             ? computeRequestFingerprint(`editor:${message.command.kind}`, message.command)
             : undefined;
-        const { result, version } = await hosted.authority.executeApp({
+        const { result, version, rev } = await hosted.authority.executeApp({
           requestId: message.requestId,
           fingerprint,
           sessionId: message.sessionId,
@@ -128,95 +149,74 @@ export async function handleEditorRequest(
           mutating: true,
           run: (workspace) => executeEditorCommand(workspace, message.command, "user"),
         });
-        const undoState = hosted.authority.undoState();
-        // Ensure any remaining dirty subs are flushed before editorResult (no-op if onCommit already flushed).
-        flushAllSubscribers(message.workspace, version, undoState, message.sessionId, message.seq);
-        sendEditorSafe(socket, {
+        sendSafe(socket, {
           type: "editorResult",
           id: message.id,
           ok: true,
           data: result,
           version,
-          undoState,
+          rev,
+          undoState: hosted.authority.undoState(),
           ...(message.seq !== undefined ? { seq: message.seq } : {}),
         });
         return;
       }
-      case "editorHistory": {
-        if (role !== "interactive") {
-          throw new LodeAppError("FORBIDDEN", "Editor history commands require an interactive client session", {
-            hint: "Handshake with clientRole: 'interactive' to run undo/redo or undo groups.",
-          });
-        }
+      case "history": {
+        requireInteractiveRole(role, "Editor history commands");
         const hosted = host.attach(message.workspace);
-        if (message.action === "beginUndoGroup") {
+        if (message.action === "beginUndoGroup" || message.action === "endUndoGroup") {
           const groupId = message.groupId ?? message.id;
-          editorState.beginUndoGroup(groupId, hosted.authority);
-          sendEditorSafe(socket, {
+          const { version, rev } = await hosted.authority.executeApp({
+            mutating: true,
+            run: () => {
+              if (message.action === "beginUndoGroup") {
+                editorState.beginUndoGroup(groupId, hosted.authority);
+              } else {
+                editorState.endUndoGroup(groupId);
+              }
+              return true;
+            },
+          });
+          sendSafe(socket, {
             type: "editorResult",
             id: message.id,
             ok: true,
             data: true,
-            version: hosted.authority.version(),
+            version,
+            rev,
             undoState: hosted.authority.undoState(),
           });
           return;
         }
-        if (message.action === "endUndoGroup") {
-          const groupId = message.groupId ?? message.id;
-          editorState.endUndoGroup(groupId);
-          sendEditorSafe(socket, {
-            type: "editorResult",
-            id: message.id,
-            ok: true,
-            data: true,
-            version: hosted.authority.version(),
-            undoState: hosted.authority.undoState(),
-          });
-          return;
-        }
-        const { result, version } = await hosted.authority.executeApp({
+        const fingerprint =
+          message.requestId !== undefined
+            ? computeRequestFingerprint(`editor:history:${message.action}`, { workspace: message.workspace })
+            : undefined;
+        const { result, version, rev } = await hosted.authority.executeApp({
+          requestId: message.requestId,
+          fingerprint,
           sessionId: message.sessionId,
           mutating: true,
           run: (workspace: Workspace) => (message.action === "undo" ? workspace.undo() : workspace.redo()),
         });
-        const undoState = hosted.authority.undoState();
-        flushAllSubscribers(message.workspace, version, undoState, message.sessionId);
-        sendEditorSafe(socket, {
+        sendSafe(socket, {
           type: "editorResult",
           id: message.id,
           ok: true,
           data: result,
           version,
-          undoState,
+          rev,
+          undoState: hosted.authority.undoState(),
         });
-        break;
       }
     }
   } catch (error) {
-    if (message.type === "editorSubscribe" || message.type === "editorUpdateSub") {
-      sendEditorSafe(socket, {
-        type: "editorSubscribed",
-        id: message.id,
-        subId: message.subId,
-        ok: false,
-        error: toAppErrorPayload(error),
-      });
-      return;
-    }
-    if (message.type === "editorQuery" || message.type === "editorCommand" || message.type === "editorHistory") {
-      sendEditorSafe(socket, {
-        type: "editorResult",
-        id: message.id,
-        ok: false,
-        error: toAppErrorPayload(error),
-        ...(message.type === "editorCommand" && message.seq !== undefined ? { seq: message.seq } : {}),
-      });
-      return;
-    }
-    sendEditorSafe(socket, {
-      type: "error",
-      message: error instanceof Error ? error.message : String(error),
+    sendSafe(socket, {
+      type: "editorResult",
+      id: message.id,
+      ok: false,
+      error: toAppErrorPayload(error),
+      ...(message.op === "command" && message.seq !== undefined ? { seq: message.seq } : {}),
     });
   }
 }

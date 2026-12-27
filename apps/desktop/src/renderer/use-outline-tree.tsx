@@ -13,10 +13,15 @@ import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
 import type { ActionContext } from "./outline-actions.ts";
 import { resolveTopLevelRows } from "./outline-selection.ts";
 import type { RowInteractionHandlers } from "./outline-row.tsx";
-import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import { useEditorQuery } from "./use-editor-query.ts";
 import { useOutlineDraft } from "./use-outline-draft.tsx";
-import { buildTreeFromOutlineData, pathKeyOf, type NodePath, type TreeRow } from "./workspace-helpers.ts";
+import {
+  buildTreeFromOutlineData,
+  pathKeyOf,
+  type NodePath,
+  type TreeBuildCache,
+  type TreeRow,
+} from "./workspace-helpers.ts";
 
 type Options = Readonly<{
   root: NodeAddress;
@@ -61,46 +66,68 @@ export function useOutlineTree({
   const host = useCommandHost();
   const pane = useNodeTreePane();
   const parentInfo = usePaneViewParent();
-  const { replica, closing, isTrashRoot, expandedByPath, hiddenFields, hiddenFieldsVersion } = pane;
+  const { replica, isTrashRoot, expandedByPath, hiddenFields, hiddenFieldsVersion } = pane;
   const viewId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
-  const prevTreeRef = useRef<ReconcileCache | undefined>(undefined);
+  const prevTreeRef = useRef<TreeBuildCache | undefined>(undefined);
 
   const rootPathKey = pathKeyOf(rootPath);
   const stableRootPath = useMemo(() => rootPath, [rootPathKey]);
   const pinnedRow = rootTupleMode !== "only" ? pane.pinnedEditRow : undefined;
+
+  // Scope expandedPaths strictly to this tree's rootPathKey so expanding a row in the main outline
+  // never triggers updateSub RPC storms across unrelated field-value or table-cell subtrees.
+  const scopedExpandedEntries = useMemo<readonly Readonly<[string, boolean]>[]>(() => {
+    const prefix = `${rootPathKey}/`;
+    const entries: [string, boolean][] = [];
+    for (const [key, value] of expandedByPath) {
+      if (key === rootPathKey || key.startsWith(prefix)) {
+        entries.push([key, value]);
+      }
+    }
+    entries.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
+    return entries;
+  }, [expandedByPath, rootPathKey]);
+  const scopedExpandedKey = useMemo(
+    () => scopedExpandedEntries.map(([k, v]) => `${k}=${v ? "1" : "0"}`).join("|"),
+    [scopedExpandedEntries],
+  );
+  const scopedPinnedRow =
+    pinnedRow !== undefined &&
+    (pinnedRow.parentPathKey === rootPathKey || pinnedRow.parentPathKey.startsWith(`${rootPathKey}/`))
+      ? pinnedRow
+      : undefined;
 
   const query = useMemo<Extract<EditorQuery, { kind: "outlineTree" }>>(
     () => ({
       kind: "outlineTree",
       root,
       rootPath: stableRootPath,
-      expandedPaths: [...expandedByPath.entries()],
+      expandedPaths: scopedExpandedEntries,
       useViewItems: viewItems !== undefined,
       ...(accountId !== undefined ? { accountId } : {}),
       isTrashRoot,
-      closing,
       inSearchExpression,
       rootTupleMode,
       defaultCollapseTopLevel,
       ...(excludeFieldDefinitions !== undefined && excludeFieldDefinitions.size > 0
         ? { excludeFieldDefinitions: [...excludeFieldDefinitions] }
         : {}),
-      ...(pinnedRow !== undefined
+      ...(scopedPinnedRow !== undefined
         ? {
             pinnedRow: {
-              parentPathKey: pinnedRow.parentPathKey,
-              owner: pinnedRow.owner,
-              node: pinnedRow.node,
-              nodeKey: pinnedRow.nodeKey,
-              anchorRowKey: pinnedRow.anchorRowKey,
-              anchorSide: pinnedRow.anchorSide,
+              parentPathKey: scopedPinnedRow.parentPathKey,
+              owner: scopedPinnedRow.owner,
+              node: scopedPinnedRow.node,
+              nodeKey: scopedPinnedRow.nodeKey,
+              anchorRowKey: scopedPinnedRow.anchorRowKey,
+              anchorSide: scopedPinnedRow.anchorSide,
             },
           }
         : {}),
     }),
     // prettier-ignore
-    [accountId, closing, defaultCollapseTopLevel, excludeFieldDefinitions, expandedByPath, inSearchExpression, isTrashRoot, pinnedRow?.anchorRowKey, pinnedRow?.anchorSide, pinnedRow?.node, pinnedRow?.nodeKey, pinnedRow?.owner, pinnedRow?.parentPathKey, root, rootTupleMode, stableRootPath, viewItems !== undefined],
+    [accountId, defaultCollapseTopLevel, excludeFieldDefinitions, inSearchExpression, isTrashRoot, root, rootTupleMode, scopedExpandedKey, scopedPinnedRow?.anchorRowKey, scopedPinnedRow?.anchorSide, scopedPinnedRow?.node, scopedPinnedRow?.nodeKey, scopedPinnedRow?.owner, scopedPinnedRow?.parentPathKey, stableRootPath, viewItems !== undefined],
   );
 
   const treeData = useEditorQuery(replica, query);
@@ -109,13 +136,14 @@ export function useOutlineTree({
     if (treeData === undefined) {
       return EMPTY_TREE;
     }
-    const built = buildTreeFromOutlineData(treeData, {
+    return buildTreeFromOutlineData(treeData, {
       rootPath: stableRootPath,
       hiddenFields: suppressHiddenFields ? undefined : hiddenFields,
       suppressHiddenFields,
       rootTupleMode,
+      workspace: replica,
+      cacheRef: prevTreeRef,
     });
-    return applyTreeReconcile(prevTreeRef, replica, built);
   }, [treeData, stableRootPath, hiddenFields, hiddenFieldsVersion, suppressHiddenFields, rootTupleMode, replica]);
 
   const visibleIndex = useMemo(() => new Map(visible.map((row, index) => [row.pathKey, index])), [visible]);

@@ -37,7 +37,6 @@ import {
 } from "./pane-navigation.ts";
 import { runPaneHorizontalNavigation, runPaneTabNavigation } from "./pane-navigation-actions.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
-import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
 import { buildTestOutlineTree, createTestEditorWorkspace } from "./test-editor-transport.ts";
 import {
   readUiPreferences,
@@ -53,7 +52,7 @@ import { createPaneVimSurface } from "./vim-pane-ops.ts";
 import { createSidebarVimSurface } from "./vim-sidebar-ops.ts";
 import { stepProseMirrorWrappedVertical } from "./vim-prosemirror.ts";
 import type { VimTextSurface, VimVerticalTarget } from "./vim-surface.ts";
-import { extendPath, pathKeyOf, plainText, type TreeRow } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf, plainText, type TreeBuildCache, type TreeRow } from "./workspace-helpers.ts";
 
 const key = (k: string, mods: Partial<KeyEventLike> = {}): KeyEventLike => ({
   key: k,
@@ -3354,25 +3353,21 @@ test("Supertag/filtered search `o`/`O` activates persistent draft without mutati
       "Switchable Search",
     );
     const mutRootPath = [replica.readStableId(mutableSearch)];
-    const cacheRef: { current: ReconcileCache | undefined } = { current: undefined };
-    const firstSnap = applyTreeReconcile(
+    const cacheRef: { current: TreeBuildCache | undefined } = { current: undefined };
+    const firstSnap = buildTestOutlineTree(replica, mutableSearch, {
+      rootPath: mutRootPath,
+      useViewItems: true,
+      workspace: editor,
       cacheRef,
-      editor,
-      buildTestOutlineTree(replica, mutableSearch, {
-        rootPath: mutRootPath,
-        useViewItems: true,
-      }),
-    );
+    });
     strictEqual(firstSnap.visible[0]?.searchList?.primarySupertag, alphaTag);
     replica.execute(setSearchExpression, mutableSearch, [{ type: "supertag", tag: betaTag }]);
-    const secondSnap = applyTreeReconcile(
+    const secondSnap = buildTestOutlineTree(replica, mutableSearch, {
+      rootPath: mutRootPath,
+      useViewItems: true,
+      workspace: editor,
       cacheRef,
-      editor,
-      buildTestOutlineTree(replica, mutableSearch, {
-        rootPath: mutRootPath,
-        useViewItems: true,
-      }),
-    );
+    });
     strictEqual(
       secondSnap.visible[0]?.searchList?.primarySupertag,
       betaTag,

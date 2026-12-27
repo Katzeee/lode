@@ -90,6 +90,7 @@ export function FieldConfigPage({
         banner={banner}
         breadcrumbs={breadcrumbs}
         closing={closing}
+        header={data?.header}
         headerTarget={headerTarget}
         onHistory={onHistory}
         onOpenNode={onOpenNode}

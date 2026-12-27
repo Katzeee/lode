@@ -19,7 +19,13 @@ import {
 import { WorkspaceStore } from "@lode/store";
 import { databasePath, latestSnapshot } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
-import type { EditorCommand, EditorCommandResultMap, EditorQuery, EditorQueryResultMap } from "./editor-contract.ts";
+import type {
+  EditorCommand,
+  EditorCommandResultMap,
+  EditorOpenData,
+  EditorQuery,
+  EditorQueryResultMap,
+} from "./editor-contract.ts";
 import { protocolVersion, type MountedWorkspace, type SearchRequest } from "./protocol.ts";
 import { serve } from "./serve.ts";
 
@@ -31,13 +37,14 @@ async function editorOpen(
   sessionId = "test-session",
 ): Promise<{ system: SystemNodes; version: WorkspaceVersion }> {
   const response = await connection.request({
-    type: "editorOpen",
+    type: "editor",
+    op: "open",
     id: `req-${nextReq++}`,
     workspace,
     sessionId,
   });
-  ok(response.type === "editorOpened");
-  return { system: response.system, version: response.version };
+  ok(response.type === "editorResult" && response.ok && response.version !== undefined);
+  return { system: (response.data as EditorOpenData).system, version: response.version };
 }
 
 async function editorCmd<C extends EditorCommand>(
@@ -47,13 +54,14 @@ async function editorCmd<C extends EditorCommand>(
   sessionId = "test-session",
 ): Promise<{ data: EditorCommandResultMap[C["kind"]]; version: WorkspaceVersion }> {
   const response = await connection.request({
-    type: "editorCommand",
+    type: "editor",
+    op: "command",
     id: `req-${nextReq++}`,
     workspace,
     sessionId,
     command,
   });
-  ok(response.type === "editorResult" && response.ok);
+  ok(response.type === "editorResult" && response.ok && response.version !== undefined);
   return { data: response.data as EditorCommandResultMap[C["kind"]], version: response.version };
 }
 
@@ -63,7 +71,8 @@ async function editorQuery<Q extends EditorQuery>(
   queryReq: Q,
 ): Promise<EditorQueryResultMap[Q["kind"]]> {
   const response = await connection.request({
-    type: "editorQuery",
+    type: "editor",
+    op: "query",
     id: `req-${nextReq++}`,
     workspace,
     query: queryReq,
@@ -304,13 +313,14 @@ test(
       deepStrictEqual(removed.entries, []);
 
       const undoRes = await conn.request({
-        type: "editorHistory",
+        type: "editor",
+        op: "history",
         id: `req-${nextReq++}`,
         sessionId: "test-session",
         workspace: workspace.id,
         action: "undo",
       });
-      ok(undoRes.type === "editorResult" && undoRes.ok && undoRes.data === true);
+      ok(undoRes.type === "editorResult" && undoRes.ok && undoRes.data === true && undoRes.version !== undefined);
       durable = undoRes.version;
 
       const restored = await waitReadySearch(directory, workspace.id, {
@@ -575,7 +585,7 @@ async function connectInteractive(directory: string): Promise<DaemonConnection> 
 async function searchWorkspace(directory: string, workspace: DocId, request: SearchRequest) {
   const connection = await connect(directory);
   try {
-    const response = await connection.request({ ...request, workspace });
+    const response = await connection.request({ type: "search", id: `search-${nextReq++}`, workspace, request });
     ok(response.type === "searchResult");
     return response.result;
   } finally {

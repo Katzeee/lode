@@ -1,17 +1,19 @@
-// Purpose: Provides an in-process EditorTransport backed by @lode/daemon/editor-runtime for DOM-free thin-client tests.
+// Purpose: Provides a single-track in-process EditorTransport reusing production EditorConnectionState for DOM-free tests.
 
-import type { DocId, TrackedRead, Workspace } from "@lode/core";
+import type { DocId, Workspace, WorkspaceVersion } from "@lode/core";
 import type {
-  EditorCommandRequest,
-  EditorHistoryRequest,
-  EditorOpenedResponse,
-  EditorQuery,
+  EditorOp,
+  EditorOpenData,
   EditorResultResponse,
-  EditorSubscribedResponse,
   EditorUpdateNotification,
   UndoStateSummary,
 } from "@lode/daemon/editor-contract";
-import { computeEditorPatch, executeEditorCommand, executeEditorQuery } from "@lode/daemon/editor-runtime";
+import {
+  EditorConnectionState,
+  executeEditorCommand,
+  executeEditorQuery,
+  type EditorAuthorityAdapter,
+} from "@lode/daemon/editor-runtime";
 import type { SearchRequest, SearchResult } from "@lode/daemon/protocol";
 import type { EditorTransport } from "../bridge.ts";
 
@@ -23,16 +25,6 @@ export {
   type TestOutlineTreeResult,
 } from "./test-editor-harness.ts";
 
-type TrackedSub = {
-  subId: string;
-  workspaceId: DocId;
-  query: EditorQuery;
-  tracked: TrackedRead<unknown>;
-  stopTracked: () => void;
-  dirty: boolean;
-  lastData: unknown;
-};
-
 export type InProcessEditorTransport = EditorTransport &
   Readonly<{
     addWorkspace: (workspace: Workspace) => void;
@@ -41,6 +33,13 @@ export type InProcessEditorTransport = EditorTransport &
     flushDirty: (workspace: Workspace, sourceSessionId?: string, sourceSeq?: number) => void;
     activeSubCount: () => number;
   }>;
+
+type HostedTestWorkspace = {
+  workspace: Workspace;
+  adapter: EditorAuthorityAdapter;
+  rev: number;
+  idempotency: Map<string, { data: unknown; version: WorkspaceVersion; rev: number }>;
+};
 
 function runAsync<T>(fn: () => T): Promise<T> {
   try {
@@ -51,20 +50,44 @@ function runAsync<T>(fn: () => T): Promise<T> {
 }
 
 export function createInProcessEditorTransport(initialWorkspaces: readonly Workspace[] = []): InProcessEditorTransport {
-  const workspaces = new Map<DocId, Workspace>(initialWorkspaces.map((w) => [w.id, w]));
-  const subs = new Map<string, TrackedSub>();
-  const undoGroups = new Map<string, () => void>();
+  const hosted = new Map<DocId, HostedTestWorkspace>();
   const updateListeners = new Set<(update: EditorUpdateNotification) => void>();
   const disconnectListeners = new Set<() => void>();
   let connected = true;
   let nextReq = 1;
+  let activeSubIds = new Set<string>();
 
-  const getWs = (id: DocId): Workspace => {
-    const ws = workspaces.get(id);
-    if (ws === undefined) {
+  const makeConnectionState = () =>
+    new EditorConnectionState<EditorAuthorityAdapter>((update) => {
+      if (!connected) {
+        return;
+      }
+      for (const listener of updateListeners) {
+        listener(update);
+      }
+    });
+
+  let connectionState = makeConnectionState();
+
+  const registerWorkspace = (workspace: Workspace): void => {
+    const adapter: EditorAuthorityAdapter = {
+      trackEditorRead: (read) => workspace.trackRead(() => read(workspace)),
+      onReplicaReload: () => () => {},
+      beginUndoGroup: () => workspace.beginUndoGroup(),
+    };
+    hosted.set(workspace.id, { workspace, adapter, rev: 0, idempotency: new Map() });
+  };
+
+  for (const ws of initialWorkspaces) {
+    registerWorkspace(ws);
+  }
+
+  const getHosted = (id: DocId): HostedTestWorkspace => {
+    const entry = hosted.get(id);
+    if (entry === undefined) {
       throw new Error(`Workspace ${id} not registered in test transport`);
     }
-    return ws;
+    return entry;
   };
 
   const undoStateOf = (ws: Workspace): UndoStateSummary => ({
@@ -72,56 +95,13 @@ export function createInProcessEditorTransport(initialWorkspaces: readonly Works
     canRedo: ws.canRedo(),
   });
 
-  const registerSub = (ws: Workspace, subId: string, query: EditorQuery): TrackedSub => {
-    const tracked = ws.trackRead(() => executeEditorQuery(ws, query));
-    const entry: TrackedSub = {
-      subId,
-      workspaceId: ws.id,
-      query,
-      tracked,
-      stopTracked: () => {},
-      dirty: false,
-      lastData: undefined,
-    };
-    entry.stopTracked = tracked.subscribe(() => {
-      entry.dirty = true;
-    });
-    entry.lastData = tracked.read();
-    subs.set(subId, entry);
-    return entry;
-  };
-
   const flushDirty = (ws: Workspace, sourceSessionId?: string, sourceSeq?: number): void => {
-    if (!connected) {
+    const entry = hosted.get(ws.id);
+    if (!connected || entry === undefined) {
       return;
     }
-    const version = ws.version();
-    const undoState = undoStateOf(ws);
-    for (const sub of subs.values()) {
-      if (sub.workspaceId !== ws.id || !sub.dirty) {
-        continue;
-      }
-      sub.dirty = false;
-      const nextData = sub.tracked.read();
-      const patch = computeEditorPatch(sub.query, sub.lastData, nextData);
-      sub.lastData = nextData;
-      if (patch === undefined) {
-        continue;
-      }
-      const notification: EditorUpdateNotification = {
-        type: "editorUpdate",
-        subId: sub.subId,
-        workspace: ws.id,
-        patch,
-        version,
-        undoState,
-        ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
-        ...(sourceSeq !== undefined ? { sourceSeq } : {}),
-      };
-      for (const listener of updateListeners) {
-        listener(notification);
-      }
-    }
+    entry.rev += 1;
+    connectionState.flushDirty(ws.id, ws.version(), entry.rev, undoStateOf(ws), sourceSessionId, sourceSeq);
   };
 
   const requireConnected = () => {
@@ -131,139 +111,180 @@ export function createInProcessEditorTransport(initialWorkspaces: readonly Works
   };
 
   return {
-    addWorkspace(workspace) {
-      workspaces.set(workspace.id, workspace);
-    },
+    addWorkspace: registerWorkspace,
     setConnected(next) {
       connected = next;
     },
     simulateDisconnect() {
       connected = false;
-      for (const closeGroup of undoGroups.values()) {
-        closeGroup();
-      }
-      undoGroups.clear();
+      connectionState.dispose();
+      activeSubIds = new Set();
+      connectionState = makeConnectionState();
       for (const listener of disconnectListeners) {
         listener();
       }
     },
     flushDirty,
-    activeSubCount: () => subs.size,
+    activeSubCount: () => activeSubIds.size,
     connect: () => runAsync(() => requireConnected()),
-    open: (workspaceId) =>
-      runAsync<EditorOpenedResponse>(() => {
-        requireConnected();
-        const ws = getWs(workspaceId);
-        return {
-          type: "editorOpened",
-          id: `open-${nextReq++}`,
-          workspace: { id: ws.id, directory: `/test/${ws.id}` },
-          system: ws.system,
-          version: ws.version(),
-          undoState: undoStateOf(ws),
-        };
-      }),
-    query: (workspaceId, query) =>
+    invoke: (op: EditorOp) =>
       runAsync<EditorResultResponse>(() => {
         requireConnected();
-        const ws = getWs(workspaceId);
-        return {
-          type: "editorResult",
-          id: `q-${nextReq++}`,
-          ok: true,
-          data: executeEditorQuery(ws, query),
-          version: ws.version(),
-          undoState: undoStateOf(ws),
-        };
-      }),
-    subscribe: (workspaceId, subId, query) =>
-      runAsync<EditorSubscribedResponse>(() => {
-        requireConnected();
-        const ws = getWs(workspaceId);
-        subs.get(subId)?.stopTracked();
-        const entry = registerSub(ws, subId, query);
-        return {
-          type: "editorSubscribed",
-          id: `sub-${nextReq++}`,
-          subId,
-          ok: true,
-          data: entry.lastData,
-          version: ws.version(),
-          undoState: undoStateOf(ws),
-        };
-      }),
-    updateSub: (subId, query) =>
-      runAsync<EditorSubscribedResponse>(() => {
-        requireConnected();
-        const existing = subs.get(subId);
-        if (existing === undefined) {
-          throw new Error(`Subscription ${subId} not found`);
-        }
-        const ws = getWs(existing.workspaceId);
-        existing.stopTracked();
-        const entry = registerSub(ws, subId, query);
-        return {
-          type: "editorSubscribed",
-          id: `usub-${nextReq++}`,
-          subId,
-          ok: true,
-          data: entry.lastData,
-          version: ws.version(),
-          undoState: undoStateOf(ws),
-        };
-      }),
-    unsubscribe: (subId) =>
-      runAsync(() => {
-        subs.get(subId)?.stopTracked();
-        subs.delete(subId);
-      }),
-    command: (request: Omit<EditorCommandRequest, "type" | "id">) =>
-      runAsync<EditorResultResponse>(() => {
-        requireConnected();
-        const ws = getWs(request.workspace);
-        const data = executeEditorCommand(ws, request.command, "user");
-        flushDirty(ws, request.sessionId, request.seq);
-        return {
-          type: "editorResult",
-          id: `cmd-${nextReq++}`,
-          ok: true,
-          data,
-          version: ws.version(),
-          undoState: undoStateOf(ws),
-          ...(request.seq !== undefined ? { seq: request.seq } : {}),
-        };
-      }),
-    history: (request: Omit<EditorHistoryRequest, "type" | "id">) =>
-      runAsync<EditorResultResponse>(() => {
-        requireConnected();
-        const ws = getWs(request.workspace);
-        let data: unknown;
-        if (request.action === "undo") {
-          data = ws.undo();
-          flushDirty(ws, request.sessionId);
-        } else if (request.action === "redo") {
-          data = ws.redo();
-          flushDirty(ws, request.sessionId);
-        } else if (request.action === "beginUndoGroup") {
-          const gid = request.groupId ?? `g-${nextReq++}`;
-          undoGroups.set(gid, ws.beginUndoGroup());
-          data = true;
-        } else {
-          const gid = request.groupId;
-          if (gid !== undefined) {
-            undoGroups.get(gid)?.();
-            undoGroups.delete(gid);
+        const id = `req-${nextReq++}`;
+        try {
+          switch (op.op) {
+            case "open": {
+              const entry = getHosted(op.workspace);
+              const data: EditorOpenData = {
+                workspace: { id: entry.workspace.id, directory: `/test/${entry.workspace.id}` },
+                system: entry.workspace.system,
+              };
+              return {
+                type: "editorResult",
+                id,
+                ok: true,
+                data,
+                version: entry.workspace.version(),
+                rev: entry.rev,
+                undoState: undoStateOf(entry.workspace),
+              };
+            }
+            case "query": {
+              const entry = getHosted(op.workspace);
+              return {
+                type: "editorResult",
+                id,
+                ok: true,
+                data: executeEditorQuery(entry.workspace, op.query),
+                version: entry.workspace.version(),
+                rev: entry.rev,
+                undoState: undoStateOf(entry.workspace),
+              };
+            }
+            case "subscribe": {
+              const entry = getHosted(op.workspace);
+              const data = connectionState.subscribe(op.workspace, entry.adapter, op.subId, op.query, op.epoch);
+              activeSubIds.add(op.subId);
+              return {
+                type: "editorResult",
+                id,
+                ok: true,
+                data,
+                version: entry.workspace.version(),
+                rev: entry.rev,
+                undoState: undoStateOf(entry.workspace),
+              };
+            }
+            case "updateSub": {
+              const updated = connectionState.updateSubscription(op.subId, op.query, op.epoch);
+              const entry = getHosted(updated.workspace);
+              return {
+                type: "editorResult",
+                id,
+                ok: true,
+                data: updated.data,
+                version: entry.workspace.version(),
+                rev: entry.rev,
+                undoState: undoStateOf(entry.workspace),
+              };
+            }
+            case "unsubscribe": {
+              connectionState.unsubscribe(op.subId);
+              activeSubIds.delete(op.subId);
+              return { type: "editorResult", id, ok: true, data: undefined };
+            }
+            case "command": {
+              const entry = getHosted(op.workspace);
+              if (op.requestId !== undefined) {
+                const cached = entry.idempotency.get(op.requestId);
+                if (cached !== undefined) {
+                  return {
+                    type: "editorResult",
+                    id,
+                    ok: true,
+                    data: cached.data,
+                    version: cached.version,
+                    rev: cached.rev,
+                    undoState: undoStateOf(entry.workspace),
+                    ...(op.seq !== undefined ? { seq: op.seq } : {}),
+                  };
+                }
+              }
+              const data = executeEditorCommand(entry.workspace, op.command, "user");
+              flushDirty(entry.workspace, op.sessionId, op.seq);
+              const version = entry.workspace.version();
+              if (op.requestId !== undefined) {
+                entry.idempotency.set(op.requestId, { data, version, rev: entry.rev });
+              }
+              return {
+                type: "editorResult",
+                id,
+                ok: true,
+                data,
+                version,
+                rev: entry.rev,
+                undoState: undoStateOf(entry.workspace),
+                ...(op.seq !== undefined ? { seq: op.seq } : {}),
+              };
+            }
+            case "history": {
+              const entry = getHosted(op.workspace);
+              if (op.requestId !== undefined && (op.action === "undo" || op.action === "redo")) {
+                const cached = entry.idempotency.get(op.requestId);
+                if (cached !== undefined) {
+                  return {
+                    type: "editorResult",
+                    id,
+                    ok: true,
+                    data: cached.data,
+                    version: cached.version,
+                    rev: cached.rev,
+                    undoState: undoStateOf(entry.workspace),
+                  };
+                }
+              }
+              let data: unknown;
+              if (op.action === "undo") {
+                data = entry.workspace.undo();
+                flushDirty(entry.workspace, op.sessionId);
+              } else if (op.action === "redo") {
+                data = entry.workspace.redo();
+                flushDirty(entry.workspace, op.sessionId);
+              } else if (op.action === "beginUndoGroup") {
+                connectionState.beginUndoGroup(op.groupId ?? id, entry.adapter);
+                data = true;
+              } else {
+                connectionState.endUndoGroup(op.groupId ?? id);
+                data = true;
+              }
+              const version = entry.workspace.version();
+              if (op.requestId !== undefined && (op.action === "undo" || op.action === "redo")) {
+                entry.idempotency.set(op.requestId, { data, version, rev: entry.rev });
+              }
+              return {
+                type: "editorResult",
+                id,
+                ok: true,
+                data,
+                version,
+                rev: entry.rev,
+                undoState: undoStateOf(entry.workspace),
+              };
+            }
           }
-          data = true;
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          return {
+            type: "editorResult",
+            id,
+            ok: false,
+            error: {
+              code: message.includes("does not exist") || message.includes("not registered") ? "NOT_FOUND" : "INTERNAL",
+              message,
+            },
+            ...(op.op === "command" && op.seq !== undefined ? { seq: op.seq } : {}),
+          };
         }
-        return {
-          type: "editorResult",
-          id: `hist-${nextReq++}`,
-          ok: true,
-          data,
-          version: ws.version(),
-          undoState: undoStateOf(ws),
-        };
       }),
     search: (_workspace: DocId, _id: string, _request: SearchRequest): Promise<SearchResult> =>
       Promise.resolve({ status: "unavailable" }),
@@ -281,14 +302,8 @@ export function createInProcessEditorTransport(initialWorkspaces: readonly Works
       };
     },
     disconnect() {
-      for (const sub of subs.values()) {
-        sub.stopTracked();
-      }
-      subs.clear();
-      for (const closeGroup of undoGroups.values()) {
-        closeGroup();
-      }
-      undoGroups.clear();
+      connectionState.dispose();
+      activeSubIds.clear();
     },
   };
 }

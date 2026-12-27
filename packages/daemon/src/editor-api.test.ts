@@ -11,7 +11,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { DocId, NodeId, SystemNodes } from "@lode/core/client";
 import { databasePath } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
-import type { EditorOutlineTreeData, EditorUpdateNotification } from "./editor-contract.ts";
+import type { EditorOpenData, EditorOutlineTreeData, EditorUpdateNotification } from "./editor-contract.ts";
 import { DAEMON_BUILD, protocolVersion } from "./protocol.ts";
 import { serve } from "./serve.ts";
 
@@ -77,11 +77,28 @@ test(
       ok(mounted.type === "mounted");
       const wsId: DocId = mounted.workspace.id;
 
-      // 1. editorOpen returns system nodes without creating any peer_leases.
-      const openedA = await winA.request({ type: "editorOpen", id: "open-a", workspace: wsId, sessionId: "win-a" });
-      ok(openedA.type === "editorOpened");
-      const system: SystemNodes = openedA.system;
+      // 1. editor open returns system nodes without creating any peer_leases.
+      const openedA = await winA.request({
+        type: "editor",
+        op: "open",
+        id: "open-a",
+        workspace: wsId,
+        sessionId: "win-a",
+      });
+      ok(openedA.type === "editorResult" && openedA.ok);
+      const system: SystemNodes = (openedA.data as EditorOpenData).system;
       deepStrictEqual(openedA.undoState, { canUndo: false, canRedo: false });
+
+      // Correlated error on unknown workspace does NOT destroy the shared socket!
+      const badOpen = await winA.request({
+        type: "editor",
+        op: "open",
+        id: "open-missing",
+        workspace: "missing-workspace-id" as DocId,
+        sessionId: "win-a",
+      });
+      ok(badOpen.type === "editorResult" && !badOpen.ok);
+      strictEqual(winA.destroyed, false);
 
       const db = new DatabaseSync(databasePath(wsDir), { readOnly: true });
       try {
@@ -100,27 +117,32 @@ test(
       winB.onEditorUpdate((u) => updatesB.push(u));
 
       const subA = await winA.request({
-        type: "editorSubscribe",
+        type: "editor",
+        op: "subscribe",
         id: "sub-a",
         subId: "tree-a",
         workspace: wsId,
         query: { kind: "outlineTree", root: system.home, expandedPaths: [] },
+        epoch: 1,
       });
-      ok(subA.type === "editorSubscribed" && subA.ok);
+      ok(subA.type === "editorResult" && subA.ok);
       strictEqual((subA.data as EditorOutlineTreeData).roots.length, 0);
 
       const subB = await winB.request({
-        type: "editorSubscribe",
+        type: "editor",
+        op: "subscribe",
         id: "sub-b",
         subId: "tree-b",
         workspace: wsId,
         query: { kind: "outlineTree", root: system.home, expandedPaths: [] },
+        epoch: 1,
       });
-      ok(subB.type === "editorSubscribed" && subB.ok);
+      ok(subB.type === "editorResult" && subB.ok);
 
       // 3. Window A creates two rows -> full structural update pushed to both A and B.
       const c1 = await winA.request({
-        type: "editorCommand",
+        type: "editor",
+        op: "command",
         id: "c1",
         sessionId: "win-a",
         workspace: wsId,
@@ -129,12 +151,14 @@ test(
       });
       ok(c1.type === "editorResult" && c1.ok);
       const node1 = (c1.data as { node: NodeId; key: string }).node;
-      strictEqual(c1.undoState.canUndo, true);
-      strictEqual(updatesA.at(-1)?.patch.kind, "full");
+      strictEqual(c1.undoState?.canUndo, true);
+      strictEqual(updatesA.at(-1)?.patch?.kind, "full");
       strictEqual(updatesA.at(-1)?.sourceSeq, 1);
+      strictEqual(updatesA.at(-1)?.subEpoch, 1);
 
       const c2 = await winA.request({
-        type: "editorCommand",
+        type: "editor",
+        op: "command",
         id: "c2",
         sessionId: "win-a",
         workspace: wsId,
@@ -147,7 +171,8 @@ test(
       // 4. Editing text of node1 only emits a minimal `rowsPatch` containing ONLY node1!
       const prevLenA = updatesA.length;
       const editRes = await winA.request({
-        type: "editorCommand",
+        type: "editor",
+        op: "command",
         id: "e1",
         sessionId: "win-a",
         workspace: wsId,
@@ -157,14 +182,15 @@ test(
       ok(editRes.type === "editorResult" && editRes.ok);
       strictEqual(updatesA.length, prevLenA + 1);
       const patch = updatesA.at(-1)!.patch;
-      strictEqual(patch.kind, "rowsPatch");
+      ok(patch !== undefined && patch.kind === "rowsPatch");
       strictEqual(patch.updatedRows.length, 1);
       strictEqual(patch.updatedRows[0]!.line.node, node1);
       strictEqual(patch.updatedRows[0]!.line.name.map((r) => r.text).join(""), "Alpha!");
 
       // 5. Window B edits node2; CLI adds a third node (automation origin); Window A hits Undo -> undoes Window B's edit while keeping CLI's node!
       const bEdit = await winB.request({
-        type: "editorCommand",
+        type: "editor",
+        op: "command",
         id: "b1",
         sessionId: "win-b",
         workspace: wsId,
@@ -185,15 +211,16 @@ test(
       // Wait briefly for any async notification delivery on winB.
       await delay(20);
       const latestB = updatesB.at(-1)!;
-      strictEqual(latestB.patch.kind, "full");
+      ok(latestB.patch !== undefined && latestB.patch.kind === "full");
       deepStrictEqual(
         (latestB.patch.data as EditorOutlineTreeData).roots.map((r) => r.line.name.map((n) => n.text).join("")),
         ["Alpha!", "Beta from B", "From CLI"],
       );
 
-      // Automation connection is forbidden from editorCommand / editorHistory.
+      // Automation connection is forbidden from editor command / history.
       const forbiddenCmd = await cli.request({
-        type: "editorCommand",
+        type: "editor",
+        op: "command",
         id: "forb-1",
         sessionId: "cli",
         workspace: wsId,
@@ -202,7 +229,8 @@ test(
       ok(forbiddenCmd.type === "editorResult" && !forbiddenCmd.ok && forbiddenCmd.error.code === "FORBIDDEN");
 
       const forbiddenUndo = await cli.request({
-        type: "editorHistory",
+        type: "editor",
+        op: "history",
         id: "forb-2",
         sessionId: "cli",
         workspace: wsId,
@@ -210,18 +238,32 @@ test(
       });
       ok(forbiddenUndo.type === "editorResult" && !forbiddenUndo.ok && forbiddenUndo.error.code === "FORBIDDEN");
 
-      // Window A executes device-level Undo -> undoes Window B's " from B", preserves CLI's "From CLI"!
+      // Window A executes device-level Undo with requestId -> replaying the same requestId is idempotent (no double-undo)!
       const undoA = await winA.request({
-        type: "editorHistory",
+        type: "editor",
+        op: "history",
         id: "undo-a",
+        requestId: "undo-req-1",
         sessionId: "win-a",
         workspace: wsId,
         action: "undo",
       });
       ok(undoA.type === "editorResult" && undoA.ok && undoA.data === true);
 
+      const undoAReplay = await winA.request({
+        type: "editor",
+        op: "history",
+        id: "undo-a-replay",
+        requestId: "undo-req-1",
+        sessionId: "win-a",
+        workspace: wsId,
+        action: "undo",
+      });
+      ok(undoAReplay.type === "editorResult" && undoAReplay.ok && undoAReplay.data === true);
+
       const afterUndo = await winB.request({
-        type: "editorQuery",
+        type: "editor",
+        op: "query",
         id: "q-after-undo",
         workspace: wsId,
         query: { kind: "outlineTree", root: system.home, expandedPaths: [] },
@@ -235,7 +277,8 @@ test(
 
       // 6. Undo group coalesces edits into one Undo step AND auto-closes if the holding socket disconnects.
       const grp = await winB.request({
-        type: "editorHistory",
+        type: "editor",
+        op: "history",
         id: "grp-1",
         sessionId: "win-b",
         workspace: wsId,
@@ -244,14 +287,16 @@ test(
       });
       ok(grp.type === "editorResult" && grp.ok);
       await winB.request({
-        type: "editorCommand",
+        type: "editor",
+        op: "command",
         id: "g-e1",
         sessionId: "win-b",
         workspace: wsId,
         command: { kind: "editText", address: node2, delta: [{ retain: 4 }, { insert: "1" }] },
       });
       await winB.request({
-        type: "editorCommand",
+        type: "editor",
+        op: "command",
         id: "g-e2",
         sessionId: "win-b",
         workspace: wsId,
@@ -264,16 +309,25 @@ test(
 
       // Separate edit on winA should NOT coalesce into winB's closed group!
       await winA.request({
-        type: "editorCommand",
+        type: "editor",
+        op: "command",
         id: "after-disc",
         sessionId: "win-a",
         workspace: wsId,
         command: { kind: "editText", address: node2, delta: [{ retain: 6 }, { insert: "3" }] },
       });
       // First undo removes only "3", second undo removes "12" together!
-      await winA.request({ type: "editorHistory", id: "u1", sessionId: "win-a", workspace: wsId, action: "undo" });
+      await winA.request({
+        type: "editor",
+        op: "history",
+        id: "u1",
+        sessionId: "win-a",
+        workspace: wsId,
+        action: "undo",
+      });
       const h1 = await winA.request({
-        type: "editorQuery",
+        type: "editor",
+        op: "query",
         id: "qh1",
         workspace: wsId,
         query: { kind: "nodeHeader", node: node2 },
@@ -284,9 +338,17 @@ test(
         "Beta12",
       );
 
-      await winA.request({ type: "editorHistory", id: "u2", sessionId: "win-a", workspace: wsId, action: "undo" });
+      await winA.request({
+        type: "editor",
+        op: "history",
+        id: "u2",
+        sessionId: "win-a",
+        workspace: wsId,
+        action: "undo",
+      });
       const h2 = await winA.request({
-        type: "editorQuery",
+        type: "editor",
+        op: "query",
         id: "qh2",
         workspace: wsId,
         query: { kind: "nodeHeader", node: node2 },

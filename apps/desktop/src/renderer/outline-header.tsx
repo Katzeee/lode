@@ -1,7 +1,7 @@
 // Purpose: Renders the outline page bar with editable non-journal title, Schema actions, and unified registry header context menu over EditorWorkspace.
 
-import type { ReactNode } from "react";
-import type { JournalDate, NodeAddress, NodeHeader } from "@lode/core/client";
+import { useMemo, type ReactNode } from "react";
+import { addressKey, type JournalDate, type NodeAddress, type NodeHeader } from "@lode/core/client";
 import { Box, Breadcrumbs, Flex, Icon, PageBar, type BreadcrumbItem } from "@cairn/ui";
 import { Hash, Plus, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -61,10 +61,12 @@ export function OutlinePageBar({
 }: OutlinePageBarProps) {
   const { t } = useI18n();
   const commandHost = useCommandHost();
-  const queried = useEditorQuery(
-    replica,
-    providedHeader === undefined ? { kind: "nodeHeader", node: root } : undefined,
+  const rootKey = addressKey(root);
+  const headerQuery = useMemo(
+    () => (providedHeader === undefined ? ({ kind: "nodeHeader", node: root } as const) : undefined),
+    [providedHeader === undefined, rootKey],
   );
+  const queried = useEditorQuery(replica, headerQuery);
   const header = providedHeader ?? queried?.header;
   const journalDate = providedJournalDate ?? queried?.journalDate;
   const untitled = header === undefined ? false : isUntitledNode(replica.system, root, header.name, journalDate);

@@ -1,25 +1,81 @@
-// Purpose: Computes minimal structural or per-row patches between consecutive outline tree snapshots.
+// Purpose: Computes minimal structural or per-row patches between consecutive outline tree snapshots via zero-stringify deep equality.
 
+import { sameAddress, type NodeAddress } from "@lode/core";
 import type { EditorOutlineTreeData, EditorOutlineTreePatch, EditorOutlineTreeRow } from "./editor-contract.ts";
 
-function flattenRows(roots: readonly EditorOutlineTreeRow[]): EditorOutlineTreeRow[] {
-  const flat: EditorOutlineTreeRow[] = [];
-  const walk = (list: readonly EditorOutlineTreeRow[]) => {
-    for (const row of list) {
-      flat.push(row);
-      if (row.children.length > 0) {
-        walk(row.children);
+function flattenRows(rows: readonly EditorOutlineTreeRow[], out: EditorOutlineTreeRow[] = []): EditorOutlineTreeRow[] {
+  for (const row of rows) {
+    out.push(row);
+    if (row.children.length > 0) {
+      flattenRows(row.children, out);
+    }
+  }
+  return out;
+}
+
+function sameOptionalAddress(a: NodeAddress | undefined, b: NodeAddress | undefined): boolean {
+  return a === undefined || b === undefined ? a === b : sameAddress(a, b);
+}
+
+/** Recursive structural equality for plain DTO values, arrays, and Uint8Arrays without JSON.stringify allocations. */
+export function deepEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) {
+    return true;
+  }
+  if (a === null || b === null || typeof a !== "object" || typeof b !== "object") {
+    return false;
+  }
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) {
+      return false;
+    }
+    for (let i = 0; i < a.length; i++) {
+      if (!deepEqual(a[i], b[i])) {
+        return false;
       }
     }
-  };
-  walk(roots);
-  return flat;
+    return true;
+  }
+  if (Array.isArray(b)) {
+    return false;
+  }
+  if (a instanceof Uint8Array || b instanceof Uint8Array) {
+    if (!(a instanceof Uint8Array) || !(b instanceof Uint8Array) || a.byteLength !== b.byteLength) {
+      return false;
+    }
+    for (let i = 0; i < a.byteLength; i++) {
+      if (a[i] !== b[i]) {
+        return false;
+      }
+    }
+    return true;
+  }
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+  const keysB = Object.keys(objB);
+  let definedA = 0;
+  for (const key of keysA) {
+    if (objA[key] !== undefined) {
+      definedA += 1;
+      if (!deepEqual(objA[key], objB[key])) {
+        return false;
+      }
+    }
+  }
+  let definedB = 0;
+  for (const key of keysB) {
+    if (objB[key] !== undefined) {
+      definedB += 1;
+    }
+  }
+  return definedA === definedB;
 }
 
 /**
- * Computes a minimal patch between two `EditorOutlineTreeData` snapshots.
- * Returns `undefined` when nothing changed, a compact `rowsPatch` when only row content/state
- * changed without altering tree topology, or `{ kind: "full", data: next }` on structural changes.
+ * Computes the minimal patch from `previous` to `next` for an `outlineTree` subscription.
+ * Returns `undefined` when nothing changed, a `rowsPatch` when tree topology is unchanged,
+ * or a `full` patch when structure, addresses, pagination, or root flags changed.
  */
 export function diffOutlineTreeData(
   previous: EditorOutlineTreeData,
@@ -51,34 +107,35 @@ export function diffOutlineTreeData(
       a.expanded !== b.expanded ||
       a.showsChildInput !== b.showsChildInput ||
       a.children.length !== b.children.length ||
-      a.previousSiblingPathKey !== b.previousSiblingPathKey ||
-      a.previousSiblingExpanded !== b.previousSiblingExpanded
+      !sameOptionalAddress(a.grandparent, b.grandparent) ||
+      !sameAddress(a.line.node, b.line.node)
     ) {
       return { kind: "full", data: next };
     }
-    const prevSlice = {
-      line: a.line,
-      rowState: a.rowState,
-      hasVisibleChildren: a.hasVisibleChildren,
-      isHorizontalTuple: a.isHorizontalTuple,
-      canExpand: a.canExpand,
-      nodeView: a.nodeView,
-      viewItems: a.viewItems,
-    };
-    const nextSlice = {
-      line: b.line,
-      rowState: b.rowState,
-      hasVisibleChildren: b.hasVisibleChildren,
-      isHorizontalTuple: b.isHorizontalTuple,
-      canExpand: b.canExpand,
-      nodeView: b.nodeView,
-      viewItems: b.viewItems,
-    };
-    if (JSON.stringify(prevSlice) !== JSON.stringify(nextSlice)) {
-      updatedRows.push({ pathKey: b.pathKey, ...nextSlice });
+    const changed =
+      !deepEqual(a.line, b.line) ||
+      !deepEqual(a.rowState, b.rowState) ||
+      a.hasVisibleChildren !== b.hasVisibleChildren ||
+      a.isHorizontalTuple !== b.isHorizontalTuple ||
+      a.canExpand !== b.canExpand ||
+      !deepEqual(a.nodeView, b.nodeView) ||
+      !deepEqual(a.viewItems, b.viewItems) ||
+      !deepEqual(a.searchList, b.searchList);
+    if (changed) {
+      updatedRows.push({
+        pathKey: b.pathKey,
+        line: b.line,
+        rowState: b.rowState,
+        hasVisibleChildren: b.hasVisibleChildren,
+        isHorizontalTuple: b.isHorizontalTuple,
+        canExpand: b.canExpand,
+        nodeView: b.nodeView,
+        viewItems: b.viewItems,
+        ...(b.searchList !== undefined ? { searchList: b.searchList } : {}),
+      });
     }
   }
-  const hideMetaChanged = JSON.stringify(previous.hideMetaByParentPath) !== JSON.stringify(next.hideMetaByParentPath);
+  const hideMetaChanged = !deepEqual(previous.hideMetaByParentPath, next.hideMetaByParentPath);
   if (updatedRows.length === 0 && !hideMetaChanged) {
     return undefined;
   }

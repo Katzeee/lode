@@ -16,8 +16,7 @@ import {
 } from "@lode/core";
 import { HiddenFieldsController } from "./hidden-fields-state.ts";
 import { buildTestOutlineTree, createTestEditorWorkspace } from "./test-editor-transport.ts";
-import { applyTreeReconcile, type ReconcileCache } from "./tree-reconcile.ts";
-import { plainText } from "./workspace-helpers.ts";
+import { plainText, type TreeBuildCache } from "./workspace-helpers.ts";
 
 test("recursive default content stays collapsed in the template and instance, including horizontal field values", (t) => {
   const workspace = Workspace.create(1n, { name: "Recursive template" });
@@ -181,13 +180,13 @@ test("shows trailing child input for expanded tagged nodes, trailing horizontal 
     )!;
 
     const adHocExpanded = new Map([[`${home}/${adHocHost}`, true]]);
-    const cacheRef: { current: ReconcileCache | undefined } = { current: undefined };
-    const beforeToggle = applyTreeReconcile(cacheRef, editor, buildTree(home, { expanded: adHocExpanded }));
+    const cacheRef: { current: TreeBuildCache | undefined } = { current: undefined };
+    const beforeToggle = buildTree(home, { expanded: adHocExpanded, workspace: editor, cacheRef });
     const hostBefore = beforeToggle.roots.find((row) => row.line.node === adHocHost)!;
     strictEqual(hostBefore.showsChildInput, true);
 
     workspace.execute(setTupleVertical, adHocTuple, true);
-    const afterToggle = applyTreeReconcile(cacheRef, editor, buildTree(home, { expanded: adHocExpanded }));
+    const afterToggle = buildTree(home, { expanded: adHocExpanded, workspace: editor, cacheRef });
     const hostAfter = afterToggle.roots.find((row) => row.line.node === adHocHost)!;
     notStrictEqual(hostAfter, hostBefore);
     strictEqual(hostAfter.showsChildInput, false);

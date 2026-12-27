@@ -21,6 +21,35 @@ import type {
   EditorTagSuggestionsData,
 } from "./editor-contract.ts";
 
+/** Deduplicates candidate field IDs across host/supertag addresses plus explicit column or extra IDs. */
+export function collectCandidateFieldIds(
+  workspace: Workspace,
+  sources: readonly (NodeAddress | undefined)[],
+  extraIds: readonly NodeId[] = [],
+): NodeId[] {
+  const seen = new Set<NodeId>();
+  for (const source of sources) {
+    if (source === undefined) {
+      continue;
+    }
+    for (const id of workspace.readCandidateFields(source)) {
+      seen.add(id);
+    }
+  }
+  for (const id of extraIds) {
+    seen.add(id);
+  }
+  return [...seen];
+}
+
+/** Lists concrete field-definition node IDs published directly under the workspace Schema container. */
+export function readSchemaFieldIds(workspace: Workspace): NodeId[] {
+  return workspace
+    .readOutline(workspace.system.schema)
+    .rows.filter((row) => row.isFieldDefinition && typeof row.node === "string")
+    .map((row) => row.node as NodeId);
+}
+
 export function plainText(runs: readonly OutlineNameRun[]): string {
   return runs.map((run) => run.caption ?? run.date ?? run.text).join("");
 }
@@ -225,22 +254,16 @@ export function evaluateCommandTargetMetaQuery(
     query.singleRowNode !== undefined ? workspace.isTupleVertical(query.singleRowNode) : undefined;
   const viewItems =
     query.viewAddress !== undefined ? workspace.readViewItems(query.viewAddress, query.viewAccountId) : undefined;
-  const viewCandidateSet = new Set<NodeId>(query.fieldIds ?? []);
-  if (query.viewAddress !== undefined) {
-    for (const id of workspace.readCandidateFields(query.viewAddress)) {
-      viewCandidateSet.add(id);
-    }
-    if (viewItems?.primarySupertag !== undefined) {
-      for (const id of workspace.readCandidateFields(viewItems.primarySupertag)) {
-        viewCandidateSet.add(id);
-      }
-    }
-    for (const id of viewItems?.view.config.columns ?? []) {
-      viewCandidateSet.add(id);
-    }
-  }
+  const viewCandidateFields =
+    query.viewAddress !== undefined
+      ? collectCandidateFieldIds(
+          workspace,
+          [query.viewAddress, viewItems?.primarySupertag],
+          [...(query.fieldIds ?? []), ...(viewItems?.view.config.columns ?? [])],
+        )
+      : [...new Set(query.fieldIds ?? [])];
   const fieldNames: Record<string, string> = {};
-  for (const id of viewCandidateSet) {
+  for (const id of viewCandidateFields) {
     fieldNames[id] = plainText(workspace.readNodeHeader(id).name).trim();
   }
   return {
@@ -250,7 +273,7 @@ export function evaluateCommandTargetMetaQuery(
     ...(parentAncestors !== undefined ? { parentAncestors } : {}),
     availableOptionalFields,
     ...(isTupleVertical !== undefined ? { isTupleVertical } : {}),
-    ...(viewItems !== undefined ? { viewItems, viewCandidateFields: [...viewCandidateSet] } : {}),
+    ...(viewItems !== undefined ? { viewItems, viewCandidateFields } : {}),
     fieldNames,
     usesPersonalViews: workspace.usesPersonalViews(),
   };

@@ -18,7 +18,7 @@ import {
   type VimOuterItemAction,
   type VimOuterPasteAction,
 } from "./vim-surface.ts";
-import { extendPath, pathKeyOf, runsTextLength } from "./workspace-helpers.ts";
+import { extendPath, pathKeyOf } from "./workspace-helpers.ts";
 
 export function runPaneItemOperator(
   env: PaneVimAdapterEnv,
@@ -92,7 +92,6 @@ export function runPaneItemOperator(
     }
     const extras = topLevel.slice(1).filter((row) => row.line.canDelete);
     const payload = toRegisterPayload(env.replica.id, topLevel);
-    const currentLen = runsTextLength(primary.line.name);
     const replacement = action.replayText ?? "";
     controller.writeRegister(action.register, { kind: "items", payload }, "change");
     env.setSelection(clearSelection(env.getSelection()));
@@ -102,13 +101,15 @@ export function runPaneItemOperator(
         : 0;
     env.setFocusedPathKey(primary.pathKey);
     env.directFocus(primary.line.node, caret, undefined, primary.pathKey);
-    void env.replica.dispatch({
-      kind: "vimChangeRows",
-      primary: { parent: primary.line.parent, node: primary.line.node },
-      deleteRest: extras.map((row) => ({ parent: row.line.parent, node: row.line.node })),
-      clearLen: currentLen,
-      ...(replacement.length > 0 ? { replacement } : {}),
-    });
+    void env.replica.dispatch(
+      {
+        kind: "vimChangeRows",
+        primary: { parent: primary.line.parent, node: primary.line.node },
+        deleteRest: extras.map((row) => ({ parent: row.line.parent, node: row.line.node })),
+        ...(replacement.length > 0 ? { replacement } : {}),
+      },
+      { nodeKey: primary.key },
+    );
     return { ...finish(), targetEditorId: primary.pathKey };
   }
   const repeats = action.type === "visual-operator" ? Math.max(1, action.count) : 1;

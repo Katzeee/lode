@@ -29,7 +29,10 @@ export function NodeOutlineView({
   const pane = useNodeTreePane();
   const { replica, closing } = pane;
   const nodeKey = addressKey(node);
-  const metaQuery = useMemo(() => ({ kind: "nodeOutlineMeta", node }) as const, [nodeKey]);
+  const metaQuery = useMemo(
+    () => (inFieldValue ? undefined : ({ kind: "nodeOutlineMeta", node } as const)),
+    [inFieldValue, nodeKey],
+  );
   const meta = useEditorQuery(replica, metaQuery);
   const effectiveSearchExpression = inSearchExpression || (meta?.isInsideSearchExpression ?? false);
   const effectiveTemplateOrConfig =

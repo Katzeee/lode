@@ -28,6 +28,7 @@ function patchOutlineTreeRowList(
       canExpand: update.canExpand,
       nodeView: update.nodeView,
       viewItems: update.viewItems,
+      ...(update.searchList !== undefined ? { searchList: update.searchList } : { searchList: undefined }),
       children: nextChildren,
     };
   });

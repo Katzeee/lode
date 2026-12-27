@@ -73,11 +73,13 @@ export type EditorCommandResultMap = {
   makeFieldDiscoverable: boolean;
   setTupleVertical: boolean;
   toggleCheckboxField: boolean;
-  createTuple: Readonly<{ tuple: NodeId; key: string }> | undefined;
+  createTuple: Readonly<{ tuple: NodeId; key: string; definition?: NodeAddress }> | undefined;
   becomeTuple: Readonly<{ tuple: NodeId; key: string; definition?: NodeAddress }> | undefined;
   replaceFieldValue: boolean;
   addFieldValue: boolean;
   pickFieldOption: boolean;
+  createAndPickFieldOption: boolean;
+  setFieldDateValue: boolean;
   addOptionalField: NodeId | undefined;
   createOptionalField: Readonly<{ field: NodeId; tuple: NodeId; tupleKey: string; containerKey?: string }> | undefined;
   removeOptionalField: boolean;
@@ -100,6 +102,8 @@ export type EditorCommandResultMap = {
   convertToSearch: NodeId | undefined;
   convertToPlainNode: boolean;
   ensureSearchExpression: Readonly<{ container: NodeAddress; key: string }> | undefined;
+  createSearchExpressionChild:
+    Readonly<{ container: NodeAddress; containerKey: string; node: NodeAddress; key: string }> | undefined;
   setSearchExpression: boolean;
   appendSearchClause: Readonly<{ node: NodeAddress; key: string; containerKey?: string }> | undefined;
   setAlias: boolean;
@@ -113,4 +117,5 @@ export type EditorCommandResultMap = {
   findOrCreateAdjacentJournalPart: NodeId | undefined;
   addJournalDefaultTag: boolean;
   removeJournalDefaultTag: boolean;
+  setupJournalDefaultTags: boolean;
 };

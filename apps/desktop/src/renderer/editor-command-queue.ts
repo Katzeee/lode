@@ -1,4 +1,4 @@
-// Purpose: Serializes FIFO interactive commands and history operations with optimistic node sequence tracking and disconnect replay.
+// Purpose: Serializes FIFO interactive commands and history operations with per-node sync ticks, durable undo idempotency, and disconnect replay.
 
 import { addressKey, type DocId, type WorkspaceVersion } from "@lode/core/client";
 import type {
@@ -21,6 +21,7 @@ type QueuedCommand = {
 
 type QueuedHistory = {
   kind: "history";
+  requestId?: string;
   action: "undo" | "redo" | "beginUndoGroup" | "endUndoGroup";
   groupId?: string;
   resolve: (value: boolean) => void;
@@ -36,7 +37,7 @@ type CommandQueueHost = Readonly<{
   isActive: () => boolean;
   isConnected: () => boolean;
   onPendingStart: () => void;
-  onSettled: (version: WorkspaceVersion, undoState: UndoStateSummary) => void;
+  onSettled: (version: WorkspaceVersion | undefined, undoState: UndoStateSummary | undefined, rev?: number) => void;
   onDisconnected: (message: string) => void;
   onStepComplete: () => void;
   onRevisionBump: () => void;
@@ -48,6 +49,8 @@ export class EditorCommandQueue {
   readonly #host: CommandQueueHost;
   readonly #inFlightSeqByNode = new Map<string, number>();
   readonly #ackedSeqByNode = new Map<string, number>();
+  readonly #nodeSyncTick = new Map<string, number>();
+  readonly #nodeSyncListeners = new Map<string, Set<() => void>>();
   readonly #opQueue: QueuedOp[] = [];
   #nextSeq = 1;
   #inFlightCount = 0;
@@ -55,6 +58,20 @@ export class EditorCommandQueue {
 
   constructor(host: CommandQueueHost) {
     this.#host = host;
+  }
+
+  /** True when an interactive command is queued with no later undo/redo queued behind it. */
+  hasTrailingPendingCommand(): boolean {
+    for (let i = this.#opQueue.length - 1; i >= 0; i--) {
+      const item = this.#opQueue[i]!;
+      if (item.kind === "command") {
+        return true;
+      }
+      if (item.action === "undo" || item.action === "redo") {
+        return false;
+      }
+    }
+    return false;
   }
 
   hasPendingCommand(): boolean {
@@ -66,9 +83,41 @@ export class EditorCommandQueue {
   }
 
   hasPendingEditForNode(nodeKey: string): boolean {
-    const sent = this.#inFlightSeqByNode.get(nodeKey) ?? 0;
-    const acked = this.#ackedSeqByNode.get(nodeKey) ?? 0;
-    return sent > acked;
+    return (this.#inFlightSeqByNode.get(nodeKey) ?? 0) > (this.#ackedSeqByNode.get(nodeKey) ?? 0);
+  }
+
+  getNodeSyncTick(nodeKey: string): number {
+    return this.#nodeSyncTick.get(nodeKey) ?? 0;
+  }
+
+  subscribeNodeSync(nodeKey: string, listener: () => void): () => void {
+    const set = this.#nodeSyncListeners.get(nodeKey) ?? new Set<() => void>();
+    this.#nodeSyncListeners.set(nodeKey, set);
+    set.add(listener);
+    return () => {
+      set.delete(listener);
+      if (set.size === 0) {
+        this.#nodeSyncListeners.delete(nodeKey);
+      }
+    };
+  }
+
+  /** Prepends reconnect undo-group re-registration ahead of replayed commands without duplicating existing head entries. */
+  prependUndoGroupRestore(groupIds: Iterable<string>): void {
+    const headGroups = new Set<string>();
+    for (const item of this.#opQueue) {
+      if (item.kind === "history" && item.action === "beginUndoGroup" && item.groupId !== undefined) {
+        headGroups.add(item.groupId);
+      } else {
+        break;
+      }
+    }
+    const toPrepend: QueuedHistory[] = [...groupIds]
+      .filter((groupId) => !headGroups.has(groupId))
+      .map((groupId) => ({ kind: "history", action: "beginUndoGroup", groupId, resolve: () => {}, reject: () => {} }));
+    if (toPrepend.length > 0) {
+      this.#opQueue.unshift(...toPrepend);
+    }
   }
 
   enqueueCommand<C extends EditorCommand>(
@@ -103,9 +152,10 @@ export class EditorCommandQueue {
     if (!this.#host.isActive()) {
       return Promise.resolve(false);
     }
+    const requestId = action === "undo" || action === "redo" ? crypto.randomUUID() : undefined;
     this.#host.onPendingStart();
     return new Promise<boolean>((resolve, reject) => {
-      this.#opQueue.push({ kind: "history", action, groupId, resolve, reject });
+      this.#opQueue.push({ kind: "history", requestId, action, groupId, resolve, reject });
       void this.drain();
     });
   }
@@ -154,15 +204,17 @@ export class EditorCommandQueue {
     this.#inFlightCount += 1;
     this.#host.onStepComplete();
     try {
-      const response = await this.#host.transport.history({
+      const response = await this.#host.transport.invoke({
+        op: "history",
+        ...(item.requestId !== undefined ? { requestId: item.requestId } : {}),
         sessionId: this.#host.sessionId,
         workspace: this.#host.id,
         action: item.action,
-        groupId: item.groupId,
+        ...(item.groupId !== undefined ? { groupId: item.groupId } : {}),
       });
       this.#opQueue.shift();
       if (response.ok) {
-        this.#host.onSettled(response.version, response.undoState);
+        this.#host.onSettled(response.version, response.undoState, response.rev);
         item.resolve(Boolean(response.data));
         this.#host.onRevisionBump();
       } else {
@@ -187,7 +239,8 @@ export class EditorCommandQueue {
     this.#inFlightCount += 1;
     this.#host.onStepComplete();
     try {
-      const response: EditorResultResponse = await this.#host.transport.command({
+      const response: EditorResultResponse = await this.#host.transport.invoke({
+        op: "command",
         requestId: item.requestId,
         sessionId: this.#host.sessionId,
         workspace: this.#host.id,
@@ -197,11 +250,12 @@ export class EditorCommandQueue {
       this.#opQueue.shift();
       this.#ackNodeSeq(item.nodeKey, item.seq);
       if (response.ok) {
-        this.#host.onSettled(response.version, response.undoState);
+        this.#host.onSettled(response.version, response.undoState, response.rev);
         item.resolve(response.data);
         this.#host.onRevisionBump();
       } else {
-        // Command rejected by kernel -> trigger revision so optimistic UI reconciles cleanly.
+        // Command rejected by kernel -> bump node sync tick & revision so optimistic UI reconciles cleanly.
+        this.#bumpNodeSync(item.nodeKey);
         this.#host.onRevisionBump();
         item.reject(new Error(response.error.message));
       }
@@ -214,6 +268,7 @@ export class EditorCommandQueue {
       }
       this.#opQueue.shift();
       this.#ackNodeSeq(item.nodeKey, item.seq);
+      this.#bumpNodeSync(item.nodeKey);
       this.#host.onRevisionBump();
       item.reject(error);
       return true;
@@ -226,6 +281,22 @@ export class EditorCommandQueue {
   #ackNodeSeq(nodeKey: string | undefined, seq: number): void {
     if (nodeKey !== undefined) {
       this.#ackedSeqByNode.set(nodeKey, Math.max(this.#ackedSeqByNode.get(nodeKey) ?? 0, seq));
+      if (!this.hasPendingEditForNode(nodeKey)) {
+        this.#bumpNodeSync(nodeKey);
+      }
+    }
+  }
+
+  #bumpNodeSync(nodeKey: string | undefined): void {
+    if (nodeKey === undefined) {
+      return;
+    }
+    this.#nodeSyncTick.set(nodeKey, (this.#nodeSyncTick.get(nodeKey) ?? 0) + 1);
+    const listeners = this.#nodeSyncListeners.get(nodeKey);
+    if (listeners !== undefined) {
+      for (const listener of listeners) {
+        listener();
+      }
     }
   }
 }
@@ -237,20 +308,16 @@ function defaultCommandNodeKey(command: EditorCommand): string | undefined {
   if (command.kind === "editLineText") {
     return addressKey(command.line.node);
   }
+  if (command.kind === "vimChangeRows") {
+    return addressKey(command.primary.node);
+  }
   if (command.kind === "deleteText" || command.kind === "unlink") {
     return addressKey(command.range.host);
   }
   return command.kind === "anchorEdit" ? addressKey(command.host) : undefined;
 }
 
+const DISCONNECT_PATTERN = /disconnected|unavailable|shutting down|EPIPE|ECONNRESET|ENOENT/;
 function isDisconnectError(error: unknown): boolean {
-  const message = error instanceof Error ? error.message : String(error);
-  return (
-    message.includes("disconnected") ||
-    message.includes("unavailable") ||
-    message.includes("shutting down") ||
-    message.includes("EPIPE") ||
-    message.includes("ECONNRESET") ||
-    message.includes("ENOENT")
-  );
+  return DISCONNECT_PATTERN.test(error instanceof Error ? error.message : String(error));
 }

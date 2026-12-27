@@ -10,7 +10,12 @@ import type {
   EditorSupertagConfigureData,
   EditorSupertagPageData,
 } from "./editor-contract.ts";
-import { buildPickerNodeData, plainText } from "./editor-queries-pickers.ts";
+import {
+  buildPickerNodeData,
+  collectCandidateFieldIds,
+  plainText,
+  readSchemaFieldIds,
+} from "./editor-queries-pickers.ts";
 
 export function evaluateFieldValueQuery(
   workspace: Workspace,
@@ -140,20 +145,11 @@ export function evaluateSupertagPageQuery(
   }
   const activeTab = query.activeTab ?? homepage?.entries[0]?.node;
   const activeTabViewItems = activeTab !== undefined ? workspace.readViewItems(activeTab, query.accountId) : undefined;
-  const candidateSet = new Set<NodeId>();
-  if (activeTab !== undefined) {
-    for (const id of workspace.readCandidateFields(activeTab)) {
-      candidateSet.add(id);
-    }
-  }
-  if (homepage !== undefined) {
-    for (const id of workspace.readCandidateFields(homepage.supertag)) {
-      candidateSet.add(id);
-    }
-  }
-  for (const id of activeTabViewItems?.view.config.columns ?? []) {
-    candidateSet.add(id);
-  }
+  const activeTabCandidateFields = collectCandidateFieldIds(
+    workspace,
+    [activeTab, homepage?.supertag],
+    activeTabViewItems?.view.config.columns,
+  );
   return {
     header,
     rootKey: workspace.readStableId(query.node),
@@ -162,7 +158,7 @@ export function evaluateSupertagPageQuery(
     ...(homepageContainer !== undefined ? { homepageContainer } : {}),
     entryKeys,
     ...(activeTabViewItems !== undefined ? { activeTabViewItems } : {}),
-    activeTabCandidateFields: [...candidateSet],
+    activeTabCandidateFields,
     tabHeaders,
   };
 }
@@ -174,25 +170,16 @@ export function evaluateSupertagConfigureQuery(
   const header = workspace.readNodeHeader(query.node);
   const supertagKey = workspace.readStableId(query.node);
   const outline = workspace.readOutline(query.node);
-  const publishedSupertags = workspace.readPublishedSupertags();
-  const publishedSupertagItems = publishedSupertags.map((entry) => buildPickerNodeData(workspace, entry.node));
+  const publishedSupertagItems = workspace
+    .readPublishedSupertags()
+    .map((entry) => buildPickerNodeData(workspace, entry.node));
   const doneState = workspace.readDoneState(query.node);
   const doneStateMapping = workspace.readDoneStateMapping(query.node);
   const candidateFieldIds = workspace.readCandidateFields(query.node);
-  const candidateFields = candidateFieldIds.map((id) => ({
-    id,
-    header: workspace.readNodeHeader(id),
-    config: workspace.readFieldConfig(id),
-  }));
   const candidateFieldItems = candidateFieldIds.map((id) => buildPickerNodeData(workspace, id));
-  const discoverableFieldIds = workspace
-    .readOutline(workspace.system.schema)
-    .rows.filter((row) => row.isFieldDefinition && typeof row.node === "string")
-    .map((row) => row.node as NodeId);
-  const discoverableFieldItems = discoverableFieldIds.map((id) =>
+  const discoverableFieldItems = readSchemaFieldIds(workspace).map((id) =>
     buildPickerNodeData(workspace, id, { showFieldMeta: true }),
   );
-  const fieldOptionsByField: Record<string, readonly { node: NodeId; header: NodeHeader }[]> = {};
   const fieldOptionItemsByField: Record<string, readonly EditorPickerNodeData[]> = {};
   for (const id of candidateFieldIds) {
     const directOptions = workspace.readFieldOptions(id);
@@ -203,10 +190,6 @@ export function evaluateSupertagConfigureQuery(
             .readOutline(id)
             .rows.filter((row) => row.kind !== "tuple" && typeof row.node === "string")
             .map((row) => row.node as NodeId);
-    fieldOptionsByField[id] = effectiveOptions.map((node) => ({
-      node,
-      header: workspace.readNodeHeader(node),
-    }));
     fieldOptionItemsByField[id] = effectiveOptions.map((node) => buildPickerNodeData(workspace, node));
   }
   const optionalFields = workspace.readSupertagOptionalFields(query.node);
@@ -230,14 +213,11 @@ export function evaluateSupertagConfigureQuery(
     header,
     supertagKey,
     outline,
-    publishedSupertags,
     publishedSupertagItems,
     doneState,
     doneStateMapping,
-    candidateFields,
     candidateFieldItems,
     discoverableFieldItems,
-    fieldOptionsByField,
     fieldOptionItemsByField,
     optionalFields,
     inheritedOptionalFields,

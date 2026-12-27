@@ -72,13 +72,6 @@ export class WorkspaceStore {
     return readSnapshot(this.#db);
   }
 
-  base(): { generation: number; version: Uint8Array } {
-    const row = this.#db
-      .prepare("SELECT s.id, s.version FROM meta JOIN snapshots s ON s.id = meta.latest_snapshot_id")
-      .get()!;
-    return { generation: Number(row.id), version: blob(row.version) };
-  }
-
   updates(): WorkspaceUpdate[] {
     return readUpdates(this.#db, this.id);
   }

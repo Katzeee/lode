@@ -125,13 +125,14 @@ export class WorkspaceHost {
       authority = new Authority(
         directory,
         create,
-        ({ version, undoState, sourceSessionId, sourceSeq }) => {
+        ({ version, rev, undoState, sourceSessionId, sourceSeq }) => {
           search?.refresh();
           if (workspaceId !== undefined) {
             this.#onEvent?.({
               kind: "workspaceChanged",
               workspace: workspaceId,
               version,
+              rev,
               undoState,
               ...(sourceSessionId !== undefined ? { sourceSessionId } : {}),
               ...(sourceSeq !== undefined ? { sourceSeq } : {}),

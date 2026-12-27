@@ -150,6 +150,7 @@ export function SupertagConfigurePage({
         banner={banner}
         breadcrumbs={configureBreadcrumbs}
         closing={closing}
+        header={header}
         headerTarget={headerTarget}
         onHistory={onHistory}
         onOpenNode={onOpenNode}

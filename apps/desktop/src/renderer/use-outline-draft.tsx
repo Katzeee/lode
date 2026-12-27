@@ -65,7 +65,7 @@ export function useOutlineDraft({
       kind: "materializeDraft",
       parent: searchDraft ? replica.system.home : parent,
       ...(delta !== undefined && delta.length > 0 ? { delta } : {}),
-      ...(searchDraft && primarySupertag !== undefined ? { tag: primarySupertag, isSearch: true } : {}),
+      ...(searchDraft && primarySupertag !== undefined ? { tag: primarySupertag } : {}),
     });
   };
 

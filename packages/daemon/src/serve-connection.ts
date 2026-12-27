@@ -1,22 +1,14 @@
-// Purpose: Handles per-socket daemon connections, role locking, and request dispatch.
+// Purpose: Handles per-socket daemon connections, role locking, multiplexed search/app/editor dispatch, and shutdown responses.
 
 import type { Socket } from "node:net";
-import type { DocId, WorkspaceVersion } from "@lode/core";
 import { handleAppRequest } from "./app-dispatch.ts";
-import type { UndoStateSummary } from "./editor-contract.ts";
-import { EditorConnectionState, handleEditorRequest } from "./editor-subscriptions.ts";
-import { receive, send } from "./framing.ts";
+import { handleEditorRequest } from "./editor-request.ts";
+import { EditorConnectionState } from "./editor-subscriptions.ts";
+import { receive, sendSafe } from "./framing.ts";
 import { DAEMON_CAPABILITIES, protocolVersion, type ClientRole, type Request, type Response } from "./protocol.ts";
-import { addSubscriber, finishQuery, removeSubscriber, type SubscriberMap } from "./serve-helpers.ts";
+import type { Authority } from "./replica.ts";
+import { addSubscriber, removeSubscriber, type SubscriberMap } from "./serve-helpers.ts";
 import type { WorkspaceHost } from "./workspace-host.ts";
-
-export type FlushEditorSubscribers = (
-  workspace: DocId,
-  version: WorkspaceVersion,
-  undoState: UndoStateSummary,
-  sourceSessionId?: string,
-  sourceSeq?: number,
-) => void;
 
 export type ConnectionContext = Readonly<{
   profile: string;
@@ -25,8 +17,7 @@ export type ConnectionContext = Readonly<{
   startedAt: number;
   host: WorkspaceHost;
   subscribers: SubscriberMap;
-  editorConnections: Set<EditorConnectionState>;
-  flushEditorSubscribers: FlushEditorSubscribers;
+  editorConnections: Set<EditorConnectionState<Authority>>;
   sockets: Set<Socket>;
   inFlight: Set<Promise<void>>;
   isStopping: () => boolean;
@@ -34,7 +25,10 @@ export type ConnectionContext = Readonly<{
   scheduleExit: () => void;
 }>;
 
-function shuttingDownResponse(message: Request): Response {
+function shuttingDownResponse(message: Request): Response | undefined {
+  if (message.type === "searchCancel") {
+    return undefined;
+  }
   if (message.type === "app") {
     return {
       type: "appResult",
@@ -43,15 +37,18 @@ function shuttingDownResponse(message: Request): Response {
       error: { code: "CONFLICT", message: "The workspace daemon is shutting down" },
     };
   }
-  if (message.type === "editorQuery" || message.type === "editorCommand" || message.type === "editorHistory") {
+  if (message.type === "editor") {
     return {
       type: "editorResult",
       id: message.id,
       ok: false,
       error: { code: "CONFLICT", message: "The workspace daemon is shutting down" },
+      ...(message.op === "command" && message.seq !== undefined ? { seq: message.seq } : {}),
     };
   }
-  return { type: "error", message: "The workspace daemon is shutting down" };
+  return message.type === "search"
+    ? { type: "searchResult", id: message.id, result: { status: "unavailable" } }
+    : { type: "error", message: "The workspace daemon is shutting down" };
 }
 
 export function attachClientConnection(socket: Socket, context: ConnectionContext): void {
@@ -63,7 +60,6 @@ export function attachClientConnection(socket: Socket, context: ConnectionContex
     host,
     subscribers,
     editorConnections,
-    flushEditorSubscribers,
     sockets,
     inFlight,
     isStopping,
@@ -76,15 +72,21 @@ export function attachClientConnection(socket: Socket, context: ConnectionContex
   }
   sockets.add(socket);
   scheduleExit();
-  const editorState = new EditorConnectionState(socket);
+  const editorState = new EditorConnectionState<Authority>((update) => {
+    sendSafe(socket, update);
+  });
   editorConnections.add(editorState);
-  let queryOnly = false;
+  const activeSearches = new Map<string, AbortController>();
   let connectionRole: ClientRole = "automation";
   let roleLocked = false;
   const requestLifetime = new AbortController();
   socket.on("error", () => socket.destroy());
   socket.once("close", () => {
     requestLifetime.abort();
+    for (const controller of activeSearches.values()) {
+      controller.abort();
+    }
+    activeSearches.clear();
     editorConnections.delete(editorState);
     editorState.dispose();
     subscribers.delete(socket);
@@ -92,13 +94,12 @@ export function attachClientConnection(socket: Socket, context: ConnectionContex
     scheduleExit();
   });
   receive(socket, (value) => {
-    if (queryOnly) {
-      socket.destroy();
-      return;
-    }
     const message = value as Request;
     if (isStopping()) {
-      send(socket, shuttingDownResponse(message));
+      const reply = shuttingDownResponse(message);
+      if (reply !== undefined) {
+        sendSafe(socket, reply);
+      }
       return;
     }
     let response: Response;
@@ -126,7 +127,7 @@ export function attachClientConnection(socket: Socket, context: ConnectionContex
           };
           break;
         case "shutdown":
-          send(socket, { type: "shuttingDown" });
+          sendSafe(socket, { type: "shuttingDown" });
           socket.end();
           setImmediate(stop);
           return;
@@ -151,13 +152,7 @@ export function attachClientConnection(socket: Socket, context: ConnectionContex
           inFlight.add(task);
           return;
         }
-        case "editorOpen":
-        case "editorQuery":
-        case "editorSubscribe":
-        case "editorUpdateSub":
-        case "editorUnsubscribe":
-        case "editorCommand":
-        case "editorHistory": {
+        case "editor": {
           roleLocked = true;
           const task = handleEditorRequest(
             socket,
@@ -165,44 +160,63 @@ export function attachClientConnection(socket: Socket, context: ConnectionContex
             editorState,
             message,
             connectionRole,
-            flushEditorSubscribers,
+            requestLifetime.signal,
           ).finally(() => {
             inFlight.delete(task);
           });
           inFlight.add(task);
           return;
         }
-        case "searchNodes":
-        case "searchTags":
-        case "searchMentions": {
-          queryOnly = true;
+        case "search": {
+          if (activeSearches.has(message.id)) {
+            sendSafe(socket, { type: "searchResult", id: message.id, result: { status: "unavailable" } });
+            return;
+          }
           const hosted = host.attach(message.workspace);
+          const controller = new AbortController();
+          const onConnectionAbort = () => controller.abort();
+          requestLifetime.signal.addEventListener("abort", onConnectionAbort, { once: true });
+          activeSearches.set(message.id, controller);
           const task = hosted.search
-            .query(message, requestLifetime.signal)
+            .query(message.request, controller.signal)
             .then(
-              (result) => finishQuery(socket, { type: "searchResult", result }),
-              (error: unknown) =>
-                finishQuery(socket, {
-                  type: "error",
-                  message: error instanceof Error ? error.message : String(error),
-                }),
+              (result) => {
+                if (!controller.signal.aborted) {
+                  sendSafe(socket, { type: "searchResult", id: message.id, result });
+                }
+              },
+              () => {
+                if (!controller.signal.aborted) {
+                  sendSafe(socket, { type: "searchResult", id: message.id, result: { status: "unavailable" } });
+                }
+              },
             )
-            .finally(() => inFlight.delete(task));
+            .finally(() => {
+              requestLifetime.signal.removeEventListener("abort", onConnectionAbort);
+              activeSearches.delete(message.id);
+              inFlight.delete(task);
+            });
           inFlight.add(task);
           return;
         }
-        case "list":
-          response = { type: "workspaces", workspaces: host.list() };
-          break;
+        case "searchCancel": {
+          const controller = activeSearches.get(message.id);
+          if (controller !== undefined) {
+            activeSearches.delete(message.id);
+            controller.abort();
+          }
+          return;
+        }
         case "mount":
           response = { type: "mounted", workspace: host.mount(message) };
           break;
-        default:
-          throw new Error("Unknown daemon message");
+        case "list":
+          response = { type: "workspaces", workspaces: host.list() };
+          break;
       }
     } catch (error) {
       response = { type: "error", message: error instanceof Error ? error.message : String(error) };
     }
-    send(socket, response);
+    sendSafe(socket, response);
   });
 }

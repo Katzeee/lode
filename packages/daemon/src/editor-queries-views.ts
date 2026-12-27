@@ -1,6 +1,6 @@
 // Purpose: Evaluates page snapshot, table view, view toolbar, and live search queries for the Editor API.
 
-import { addressKey, sameAddress, type NodeId, type Workspace } from "@lode/core";
+import { addressKey, sameAddress, type Workspace } from "@lode/core";
 import type {
   EditorAncestorInfo,
   EditorLiveSearchQueryData,
@@ -10,7 +10,7 @@ import type {
   EditorTableViewData,
   EditorViewToolbarMetaData,
 } from "./editor-contract.ts";
-import { plainText } from "./editor-queries-pickers.ts";
+import { collectCandidateFieldIds, plainText, readSchemaFieldIds } from "./editor-queries-pickers.ts";
 
 export function evaluateOutlinePageQuery(
   workspace: Workspace,
@@ -43,33 +43,15 @@ export function evaluateOutlinePageQuery(
       rootNodeView.config.filters.length > 0 ||
       rootNodeView.config.sort.length > 0);
   const viewItems = needsItems ? workspace.readViewItems(root, accountId) : undefined;
-  const seenFields = new Set<NodeId>();
-  const candidateFields: NodeId[] = [];
-  const pushField = (field: NodeId) => {
-    if (!seenFields.has(field)) {
-      seenFields.add(field);
-      candidateFields.push(field);
-    }
-  };
-  const itemsForFields = viewItems ?? (supportsNodeView ? workspace.readViewItems(root, accountId) : undefined);
-  if (itemsForFields !== undefined) {
-    for (const col of itemsForFields.view.config.columns ?? []) {
-      pushField(col);
-    }
-    if (itemsForFields.primarySupertag !== undefined) {
-      for (const field of workspace.readCandidateFields(itemsForFields.primarySupertag)) {
-        pushField(field);
-      }
-    }
-    for (const field of workspace.readCandidateFields(root)) {
-      pushField(field);
-    }
-    for (const item of itemsForFields.items) {
-      for (const field of workspace.readCandidateFields(item.address)) {
-        pushField(field);
-      }
-    }
-  }
+  const candidateFields = supportsNodeView
+    ? collectCandidateFieldIds(
+        workspace,
+        viewItems !== undefined
+          ? [viewItems.primarySupertag, root, ...viewItems.items.map((item) => item.address)]
+          : [root],
+        viewItems?.view.config.columns ?? rootNodeView?.config.columns,
+      )
+    : [];
   return {
     rootKey,
     homeName: workspace.readNodeHeader(workspace.system.home).name,
@@ -124,20 +106,13 @@ export function evaluateTableViewQuery(
       }
     }
   }
-  const fieldIdSet = new Set<NodeId>(workspace.readCandidateFields(query.node));
-  if (viewItems.primarySupertag !== undefined) {
-    for (const id of workspace.readCandidateFields(viewItems.primarySupertag)) {
-      fieldIdSet.add(id);
-    }
-  }
-  for (const id of colIds) {
-    fieldIdSet.add(id);
-  }
-  const candidateFields = [...fieldIdSet].map((id) => ({
-    id,
-    header: workspace.readNodeHeader(id),
-    config: workspace.readFieldConfig(id),
-  }));
+  const candidateFields = collectCandidateFieldIds(workspace, [query.node, viewItems.primarySupertag], colIds).map(
+    (id) => ({
+      id,
+      header: workspace.readNodeHeader(id),
+      config: workspace.readFieldConfig(id),
+    }),
+  );
   const queryTagName =
     viewItems.primarySupertag !== undefined
       ? plainText(workspace.readNodeHeader(viewItems.primarySupertag).name).trim()
@@ -164,10 +139,7 @@ export function evaluateViewToolbarMetaQuery(
     header: workspace.readNodeHeader(id),
     config: workspace.readFieldConfig(id),
   }));
-  const schemaFieldIds = workspace
-    .readOutline(workspace.system.schema)
-    .rows.filter((row) => row.isFieldDefinition && typeof row.node === "string")
-    .map((row) => row.node as NodeId);
+  const schemaFieldIds = readSchemaFieldIds(workspace);
   const fieldNames: Record<string, string> = {};
   for (const entry of candidateFields) {
     fieldNames[entry.id] = plainText(entry.header.name).trim();
@@ -195,22 +167,17 @@ export function evaluateLiveSearchQuery(
 ): EditorLiveSearchQueryData {
   const liveSearch = workspace.readLiveSearch(query.node);
   const expressionContainer = workspace.readSearchExpressionContainer(query.node);
-  const fieldIdSet = new Set<NodeId>(workspace.readCandidateFields(query.node));
-  if (liveSearch?.primarySupertag !== undefined) {
-    for (const id of workspace.readCandidateFields(liveSearch.primarySupertag)) {
-      fieldIdSet.add(id);
-    }
-  }
+  const candidateFields = collectCandidateFieldIds(workspace, [query.node, liveSearch?.primarySupertag]).map((id) => ({
+    id,
+    header: workspace.readNodeHeader(id),
+  }));
   return {
     ...(liveSearch !== undefined ? { liveSearch } : {}),
     ...(expressionContainer !== undefined
       ? { expressionContainer, expressionContainerKey: workspace.readStableId(expressionContainer) }
       : {}),
     expressionDescription: workspace.describeSearchExpression(query.node),
-    candidateFields: [...fieldIdSet].map((id) => ({
-      id,
-      header: workspace.readNodeHeader(id),
-    })),
+    candidateFields,
     publishedSupertags: workspace.readPublishedSupertags(),
     publishedFields: workspace.readPublishedFields(),
   };

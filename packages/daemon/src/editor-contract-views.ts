@@ -130,14 +130,11 @@ export type EditorSupertagConfigureData = Readonly<{
   header: NodeHeader;
   supertagKey: string;
   outline: Outline;
-  publishedSupertags: readonly SearchEntry[];
   publishedSupertagItems: readonly EditorPickerNodeData[];
   doneState: EffectiveDoneState;
   doneStateMapping: EffectiveDoneMapping;
-  candidateFields: readonly Readonly<{ id: NodeId; header: NodeHeader; config: FieldConfig }>[];
   candidateFieldItems: readonly EditorPickerNodeData[];
   discoverableFieldItems: readonly EditorPickerNodeData[];
-  fieldOptionsByField: Readonly<Record<string, readonly Readonly<{ node: NodeId; header: NodeHeader }>[]>>;
   fieldOptionItemsByField: Readonly<Record<string, readonly EditorPickerNodeData[]>>;
   optionalFields: readonly OptionalFieldEntry[];
   inheritedOptionalFields: readonly EditorInheritedOptionalField[];
@@ -194,6 +191,4 @@ export type EditorCommandTargetMetaData = Readonly<{
   viewCandidateFields?: readonly NodeId[];
   fieldNames: Readonly<Record<string, string>>;
   usesPersonalViews: boolean;
-  pinned?: boolean;
-  canPin?: boolean;
 }>;

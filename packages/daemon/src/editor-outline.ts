@@ -38,7 +38,6 @@ export function evaluateOutlineTreeQuery(workspace: Workspace, query: OutlineTre
     root,
     accountId,
     isTrashRoot = false,
-    closing = false,
     inSearchExpression = false,
     rootTupleMode = "all",
     defaultCollapseTopLevel = false,
@@ -116,11 +115,9 @@ export function evaluateOutlineTreeQuery(workspace: Workspace, query: OutlineTre
         (hasVisibleChildren || line.offersChildInput || hasInlineView) &&
         !parentPath.includes(nodeKey);
       const expanded = canExpand && (expandedOverrides.get(pathKey) ?? defaultExpanded);
-      const previousRow = index > 0 ? rows[index - 1] : undefined;
       const unfilteredIndex = unfilteredOrder.get(addressKey(line.node)) ?? index;
       const rowState = readRowState(workspace, line, expanded, nodeView, isHorizontalTuple, unfilteredIndex, {
         accountId,
-        closing,
         isTrashRoot,
       });
 
@@ -179,10 +176,6 @@ export function evaluateOutlineTreeQuery(workspace: Workspace, query: OutlineTre
         siblingIndex: index,
         siblingCount: lines.length,
         grandparent,
-        previousSibling: previousRow?.line,
-        previousSiblingPathKey: previousRow?.pathKey,
-        previousSiblingExpanded: previousRow?.expanded,
-        nextSibling: index + 1 < lines.length ? lines[index + 1] : undefined,
         hasVisibleChildren,
         isHorizontalTuple,
         showsChildInput: rowShowsChildInput,

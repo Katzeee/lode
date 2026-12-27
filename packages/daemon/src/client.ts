@@ -1,8 +1,8 @@
-// Purpose: Connects to the workspace daemon with multiplexed App API calls, streamed chunks, and event notifications.
+// Purpose: Connects to the workspace daemon with multiplexed App, Editor, and Search calls, streamed chunks, and event notifications.
 
 import { createConnection, type Socket } from "node:net";
 import { daemonEndpoint } from "./endpoint.ts";
-import { receive, send } from "./framing.ts";
+import { receive, send, sendSafe } from "./framing.ts";
 import type {
   AppChunkResponse,
   AppRequest,
@@ -11,12 +11,14 @@ import type {
   EditorUpdateNotification,
   Request,
   Response,
+  SearchCancelRequest,
+  SearchWireRequest,
 } from "./protocol.ts";
 
 export type ConnectOptions = Readonly<{ timeoutMs?: number }>;
 export type RequestOptions = Readonly<{ timeoutMs?: number }>;
 
-type PendingAppRequest = {
+type PendingMultiplexedRequest = {
   deferred: PromiseWithResolvers<Response>;
   onChunk?: (chunk: AppChunkResponse) => void;
   timer: ReturnType<typeof setTimeout>;
@@ -25,9 +27,10 @@ type PendingAppRequest = {
 export class DaemonConnection {
   readonly #socket: Socket;
   #pendingControl: PromiseWithResolvers<Response> | undefined;
-  readonly #pendingApp = new Map<string, PendingAppRequest>();
+  readonly #pending = new Map<string, PendingMultiplexedRequest>();
   readonly #eventListeners = new Set<(event: DaemonEvent) => void>();
   readonly #editorUpdateListeners = new Set<(update: EditorUpdateNotification) => void>();
+  readonly #disconnectListeners = new Set<() => void>();
 
   private constructor(socket: Socket) {
     this.#socket = socket;
@@ -45,31 +48,25 @@ export class DaemonConnection {
         }
         return;
       }
-      if (
-        response.type === "appResult" ||
-        response.type === "editorOpened" ||
-        response.type === "editorResult" ||
-        response.type === "editorSubscribed" ||
-        response.type === "editorUnsubscribed"
-      ) {
-        const entry = this.#pendingApp.get(response.id);
+      if (response.type === "appResult" || response.type === "editorResult" || response.type === "searchResult") {
+        const entry = this.#pending.get(response.id);
         if (entry === undefined) {
           return;
         }
         clearTimeout(entry.timer);
-        this.#pendingApp.delete(response.id);
+        this.#pending.delete(response.id);
         entry.deferred.resolve(response);
         return;
       }
       if (response.type === "appChunk") {
-        const entry = this.#pendingApp.get(response.id);
+        const entry = this.#pending.get(response.id);
         if (entry === undefined) {
           return;
         }
         entry.onChunk?.(response);
         if (response.done) {
           clearTimeout(entry.timer);
-          this.#pendingApp.delete(response.id);
+          this.#pending.delete(response.id);
           entry.deferred.resolve(response);
         }
         return;
@@ -91,11 +88,14 @@ export class DaemonConnection {
       const disconnectError = new Error("The workspace daemon disconnected");
       this.#pendingControl?.reject(disconnectError);
       this.#pendingControl = undefined;
-      for (const entry of this.#pendingApp.values()) {
+      for (const entry of this.#pending.values()) {
         clearTimeout(entry.timer);
         entry.deferred.reject(disconnectError);
       }
-      this.#pendingApp.clear();
+      this.#pending.clear();
+      for (const listener of [...this.#disconnectListeners]) {
+        listener();
+      }
     });
   }
 
@@ -114,17 +114,8 @@ export class DaemonConnection {
     });
   }
 
-  async request(message: Request, options: RequestOptions = {}): Promise<Response> {
-    if (
-      message.type === "app" ||
-      message.type === "editorOpen" ||
-      message.type === "editorQuery" ||
-      message.type === "editorSubscribe" ||
-      message.type === "editorUpdateSub" ||
-      message.type === "editorUnsubscribe" ||
-      message.type === "editorCommand" ||
-      message.type === "editorHistory"
-    ) {
+  async request(message: Exclude<Request, SearchCancelRequest>, options: RequestOptions = {}): Promise<Response> {
+    if (message.type === "app" || message.type === "editor" || message.type === "search") {
       return this.#sendMultiplexed(message, undefined, options.timeoutMs ?? 15_000);
     }
     if (this.#socket.destroyed || this.#pendingControl !== undefined) {
@@ -145,6 +136,17 @@ export class DaemonConnection {
     }
   }
 
+  /** Cancels an in-flight multiplexed search both locally and on the daemon. */
+  cancelSearch(id: string): void {
+    const active = this.#pending.get(id);
+    if (active !== undefined) {
+      clearTimeout(active.timer);
+      this.#pending.delete(id);
+      active.deferred.resolve({ type: "searchResult", id, result: { status: "unavailable" } });
+    }
+    sendSafe(this.#socket, { type: "searchCancel", id } satisfies SearchCancelRequest);
+  }
+
   async requestStream(
     message: AppRequest,
     onChunk: (chunk: AppChunkResponse) => void,
@@ -154,30 +156,30 @@ export class DaemonConnection {
   }
 
   async #sendMultiplexed(
-    message: AppRequest | EditorRequest,
+    message: AppRequest | EditorRequest | SearchWireRequest,
     onChunk: ((chunk: AppChunkResponse) => void) | undefined,
     timeoutMs: number,
   ): Promise<Response> {
-    if (this.#socket.destroyed || this.#pendingApp.has(message.id)) {
+    if (this.#socket.destroyed || this.#pending.has(message.id)) {
       throw new Error("The workspace daemon is unavailable");
     }
     const deferred = Promise.withResolvers<Response>();
     const timer = setTimeout(() => {
-      const active = this.#pendingApp.get(message.id);
+      const active = this.#pending.get(message.id);
       if (active !== undefined) {
-        this.#pendingApp.delete(message.id);
-        active.deferred.reject(new Error("App request timed out"));
+        this.#pending.delete(message.id);
+        active.deferred.reject(new Error("Daemon request timed out"));
       }
     }, timeoutMs);
-    this.#pendingApp.set(message.id, { deferred, onChunk, timer });
+    this.#pending.set(message.id, { deferred, onChunk, timer });
     try {
       send(this.#socket, message);
       return await deferred.promise;
     } catch (error) {
-      const active = this.#pendingApp.get(message.id);
+      const active = this.#pending.get(message.id);
       if (active !== undefined) {
         clearTimeout(active.timer);
-        this.#pendingApp.delete(message.id);
+        this.#pending.delete(message.id);
       }
       throw error;
     }
@@ -193,8 +195,9 @@ export class DaemonConnection {
     return () => this.#editorUpdateListeners.delete(listener);
   }
 
-  onDisconnect(listener: () => void): void {
-    this.#socket.once("close", listener);
+  onDisconnect(listener: () => void): () => void {
+    this.#disconnectListeners.add(listener);
+    return () => this.#disconnectListeners.delete(listener);
   }
 
   get destroyed(): boolean {

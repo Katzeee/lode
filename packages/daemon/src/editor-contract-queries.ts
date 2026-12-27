@@ -46,7 +46,6 @@ export type EditorQuery =
       useViewItems?: boolean;
       accountId?: string;
       isTrashRoot?: boolean;
-      closing?: boolean;
       inSearchExpression?: boolean;
       rootTupleMode?: "all" | "only" | "exclude";
       defaultCollapseTopLevel?: boolean;

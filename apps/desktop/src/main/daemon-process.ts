@@ -2,7 +2,6 @@
 
 import { join } from "node:path";
 import { app } from "electron";
-import { resolveProfile } from "@lode/daemon/profile";
 import { DAEMON_BUILD, type List, type Mount, type Response } from "@lode/daemon/protocol";
 import {
   DEFAULT_DESKTOP_IDLE_MS,
@@ -24,10 +23,6 @@ function desktopDaemonOptions(): EnsureDaemonOptions {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     }),
   };
-}
-
-export function daemonProfile(): string {
-  return resolveProfile(app.getPath("userData"));
 }
 
 export async function ensureDaemon(): Promise<string> {

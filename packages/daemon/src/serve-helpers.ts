@@ -1,9 +1,9 @@
-// Purpose: Manages event subscriptions, echo-filtered event broadcasting, and read-only query socket completion.
+// Purpose: Manages event subscriptions and echo-filtered daemon event broadcasting.
 
 import type { Socket } from "node:net";
 import type { DocId } from "@lode/core/client";
-import { send } from "./framing.ts";
-import type { DaemonEvent, Response } from "./protocol.ts";
+import { sendSafe } from "./framing.ts";
+import type { DaemonEvent } from "./protocol.ts";
 
 export type SubscriberState = {
   filter: Set<DocId> | "all";
@@ -30,13 +30,8 @@ export function broadcastDaemonEvent(subscribers: SubscriberMap, event: DaemonEv
     const matches =
       state.filter === "all" ||
       (event.kind === "workspaceChanged" ? state.filter.has(event.workspace) : state.filter.has(event.workspace.id));
-    if (matches) {
-      try {
-        send(subscriber, { type: "event", event });
-      } catch {
-        subscriber.destroy();
-        subscribers.delete(subscriber);
-      }
+    if (matches && !sendSafe(subscriber, { type: "event", event })) {
+      subscribers.delete(subscriber);
     }
   }
 }
@@ -72,17 +67,6 @@ export function removeSubscriber(subscribers: SubscriberMap, socket: Socket, wor
     current.filter.delete(workspace);
     if (current.filter.size === 0) {
       subscribers.delete(socket);
-    }
-  }
-}
-
-export function finishQuery(socket: Socket, response: Response): void {
-  if (!socket.destroyed && socket.writable) {
-    try {
-      send(socket, response);
-      socket.end();
-    } catch {
-      socket.destroy();
     }
   }
 }

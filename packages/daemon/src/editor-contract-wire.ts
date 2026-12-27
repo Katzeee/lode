@@ -1,4 +1,4 @@
-// Purpose: Defines wire request, response, and notification frame types for the Kernel Editor API.
+// Purpose: Defines the unified wire request, response, and notification envelopes for the Kernel Editor API.
 
 import type { AppErrorPayload } from "@lode/app/contract";
 import type { DocId, SystemNodes, WorkspaceVersion } from "@lode/core/client";
@@ -8,77 +8,35 @@ import type { EditorQuery } from "./editor-contract-queries.ts";
 
 export type EditorHistoryAction = "undo" | "redo" | "beginUndoGroup" | "endUndoGroup";
 
-export type EditorOpenRequest = {
-  type: "editorOpen";
-  id: string;
-  workspace: DocId;
-  sessionId: string;
-};
+export type EditorOp =
+  | { op: "open"; workspace: DocId; sessionId: string }
+  | { op: "query"; workspace: DocId; query: EditorQuery }
+  | { op: "subscribe"; subId: string; workspace: DocId; query: EditorQuery; epoch?: number }
+  | { op: "updateSub"; subId: string; query: EditorQuery; epoch?: number }
+  | { op: "unsubscribe"; subId: string }
+  | {
+      op: "command";
+      requestId?: string;
+      sessionId: string;
+      workspace: DocId;
+      command: EditorCommand;
+      seq?: number;
+    }
+  | {
+      op: "history";
+      requestId?: string;
+      sessionId: string;
+      workspace: DocId;
+      action: EditorHistoryAction;
+      groupId?: string;
+    };
 
-export type EditorQueryRequest = {
-  type: "editorQuery";
-  id: string;
-  workspace: DocId;
-  query: EditorQuery;
-};
+export type EditorRequest = { type: "editor"; id: string } & EditorOp;
 
-export type EditorSubscribeRequest = {
-  type: "editorSubscribe";
-  id: string;
-  subId: string;
-  workspace: DocId;
-  query: EditorQuery;
-};
-
-export type EditorUpdateSubRequest = {
-  type: "editorUpdateSub";
-  id: string;
-  subId: string;
-  query: EditorQuery;
-};
-
-export type EditorUnsubscribeRequest = {
-  type: "editorUnsubscribe";
-  id: string;
-  subId: string;
-};
-
-export type EditorCommandRequest = {
-  type: "editorCommand";
-  id: string;
-  requestId?: string;
-  sessionId: string;
-  workspace: DocId;
-  command: EditorCommand;
-  seq?: number;
-};
-
-export type EditorHistoryRequest = {
-  type: "editorHistory";
-  id: string;
-  sessionId: string;
-  workspace: DocId;
-  action: EditorHistoryAction;
-  groupId?: string;
-};
-
-export type EditorRequest =
-  | EditorOpenRequest
-  | EditorQueryRequest
-  | EditorSubscribeRequest
-  | EditorUpdateSubRequest
-  | EditorUnsubscribeRequest
-  | EditorCommandRequest
-  | EditorHistoryRequest;
-
-export type EditorOpenedResponse = {
-  type: "editorOpened";
-  id: string;
+export type EditorOpenData = Readonly<{
   workspace: Readonly<{ id: DocId; directory: string }>;
   system: SystemNodes;
-  version: WorkspaceVersion;
-  undoState: UndoStateSummary;
-};
+}>;
 
 export type EditorResultResponse =
   | {
@@ -86,8 +44,9 @@ export type EditorResultResponse =
       id: string;
       ok: true;
       data: unknown;
-      version: WorkspaceVersion;
-      undoState: UndoStateSummary;
+      version?: WorkspaceVersion;
+      undoState?: UndoStateSummary;
+      rev?: number;
       seq?: number;
     }
   | {
@@ -98,44 +57,18 @@ export type EditorResultResponse =
       seq?: number;
     };
 
-export type EditorSubscribedResponse =
-  | {
-      type: "editorSubscribed";
-      id: string;
-      subId: string;
-      ok: true;
-      data: unknown;
-      version: WorkspaceVersion;
-      undoState: UndoStateSummary;
-    }
-  | {
-      type: "editorSubscribed";
-      id: string;
-      subId: string;
-      ok: false;
-      error: AppErrorPayload;
-    };
-
-export type EditorUnsubscribedResponse = {
-  type: "editorUnsubscribed";
-  id: string;
-  subId: string;
-};
-
 export type EditorUpdateNotification = {
   type: "editorUpdate";
   subId: string;
+  subEpoch: number;
   workspace: DocId;
-  patch: EditorPatch;
+  rev: number;
+  patch?: EditorPatch;
+  error?: AppErrorPayload;
   version: WorkspaceVersion;
   undoState: UndoStateSummary;
   sourceSessionId?: string;
   sourceSeq?: number;
 };
 
-export type EditorResponse =
-  | EditorOpenedResponse
-  | EditorResultResponse
-  | EditorSubscribedResponse
-  | EditorUnsubscribedResponse
-  | EditorUpdateNotification;
+export type EditorResponse = EditorResultResponse | EditorUpdateNotification;

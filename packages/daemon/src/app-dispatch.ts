@@ -13,8 +13,8 @@ import {
   type QueryPort,
 } from "@lode/app";
 import type { WorkspaceVersion } from "@lode/core";
-import { send } from "./framing.ts";
-import type { AppChunkResponse, AppRequest, Response } from "./protocol.ts";
+import { sendSafe } from "./framing.ts";
+import type { AppChunkResponse, AppRequest } from "./protocol.ts";
 import type { HostedWorkspace, WorkspaceHost } from "./workspace-host.ts";
 
 const APP_SEARCH_WAIT_MS = 10_000;
@@ -146,14 +146,4 @@ function extractStreamItems(
     }
   }
   return { items: value, meta };
-}
-
-function sendSafe(socket: Socket, response: Response): void {
-  if (!socket.destroyed && socket.writable) {
-    try {
-      send(socket, response);
-    } catch {
-      socket.destroy();
-    }
-  }
 }

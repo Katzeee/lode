@@ -1,15 +1,7 @@
 // Purpose: Defines the renderer's thin daemon Editor API bridge, recovery, clipboard, and window operations with zero local snapshot access.
 
 import type { DocId } from "@lode/core/client";
-import type {
-  EditorCommandRequest,
-  EditorHistoryRequest,
-  EditorOpenedResponse,
-  EditorQuery,
-  EditorResultResponse,
-  EditorSubscribedResponse,
-  EditorUpdateNotification,
-} from "@lode/daemon/editor-contract";
+import type { EditorOp, EditorResultResponse, EditorUpdateNotification } from "@lode/daemon/editor-contract";
 import type { MountedWorkspace, SearchRequest, SearchResult } from "@lode/daemon/protocol";
 
 export type WorkspaceAction = "create-default" | "create-in" | "open";
@@ -23,13 +15,7 @@ export type ExportSnapshotResult = Readonly<{ saved: true; path: string }> | Rea
 
 export type EditorTransport = {
   connect(): Promise<void>;
-  open(workspace: DocId, sessionId: string): Promise<EditorOpenedResponse>;
-  query(workspace: DocId, query: EditorQuery): Promise<EditorResultResponse>;
-  subscribe(workspace: DocId, subId: string, query: EditorQuery): Promise<EditorSubscribedResponse>;
-  updateSub(subId: string, query: EditorQuery): Promise<EditorSubscribedResponse>;
-  unsubscribe(subId: string): Promise<void>;
-  command(request: Omit<EditorCommandRequest, "type" | "id">): Promise<EditorResultResponse>;
-  history(request: Omit<EditorHistoryRequest, "type" | "id">): Promise<EditorResultResponse>;
+  invoke(op: EditorOp): Promise<EditorResultResponse>;
   search(workspace: DocId, id: string, request: SearchRequest): Promise<SearchResult>;
   cancelSearch(id: string): void;
   onUpdate(listener: (update: EditorUpdateNotification) => void): () => void;

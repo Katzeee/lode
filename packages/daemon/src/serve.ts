@@ -9,7 +9,8 @@ import type { EditorConnectionState } from "./editor-subscriptions.ts";
 import { daemonEndpoint } from "./endpoint.ts";
 import { lockProfile } from "./lock.ts";
 import { DAEMON_BUILD } from "./protocol.ts";
-import { attachClientConnection, type FlushEditorSubscribers } from "./serve-connection.ts";
+import type { Authority } from "./replica.ts";
+import { attachClientConnection } from "./serve-connection.ts";
 import { broadcastDaemonEvent, type SubscriberMap } from "./serve-helpers.ts";
 import { WorkspaceHost } from "./workspace-host.ts";
 
@@ -34,30 +35,22 @@ export async function serve(profile: string, options: ServeOptions = {}): Promis
       rmSync(endpoint, { force: true });
     }
     const subscribers: SubscriberMap = new Map();
-    const editorConnections = new Set<EditorConnectionState>();
-    const flushEditorSubscribers: FlushEditorSubscribers = (
-      workspace,
-      version,
-      undoState,
-      sourceSessionId,
-      sourceSeq,
-    ) => {
-      for (const connection of editorConnections) {
-        connection.flushDirty(workspace, version, undoState, sourceSessionId, sourceSeq);
-      }
-    };
+    const editorConnections = new Set<EditorConnectionState<Authority>>();
     const host = new WorkspaceHost(
       profile,
       options.searchWorkerFile ?? new URL("./search-worker.ts", import.meta.url),
       (event) => {
         if (event.kind === "workspaceChanged" && event.undoState !== undefined) {
-          flushEditorSubscribers(
-            event.workspace,
-            event.version,
-            event.undoState,
-            event.sourceSessionId,
-            event.sourceSeq,
-          );
+          for (const connection of editorConnections) {
+            connection.flushDirty(
+              event.workspace,
+              event.version,
+              event.rev,
+              event.undoState,
+              event.sourceSessionId,
+              event.sourceSeq,
+            );
+          }
         }
         broadcastDaemonEvent(subscribers, event);
       },
@@ -71,7 +64,6 @@ export async function serve(profile: string, options: ServeOptions = {}): Promis
         host,
         subscribers,
         editorConnections,
-        flushEditorSubscribers,
         idleMs: options.idleMs ?? 30_000,
         drainTimeoutMs: options.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS,
         build: options.build ?? DAEMON_BUILD,
@@ -92,8 +84,7 @@ type ListenConfig = Readonly<{
   ticket: string;
   host: WorkspaceHost;
   subscribers: SubscriberMap;
-  editorConnections: Set<EditorConnectionState>;
-  flushEditorSubscribers: FlushEditorSubscribers;
+  editorConnections: Set<EditorConnectionState<Authority>>;
   idleMs: number;
   drainTimeoutMs: number;
   build: string;
@@ -108,7 +99,6 @@ async function listen(config: ListenConfig): Promise<void> {
     host,
     subscribers,
     editorConnections,
-    flushEditorSubscribers,
     idleMs,
     drainTimeoutMs,
     build,
@@ -127,7 +117,7 @@ async function listen(config: ListenConfig): Promise<void> {
     }
     stopping = true;
     clearTimeout(timer);
-    // Stop accepting new connections immediately, drain in-flight App requests, then close client sockets.
+    // Stop accepting new connections immediately, drain in-flight requests, then close client sockets.
     const closed = new Promise<void>((resolve, reject) => {
       server.close((error) => (error === undefined ? resolve() : reject(error)));
     });
@@ -171,7 +161,6 @@ async function listen(config: ListenConfig): Promise<void> {
       host,
       subscribers,
       editorConnections,
-      flushEditorSubscribers,
       sockets,
       inFlight,
       isStopping: () => stopping,

@@ -3,18 +3,10 @@
 import { join } from "node:path";
 import { DatabaseSync, type SQLOutputValue } from "node:sqlite";
 import { deserialize } from "node:v8";
-import {
-  Workspace,
-  type DocId,
-  type PeerHistories,
-  type WorkspaceSnapshot,
-  type WorkspaceUpdate,
-  type WorkspaceVersion,
-} from "@lode/core";
+import type { DocId, PeerHistories, WorkspaceSnapshot, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
 
 export const schemaVersion = 3;
 export const databasePath = (directory: string): string => join(directory, "store.sqlite");
-const verifierPeer = 0xffff_ffff_ffff_fffen;
 
 export type StoredSnapshot = {
   readonly generation: number;
@@ -74,33 +66,6 @@ export function readUpdates(db: DatabaseSync, id: DocId): WorkspaceUpdate[] {
       update: blob(row.bytes),
       histories: JSON.parse(String(row.histories)) as PeerHistories,
     }));
-}
-
-/**
- * Verifies SQLite integrity, snapshot metadata, and stored CRDT frames strictly read-only so
- * opening a corrupted workspace never modifies or truncates store.sqlite.
- */
-export function verifyStoredWorkspace(directory: string): StoredSnapshot {
-  const db = new DatabaseSync(databasePath(directory), { readOnly: true, timeout: 1000 });
-  try {
-    const checks = db.prepare("PRAGMA quick_check").all();
-    if (checks.length !== 1 || checks[0]?.quick_check !== "ok") {
-      throw new Error("Workspace database failed integrity check");
-    }
-    const stored = readSnapshot(db);
-    const updates = readUpdates(db, stored.version.id);
-    const replica = Workspace.open(stored.snapshot, verifierPeer);
-    try {
-      for (const frame of updates) {
-        replica.importUpdates(frame);
-      }
-    } finally {
-      replica.close();
-    }
-    return stored;
-  } finally {
-    db.close();
-  }
 }
 
 export function readSnapshot(db: DatabaseSync): StoredSnapshot {

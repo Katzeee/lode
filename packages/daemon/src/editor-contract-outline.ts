@@ -66,10 +66,6 @@ export type EditorOutlineTreeRow = Readonly<{
   siblingIndex: number;
   siblingCount: number;
   grandparent: NodeAddress | undefined;
-  previousSibling: OutlineRow | undefined;
-  previousSiblingPathKey: string | undefined;
-  previousSiblingExpanded: boolean | undefined;
-  nextSibling: OutlineRow | undefined;
   hasVisibleChildren: boolean;
   isHorizontalTuple: boolean;
   showsChildInput: boolean;
@@ -105,6 +101,7 @@ export type EditorOutlineTreePatch =
         canExpand: boolean;
         nodeView?: EffectiveNodeView;
         viewItems?: NodeViewItems;
+        searchList?: Readonly<{ primarySupertag?: NodeId; parentPathKey: string }>;
       }>[];
       hideMetaByParentPath?: Readonly<Record<string, EditorParentHideMeta>>;
     }>;

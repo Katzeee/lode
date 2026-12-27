@@ -145,3 +145,47 @@ test("applyEditorPatch merges partial rowsPatch and replaces full patches cleanl
     harness.close();
   }
 });
+
+test("EditorSubscriptionStore deduplicates identical queries and fences stale subEpoch/rev updates", async () => {
+  const harness = createTestEditorWorkspace("SubDedupTest");
+  try {
+    const { workspace, editor, transport, flush } = harness;
+    const a = workspace.execute(create, workspace.system.home)!;
+    workspace.execute(editText, a, [{ insert: "First" }]);
+
+    // Two consumers subscribing to the identical query (even with different object property order) share ONE daemon sub.
+    const h1 = editor.createQuerySubscription({ kind: "nodeHeader", node: a });
+    const h2 = editor.createQuerySubscription({ node: a, kind: "nodeHeader" });
+    await new Promise((r) => setTimeout(r, 10));
+    strictEqual(editor.activeSubscriptionCount, 1);
+    strictEqual(transport.activeSubCount(), 1);
+    strictEqual(plainText(h1.getSnapshot()!.header.name), "First");
+    strictEqual(plainText(h2.getSnapshot()!.header.name), "First");
+
+    // Stale subEpoch update is ignored without clobbering current snapshot.
+    editor.handleUpdate({
+      type: "editorUpdate",
+      subId: `${workspace.id}:sub:1`,
+      subEpoch: 999,
+      workspace: workspace.id,
+      rev: 999,
+      patch: {
+        kind: "full",
+        data: { header: { ...h1.getSnapshot()!.header, name: [{ text: "Stale" }] }, stableId: a },
+      },
+      version: workspace.version(),
+      undoState: { canUndo: false, canRedo: false },
+    });
+    strictEqual(plainText(h1.getSnapshot()!.header.name), "First");
+
+    // Releasing one handle keeps the shared daemon subscription alive; releasing both unsubscribes after grace tick.
+    h1.dispose();
+    await flush();
+    strictEqual(transport.activeSubCount(), 1);
+    h2.dispose();
+    await new Promise((r) => setTimeout(r, 15));
+    strictEqual(transport.activeSubCount(), 0);
+  } finally {
+    harness.close();
+  }
+});

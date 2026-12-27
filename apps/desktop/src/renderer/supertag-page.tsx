@@ -209,6 +209,7 @@ export function SupertagPage({
             banner={banner}
             breadcrumbs={breadcrumbs}
             closing={closing}
+            header={pageData?.header}
             headerTarget={headerTarget}
             onHistory={onHistory}
             onOpenNode={onOpenNode}

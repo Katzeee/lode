@@ -6,7 +6,7 @@ import { clearSelection, hasSelection, parentPathPrefix } from "./outline-select
 import type { PaneNavigationModel } from "./pane-navigation.ts";
 import type { PaneVimAdapterEnv } from "./vim-pane-ops.ts";
 import { capturePaneFocusAnchor, resolvePaneFocusRecovery, resolvePaneTrack } from "./vim-pane-track.ts";
-import { pathKeyOf, plainText, runsTextLength, type TreeRow } from "./workspace-helpers.ts";
+import { pathKeyOf, type TreeRow } from "./workspace-helpers.ts";
 
 function ancestorChainForRow(model: PaneNavigationModel, paneRoot: NodeAddress, row: TreeRow): NodeAddress[] {
   const chain: NodeAddress[] = [paneRoot];
@@ -132,11 +132,7 @@ export function runPaneJoinRows(
       kind: "vimJoinRows",
       primary: { parent: primary.line.parent, node: primary.line.node },
       primaryExpanded: primary.expanded,
-      primaryNameLen: runsTextLength(primary.line.name),
-      mergeNext: rows.slice(1).map((nextRow) => ({
-        node: nextRow.line.node,
-        textLen: plainText(nextRow.line.name).length,
-      })),
+      mergeNext: rows.slice(1).map((nextRow) => nextRow.line.node),
     })
     .then((joinCaret) => {
       if (joinCaret === undefined) {

@@ -1,4 +1,4 @@
-// Purpose: Merges client updates and App API executions into one authoritative hot replica with durable idempotency and drainable close.
+// Purpose: Executes App API and Kernel Editor requests against one authoritative hot replica with durable idempotency and drainable close.
 
 import { LodeAppError } from "@lode/app/contract";
 import {
@@ -21,6 +21,7 @@ import { authorityPeer, authorityPeerKey, openAuthorityReplica } from "./replica
 
 export type CommitNotification = Readonly<{
   version: WorkspaceVersion;
+  rev: number;
   undoState: UndoStateSummary;
   sourceSessionId?: string;
   sourceSeq?: number;
@@ -45,6 +46,7 @@ export class Authority {
   readonly #reloadListeners = new Set<() => void>();
   #writeChain: Promise<void> = Promise.resolve();
   #closing = false;
+  #rev = 0;
   #maintenance: NodeJS.Immediate | undefined;
 
   constructor(
@@ -84,6 +86,10 @@ export class Authority {
     return this.#replica.version();
   }
 
+  get rev(): number {
+    return this.#rev;
+  }
+
   undoState(): UndoStateSummary {
     return { canUndo: this.#replica.canUndo(), canRedo: this.#replica.canRedo() };
   }
@@ -112,7 +118,7 @@ export class Authority {
    * Serializes mutating calls, persists updates + idempotency atomically in `store.sqlite` before ack,
    * rejects conflicting `requestId` reuse, and drains cleanly before shutdown.
    */
-  executeApp<T>(request: ExecuteAppRequest<T>): Promise<{ result: T; version: WorkspaceVersion }> {
+  executeApp<T>(request: ExecuteAppRequest<T>): Promise<{ result: T; version: WorkspaceVersion; rev: number }> {
     if (this.#closing) {
       return Promise.reject(new LodeAppError("CONFLICT", "Workspace authority is closing"));
     }
@@ -133,10 +139,10 @@ export class Authority {
     mutating,
     dryRun,
     run,
-  }: ExecuteAppRequest<T>): Promise<{ result: T; version: WorkspaceVersion }> {
+  }: ExecuteAppRequest<T>): Promise<{ result: T; version: WorkspaceVersion; rev: number }> {
     if (!mutating || dryRun) {
       const result = await run(this.#replica);
-      return { result, version: this.#replica.version() };
+      return { result, version: this.#replica.version(), rev: this.#rev };
     }
     const previous = this.#writeChain;
     const gate = Promise.withResolvers<void>();
@@ -156,7 +162,7 @@ export class Authority {
               { hint: "Use a fresh --request-id when changing method or parameters." },
             );
           }
-          return { result: stored.result as T, version: stored.version };
+          return { result: stored.result as T, version: stored.version, rev: this.#rev };
         }
       }
       this.#assertOwnership();
@@ -188,12 +194,19 @@ export class Authority {
         throw error;
       }
       if (committed) {
-        this.#onCommit({ version: after, undoState: this.undoState(), sourceSessionId: sessionId, sourceSeq });
+        this.#rev += 1;
+        this.#onCommit({
+          version: after,
+          rev: this.#rev,
+          undoState: this.undoState(),
+          sourceSessionId: sessionId,
+          sourceSeq,
+        });
         if (!this.#closing) {
           this.#maintenance ??= setImmediate(() => this.#maintain());
         }
       }
-      return { result, version: after };
+      return { result, version: after, rev: this.#rev };
     } finally {
       gate.resolve();
     }
@@ -253,9 +266,11 @@ export class Authority {
       // Ignore close failure when replacing a damaged in-memory replica from durable storage.
     }
     this.#replica = this.#load();
+    this.#rev += 1;
     for (const listener of this.#reloadListeners) {
       listener();
     }
+    this.#onCommit({ version: this.version(), rev: this.#rev, undoState: this.undoState() });
   }
 
   #maintain(): void {

@@ -3,35 +3,27 @@
 import type { AppErrorPayload, AppMethod, AppMethodMap } from "@lode/app/contract";
 import type { DocId, NodeAddress, RankedSearchEntry, SearchEntry, WorkspaceVersion } from "@lode/core/client";
 import daemonPackage from "../package.json" with { type: "json" };
-import type { EditorRequest, EditorResponse, EditorUpdateNotification, UndoStateSummary } from "./editor-contract.ts";
+import type { EditorRequest, EditorResponse, UndoStateSummary } from "./editor-contract.ts";
 
 export type {
   EditorCommand,
   EditorCommandKind,
-  EditorCommandRequest,
   EditorCommandResultMap,
   EditorHistoryAction,
-  EditorHistoryRequest,
-  EditorOpenedResponse,
-  EditorOpenRequest,
+  EditorOp,
+  EditorOpenData,
   EditorPatch,
   EditorQuery,
   EditorQueryKind,
-  EditorQueryRequest,
   EditorQueryResultMap,
   EditorRequest,
   EditorResponse,
   EditorResultResponse,
-  EditorSubscribedResponse,
-  EditorSubscribeRequest,
-  EditorUnsubscribedResponse,
-  EditorUnsubscribeRequest,
   EditorUpdateNotification,
-  EditorUpdateSubRequest,
   UndoStateSummary,
 } from "./editor-contract.ts";
 
-export const protocolVersion = 5;
+export const protocolVersion = 6;
 export const DAEMON_BUILD = `${daemonPackage.version}-p${protocolVersion}`;
 
 export type ClientRole = "automation" | "interactive";
@@ -83,12 +75,20 @@ export type SearchQuery = {
 export type SearchRequest = SearchQuery & { minVersion?: WorkspaceVersion };
 export type Query = SearchRequest & { workspace: DocId };
 
+export type SearchWireRequest = {
+  type: "search";
+  id: string;
+  workspace: DocId;
+  request: SearchRequest;
+};
+export type SearchCancelRequest = { type: "searchCancel"; id: string };
+
 export type SearchResult =
   | { status: "ready"; kind: "nodes"; version: WorkspaceVersion; entries: RankedSearchEntry[] }
   | { status: "ready"; kind: "tags"; version: WorkspaceVersion; entries: SearchEntry[]; canCreate: boolean }
   | { status: "ready"; kind: "mentions"; version: WorkspaceVersion; entries: SearchEntry[]; canCreate: boolean }
   | { status: "rebuilding" | "notCaughtUp" | "unavailable" };
-export type SearchResponse = { type: "searchResult"; result: SearchResult };
+export type SearchResponse = { type: "searchResult"; id: string; result: SearchResult };
 
 export type AppRequest<M extends AppMethod = AppMethod> = {
   type: "app";
@@ -140,6 +140,7 @@ export type DaemonEvent =
       kind: "workspaceChanged";
       workspace: DocId;
       version: WorkspaceVersion;
+      rev: number;
       undoState?: UndoStateSummary;
       sourceSessionId?: string;
       sourceSeq?: number;
@@ -149,7 +150,16 @@ export type DaemonEvent =
 export type EventNotification = { type: "event"; event: DaemonEvent };
 
 export type Request =
-  Mount | List | Query | Handshake | Shutdown | AppRequest | EditorRequest | SubscribeRequest | UnsubscribeRequest;
+  | Mount
+  | List
+  | Handshake
+  | Shutdown
+  | AppRequest
+  | EditorRequest
+  | SearchWireRequest
+  | SearchCancelRequest
+  | SubscribeRequest
+  | UnsubscribeRequest;
 
 export type Response =
   | SearchResponse
@@ -164,5 +174,3 @@ export type Response =
   | { type: "mounted"; workspace: MountedWorkspace }
   | { type: "workspaces"; workspaces: MountedWorkspace[] }
   | { type: "error"; message: string };
-
-export type { EditorUpdateNotification as DaemonEditorUpdate };

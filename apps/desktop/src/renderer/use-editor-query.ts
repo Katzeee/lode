@@ -1,16 +1,15 @@
-// Purpose: Bridges Kernel Editor API subscriptions into React useSyncExternalStore hooks with flicker-free in-place query updates.
+// Purpose: Bridges Kernel Editor API subscriptions into React useSyncExternalStore hooks with pure render semantics and per-node sync ticks.
 
-import { useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import type { EditorQuery, EditorQueryResultMap } from "@lode/daemon/editor-contract";
 import { stableQueryKey, type EditorWorkspace, type QuerySubscriptionHandle } from "./editor-workspace.ts";
 
-const NOOP_SUBSCRIBE = () => () => {};
-const UNDEFINED_SNAPSHOT = () => undefined;
+export const NOOP_SUBSCRIBE = () => () => {};
 
 /**
- * Subscribes a React component to one typed Kernel Editor query. When `query` parameters change
- * (e.g. expanding an outline row), the subscription updates in place and retains the previous
- * snapshot during the ~1ms daemon round-trip so rows and focus never unmount or flash.
+ * Subscribes a React component to one typed Kernel Editor query with zero render-phase side effects.
+ * Identical queries are ref-count deduplicated by `EditorSubscriptionStore`; changing parameters
+ * updates in place and retains the previous snapshot during the ~1ms daemon round-trip.
  */
 export function useEditorQuery<Q extends EditorQuery>(
   workspace: EditorWorkspace | undefined,
@@ -24,41 +23,64 @@ export function useEditorQuery<Q extends EditorQuery>(
     workspace: EditorWorkspace | undefined;
     kind: Q["kind"] | undefined;
     handle: QuerySubscriptionHandle<EditorQueryResultMap[Q["kind"]]> | undefined;
-  }>({ workspace: undefined, kind: undefined, handle: undefined });
+    stopHandle: (() => void) | undefined;
+  }>({ workspace: undefined, kind: undefined, handle: undefined, stopHandle: undefined });
 
-  const kind = query?.kind;
-  const needsNewHandle =
-    workspace !== stateRef.current.workspace || kind !== stateRef.current.kind || query === undefined;
-
-  if (needsNewHandle) {
-    stateRef.current.handle?.dispose();
-    stateRef.current = {
-      workspace,
-      kind,
-      handle: workspace !== undefined && query !== undefined ? workspace.createQuerySubscription(query) : undefined,
-    };
-  }
+  const listenersRef = useRef(new Set<() => void>());
+  const notify = useCallback(() => {
+    for (const listener of listenersRef.current) {
+      listener();
+    }
+  }, []);
 
   useEffect(() => {
-    if (queryKey !== undefined && queryRef.current !== undefined) {
-      stateRef.current.handle?.updateQuery(queryRef.current);
+    const current = stateRef.current;
+    const activeQuery = queryRef.current;
+    if (workspace === undefined || activeQuery === undefined || queryKey === undefined) {
+      current.stopHandle?.();
+      current.handle?.dispose();
+      stateRef.current = { workspace: undefined, kind: undefined, handle: undefined, stopHandle: undefined };
+      notify();
+      return;
     }
-  }, [queryKey]);
+    if (current.handle !== undefined && current.workspace === workspace && current.kind === activeQuery.kind) {
+      current.handle.updateQuery(activeQuery);
+      notify();
+      return;
+    }
+    current.stopHandle?.();
+    current.handle?.dispose();
+    const nextHandle = workspace.createQuerySubscription(activeQuery);
+    const stopHandle = nextHandle.subscribe(notify);
+    stateRef.current = { workspace, kind: activeQuery.kind, handle: nextHandle, stopHandle };
+    notify();
+  }, [workspace, queryKey, notify]);
 
   useEffect(
     () => () => {
+      stateRef.current.stopHandle?.();
       stateRef.current.handle?.dispose();
-      stateRef.current = { workspace: undefined, kind: undefined, handle: undefined };
+      stateRef.current = { workspace: undefined, kind: undefined, handle: undefined, stopHandle: undefined };
     },
     [],
   );
 
-  const handle = stateRef.current.handle;
-  return useSyncExternalStore(
-    handle?.subscribe ?? NOOP_SUBSCRIBE,
-    handle?.getSnapshot ?? UNDEFINED_SNAPSHOT,
-    handle?.getSnapshot ?? UNDEFINED_SNAPSHOT,
-  );
+  const subscribe = useCallback((listener: () => void) => {
+    listenersRef.current.add(listener);
+    return () => {
+      listenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const getSnapshot = useCallback((): EditorQueryResultMap[Q["kind"]] | undefined => {
+    const handleSnap = stateRef.current.handle?.getSnapshot();
+    if (handleSnap !== undefined) {
+      return handleSnap;
+    }
+    return workspace !== undefined && queryKey !== undefined ? workspace.peekQuerySnapshot<Q>(queryKey) : undefined;
+  }, [workspace, queryKey]);
+
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 
 /** Subscribes to live workspace revision ticks (used for `canUndo`/`canRedo` and focus reconciliation). */
@@ -68,4 +90,17 @@ export function useWorkspaceRevision(workspace: EditorWorkspace | undefined): nu
     workspace === undefined ? () => 0 : () => workspace.getRevision(),
     () => 0,
   );
+}
+
+/** Subscribes to per-node edit settle/rejection ticks so only the affected LineEditor reconciles. */
+export function useNodeEditSyncTick(workspace: EditorWorkspace | undefined, nodeKey: string): number {
+  const subscribe = useCallback(
+    (listener: () => void) => (workspace === undefined ? () => {} : workspace.subscribeNodeSync(nodeKey, listener)),
+    [workspace, nodeKey],
+  );
+  const getSnapshot = useCallback(
+    () => (workspace === undefined ? 0 : workspace.getNodeSyncTick(nodeKey)),
+    [workspace, nodeKey],
+  );
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }

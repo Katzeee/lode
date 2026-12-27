@@ -74,7 +74,8 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const isTuple = line.kind === "tuple";
   const isHorizontalTuple = row.isHorizontalTuple;
   const isVerticalTuple = isTuple && !isHorizontalTuple;
-  const { fieldDataType, journalDate, canInlineTag, doneState, availableOptional, hasCustomChildView } = rowState;
+  const { fieldDataType, journalDate, doneState, availableOptional, hasCustomChildView } = rowState;
+  const canInlineTag = !closing && rowState.canInlineTag;
   const canInlineMention = canInlineMentionOutlineRow(line, closing, isTrashRoot);
   const insideSearch = inSearchExpression;
   const rawName = plainText(line.name);

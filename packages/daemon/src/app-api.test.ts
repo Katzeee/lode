@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { Workspace, create, editText } from "@lode/core";
 import { databasePath } from "@lode/store/snapshot";
 import { DaemonConnection } from "./client.ts";
+import type { EditorOpenData } from "./editor-contract.ts";
 import { defaultDaemonSpawn } from "./node-spawn.ts";
 import { DAEMON_BUILD, protocolVersion, type DaemonEvent, type MountedWorkspace } from "./protocol.ts";
 import { DaemonVersionMismatchError, connectDaemon, ensureDaemon, probeDaemon, stopDaemon } from "./runtime.ts";
@@ -321,20 +322,23 @@ test(
       const ws: MountedWorkspace = mountedRes.workspace;
 
       const openedRes = await editorConn.request({
-        type: "editorOpen",
+        type: "editor",
+        op: "open",
         id: "open-1",
         workspace: ws.id,
         sessionId: "gui-1",
       });
-      ok(openedRes.type === "editorOpened");
+      ok(openedRes.type === "editorResult" && openedRes.ok);
+      const { system } = openedRes.data as EditorOpenData;
 
       const [guiAdd, cliAdd] = await Promise.all([
         editorConn.request({
-          type: "editorCommand",
+          type: "editor",
+          op: "command",
           id: "gui-1",
           sessionId: "gui-1",
           workspace: ws.id,
-          command: { kind: "createWithText", parent: openedRes.system.home, delta: [{ insert: "From Desktop" }] },
+          command: { kind: "createWithText", parent: system.home, delta: [{ insert: "From Desktop" }] },
         }),
         appConn.request({
           type: "app",
@@ -348,10 +352,11 @@ test(
       ok(cliAdd.type === "appResult" && cliAdd.ok);
 
       const editorOutline = await editorConn.request({
-        type: "editorQuery",
+        type: "editor",
+        op: "query",
         id: "q-1",
         workspace: ws.id,
-        query: { kind: "outline", node: openedRes.system.home },
+        query: { kind: "outline", node: system.home },
       });
       ok(editorOutline.type === "editorResult" && editorOutline.ok);
       const desktopNames = (editorOutline.data as { outline: { rows: { name: { text: string }[] }[] } }).outline.rows

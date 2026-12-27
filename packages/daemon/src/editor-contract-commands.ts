@@ -61,7 +61,7 @@ export type EditorCommand =
       hostKey?: string;
     }>
   // Outline CRUD & structure
-  | Readonly<{ kind: "create"; parent: NodeAddress; position?: number }>
+  | Readonly<{ kind: "create"; parent: NodeAddress; position?: number; tag?: NodeId }>
   | Readonly<{ kind: "createWithText"; parent: NodeAddress; delta: readonly TextDelta[]; position?: number }>
   | Readonly<{
       kind: "outlineEnter";
@@ -94,13 +94,11 @@ export type EditorCommand =
       parent: NodeAddress;
       delta?: readonly TextDelta[];
       tag?: NodeId;
-      isSearch?: boolean;
     }>
   | Readonly<{
       kind: "vimChangeRows";
       primary: OccurrenceAddress;
       deleteRest: readonly OccurrenceAddress[];
-      clearLen: number;
       replacement?: string;
     }>
   | Readonly<{
@@ -142,8 +140,7 @@ export type EditorCommand =
       kind: "vimJoinRows";
       primary: OccurrenceAddress;
       primaryExpanded: boolean;
-      primaryNameLen: number;
-      mergeNext: readonly Readonly<{ node: NodeAddress; textLen: number }>[];
+      mergeNext: readonly NodeAddress[];
     }>
   // Tags & roles
   | Readonly<{ kind: "addTag"; nodes: readonly NodeAddress[]; tag: NodeId }>
@@ -187,6 +184,7 @@ export type EditorCommand =
       initialValue?: string;
       todayIso?: string;
       position?: number;
+      configPatch?: FieldConfigPatch;
     }>
   | Readonly<{
       kind: "becomeTuple";
@@ -198,8 +196,21 @@ export type EditorCommand =
   | Readonly<{ kind: "replaceFieldValue"; tupleAddress: NodeAddress; value: NodeId }>
   | Readonly<{ kind: "addFieldValue"; tupleAddress: NodeAddress; value: NodeId }>
   | Readonly<{ kind: "pickFieldOption"; tupleAddress: NodeAddress; option: NodeId; mode: "replace" | "append" }>
+  | Readonly<{
+      kind: "createAndPickFieldOption";
+      tupleAddress: NodeAddress;
+      fieldAddress: NodeAddress;
+      name: string;
+      mode: "replace" | "append";
+    }>
+  | Readonly<{
+      kind: "setFieldDateValue";
+      tupleAddress: NodeAddress;
+      valueNode?: NodeAddress;
+      isoDate: string;
+    }>
   | Readonly<{ kind: "addOptionalField"; supertag: NodeAddress; field: NodeId }>
-  | Readonly<{ kind: "createOptionalField"; supertag: NodeAddress; name: string }>
+  | Readonly<{ kind: "createOptionalField"; supertag: NodeAddress; name: string; configPatch?: FieldConfigPatch }>
   | Readonly<{ kind: "removeOptionalField"; supertag: NodeAddress; field: NodeId }>
   | Readonly<{ kind: "moveFieldToOptional"; supertag: NodeAddress; tuple: NodeId }>
   | Readonly<{ kind: "promoteOptionalFieldToTemplate"; supertag: NodeAddress; tuple: NodeId }>
@@ -228,6 +239,7 @@ export type EditorCommand =
     }>
   | Readonly<{ kind: "convertToPlainNode"; node: NodeAddress }>
   | Readonly<{ kind: "ensureSearchExpression"; node: NodeAddress }>
+  | Readonly<{ kind: "createSearchExpressionChild"; node: NodeAddress }>
   | Readonly<{ kind: "setSearchExpression"; node: NodeAddress; clauses: readonly SearchClauseSpec[] }>
   | Readonly<{ kind: "appendSearchClause"; node: NodeAddress; clause: SearchClauseSpec }>
   | Readonly<{ kind: "setAlias"; host: NodeAddress; subject: NodeAddress; alias: string }>
@@ -240,6 +252,10 @@ export type EditorCommand =
   | Readonly<{ kind: "findOrCreateJournalPart"; date: string; granularity?: JournalGranularity }>
   | Readonly<{ kind: "findOrCreateAdjacentJournalPart"; address: NodeAddress; offset: -1 | 1 }>
   | Readonly<{ kind: "addJournalDefaultTag"; granularity: JournalGranularity; tag: NodeId }>
-  | Readonly<{ kind: "removeJournalDefaultTag"; granularity: JournalGranularity; tag: NodeId }>;
+  | Readonly<{ kind: "removeJournalDefaultTag"; granularity: JournalGranularity; tag: NodeId }>
+  | Readonly<{
+      kind: "setupJournalDefaultTags";
+      defaults: readonly Readonly<{ granularity: JournalGranularity; tagName: string }>[];
+    }>;
 
 export type EditorCommandKind = EditorCommand["kind"];
