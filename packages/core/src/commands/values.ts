@@ -22,7 +22,7 @@ import { canEnterReference, type ReferenceEntry } from "../operations/tag-guards
 import { replaceValue } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import { nodeForWrite, occurrenceForWrite, type OccurrenceAddress } from "./address.ts";
-import { setDateValue } from "./inline.ts";
+import { deleteText, setDateValue } from "./inline.ts";
 
 /**
  * Enters a reference to `target` into the empty value `at.node` of the field `at.parent`, pasted or
@@ -255,13 +255,13 @@ export function replaceTextFieldValue(
     if (mode === "date") {
       setDateValue(writer, first, text);
     } else {
-      writer.touch(first);
       const writable = writableName(graph, first);
       if (writable.length > 0) {
-        writable.delete(0, writable.length);
+        deleteText(writer, { host: first, start: 0, end: writable.length });
       }
       if (text !== "") {
-        writable.insert(0, text);
+        writer.touch(first);
+        writableName(graph, first).insert(0, text);
       }
     }
     syncDoneState(writer, tuple);

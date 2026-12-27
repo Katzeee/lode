@@ -1,5 +1,6 @@
 // Purpose: Declares the hierarchical CLI command specification for the Supertag (`tag`) command group.
 
+import { APP_VIEW_TYPES } from "@lode/client";
 import { FIELD_CONFIG_FLAGS, QUERY_CLAUSE_FLAGS } from "./spec-schema.ts";
 import { DRY_RUN_FLAG, type CliCommandSpec } from "./spec-types.ts";
 
@@ -187,7 +188,8 @@ export const TAG_COMMAND_SPEC: CliCommandSpec = {
             {
               name: "view",
               kind: "string",
-              argLabel: "<outline|table|list|cards>",
+              argLabel: `<${APP_VIEW_TYPES.join("|")}>`,
+              choices: APP_VIEW_TYPES,
               description: "View type for search tab (default: table)",
             },
             ...QUERY_CLAUSE_FLAGS,

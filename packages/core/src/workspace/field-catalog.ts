@@ -2,7 +2,7 @@
 
 import { nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
-import { lists, occurrences } from "../graph/occurrences.ts";
+import { occurrences } from "../graph/occurrences.ts";
 import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
@@ -57,11 +57,7 @@ function classifyLocalField(
   graph: Graph,
   field: NodeId,
 ): Readonly<{ scope: Exclude<FieldDefinitionScope, "published">; ownerTag?: NodeId; ownerTagName?: string }> {
-  const { schema } = graph.system;
   const owner = ownerOf(graph, field);
-  if (owner === schema && lists(graph, schema, field)) {
-    return { scope: "local" };
-  }
   if (owner !== undefined && isTupleType(graph, owner) && tupleDefinitionRead(graph, owner) === field) {
     const tupleOwner = ownerOf(graph, owner);
     if (tupleOwner !== undefined && isPresent(graph, tupleOwner) && !isInTrash(graph, tupleOwner)) {

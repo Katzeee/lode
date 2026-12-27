@@ -1,22 +1,26 @@
 // Purpose: Declares App API operation metadata for Supertag, Extends, template/optional field, done-mapping, and tab methods.
 
+import {
+  APP_FIELD_AUTO_INITS,
+  APP_FIELD_CARDINALITIES,
+  APP_FIELD_DATA_TYPES,
+  APP_FIELD_HIDE_RULES,
+  APP_VIEW_TYPES,
+} from "./contract-types.ts";
 import type { AppOperationSpec } from "./registry.ts";
 
 export const FIELD_CONFIG_SCHEMA = {
   type: "object",
   properties: {
-    dataType: {
-      type: "string",
-      enum: ["plain", "options", "instance", "checkbox", "date", "number", "integer", "url", "email"],
-    },
-    cardinality: { type: "string", enum: ["single", "list"] },
+    dataType: { type: "string", enum: [...APP_FIELD_DATA_TYPES] },
+    cardinality: { type: "string", enum: [...APP_FIELD_CARDINALITIES] },
     required: { type: "boolean" },
-    hideField: { type: "string", enum: ["never", "when-empty", "when-not-empty", "when-default", "always"] },
+    hideField: { type: "string", enum: [...APP_FIELD_HIDE_RULES] },
     autocollect: { type: "boolean" },
     sourceSupertag: { type: ["string", "null"] },
     minValue: { type: ["number", "null"] },
     maxValue: { type: ["number", "null"] },
-    autoInit: { type: "string", enum: ["none", "current-date", "ancestor-day-date"] },
+    autoInit: { type: "string", enum: [...APP_FIELD_AUTO_INITS] },
   },
 } as const;
 
@@ -161,7 +165,7 @@ export const APP_TAG_OPERATIONS = {
         name: { type: "string" },
         target: { type: "string" },
         clauses: { type: "array", items: { type: "object" } },
-        viewType: { type: "string", enum: ["outline", "table", "list", "cards"] },
+        viewType: { type: "string", enum: [...APP_VIEW_TYPES] },
       },
       required: ["tag", "kind"],
     },

@@ -1,5 +1,6 @@
 // Purpose: Declares shared schema/query flag sets and hierarchical CLI specs for Field and LiveSearch command groups.
 
+import { APP_FIELD_AUTO_INITS, APP_FIELD_DATA_TYPES, APP_FIELD_HIDE_RULES, APP_VIEW_TYPES } from "@lode/client";
 import {
   CURSOR_FLAG,
   DRY_RUN_FLAG,
@@ -22,7 +23,8 @@ export const FIELD_CONFIG_FLAGS: readonly CliFlagSpec[] = [
     name: "type",
     kind: "string",
     argLabel: "<type>",
-    description: "Data type: plain|options|instance|checkbox|date|number|integer|url|email",
+    choices: APP_FIELD_DATA_TYPES,
+    description: `Data type: ${APP_FIELD_DATA_TYPES.join("|")}`,
   },
   { name: "single", kind: "boolean", description: "Set cardinality to single value" },
   { name: "list", kind: "boolean", description: "Set cardinality to list (multi-value)" },
@@ -38,7 +40,8 @@ export const FIELD_CONFIG_FLAGS: readonly CliFlagSpec[] = [
     name: "hide",
     kind: "string",
     argLabel: "<rule>",
-    description: "Hide rule: never|when-empty|when-not-empty|when-default|always",
+    choices: APP_FIELD_HIDE_RULES,
+    description: `Hide rule: ${APP_FIELD_HIDE_RULES.join("|")}`,
   },
   { name: "autocollect", kind: "boolean", description: "Enable option auto-collection" },
   { name: "no-autocollect", kind: "boolean", description: "Disable option auto-collection" },
@@ -48,7 +51,8 @@ export const FIELD_CONFIG_FLAGS: readonly CliFlagSpec[] = [
     name: "auto-init",
     kind: "string",
     argLabel: "<mode>",
-    description: "Auto-init rule: none|current-date|ancestor-day-date",
+    choices: APP_FIELD_AUTO_INITS,
+    description: `Auto-init rule: ${APP_FIELD_AUTO_INITS.join("|")}`,
   },
 ];
 
@@ -264,7 +268,13 @@ export const QUERY_COMMAND_SPEC: CliCommandSpec = {
       flags: [
         TO_FLAG,
         POS_FLAG,
-        { name: "view", kind: "string", argLabel: "<outline|table|list|cards>", description: "Initial view type" },
+        {
+          name: "view",
+          kind: "string",
+          argLabel: `<${APP_VIEW_TYPES.join("|")}>`,
+          choices: APP_VIEW_TYPES,
+          description: "Initial view type",
+        },
         ...QUERY_CLAUSE_FLAGS,
         DRY_RUN_FLAG,
       ],

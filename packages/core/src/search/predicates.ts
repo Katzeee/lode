@@ -168,6 +168,47 @@ export function matchesFieldTuple(
   });
 }
 
+export function compareFieldValues(
+  graph: Graph,
+  candidateValues: readonly NodeAddress[],
+  direction: "lt" | "gt",
+  thresholdDate: string | undefined,
+  thresholdNum: number | undefined,
+  thresholdText: string,
+): boolean {
+  const lowered = thresholdText.trim().toLowerCase();
+  return candidateValues.some((candVal) => {
+    const candId = storedNode(candVal);
+    if (thresholdDate !== undefined) {
+      const candDate = extractComparableDate(graph, candId);
+      return candDate !== undefined && (direction === "lt" ? candDate < thresholdDate : candDate > thresholdDate);
+    }
+    if (thresholdNum !== undefined) {
+      const candNum = parseComparableNumber(nameString(graph, candId));
+      return candNum !== undefined && (direction === "lt" ? candNum < thresholdNum : candNum > thresholdNum);
+    }
+    const candText = nameString(graph, candId).trim().toLowerCase();
+    return direction === "lt" ? candText < lowered : candText > lowered;
+  });
+}
+
+/** Matches a plain text substring or `/pattern/i` regex against `candidateName`. */
+export function matchesTextQuery(candidateName: string, query: string): boolean {
+  const trimmed = query.trim();
+  if (trimmed === "") {
+    return false;
+  }
+  const regexMatch = /^\/(.+)\/(i?)$/.exec(trimmed);
+  if (regexMatch !== null) {
+    try {
+      return new RegExp(regexMatch[1]!, regexMatch[2]).test(candidateName);
+    } catch {
+      return false;
+    }
+  }
+  return candidateName.toLowerCase().includes(trimmed.toLowerCase());
+}
+
 /** Matches `LT` or `GT` comparison tuples over numeric, date, or text field values. */
 export function matchesComparisonTuple(
   graph: Graph,
@@ -190,24 +231,15 @@ export function matchesComparisonTuple(
   if (candidateValues.length === 0) {
     return false;
   }
-
-  const thresholdDate = extractComparableDate(graph, threshold);
-  const thresholdNum = parseComparableNumber(nameString(graph, threshold));
-  const thresholdText = nameString(graph, threshold).trim().toLowerCase();
-
-  return candidateValues.some((candVal) => {
-    const candId = storedNode(candVal);
-    if (thresholdDate !== undefined) {
-      const candDate = extractComparableDate(graph, candId);
-      return candDate !== undefined && (direction === "lt" ? candDate < thresholdDate : candDate > thresholdDate);
-    }
-    if (thresholdNum !== undefined) {
-      const candNum = parseComparableNumber(nameString(graph, candId));
-      return candNum !== undefined && (direction === "lt" ? candNum < thresholdNum : candNum > thresholdNum);
-    }
-    const candText = nameString(graph, candId).trim().toLowerCase();
-    return direction === "lt" ? candText < thresholdText : candText > thresholdText;
-  });
+  const thresholdText = nameString(graph, threshold);
+  return compareFieldValues(
+    graph,
+    candidateValues,
+    direction,
+    extractComparableDate(graph, threshold),
+    parseComparableNumber(thresholdText),
+    thresholdText,
+  );
 }
 
 /** True when `candidate` links to `target` via child reference, inline mention, or field value. */
@@ -232,7 +264,7 @@ export function nodeLinksTo(graph: Graph, candidate: NodeId, target: NodeId): bo
   return false;
 }
 
-function nonEmptyFieldValues(graph: Graph, tuple: NodeAddress): NodeAddress[] {
+export function nonEmptyFieldValues(graph: Graph, tuple: NodeAddress): NodeAddress[] {
   const values: NodeAddress[] = [];
   for (const child of childrenOf(graph, tuple)) {
     const resolved = resolveAddress(graph, child.node);
@@ -273,7 +305,7 @@ function isPureInlineDateNode(graph: Graph, node: NodeId): boolean {
   return dates.length > 0 && nameString(graph, node).replaceAll(ANCHOR, "").trim() === "";
 }
 
-function extractComparableDate(graph: Graph, node: NodeId): string | undefined {
+export function extractComparableDate(graph: Graph, node: NodeId): string | undefined {
   const dates = inlineDates(nameOf(graph, node));
   if (dates.length > 0) {
     return dates[0]!.split("/")[0];
@@ -282,7 +314,7 @@ function extractComparableDate(graph: Graph, node: NodeId): string | undefined {
   return ISO_DATE_PREFIX.test(text) ? text.slice(0, 10) : undefined;
 }
 
-function parseComparableNumber(text: string): number | undefined {
+export function parseComparableNumber(text: string): number | undefined {
   const trimmed = text.trim();
   if (trimmed === "" || !/^-?\s*\d[\d,._]*$/.test(trimmed)) {
     return undefined;

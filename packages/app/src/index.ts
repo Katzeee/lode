@@ -1,8 +1,7 @@
 // Purpose: Exports the transport-agnostic @lode/app use-case executor, dry-run planner, query port, and contract types.
 
 export * from "./contract.ts";
-export { dryRunAppMethod, type DryRunAppOptions } from "./dry-run.ts";
-export { executeAppMethod, type ExecuteAppOptions } from "./execute.ts";
+export { dryRunAppMethod, executeAppMethod, type DryRunAppOptions, type ExecuteAppOptions } from "./execute.ts";
 export type { QueryPort, QueryPortSearchRequest, QueryPortSearchResult } from "./ports.ts";
 export {
   normalizeJournalDate,

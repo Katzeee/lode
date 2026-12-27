@@ -18,9 +18,33 @@ export type ParsedCliArgs = Readonly<{
   flags: Readonly<Record<string, string | boolean | readonly string[]>>;
 }>;
 
-const GLOBAL_FLAG_MAP = new Map(GLOBAL_FLAGS.map((flag) => [flag.name, flag]));
+/** Collects every flag name across the command tree that consumes a following argument token. */
+function collectValueFlagNames(commands: readonly CliCommandSpec[]): ReadonlySet<string> {
+  const names = new Set<string>();
+  for (const flag of GLOBAL_FLAGS) {
+    if (flag.kind !== "boolean") {
+      names.add(flag.name);
+    }
+  }
+  const walk = (list: readonly CliCommandSpec[]) => {
+    for (const cmd of list) {
+      for (const flag of cmd.flags) {
+        if (flag.kind !== "boolean") {
+          names.add(flag.name);
+        }
+      }
+      if (cmd.subcommands !== undefined) {
+        walk(cmd.subcommands);
+      }
+    }
+  };
+  walk(commands);
+  return names;
+}
 
-/** Extracts leading command-path tokens while skipping global flags so flags may appear anywhere. */
+const VALUE_FLAG_NAMES = collectValueFlagNames(CLI_COMMANDS);
+
+/** Extracts leading command-path tokens while skipping any value-taking flags so flags may appear anywhere. */
 function detectCommandChain(argv: readonly string[]): readonly CliCommandSpec[] {
   const candidateTokens: string[] = [];
   let level: readonly CliCommandSpec[] | undefined = CLI_COMMANDS;
@@ -35,8 +59,7 @@ function detectCommandChain(argv: readonly string[]): readonly CliCommandSpec[] 
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const rawName = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
-      const globalSpec = GLOBAL_FLAG_MAP.get(rawName);
-      if (eq < 0 && globalSpec !== undefined && globalSpec.kind !== "boolean") {
+      if (eq < 0 && VALUE_FLAG_NAMES.has(rawName)) {
         i += 1;
       }
       continue;
@@ -110,6 +133,12 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     if (value === undefined) {
       throw new LodeAppError("INVALID_INPUT", `Missing value for flag --${rawName}`);
     }
+    if (!helpRequested && spec.choices !== undefined && !spec.choices.includes(value)) {
+      throw new LodeAppError(
+        "INVALID_INPUT",
+        `Invalid --${rawName} "${value}". Expected one of: ${spec.choices.join(", ")}.`,
+      );
+    }
     if (spec.kind === "repeatable") {
       const list = (flags[rawName] as string[] | undefined) ?? [];
       list.push(value);
@@ -174,20 +203,6 @@ export function parseFieldAssignments(entries: readonly string[]): Record<string
   return fields;
 }
 
-const VALID_DATA_TYPES = new Set<string>([
-  "plain",
-  "options",
-  "instance",
-  "checkbox",
-  "date",
-  "number",
-  "integer",
-  "url",
-  "email",
-]);
-const VALID_HIDE_RULES = new Set<string>(["never", "when-empty", "when-not-empty", "when-default", "always"]);
-const VALID_AUTO_INITS = new Set<string>(["none", "current-date", "ancestor-day-date"]);
-
 function parseNullableNumber(raw: string, flagName: string): number | null {
   if (raw.trim().toLowerCase() === "none") {
     return null;
@@ -218,26 +233,8 @@ export function parseFieldConfigFlags(args: ParsedCliArgs): FieldConfigPatchInpu
   }
 
   const rawType = stringFlag(args, "type");
-  if (rawType !== undefined && !VALID_DATA_TYPES.has(rawType)) {
-    throw new LodeAppError(
-      "INVALID_INPUT",
-      `Invalid --type "${rawType}". Expected one of: ${[...VALID_DATA_TYPES].join(", ")}.`,
-    );
-  }
   const rawHide = stringFlag(args, "hide");
-  if (rawHide !== undefined && !VALID_HIDE_RULES.has(rawHide)) {
-    throw new LodeAppError(
-      "INVALID_INPUT",
-      `Invalid --hide "${rawHide}". Expected one of: ${[...VALID_HIDE_RULES].join(", ")}.`,
-    );
-  }
   const rawAutoInit = stringFlag(args, "auto-init");
-  if (rawAutoInit !== undefined && !VALID_AUTO_INITS.has(rawAutoInit)) {
-    throw new LodeAppError(
-      "INVALID_INPUT",
-      `Invalid --auto-init "${rawAutoInit}". Expected one of: ${[...VALID_AUTO_INITS].join(", ")}.`,
-    );
-  }
   const rawSource = stringFlag(args, "source");
   const rawMin = stringFlag(args, "min");
   const rawMax = stringFlag(args, "max");

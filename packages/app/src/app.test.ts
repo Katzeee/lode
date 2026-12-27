@@ -451,6 +451,75 @@ test("dryRunAppMethod validates without mutating CRDT state and ambiguous names 
     strictEqual(APP_OPERATIONS.search.streamKey, "entries");
     strictEqual(APP_OPERATIONS["query.run"].streamKey, "matches");
     strictEqual(APP_OPERATIONS["query.eval"].streamKey, "matches");
+
+    // Second-pass regression: unified plan+commit ensures dry-run catches every validation failure.
+    const demoTag = await executeAppMethod(workspace, queryPort, "tag.create", { name: "Demo" });
+    const demoField = await executeAppMethod(workspace, queryPort, "field.create", {
+      name: "Stage",
+      config: { dataType: "options" },
+      options: ["Alpha"],
+    });
+    const demoNode = await executeAppMethod(workspace, queryPort, "add", { text: "Item", tags: ["Demo"] });
+    const expectDryRunError = (fn: () => unknown, code: string) => {
+      let caught: unknown;
+      try {
+        fn();
+      } catch (err) {
+        caught = err;
+      }
+      ok(caught instanceof LodeAppError && caught.code === code, `Expected ${code}, got ${String(caught)}`);
+    };
+    expectDryRunError(
+      () =>
+        dryRunAppMethod(workspace, "tag.doneMapping.set", {
+          tag: demoTag.tag.id,
+          checked: [{ field: demoField.field.id, action: "setValues", values: ["MissingOption"] }],
+        }),
+      "NOT_FOUND",
+    );
+    expectDryRunError(
+      () => dryRunAppMethod(workspace, "tag.tab.reorder", { tag: demoTag.tag.id, tab: "NoSuchTab", position: 0 }),
+      "NOT_FOUND",
+    );
+    expectDryRunError(
+      () => dryRunAppMethod(workspace, "field.option.remove", { field: demoField.field.id, option: "NoSuchOpt" }),
+      "NOT_FOUND",
+    );
+    expectDryRunError(
+      () => dryRunAppMethod(workspace, "edit", { target: demoNode.node.id, removeTags: ["NotApplied"] }),
+      "NOT_FOUND",
+    );
+    expectDryRunError(
+      () =>
+        dryRunAppMethod(workspace, "tag.field.add", {
+          tag: demoTag.tag.id,
+          field: "Due",
+          config: { dataType: "date" },
+          defaultValue: "not-a-date",
+        }),
+      "INVALID_INPUT",
+    );
+
+    // Second-pass regression: single-transaction tag.field.add binds defaultValue to newly created option and undoes in 1 step.
+    const atomicField = await executeAppMethod(
+      workspace,
+      queryPort,
+      "tag.field.add",
+      {
+        tag: demoTag.tag.id,
+        field: "PriorityOpt",
+        config: { dataType: "options" },
+        options: ["Low", "High"],
+        defaultValue: "High",
+        publish: true,
+      },
+      { origin: "user" },
+    );
+    const highOpt = atomicField.field.options.find((o) => o.name === "High")!;
+    strictEqual(workspace.readChildStructure(atomicField.tupleId)[0]?.node, highOpt.id);
+    strictEqual(atomicField.field.scope, "published");
+    strictEqual(workspace.undo(), true);
+    ok(!workspace.readPublishedFields().some((f) => f.node === atomicField.field.id));
   } finally {
     workspace.close();
   }

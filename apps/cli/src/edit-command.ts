@@ -39,7 +39,7 @@ export function parseDoneFlags(args: ParsedCliArgs, allowDoneFlag: boolean): "do
 
 export async function handleEditCommand(ctx: MutationContext, args: ParsedCliArgs): Promise<CliOutput> {
   const { rest } = args;
-  const target = requireArg(rest[0], "edit <node> [text] [options]");
+  const target = requireArg(rest[0], args.commandSpec!.usage);
   const flagText = stringFlag(args, "text");
   const positionalText = rest.length > 1 ? rest.slice(1).join(" ") : undefined;
   if (flagText !== undefined && positionalText !== undefined) {

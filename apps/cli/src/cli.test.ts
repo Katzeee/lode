@@ -91,6 +91,25 @@ test("subcommand-level --help and flag validation render targeted usage at every
   const badSubFlag = await runHelp(["tag", "list", "--checkbox", "--json"]);
   strictEqual(badSubFlag.code, 2);
   strictEqual((JSON.parse(badSubFlag.stdout) as { error: { code: string } }).error.code, "INVALID_INPUT");
+
+  // Group command invoked without subcommand fails cleanly with usage & help hint.
+  const groupOnly = await runHelp(["tag", "field", "--json"]);
+  strictEqual(groupOnly.code, 2);
+  const groupErr = (JSON.parse(groupOnly.stdout) as { error: { code: string; hint?: string } }).error;
+  strictEqual(groupErr.code, "INVALID_INPUT");
+  ok(groupErr.hint?.includes("lode tag field --help"));
+
+  // Pre-subcommand value flag does not break command chain detection, and ViewType rejects invalid "list".
+  const preFlagHelp = await runHelp(["tag", "--type", "options", "field", "add", "--help"]);
+  strictEqual(preFlagHelp.code, 0);
+  ok(preFlagHelp.stdout.includes("Usage: lode tag field add <tag> <field>"));
+
+  const queryCreateHelp = await runHelp(["query", "create", "--help"]);
+  ok(queryCreateHelp.stdout.includes("outline|table|cards|calendar|tabs"));
+  ok(!queryCreateHelp.stdout.includes("outline|table|list|cards"));
+
+  const badView = await runHelp(["query", "create", "BadView", "--view", "list", "--json"]);
+  strictEqual(badView.code, 2);
 });
 
 test(
@@ -337,6 +356,8 @@ test(
       strictEqual(comp.code, 0);
       ok(comp.stdout.includes("_lode_completions"));
       ok(comp.stdout.includes("done-map"));
+      ok(comp.stdout.includes('"tag field"'));
+      ok(comp.stdout.includes("to-optional"));
 
       const missing = await invoke(["show", "missing-node-id", "--json"]);
       strictEqual(missing.code, 3);

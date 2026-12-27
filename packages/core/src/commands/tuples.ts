@@ -114,12 +114,13 @@ export function ensureFieldTuple(
   return createTuple(writer, resolvedHost, field, "", todayIso);
 }
 
+export type CreatedTuple = Readonly<{ readonly tuple: NodeId; readonly field: NodeId }>;
+
 /**
- * Creates a new node owned and listed by `parentAddress` and initializes it as a field tuple in one
- * atomic command (matching the reference system's Ghost Placeholder `>` create-field flow, reverting
- * cleanly in one Undo step).
+ * Creates a new field tuple owned and listed by `parentAddress`, returning both the created tuple
+ * and its field definition id so callers can configure/populate it within the same CommandScope.
  */
-export function createTuple(
+export function createTupleWithField(
   writer: Writer,
   parentAddress: NodeAddress,
   field: BecomeTupleField,
@@ -127,7 +128,7 @@ export function createTuple(
   todayIso?: string,
   position?: number,
   configPatch?: FieldConfigPatch,
-): NodeId | undefined {
+): CreatedTuple | undefined {
   const { graph } = writer;
   const parent = resolveAddress(graph, parentAddress);
   const storedParent = storedNode(parent);
@@ -147,13 +148,31 @@ export function createTuple(
   }
   const tuple = createAt(writer, owner, () => visiblePositionAt(graph, owner, position));
   const populated = populateTuple(writer, tuple, field, initialValue, todayIso);
-  if (configPatch !== undefined) {
-    const def = tupleDefinitionRead(graph, populated);
-    if (def !== undefined) {
-      configureField(writer, def, configPatch);
-    }
+  const def = tupleDefinitionRead(graph, populated);
+  if (def === undefined) {
+    return undefined;
   }
-  return populated;
+  if (configPatch !== undefined) {
+    configureField(writer, def, configPatch);
+  }
+  return { tuple: populated, field: def };
+}
+
+/**
+ * Creates a new node owned and listed by `parentAddress` and initializes it as a field tuple in one
+ * atomic command (matching the reference system's Ghost Placeholder `>` create-field flow, reverting
+ * cleanly in one Undo step).
+ */
+export function createTuple(
+  writer: Writer,
+  parentAddress: NodeAddress,
+  field: BecomeTupleField,
+  initialValue = "",
+  todayIso?: string,
+  position?: number,
+  configPatch?: FieldConfigPatch,
+): NodeId | undefined {
+  return createTupleWithField(writer, parentAddress, field, initialValue, todayIso, position, configPatch)?.tuple;
 }
 
 /**

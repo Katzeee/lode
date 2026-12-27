@@ -22,7 +22,7 @@ import type {
   TagTabSummary,
 } from "./contract.ts";
 import { plainName, readFieldSummaries, readNodeSummary } from "./reads.ts";
-import { resolveFieldTarget, resolveSupertagTarget } from "./target.ts";
+import { resolveFieldTarget, resolveSupertagTarget } from "./resolve.ts";
 
 function tagRefOf(workspace: Workspace, id: NodeId): TagRef {
   return { id, name: plainName(workspace.readNodeHeader(id).name) };

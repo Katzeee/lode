@@ -6,6 +6,7 @@ export type CliFlagSpec = Readonly<{
   name: string;
   kind: CliFlagKind;
   argLabel?: string;
+  choices?: readonly string[];
   description: string;
 }>;
 

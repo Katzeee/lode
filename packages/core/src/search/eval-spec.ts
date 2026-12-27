@@ -1,4 +1,4 @@
-// Purpose: Evaluates declarative SearchClauseSpec lists read-only against a committed graph without allocating nodes.
+// Purpose: Evaluates declarative SearchClauseSpec lists read-only against a committed graph reusing shared search predicates.
 
 import { isDoneRead, readDoneState } from "../done/reads.ts";
 import { nameOf, nameString } from "../graph/content.ts";
@@ -6,20 +6,25 @@ import type { Graph } from "../graph/graph.ts";
 import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
-import { storedNode, type NodeAddress } from "../projection/address.ts";
-import { isEmptyByValueAt } from "../projection/emptiness.ts";
-import { childrenOf } from "../projection/readers.ts";
-import { resolveAddress } from "../projection/resolve.ts";
+import { storedNode } from "../projection/address.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { dateMarkContains, inlineDates } from "../store/text.ts";
 import { matchesSupertag } from "./eval.ts";
-import { fieldTuplesOn, nodeLinksTo } from "./predicates.ts";
+import {
+  compareFieldValues,
+  extractComparableDate,
+  fieldTuplesOn,
+  matchesTextQuery,
+  nodeLinksTo,
+  nonEmptyFieldValues,
+  parseComparableNumber,
+} from "./predicates.ts";
 import type { SearchClauseSpec, SearchFieldMatchSpec, SearchTargetSpec } from "./query.ts";
 import { isSearchCandidate, type SearchMatch, type SearchOptions } from "./reads.ts";
 
 const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
 
-/** Evaluates declarative search clauses directly against live candidates without creating a search node. */
+/** Evaluates declarative search clauses directly against live candidates without allocating any CRDT nodes. */
 export function evaluateSearchClauses(
   graph: Graph,
   clauses: readonly SearchClauseSpec[],
@@ -31,10 +36,10 @@ export function evaluateSearchClauses(
   const context = options?.context;
   const matches: SearchMatch[] = [];
   for (const node of graph.store.ownership.ids()) {
-    if (!isSearchCandidate(graph, node)) {
-      continue;
-    }
-    if (!clauses.every((clause) => matchesClauseSpec(graph, node, clause, context))) {
+    if (
+      !isSearchCandidate(graph, node) ||
+      !clauses.every((clause) => matchesClauseSpec(graph, node, clause, context))
+    ) {
       continue;
     }
     const createdAt = graph.store.ownership.createdAt(node);
@@ -50,21 +55,7 @@ function resolveTargetSpec(graph: Graph, target: SearchTargetSpec, context: Node
   if (target === "parent") {
     return context;
   }
-  if (target === "grandparent") {
-    return context === undefined ? undefined : ownerOf(graph, context);
-  }
-  return target;
-}
-
-function nonEmptyValues(graph: Graph, tuple: NodeAddress): NodeAddress[] {
-  const values: NodeAddress[] = [];
-  for (const child of childrenOf(graph, tuple)) {
-    const resolved = resolveAddress(graph, child.node);
-    if (storedNode(resolved) !== graph.system.emptyValue && !isEmptyByValueAt(graph, resolved)) {
-      values.push(resolved);
-    }
-  }
-  return values;
+  return target === "grandparent" ? (context === undefined ? undefined : ownerOf(graph, context)) : target;
 }
 
 function matchesFieldSpec(
@@ -81,14 +72,14 @@ function matchesFieldSpec(
     case "notDefined":
       return tuples.length === 0;
     case "set":
-      return tuples.some((tuple) => nonEmptyValues(graph, tuple).length > 0);
+      return tuples.some((tuple) => nonEmptyFieldValues(graph, tuple).length > 0);
     case "notSet":
-      return tuples.every((tuple) => nonEmptyValues(graph, tuple).length === 0);
+      return tuples.every((tuple) => nonEmptyFieldValues(graph, tuple).length === 0);
     case "equals": {
       const target = resolveTargetSpec(graph, match.value, context);
       return (
         target !== undefined &&
-        tuples.some((tuple) => nonEmptyValues(graph, tuple).some((val) => storedNode(val) === target))
+        tuples.some((tuple) => nonEmptyFieldValues(graph, tuple).some((val) => storedNode(val) === target))
       );
     }
     case "text": {
@@ -97,7 +88,7 @@ function matchesFieldSpec(
         return tuples.length > 0;
       }
       return tuples.some((tuple) =>
-        nonEmptyValues(graph, tuple).some((val) => {
+        nonEmptyFieldValues(graph, tuple).some((val) => {
           const valId = storedNode(val);
           const dates = inlineDates(nameOf(graph, valId));
           return (
@@ -110,57 +101,32 @@ function matchesFieldSpec(
   }
 }
 
-function extractDate(graph: Graph, node: NodeId): string | undefined {
-  const dates = inlineDates(nameOf(graph, node));
-  if (dates.length > 0) {
-    return dates[0]!.split("/")[0];
-  }
-  const text = nameString(graph, node).trim();
-  return ISO_DATE_PREFIX.test(text) ? text.slice(0, 10) : undefined;
-}
-
-function parseNumber(text: string): number | undefined {
-  const trimmed = text.trim();
-  if (trimmed === "" || !/^-?\s*\d[\d,._]*$/.test(trimmed)) {
-    return undefined;
-  }
-  const parsed = Number(trimmed.replace(/\s+/g, "").replace(/[,_]/g, ""));
-  return Number.isFinite(parsed) ? parsed : undefined;
-}
-
-function matchesComparison(
+function matchesComparisonSpec(
   graph: Graph,
   candidate: NodeId,
   field: NodeId,
   direction: "lt" | "gt",
   threshold: string | NodeId,
 ): boolean {
-  const values = fieldTuplesOn(graph, candidate, field).flatMap((tuple) => nonEmptyValues(graph, tuple));
+  const values = fieldTuplesOn(graph, candidate, field).flatMap((tuple) => nonEmptyFieldValues(graph, tuple));
   if (values.length === 0) {
     return false;
   }
-  const thresholdText = graph.store.has(threshold as NodeId) ? nameString(graph, threshold as NodeId) : threshold;
-  const thresholdDate = graph.store.has(threshold as NodeId)
-    ? extractDate(graph, threshold as NodeId)
+  const isNode = graph.store.has(threshold as NodeId);
+  const thresholdText = isNode ? nameString(graph, threshold as NodeId) : threshold;
+  const thresholdDate = isNode
+    ? extractComparableDate(graph, threshold as NodeId)
     : ISO_DATE_PREFIX.test(threshold.trim())
       ? threshold.trim().slice(0, 10)
       : undefined;
-  const thresholdNum = parseNumber(thresholdText);
-  const lowered = thresholdText.trim().toLowerCase();
-
-  return values.some((val) => {
-    const valId = storedNode(val);
-    if (thresholdDate !== undefined) {
-      const candDate = extractDate(graph, valId);
-      return candDate !== undefined && (direction === "lt" ? candDate < thresholdDate : candDate > thresholdDate);
-    }
-    if (thresholdNum !== undefined) {
-      const candNum = parseNumber(nameString(graph, valId));
-      return candNum !== undefined && (direction === "lt" ? candNum < thresholdNum : candNum > thresholdNum);
-    }
-    const candText = nameString(graph, valId).trim().toLowerCase();
-    return direction === "lt" ? candText < lowered : candText > lowered;
-  });
+  return compareFieldValues(
+    graph,
+    values,
+    direction,
+    thresholdDate,
+    parseComparableNumber(thresholdText),
+    thresholdText,
+  );
 }
 
 function matchesClauseSpec(
@@ -193,25 +159,21 @@ function matchesClauseSpec(
     case "todo":
       return readDoneState(graph, candidate).showCheckbox;
     case "text": {
-      const trimmed = clause.text.trim();
-      if (trimmed === "") {
-        return false;
+      const upper = clause.text.trim().toUpperCase();
+      if (upper === "DONE") {
+        return isDoneRead(graph, candidate);
       }
-      const candidateName = nameString(graph, candidate);
-      const regexMatch = /^\/(.+)\/(i?)$/.exec(trimmed);
-      if (regexMatch !== null) {
-        try {
-          return new RegExp(regexMatch[1]!, regexMatch[2]).test(candidateName);
-        } catch {
-          return false;
-        }
+      if (upper === "NOT DONE") {
+        return !isDoneRead(graph, candidate);
       }
-      return candidateName.toLowerCase().includes(trimmed.toLowerCase());
+      return upper === "TODO"
+        ? readDoneState(graph, candidate).showCheckbox
+        : matchesTextQuery(nameString(graph, candidate), clause.text);
     }
     case "lt":
-      return matchesComparison(graph, candidate, clause.field, "lt", clause.value);
+      return matchesComparisonSpec(graph, candidate, clause.field, "lt", clause.value);
     case "gt":
-      return matchesComparison(graph, candidate, clause.field, "gt", clause.value);
+      return matchesComparisonSpec(graph, candidate, clause.field, "gt", clause.value);
     case "and":
       return (
         clause.clauses.length > 0 && clause.clauses.every((sub) => matchesClauseSpec(graph, candidate, sub, context))

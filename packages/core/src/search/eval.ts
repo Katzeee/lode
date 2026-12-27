@@ -19,6 +19,7 @@ import {
   matchesBareDateClause,
   matchesComparisonTuple,
   matchesFieldTuple,
+  matchesTextQuery,
   nodeLinksTo,
   resolveTarget,
 } from "./predicates.ts";
@@ -138,18 +139,7 @@ export function matchesClause(
   if (upper === "NOT DONE") {
     return !isDoneRead(graph, candidate);
   }
-  if (upper === "TODO") {
-    return readDoneState(graph, candidate).showCheckbox;
-  }
-
-  const candidateName = nameString(graph, candidate);
-  const regexMatch = /^\/(.+)\/(i?)$/.exec(text);
-  if (regexMatch !== null) {
-    try {
-      return new RegExp(regexMatch[1]!, regexMatch[2]).test(candidateName);
-    } catch {
-      return false;
-    }
-  }
-  return candidateName.toLowerCase().includes(text.toLowerCase());
+  return upper === "TODO"
+    ? readDoneState(graph, candidate).showCheckbox
+    : matchesTextQuery(nameString(graph, candidate), text);
 }

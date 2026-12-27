@@ -25,6 +25,32 @@ export type {
   ViewType,
 };
 
+export const APP_FIELD_DATA_TYPES = [
+  "plain",
+  "options",
+  "instance",
+  "checkbox",
+  "date",
+  "number",
+  "integer",
+  "url",
+  "email",
+] as const;
+
+export const APP_FIELD_CARDINALITIES = ["single", "list"] as const;
+export const APP_FIELD_HIDE_RULES = ["never", "when-empty", "when-not-empty", "when-default", "always"] as const;
+export const APP_FIELD_AUTO_INITS = ["none", "current-date", "ancestor-day-date"] as const;
+export const APP_VIEW_TYPES = ["outline", "table", "cards", "calendar", "tabs"] as const;
+
+type ExactUnion<A, B> = [Exclude<A, B>, Exclude<B, A>] extends [never, never] ? true : never;
+export type AppEnumAlignmentCheck = [
+  ExactUnion<FieldDataType, (typeof APP_FIELD_DATA_TYPES)[number]>,
+  ExactUnion<FieldCardinality, (typeof APP_FIELD_CARDINALITIES)[number]>,
+  ExactUnion<FieldHideRule, (typeof APP_FIELD_HIDE_RULES)[number]>,
+  ExactUnion<FieldAutoInit, (typeof APP_FIELD_AUTO_INITS)[number]>,
+  ExactUnion<ViewType, (typeof APP_VIEW_TYPES)[number]>,
+];
+
 export type TagRef = Readonly<{ id: NodeId; name: string }>;
 
 export type FieldValueInput = string | readonly string[];

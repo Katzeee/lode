@@ -17,8 +17,9 @@ import {
   type ShowTreeNode,
 } from "./contract.ts";
 import type { QueryPort } from "./ports.ts";
+import { stripTagPrefix } from "./resolve.ts";
 import { readFieldDetail, readTagDetail } from "./schema-reads.ts";
-import { resolveReadTarget, stripTagPrefix } from "./target.ts";
+import { resolveReadTarget } from "./target.ts";
 
 const MAX_DEPTH = 10;
 const DEFAULT_LIMIT = 50;

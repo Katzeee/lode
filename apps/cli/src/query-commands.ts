@@ -1,32 +1,19 @@
-// Purpose: Parses structured LiveSearch clause flags and dispatches query run/eval/create/edit CLI subcommands.
+// Purpose: Parses structured LiveSearch clause flags and exposes path-keyed handlers for query CLI subcommands.
 
 import { LodeAppError, type QueryClauseInput, type ViewType } from "@lode/client";
-import { requireArg, type CliOutput } from "./admin-commands.ts";
+import { requireArg } from "./admin-commands.ts";
 import { boolFlag, intFlag, listFlag, stringFlag, type ParsedCliArgs } from "./args.ts";
-import { runMutation, type MutationContext } from "./commands.ts";
+import { runMutation, type LeafHandler } from "./commands.ts";
 import { formatQueryEvalResult, formatQueryRunResult } from "./format.ts";
 
-const VALID_VIEWS = new Set<string>(["outline", "table", "list", "cards"]);
-
 export function parseViewFlag(args: ParsedCliArgs): ViewType | undefined {
-  const raw = stringFlag(args, "view");
-  if (raw === undefined) {
-    return undefined;
-  }
-  if (!VALID_VIEWS.has(raw)) {
-    throw new LodeAppError("INVALID_INPUT", `Invalid --view "${raw}". Expected outline, table, list, or cards.`);
-  }
-  return raw as ViewType;
+  return stringFlag(args, "view") as ViewType | undefined;
 }
 
 function parseFieldPredicateFlag(raw: string): QueryClauseInput {
   const eq = raw.indexOf("=");
   if (eq > 0) {
-    return {
-      type: "field",
-      field: raw.slice(0, eq),
-      match: { kind: "text", value: raw.slice(eq + 1) },
-    };
+    return { type: "field", field: raw.slice(0, eq), match: { kind: "text", value: raw.slice(eq + 1) } };
   }
   const colon = raw.lastIndexOf(":");
   if (colon > 0) {
@@ -109,57 +96,48 @@ export function parseQueryClauses(args: ParsedCliArgs): QueryClauseInput[] {
   return clauses;
 }
 
-export async function handleQueryCommand(ctx: MutationContext, args: ParsedCliArgs): Promise<CliOutput> {
-  const sub = args.commandPath[1] ?? "";
-  switch (sub) {
-    case "run": {
-      const target = requireArg(args.rest[0], "query run <search-node>");
-      const { data } = await ctx.client.call(ctx.workspaceId, "query.run", {
-        target,
-        limit: intFlag(args, "limit"),
-        cursor: stringFlag(args, "cursor"),
-      });
-      return ctx.emit(data, formatQueryRunResult(data));
-    }
-    case "eval": {
-      const clauses = parseQueryClauses(args);
-      const { data } = await ctx.client.call(ctx.workspaceId, "query.eval", {
-        clauses,
-        context: stringFlag(args, "context"),
-        limit: intFlag(args, "limit"),
-        cursor: stringFlag(args, "cursor"),
-      });
-      return ctx.emit(data, formatQueryEvalResult(data));
-    }
-    case "create": {
-      const name = requireArg(args.rest[0], "query create <name> [clauses...]");
-      const clauses = parseQueryClauses(args);
-      return runMutation(
-        ctx,
-        "query.create",
-        {
-          name,
-          to: stringFlag(args, "to"),
-          clauses,
-          viewType: parseViewFlag(args),
-          position: intFlag(args, "pos"),
-        },
-        (data) => `${data.searchNode.name}: ${data.expression}  (${data.searchNode.id})\n`,
-      );
-    }
-    case "edit": {
-      const target = requireArg(args.rest[0], "query edit <search-node> [clauses...]");
-      const clauses = parseQueryClauses(args);
-      return runMutation(
-        ctx,
-        "query.edit",
-        { target, clauses, append: boolFlag(args, "append") || undefined },
-        (data) => `${data.searchNode.name}: ${data.expression}  (${data.searchNode.id})\n`,
-      );
-    }
-    default:
-      throw new LodeAppError("INVALID_INPUT", "Usage: lode query <run|eval|create|edit>", {
-        hint: 'Run "lode query --help" to see subcommands.',
-      });
-  }
-}
+export const QUERY_HANDLERS: Readonly<Record<string, LeafHandler>> = {
+  "query.run": async (ctx, args) => {
+    const target = requireArg(args.rest[0], args.commandSpec!.usage);
+    const { data } = await ctx.client.call(ctx.workspaceId, "query.run", {
+      target,
+      limit: intFlag(args, "limit"),
+      cursor: stringFlag(args, "cursor"),
+    });
+    return ctx.emit(data, formatQueryRunResult(data));
+  },
+  "query.eval": async (ctx, args) => {
+    const clauses = parseQueryClauses(args);
+    const { data } = await ctx.client.call(ctx.workspaceId, "query.eval", {
+      clauses,
+      context: stringFlag(args, "context"),
+      limit: intFlag(args, "limit"),
+      cursor: stringFlag(args, "cursor"),
+    });
+    return ctx.emit(data, formatQueryEvalResult(data));
+  },
+  "query.create": (ctx, args) => {
+    const name = requireArg(args.rest[0], args.commandSpec!.usage);
+    return runMutation(
+      ctx,
+      "query.create",
+      {
+        name,
+        to: stringFlag(args, "to"),
+        clauses: parseQueryClauses(args),
+        viewType: parseViewFlag(args),
+        position: intFlag(args, "pos"),
+      },
+      (data) => `${data.searchNode.name}: ${data.expression}  (${data.searchNode.id})\n`,
+    );
+  },
+  "query.edit": (ctx, args) => {
+    const target = requireArg(args.rest[0], args.commandSpec!.usage);
+    return runMutation(
+      ctx,
+      "query.edit",
+      { target, clauses: parseQueryClauses(args), append: boolFlag(args, "append") || undefined },
+      (data) => `${data.searchNode.name}: ${data.expression}  (${data.searchNode.id})\n`,
+    );
+  },
+};

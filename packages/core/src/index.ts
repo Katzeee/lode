@@ -7,7 +7,7 @@ export type {
   InlineMentionResult,
   InlineMentionTarget,
 } from "./commands/inline-mention.ts";
-export type { BecomeTupleField } from "./commands/tuples.ts";
+export type { BecomeTupleField, CreatedTuple } from "./commands/tuples.ts";
 export type { AddSupertagSearchTabOptions } from "./commands/homepage.ts";
 export type { CreatedOptionalField } from "./commands/optional-fields.ts";
 export type { IndentOptions, OutlineMoveResult } from "./commands/outline.ts";
@@ -53,7 +53,7 @@ export {
 export type { OutlineNameRun } from "./projection/line-text.ts";
 export type { SearchClauseSpec, SearchFieldMatchSpec, SearchTargetSpec } from "./search/query.ts";
 export type { LiveSearch, SearchMatch, SearchOptions } from "./search/reads.ts";
-export { dateInsert, inlineDates } from "./store/text.ts";
+export { dateInsert, inlineDates, parseIsoDateMark } from "./store/text.ts";
 export type { ChangeChannel, NodeChanges } from "./store/dependencies.ts";
 export { newDocId, type DocId } from "./store/doc-id.ts";
 export type { NodeId } from "./store/node-id.ts";

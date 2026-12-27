@@ -1,5 +1,6 @@
 // Purpose: Declares App API operation metadata for Field Definition and LiveSearch methods and combines schema ops.
 
+import { APP_VIEW_TYPES } from "./contract-types.ts";
 import { APP_TAG_OPERATIONS, FIELD_CONFIG_SCHEMA } from "./registry-tags.ts";
 import type { AppOperationSpec } from "./registry.ts";
 
@@ -202,7 +203,7 @@ export const APP_SCHEMA_OPERATIONS = {
         name: { type: "string" },
         to: { type: "string" },
         clauses: { type: "array", items: { type: "object" } },
-        viewType: { type: "string", enum: ["outline", "table", "list", "cards"] },
+        viewType: { type: "string", enum: [...APP_VIEW_TYPES] },
         position: { type: "integer", minimum: 0 },
       },
       required: ["name", "clauses"],

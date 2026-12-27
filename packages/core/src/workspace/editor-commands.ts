@@ -55,6 +55,7 @@ export const makeFieldDiscoverable = editorCommand(fields.makeFieldDiscoverable)
 export const setTupleVertical = editorCommand(tuples.setTupleVertical);
 export const toggleCheckboxField = editorCommand(tuples.toggleCheckboxField);
 export const createTuple = editorCommand(tuples.createTuple);
+export const createTupleWithField = editorCommand(tuples.createTupleWithField);
 export const ensureFieldTuple = editorCommand(tuples.ensureFieldTuple);
 export const becomeTuple = editorCommand(tuples.becomeTuple);
 
