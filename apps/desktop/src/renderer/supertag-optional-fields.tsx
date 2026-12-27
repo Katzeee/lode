@@ -31,20 +31,19 @@ export function SupertagOptionalFieldsSection({ replica, supertag, data, closing
   const inheritedFields = data.inheritedOptionalFields;
 
   const handleCreateField = (dataType: FieldDataType) => {
-    void (async () => {
-      const created = await replica.dispatch({ kind: "createOptionalField", supertag, name: "" });
-      if (created === undefined) {
-        return;
-      }
-      if (dataType !== "plain") {
-        await replica.dispatch({ kind: "configureField", fieldAddress: created.field, patch: { dataType } });
-      }
-      if (created.containerKey !== undefined) {
-        const basePath = [supertagKey, created.containerKey];
-        const targetPath = pathKeyOf(extendPath(basePath, created.tupleKey));
-        pane.directFocus(created.tuple, 0, undefined, targetPath);
-      }
-    })();
+    void replica
+      .dispatch({
+        kind: "createOptionalField",
+        supertag,
+        name: "",
+        ...(dataType !== "plain" ? { configPatch: { dataType } } : {}),
+      })
+      .then((created) => {
+        if (created !== undefined && created.containerKey !== undefined) {
+          const basePath = [supertagKey, created.containerKey];
+          pane.directFocus(created.tuple, 0, undefined, pathKeyOf(extendPath(basePath, created.tupleKey)));
+        }
+      });
   };
 
   const handleInsertExistingField = (fieldId: NodeId) => {

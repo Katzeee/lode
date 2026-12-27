@@ -10,7 +10,7 @@ import { useI18n } from "../i18n/react.tsx";
 import type { PinFor } from "./commands/pin.ts";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { formatShortcut } from "./keybindings.ts";
-import { SidebarAreaRow, SidebarPinnedRow } from "./sidebar-rows.tsx";
+import { SIDEBAR_WORKSPACE_QUERY, SidebarAreaRow, SidebarPinnedRow } from "./sidebar-rows.tsx";
 import { SidebarFocusProvider } from "./sidebar-tree.tsx";
 import { useEditorQuery } from "./use-editor-query.ts";
 import { useSidebarScope } from "./use-sidebar-scope.ts";
@@ -31,8 +31,6 @@ type SidebarProps = Readonly<{
   onOpenToday: (workspace?: EditorWorkspace) => void;
   onSelectNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
 }>;
-
-const SIDEBAR_QUERY = { kind: "sidebarWorkspace" } as const;
 
 function shortcutMenu(label: string, glyph: IconGlyph, onSelect: () => void) {
   return (
@@ -63,7 +61,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const targetWorkspace = activeWorkspace ?? root;
   const targetSidebar = useEditorQuery(
     targetWorkspace,
-    targetWorkspace === undefined || targetWorkspace === root ? undefined : SIDEBAR_QUERY,
+    targetWorkspace === undefined || targetWorkspace === root ? undefined : SIDEBAR_WORKSPACE_QUERY,
   );
   const trashCount = (targetWorkspace === root ? rootSidebar?.trashCount : targetSidebar?.trashCount) ?? 0;
   const pinnedRefs = rootSidebar?.pinned ?? [];

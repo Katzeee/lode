@@ -2,8 +2,16 @@
 
 import { addressKey, type NodeAddress } from "@lode/core/client";
 import type { EditorQuery } from "@lode/daemon/editor-contract";
+import { stableQueryKey } from "../editor-workspace.ts";
 import { LOCAL_VIEW_ACCOUNT } from "../node-view-helpers.ts";
-import { singleOutlineRow, singleTargetNode, targetNodeAddresses, type CommandContext } from "./types.ts";
+import { executeRegistryCommand } from "./registry.ts";
+import {
+  singleOutlineRow,
+  singleTargetNode,
+  targetNodeAddresses,
+  type CommandContext,
+  type RegistryCommandId,
+} from "./types.ts";
 
 /** Builds a `commandTargetMeta` EditorQuery for live menus and Command Line evaluation. */
 export function buildCommandTargetMetaQuery(
@@ -36,4 +44,29 @@ export function buildCommandTargetMetaQuery(
     ...(viewAddress !== undefined ? { viewAddress, viewAccountId: LOCAL_VIEW_ACCOUNT } : {}),
     ...(fieldIds !== undefined && fieldIds.length > 0 ? { fieldIds } : {}),
   };
+}
+
+/**
+ * Executes a registry command using cached `commandTargetMeta` when available, falling back to a one-shot
+ * daemon query if a direct hotkey requires uncached metadata (e.g. `node.delete`, `node.toggleDone`).
+ */
+export function executeCommandWithMeta(id: RegistryCommandId, baseCtx: CommandContext): boolean {
+  const metaQuery = buildCommandTargetMetaQuery(baseCtx);
+  const cachedMeta =
+    metaQuery === undefined
+      ? undefined
+      : baseCtx.replica.peekQuerySnapshot<typeof metaQuery>(stableQueryKey(metaQuery));
+  const ctx = cachedMeta === undefined ? baseCtx : { ...baseCtx, meta: cachedMeta };
+  if (executeRegistryCommand(id, ctx)) {
+    return true;
+  }
+  if (metaQuery !== undefined && cachedMeta === undefined) {
+    void baseCtx.replica
+      .query(metaQuery)
+      .then((meta) => {
+        executeRegistryCommand(id, { ...baseCtx, meta });
+      })
+      .catch(() => {});
+  }
+  return false;
 }

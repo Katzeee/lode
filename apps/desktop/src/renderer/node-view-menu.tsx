@@ -27,7 +27,7 @@ import {
 import { useI18n } from "../i18n/react.tsx";
 import { useViewToolbar } from "./command-host-context.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
-import { sortDirectionFor, toggleViewSort, viewAccountFromFlag } from "./node-view-helpers.ts";
+import { sortDirectionFor, toggleViewColumn, toggleViewSort, viewAccountFromFlag } from "./node-view-helpers.ts";
 import { useEditorQuery } from "./use-editor-query.ts";
 import { defaultViewToolbarVisible, viewToolbarKey } from "./view-toolbar-controller.ts";
 
@@ -88,14 +88,8 @@ export function NodeViewMenu({
     void replica.dispatch({ kind: "setViewFilters", address, filters: updated, accountId: viewAccount });
   };
 
-  const toggleColumn = (field: NodeId, checked: boolean) => {
-    const next = checked
-      ? columnSet.has(field)
-        ? columns
-        : [...columns, field]
-      : columns.filter((col) => col !== field);
-    void replica.dispatch({ kind: "setViewColumns", address, columns: next, accountId: viewAccount });
-  };
+  const toggleColumn = (field: NodeId, checked: boolean) =>
+    toggleViewColumn(replica, address, field, columns, checked, viewAccount);
 
   const renderSortIcon = (field: ViewSortField) => {
     const dir = sortDirectionFor(config.sort, field);

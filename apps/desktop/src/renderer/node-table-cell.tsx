@@ -1,7 +1,7 @@
 // Purpose: Renders memoized table field cells via FieldValueControl and FieldValidationBadge, plus editable column headers and add-column controls.
 
 import { memo, useEffect, useState } from "react";
-import { sameAddress, type NodeAddress, type NodeHeader, type NodeId, type OutlineNameRun } from "@lode/core/client";
+import type { NodeAddress, NodeHeader, NodeId, OutlineNameRun } from "@lode/core/client";
 import { Box, Button, DropdownMenu, Flex, Icon, Outline, Table } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -11,9 +11,16 @@ import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
 import { LineEditor, type Focus } from "./line-editor.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { useWorkspaceRevision } from "./use-editor-query.ts";
+import { useNodeEditSyncTick } from "./use-editor-query.ts";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
-import { extendPath, pathKeyOf, plainText, runsTextLength, type NodePath } from "./workspace-helpers.ts";
+import {
+  extendPath,
+  pathKeyOf,
+  plainText,
+  runsTextLength,
+  sameOptionalAddress,
+  type NodePath,
+} from "./workspace-helpers.ts";
 
 type ColumnHeaderEditorProps = Readonly<{
   replica: EditorWorkspace;
@@ -34,7 +41,7 @@ export function ColumnHeaderEditor({
 }: ColumnHeaderEditorProps) {
   const { t } = useI18n();
   const pane = useNodeTreePane();
-  const syncTick = useWorkspaceRevision(replica);
+  const syncTick = useNodeEditSyncTick(replica, fieldId);
   const [focus, setFocus] = useState<Focus>();
   const fieldTarget = buildPageHeaderTarget({
     node: fieldId,
@@ -82,10 +89,6 @@ type TableFieldCellProps = Readonly<{
   tupleDefinition: NodeAddress | undefined;
   tupleKey: string | undefined;
 }>;
-
-function sameOptionalAddress(a: NodeAddress | undefined, b: NodeAddress | undefined): boolean {
-  return a === undefined || b === undefined ? a === b : sameAddress(a, b);
-}
 
 function areCellPropsEqual(prev: TableFieldCellProps, next: TableFieldCellProps): boolean {
   return (

@@ -13,6 +13,7 @@ import {
   Table2,
   X,
 } from "lucide-react";
+import { toggleViewColumn } from "../node-view-helpers.ts";
 import { readUiPreferences, toggleVimCursorBlink, toggleVimMode } from "../ui-preferences.ts";
 import type { CommandDefinition } from "./types.ts";
 import { activeViewInfo, allColumnOptions, resolveTargetView, viewAccountForCtx } from "./view-command-helpers.ts";
@@ -163,10 +164,7 @@ export const VIEW_COMMANDS: readonly CommandDefinition[] = [
           icon: Columns3,
           checked: shown,
           disabled: ctx.closing,
-          run: () => {
-            const next = shown ? columns.filter((col) => col !== fieldId) : [...columns, fieldId];
-            void ctx.replica.dispatch({ kind: "setViewColumns", address: viewCtx.address, columns: next, accountId });
-          },
+          run: () => toggleViewColumn(ctx.replica, viewCtx.address, fieldId, columns, !shown, accountId),
         };
       });
     },

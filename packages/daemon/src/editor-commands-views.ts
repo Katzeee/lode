@@ -172,13 +172,14 @@ export const viewsCommandHandlers = defineCommandHandlers({
     return exec((scope) => {
       let changed = false;
       for (const { granularity, tagName } of missing) {
-        let tag = byName.get(tagName);
+        const key = tagName.trim().toLowerCase();
+        let tag = byName.get(key);
         if (tag === undefined) {
           tag = createSupertag(scope, tagName);
           if (tag === undefined) {
             continue;
           }
-          byName.set(tagName, tag);
+          byName.set(key, tag);
         }
         changed = addJournalDefaultTag(scope, granularity, tag) || changed;
       }

@@ -221,7 +221,10 @@ export function runPaneHistorySteps(
     promises.push((kind === "undo" ? env.replica.undo() : env.replica.redo()).catch(() => false));
   }
   void Promise.all(promises).then((results) => {
-    if (results.some(Boolean) && anchor !== undefined) {
+    if (!results.some(Boolean) || anchor === undefined) {
+      return;
+    }
+    const recover = () => {
       const afterModel = env.getModel();
       if (!afterModel.byPathKey.has(anchor.key)) {
         const recovered = resolvePaneFocusRecovery(afterModel, anchor);
@@ -230,6 +233,12 @@ export function runPaneHistorySteps(
           env.focusPath(recovered, 0);
         }
       }
+    };
+    // Defer recovery past the React commit triggered by editorUpdate when running in a browser DOM.
+    if (typeof requestAnimationFrame === "function") {
+      requestAnimationFrame(recover);
+    } else {
+      recover();
     }
   });
   return true;

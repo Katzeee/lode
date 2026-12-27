@@ -177,7 +177,7 @@ const desktop: Desktop = {
     ipcRenderer.send("workspace:cancel-close");
   },
   finishClose() {
-    ipcRenderer.send("workspace:finish-close");
+    ipcRenderer.send("workspace:closed");
   },
   async exportSnapshot(defaultFilename, content) {
     return (await ipcRenderer.invoke("workspace:export-snapshot", defaultFilename, content)) as ExportSnapshotResult;

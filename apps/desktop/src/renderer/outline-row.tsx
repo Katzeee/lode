@@ -23,6 +23,7 @@ import { canInlineMentionOutlineRow } from "./outline-row-reads.ts";
 import { hasSelection, isRowEffectivelySelected, type OutlineSelection } from "./outline-selection.ts";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
+import { useNodeEditSyncTick } from "./use-editor-query.ts";
 import type { InlineAnchorRect } from "./use-inline-completion-host.ts";
 import { plainText, type NodePath, type TreeRow } from "./workspace-helpers.ts";
 
@@ -71,6 +72,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
   const pane = useNodeTreePane();
   const { replica, closing, isTrashRoot, focusController, needsCaretX } = pane;
   const { line, path, key, pathKey, depth, canExpand, expanded, rowState } = row;
+  const syncTick = useNodeEditSyncTick(replica, key);
   const isTuple = line.kind === "tuple";
   const isHorizontalTuple = row.isHorizontalTuple;
   const isVerticalTuple = isTuple && !isHorizontalTuple;
@@ -144,6 +146,7 @@ export const OutlineRow = memo(function OutlineRowImpl({
       focusNodeKey={key}
       focusPathKey={pathKey}
       hasPendingEdit={() => replica.hasPendingEditForNode(key)}
+      syncTick={syncTick}
       hasRowSelection={anySelected}
       immediatePlaceholder={isTopTrashItem}
       inline={tags !== undefined}

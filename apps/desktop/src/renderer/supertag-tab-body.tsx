@@ -23,7 +23,7 @@ import { viewAccountFromFlag } from "./node-view-helpers.ts";
 import { NodeViewMenu } from "./node-view-menu.tsx";
 import { NodeView } from "./node-view-registry.tsx";
 import { NodeViewToolbar } from "./node-view-toolbar.tsx";
-import { useWorkspaceRevision } from "./use-editor-query.ts";
+import { useNodeEditSyncTick } from "./use-editor-query.ts";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -69,7 +69,8 @@ export function SupertagTabBody({
   const { t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
-  const syncTick = useWorkspaceRevision(replica);
+  const entryNodeKey = addressKey(entry.node);
+  const syncTick = useNodeEditSyncTick(replica, entryNodeKey);
   const viewAccount = viewAccountFromFlag(usesPersonalViews);
   const tabTitle = plainText(entry.header.name).trim() || t("nav.untitled");
   const isSearchTab = entry.kind === "search" || entry.header.kind === "search";
@@ -201,9 +202,11 @@ export function SupertagTabBody({
               }
               return false;
             }}
-            edit={(delta) => void replica.dispatch({ kind: "editText", address: entry.node, delta })}
+            edit={(delta) =>
+              void replica.dispatch({ kind: "editText", address: entry.node, delta }, { nodeKey: entryNodeKey })
+            }
             focus={undefined}
-            hasPendingEdit={() => replica.hasPendingEditForNode(addressKey(entry.node))}
+            hasPendingEdit={() => replica.hasPendingEditForNode(entryNodeKey)}
             label={t("outline.editTitle")}
             onFocus={activateHeaderSurface}
             placeholder={t("nav.untitled")}

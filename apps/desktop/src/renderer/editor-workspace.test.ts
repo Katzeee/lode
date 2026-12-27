@@ -4,9 +4,11 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { create, editText } from "@lode/core";
-import type { EditorOutlineTreeData } from "@lode/daemon/editor-contract";
+import { create, createSupertag, editText } from "@lode/core";
+import type { EditorCommand, EditorOutlineTreeData } from "@lode/daemon/editor-contract";
 import { applyEditorPatch } from "./editor-patch.ts";
+import { FocusController } from "./focus-controller.ts";
+import { flushAndReconcilePaneFocus } from "./pane-focus-reconcile.ts";
 import { createTestEditorWorkspace } from "./test-editor-transport.ts";
 import { plainText } from "./workspace-helpers.ts";
 
@@ -188,4 +190,131 @@ test("EditorSubscriptionStore deduplicates identical queries and fences stale su
   } finally {
     harness.close();
   }
+});
+
+test("EditorWorkspace notifies per-node sync ticks only for the edited node and surfaces rejected commands via onError", async () => {
+  const harness = createTestEditorWorkspace("NodeSyncErrorTest");
+  try {
+    const { workspace, editor, flush } = harness;
+    const a = workspace.execute(create, workspace.system.home)!;
+    const b = workspace.execute(create, workspace.system.home)!;
+
+    let aTicks = 0;
+    let bTicks = 0;
+    const stopA = editor.subscribeNodeSync(a, () => {
+      aTicks += 1;
+    });
+    const stopB = editor.subscribeNodeSync(b, () => {
+      bTicks += 1;
+    });
+    const errors: string[] = [];
+    const stopErr = editor.onError((msg) => errors.push(msg));
+
+    await editor.dispatch({ kind: "editText", address: a, delta: [{ insert: "Hi" }] }, { nodeKey: a });
+    await flush();
+    strictEqual(aTicks, 1);
+    strictEqual(bTicks, 0);
+    strictEqual(editor.getNodeSyncTick(a), 1);
+    strictEqual(editor.getNodeSyncTick(b), 0);
+
+    // Rejected daemon command must report through onError instead of silently swallowing.
+    const failed = await editor.dispatch({ kind: "__invalid__" } as unknown as EditorCommand);
+    strictEqual(failed, undefined);
+    ok(errors.length === 1 && errors[0]!.length > 0);
+
+    stopA();
+    stopB();
+    stopErr();
+  } finally {
+    harness.close();
+  }
+});
+
+test("atomic daemon commands revert completely in one workspace undo step", async () => {
+  const harness = createTestEditorWorkspace("AtomicUndoTest");
+  try {
+    const { workspace, editor, flush } = harness;
+    const tag = workspace.executeAutomation(createSupertag, "Task");
+
+    // 1. create + tag in one Undo step.
+    const created = await editor.dispatch({ kind: "create", parent: workspace.system.home, tag });
+    ok(created !== undefined);
+    strictEqual(workspace.readNodeHeader(created.node).tags.length, 1);
+    strictEqual(await editor.undo(), true);
+    await flush();
+    strictEqual(workspace.readOutline(workspace.system.home).rows.length, 0);
+
+    // 2. createTuple + configPatch in one Undo step.
+    const tuple = await editor.dispatch({
+      kind: "createTuple",
+      parent: tag,
+      field: { name: "Priority" },
+      configPatch: { dataType: "options" },
+    });
+    ok(tuple !== undefined && tuple.definition !== undefined);
+    const fieldPage = await editor.query({ kind: "fieldConfigure", fieldAddress: tuple.definition });
+    strictEqual(fieldPage.config.dataType, "options");
+    strictEqual(await editor.undo(), true);
+    await flush();
+    strictEqual(workspace.readOutline(tag).rows.length, 0);
+
+    // 3. setupJournalDefaultTags in one Undo step.
+    const journalResult = await editor.dispatch({
+      kind: "setupJournalDefaultTags",
+      defaults: [{ granularity: "day", tagName: "Day" }],
+    });
+    ok(journalResult !== undefined);
+    const panelBefore = await editor.query({ kind: "schemaPanel" });
+    strictEqual(panelBefore.journalDefaultTags.day.length, 1);
+    strictEqual(await editor.undo(), true);
+    await flush();
+    const panelAfter = await editor.query({ kind: "schemaPanel" });
+    strictEqual(panelAfter.journalDefaultTags.day.length, 0);
+  } finally {
+    harness.close();
+  }
+});
+
+test("flushAndReconcilePaneFocus defers dropping pending focus while subscription updates are in flight", () => {
+  const focus = new FocusController();
+  const emptyModel = {
+    all: [],
+    spine: [],
+    byPathKey: new Map(),
+    sitesByKey: new Map(),
+    rowByPathKey: new Map(),
+    hostBySiteKey: new Map(),
+  };
+  let pendingSubs = true;
+  const fakeReplica = {
+    get hasPendingSubscriptionUpdates() {
+      return pendingSubs;
+    },
+  } as unknown as Parameters<typeof flushAndReconcilePaneFocus>[0]["replica"];
+
+  focus.focusAfterCommit({ key: "n1", pathKey: "root/n1", offset: 0, sequence: 1 }, true);
+  flushAndReconcilePaneFocus({
+    replica: fakeReplica,
+    focusController: focus,
+    model: emptyModel as unknown as Parameters<typeof flushAndReconcilePaneFocus>[0]["model"],
+    container: null,
+    isPaneActive: true,
+    focusedPathKeyRef: { current: undefined },
+    lastFocusAnchorRef: { current: undefined },
+    focusPath: () => {},
+  });
+  strictEqual(focus.hasPending, true, "pending focus must stay queued while updateSub RPC is in flight");
+
+  pendingSubs = false;
+  flushAndReconcilePaneFocus({
+    replica: fakeReplica,
+    focusController: focus,
+    model: emptyModel as unknown as Parameters<typeof flushAndReconcilePaneFocus>[0]["model"],
+    container: null,
+    isPaneActive: true,
+    focusedPathKeyRef: { current: undefined },
+    lastFocusAnchorRef: { current: undefined },
+    focusPath: () => {},
+  });
+  strictEqual(focus.hasPending, false, "unreachable focus must drop once subscription updates settle");
 });

@@ -5,6 +5,7 @@ import { sameAddress, type NodeAddress, type NodeId } from "@lode/core/client";
 import { Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
+import { PendingDraftCoordinator, type CreatedDraftNode } from "./draft-session.ts";
 import type { InlineSession } from "./inline-trigger.ts";
 import type { LineDelta } from "./line-document.ts";
 import { LineEditor, type LineAction } from "./line-editor.tsx";
@@ -72,7 +73,7 @@ export function useOutlineDraft({
   const handoffCreatedNode = (
     parent: NodeAddress,
     parentPath: NodePath,
-    created: Readonly<{ node: NodeAddress; key: string; canTag: boolean; canMention: boolean }>,
+    created: CreatedDraftNode,
     caret: number,
     openInlineTrigger?: InlineSession,
   ) => {
@@ -110,16 +111,9 @@ export function useOutlineDraft({
     }
   };
 
-  const pendingMaterializeRef = useRef<
-    | {
-        key: string;
-        caret: number;
-        promise: Promise<
-          Readonly<{ node: NodeAddress; key: string; canTag: boolean; canMention: boolean }> | undefined
-        >;
-      }
-    | undefined
-  >(undefined);
+  const coordinatorRef = useRef<PendingDraftCoordinator | undefined>(undefined);
+  coordinatorRef.current ??= new PendingDraftCoordinator();
+  const coordinator = coordinatorRef.current;
 
   const materializeDraft = (
     parent: NodeAddress,
@@ -128,30 +122,24 @@ export function useOutlineDraft({
     caret: number,
     openInlineTrigger?: InlineSession,
   ) => {
-    if (closing || !delta.some((op) => "insert" in op && op.insert.length > 0)) {
+    if (closing) {
       return;
     }
     const key = draftFocusKey(pathKeyOf(parentPath));
-    const existing = pendingMaterializeRef.current;
-    if (existing !== undefined && existing.key === key) {
-      existing.caret = caret;
-      void existing.promise.then((created) => {
-        if (created !== undefined) {
-          void replica.dispatch({ kind: "editText", address: created.node, delta });
-        }
-      });
-      return;
-    }
-    const promise = createDraftInRoot(parent, delta);
-    const pending = { key, caret, promise };
-    pendingMaterializeRef.current = pending;
-    void promise.then((created) => {
-      if (pendingMaterializeRef.current === pending) {
-        pendingMaterializeRef.current = undefined;
-      }
-      if (created !== undefined) {
-        handoffCreatedNode(parent, parentPath, created, pending.caret, openInlineTrigger);
-      }
+    coordinator.materialize(key, delta, caret, openInlineTrigger, {
+      create: (initialDelta) => createDraftInRoot(parent, initialDelta),
+      editText: (created, nextDelta) =>
+        replica.dispatch({ kind: "editText", address: created.node, delta: nextDelta }, { nodeKey: created.key }),
+      handoff: (created, nextCaret, trigger) => handoffCreatedNode(parent, parentPath, created, nextCaret, trigger),
+      splitAfterHandoff: (created, nextCaret) => {
+        const owner = isSearchRoot(parent) ? replica.system.home : parent;
+        void replica.dispatch({
+          kind: "outlineEnter",
+          line: { parent: owner, node: created.node },
+          range: { start: nextCaret, end: nextCaret },
+          expanded: false,
+        });
+      },
     });
   };
 
@@ -162,6 +150,9 @@ export function useOutlineDraft({
       if (closing || isSearchRoot(parent)) {
         return true;
       }
+      if (coordinator.requestEnter(key)) {
+        return true;
+      }
       void createDraftInRoot(parent).then((created) => {
         if (created !== undefined) {
           handoffCreatedNode(parent, parentPath, created, 0);
@@ -170,6 +161,7 @@ export function useOutlineDraft({
       return true;
     }
     if (action === "outline.escape") {
+      coordinator.cancel(key);
       pane.clearDraft({ restoreFocus: true });
       return true;
     }
@@ -287,7 +279,10 @@ export function useOutlineDraft({
                   focusNodeKey={key}
                   focusPathKey={key}
                   inlineTriggers={{ tag: !closing, mention: !closing }}
-                  onBlur={() => pane.clearDraft()}
+                  onBlur={() => {
+                    coordinator.cancel(key);
+                    pane.clearDraft();
+                  }}
                   onFocus={() => handlersRef.current.activateDraftSurface(key)}
                   onPasteRow={closing ? undefined : (item) => pane.pasteInParent(parent, parentPath, item)}
                   onResetGoal={pane.resetGoal}

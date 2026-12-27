@@ -1,6 +1,6 @@
 // Purpose: Provides the inline `#` supertag completion popup and shared daemon tag query hooks.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { addressKey, type NodeAddress, type SearchEntry } from "@lode/core/client";
 import type { EditorTagSuggestionsData } from "@lode/daemon/editor-contract";
 import type { SearchResult } from "@lode/daemon/protocol";
@@ -11,11 +11,14 @@ import type { EditorWorkspace } from "./editor-workspace.ts";
 import { useJapaneseReaderRevision } from "./japanese-reader.ts";
 import { renderNodePickerItem } from "./node-picker-item.tsx";
 import { buildTagOptions } from "./tag-picker-data.ts";
+import { useEditorQuery } from "./use-editor-query.ts";
 import {
   positionInlinePopup,
   type InlineCompletionAccepted,
   type InlineCompletionSession,
 } from "./use-inline-completion-host.ts";
+import { useWorkspaceSearchQuery } from "./use-workspace-search-query.ts";
+import { plainText } from "./workspace-helpers.ts";
 import type { WorkspaceSessions } from "./workspace-sessions.ts";
 
 export { buildTagOptions, type TagOption } from "./tag-picker-data.ts";
@@ -34,61 +37,49 @@ export function useTagQuery(
 } {
   const hostKey = host === undefined ? "" : addressKey(host);
   const scopeKey = `${replica.id}:${hostKey}`;
-  const [state, setState] = useState<{ key: string; result: SearchResult }>();
-  const [fallbackState, setFallbackState] = useState<{ scope: string; data: EditorTagSuggestionsData }>();
-  const [lastReady, setLastReady] = useState<{ scope: string; entries: readonly SearchEntry[] }>();
   const requestKey = `${scopeKey}:${query}`;
+  const hostHeaderQuery = useMemo(
+    () => (open && host !== undefined ? ({ kind: "nodeHeader", node: host } as const) : undefined),
+    [open, hostKey],
+  );
+  const hostHeader = useEditorQuery(replica, hostHeaderQuery);
+  const hostTagNames = useMemo(
+    () => (hostHeader?.header.tags ?? []).map((tag) => plainText(tag.name).trim().toLowerCase()),
+    [hostHeader],
+  );
 
-  useEffect(() => {
-    if (!open || host === undefined) {
-      return;
-    }
-    let cancelled = false;
-    void replica
-      .query({ kind: "tagSuggestions", host, query, limit: 20 })
-      .then((data) => {
-        if (!cancelled) {
-          setFallbackState({ scope: scopeKey, data });
-        }
-      })
-      .catch(() => {});
-    return () => {
-      cancelled = true;
-    };
-  }, [open, replica, host, query, scopeKey]);
+  const state = useWorkspaceSearchQuery<
+    Readonly<{ result: SearchResult; fallback?: EditorTagSuggestionsData }>,
+    readonly SearchEntry[]
+  >({
+    enabled: open && host !== undefined,
+    scopeKey,
+    requestKey,
+    debounceMs: query === "" ? 0 : 40,
+    retryMs: 150,
+    run: async (signal) => {
+      const result = await sessions.searchTags(replica.id, host!, query, signal);
+      if (signal.aborted || result.status !== "unavailable") {
+        return { result };
+      }
+      const fallback = await replica
+        .query({ kind: "tagSuggestions", host: host!, query, limit: 20 })
+        .catch(() => undefined);
+      return { result, fallback };
+    },
+    isPending: ({ result }) => result.status === "rebuilding" || result.status === "notCaughtUp",
+    extractReady: ({ result, fallback }) =>
+      result.status === "ready" && result.kind === "tags" ? result.entries : fallback?.entries,
+  });
 
-  useEffect(() => {
-    if (!open || host === undefined) {
-      return;
-    }
-    const lifetime = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const load = async () => {
-      const result = await sessions.searchTags(replica.id, host, query, lifetime.signal);
-      if (lifetime.signal.aborted) {
-        return;
-      }
-      setState({ key: requestKey, result });
-      if (result.status === "ready" && result.kind === "tags") {
-        setLastReady({ scope: scopeKey, entries: result.entries });
-      }
-      if (result.status === "rebuilding" || result.status === "notCaughtUp") {
-        timer = setTimeout(() => void load(), 150);
-      }
-    };
-    timer = setTimeout(() => void load(), query === "" ? 0 : 40);
-    return () => {
-      lifetime.abort();
-      clearTimeout(timer);
-    };
-  }, [open, sessions, replica, host, query, scopeKey, requestKey]);
+  const fallback: EditorTagSuggestionsData | undefined =
+    state.result?.fallback ?? (hostHeader !== undefined ? { entries: [], canCreate: true, hostTagNames } : undefined);
 
-  const matched = state?.key === requestKey ? state.result : undefined;
   return {
-    result: matched,
-    fallback: fallbackState?.scope === scopeKey ? fallbackState.data : undefined,
-    previousEntries: lastReady?.scope === scopeKey ? lastReady.entries : undefined,
-    loading: open && (matched === undefined || matched.status === "rebuilding" || matched.status === "notCaughtUp"),
+    result: state.result?.result,
+    fallback,
+    previousEntries: state.lastReady,
+    loading: state.loading,
   };
 }
 

@@ -8,7 +8,7 @@ import { useI18n } from "../i18n/react.tsx";
 import { useViewToolbar } from "./command-host-context.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { ViewFilterPopover } from "./node-view-filter-popover.tsx";
-import { viewAccountFromFlag, viewToolbarCapabilities } from "./node-view-helpers.ts";
+import { toggleViewColumn, viewAccountFromFlag, viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { NodeViewSortMenu } from "./node-view-sort-menu.tsx";
 import { supertagHue } from "./supertag-hue.ts";
 import { useEditorQuery } from "./use-editor-query.ts";
@@ -88,14 +88,8 @@ export function NodeViewToolbar({
   const fieldLabel = (fieldId: NodeId): string => fieldNames[fieldId] || t("nav.untitled");
   const columnSet = new Set(columns);
   const allColumnOptions = [...columns, ...resolvedCandidateFields.filter((field) => !columnSet.has(field))];
-  const toggleColumn = (field: NodeId, checked: boolean) => {
-    const next = checked
-      ? columnSet.has(field)
-        ? columns
-        : [...columns, field]
-      : columns.filter((col) => col !== field);
-    void replica.dispatch({ kind: "setViewColumns", address, columns: next, accountId: viewAccount });
-  };
+  const toggleColumn = (field: NodeId, checked: boolean) =>
+    toggleViewColumn(replica, address, field, columns, checked, viewAccount);
   const setTextQuery = (query: string) => {
     const next: ViewFilter[] = [
       ...config.filters.filter((f) => f.type !== "text"),

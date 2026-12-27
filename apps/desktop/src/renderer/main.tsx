@@ -23,16 +23,15 @@ import {
   WorkspaceChooserView,
 } from "./recovery-views.tsx";
 import { SearchDialog } from "./search-dialog.tsx";
+import { SIDEBAR_WORKSPACE_QUERY } from "./sidebar-rows.tsx";
 import { WorkspaceSidebar } from "./sidebar.tsx";
 import { useDesktopNavigation } from "./use-desktop-navigation.ts";
-import { useEditorQuery } from "./use-editor-query.ts";
+import { NOOP_SUBSCRIBE, useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
 import { WorkspaceSessions } from "./workspace-sessions.ts";
 
 const CLOSE_FLUSH_TIMEOUT_MS = 2500;
-const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_REVISION = () => 0;
-const SIDEBAR_WORKSPACE_QUERY = { kind: "sidebarWorkspace" } as const;
 
 function DesktopShell() {
   const { t, cairnMessages } = useI18n();
@@ -61,8 +60,14 @@ function DesktopShell() {
 
   const root = sessions?.space.root;
   const rootSidebar = useEditorQuery(root, root === undefined ? undefined : SIDEBAR_WORKSPACE_QUERY);
-  const nav = useDesktopNavigation(sessions, spaceRevision, rootSidebar);
+  const nav = useDesktopNavigation(sessions, rootSidebar);
   const { view, initializeView, selectNode } = nav;
+
+  // Surface rejected daemon commands from every mounted workspace instead of silently dropping errors.
+  useEffect(() => {
+    const stops = sessions?.space.workspaces().map((ws) => ws.onError(problem)) ?? [];
+    return () => stops.forEach((stop) => stop());
+  }, [sessions, spaceRevision, problem]);
 
   const attemptWindowClose = useCallback(async () => {
     const attempt = ++closeAttemptRef.current;
@@ -79,18 +84,15 @@ function DesktopShell() {
         }
         return;
       }
-      if (attempt === closeAttemptRef.current) {
-        setClosing(false);
-        setCloseRetrying(false);
-        setCloseTimeoutOpen(true);
-      }
     } catch (reason) {
       if (attempt === closeAttemptRef.current) {
-        setClosing(false);
-        setCloseRetrying(false);
-        setCloseTimeoutOpen(true);
         problem(reason);
       }
+    }
+    if (attempt === closeAttemptRef.current) {
+      setClosing(false);
+      setCloseRetrying(false);
+      setCloseTimeoutOpen(true);
     }
   }, [desktop, problem]);
 
@@ -144,15 +146,13 @@ function DesktopShell() {
   );
 
   const openToday = useCallback(
-    (targetWorkspace?: EditorWorkspace) => {
-      const workspace = targetWorkspace ?? view?.workspace ?? root;
-      if (workspace !== undefined) {
-        void workspace.dispatch({ kind: "findOrCreateJournalPart", date: todayIsoDate() }).then((node) => {
-          if (node !== undefined) {
-            selectNode(workspace, node);
-          }
-        });
-      }
+    (target?: EditorWorkspace) => {
+      const ws = target ?? view?.workspace ?? root;
+      void ws?.dispatch({ kind: "findOrCreateJournalPart", date: todayIsoDate() }).then((node) => {
+        if (node !== undefined) {
+          selectNode(ws, node);
+        }
+      });
     },
     [root, selectNode, view?.workspace],
   );
@@ -186,8 +186,12 @@ function DesktopShell() {
     void exportWorkspaceEmergencySnapshot(desktop, view?.workspace ?? root, t).catch(problem);
 
   const report = error !== undefined && <ShellErrorCallout message={error} />;
-
   const activeWorkspace = view?.workspace ?? root;
+  const resetCloseState = () => {
+    closeAttemptRef.current += 1;
+    setCloseTimeoutOpen(false);
+    setCloseRetrying(false);
+  };
 
   return (
     <CairnTheme messages={cairnMessages}>
@@ -280,16 +284,13 @@ function DesktopShell() {
               )}
               <CloseTimeoutDialog
                 onCancel={() => {
-                  closeAttemptRef.current += 1;
-                  setCloseTimeoutOpen(false);
-                  setCloseRetrying(false);
+                  resetCloseState();
                   setClosing(false);
                   desktop.cancelClose();
                 }}
                 onExportSnapshot={() => void exportEmergencySnapshot()}
                 onForceQuit={() => {
-                  closeAttemptRef.current += 1;
-                  setCloseTimeoutOpen(false);
+                  resetCloseState();
                   sessionsRef.current?.forceClose();
                   desktop.finishClose();
                 }}

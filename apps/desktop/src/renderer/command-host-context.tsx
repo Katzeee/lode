@@ -15,7 +15,7 @@ import {
   type SurfaceScopeData,
 } from "./command-host-types.ts";
 import { CommandLineDialog } from "./command-line-dialog.tsx";
-import { executeRegistryCommand } from "./commands/registry.ts";
+import { executeCommandWithMeta } from "./commands/target-meta.ts";
 import type {
   CommandContext,
   CommandTarget,
@@ -144,7 +144,7 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
       target: CommandTarget,
       replicaOverride?: EditorWorkspace,
       viewOverride?: CommandViewContext,
-    ): boolean => executeRegistryCommand(id, buildContext(target, replicaOverride, viewOverride)),
+    ): boolean => executeCommandWithMeta(id, buildContext(target, replicaOverride, viewOverride)),
     [buildContext],
   );
 

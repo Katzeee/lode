@@ -10,7 +10,7 @@ import { PaneViewParentProvider } from "./focus-scope.tsx";
 import { TableAddColumnHead, TableFieldCell } from "./node-table-cell.tsx";
 import { TableFieldColumnHead, TableTitleHead } from "./node-table-header.tsx";
 import { draftFocusKey, useNodeTreePane } from "./node-tree-context.tsx";
-import { LOCAL_VIEW_ACCOUNT, viewAccountFromFlag } from "./node-view-helpers.ts";
+import { LOCAL_VIEW_ACCOUNT, toggleViewColumn, viewAccountFromFlag } from "./node-view-helpers.ts";
 import type { NodeViewProps } from "./node-view-registry.tsx";
 import type { ActionContext } from "./outline-actions.ts";
 import { OutlineRow, type RowInteractionHandlers } from "./outline-row.tsx";
@@ -162,14 +162,8 @@ export function NodeTableView({
     }
   }, [createRowSignal, canAddRow, commandHost.scopeRegistry, commandHost.vimHost, parentPathKey]);
 
-  const toggleColumn = (fieldId: NodeId, checked: boolean) => {
-    const next = checked
-      ? columnSet.has(fieldId)
-        ? columns
-        : [...columns, fieldId]
-      : columns.filter((col) => col !== fieldId);
-    void replica.dispatch({ kind: "setViewColumns", address: node, columns: next, accountId: viewAccount });
-  };
+  const toggleColumn = (fieldId: NodeId, checked: boolean) =>
+    toggleViewColumn(replica, node, fieldId, columns, checked, viewAccount);
 
   const addBlankColumn = () => {
     void replica

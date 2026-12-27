@@ -10,7 +10,7 @@ import { SidebarTreeBranch } from "./sidebar-tree.tsx";
 import { useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
 
-const SIDEBAR_QUERY = { kind: "sidebarWorkspace" } as const;
+export const SIDEBAR_WORKSPACE_QUERY = { kind: "sidebarWorkspace" } as const;
 
 export function SidebarPinnedRow({
   reference,
@@ -80,7 +80,7 @@ export function SidebarAreaRow({
   onRemoveWorkspace: () => void;
   onSelectNode: (node: NodeAddress) => void;
 }>) {
-  const areaData = useEditorQuery(workspace, SIDEBAR_QUERY);
+  const areaData = useEditorQuery(workspace, SIDEBAR_WORKSPACE_QUERY);
   const label = areaData === undefined ? "" : plainText(areaData.homeHeader.name);
   return (
     <SidebarTreeBranch

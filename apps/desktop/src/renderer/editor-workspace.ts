@@ -115,26 +115,28 @@ export class EditorWorkspace {
   getNodeSyncTick = (nodeKey: string): number => this.#queue.getNodeSyncTick(nodeKey);
   subscribeNodeSync = (nodeKey: string, listener: () => void): (() => void) =>
     this.#queue.subscribeNodeSync(nodeKey, listener);
-
-  subscribeChanges(listener: () => void): () => void {
+  subscribeChanges = (listener: () => void): (() => void) => {
     this.#changeListeners.add(listener);
     return () => this.#changeListeners.delete(listener);
-  }
-
-  onError(listener: (message: string) => void): () => void {
+  };
+  onError = (listener: (message: string) => void): (() => void) => {
     this.#errorListeners.add(listener);
     return () => this.#errorListeners.delete(listener);
-  }
-
-  peekQuerySnapshot<Q extends EditorQuery>(queryKey: string): EditorQueryResultMap[Q["kind"]] | undefined {
-    return this.#subscriptions.peekSnapshot(queryKey) as EditorQueryResultMap[Q["kind"]] | undefined;
-  }
-
-  createQuerySubscription<Q extends EditorQuery>(
+  };
+  peekQuerySnapshot = <Q extends EditorQuery>(queryKey: string): EditorQueryResultMap[Q["kind"]] | undefined =>
+    this.#subscriptions.peekSnapshot(queryKey) as EditorQueryResultMap[Q["kind"]] | undefined;
+  createQuerySubscription = <Q extends EditorQuery>(
     initialQuery: Q,
-  ): QuerySubscriptionHandle<EditorQueryResultMap[Q["kind"]]> {
-    return this.#subscriptions.create(initialQuery);
-  }
+  ): QuerySubscriptionHandle<EditorQueryResultMap[Q["kind"]]> => this.#subscriptions.create(initialQuery);
+  command = <C extends EditorCommand>(
+    command: C,
+    options?: Readonly<{ requestId?: string; nodeKey?: string }>,
+  ): Promise<EditorCommandResultMap[C["kind"]]> => this.#queue.enqueueCommand(command, options);
+  undo = (): Promise<boolean> => this.#queue.enqueueHistory("undo");
+  redo = (): Promise<boolean> => this.#queue.enqueueHistory("redo");
+  hasPendingWrites = (): boolean => this.#queue.hasPendingWrites();
+  flushForClose = (deadlineMs: number, ensureConnected: () => Promise<boolean>): Promise<boolean> =>
+    this.#queue.flushForClose(deadlineMs, ensureConnected);
 
   /** Runs a one-shot Kernel Editor query against the daemon hot replica. */
   async query<Q extends EditorQuery>(query: Q): Promise<EditorQueryResultMap[Q["kind"]]> {
@@ -149,14 +151,6 @@ export class EditorWorkspace {
     return response.data as EditorQueryResultMap[Q["kind"]];
   }
 
-  /** Sends a mutating EditorCommand over the FIFO interactive socket (queuing across transient disconnects). */
-  command<C extends EditorCommand>(
-    command: C,
-    options?: Readonly<{ requestId?: string; nodeKey?: string }>,
-  ): Promise<EditorCommandResultMap[C["kind"]]> {
-    return this.#queue.enqueueCommand(command, options);
-  }
-
   /** Runs a mutating command and reports any non-disconnect error without throwing an unhandled rejection. */
   dispatch<C extends EditorCommand>(
     command: C,
@@ -166,19 +160,6 @@ export class EditorWorkspace {
       this.#reportError(error instanceof Error ? error.message : String(error));
       return undefined;
     });
-  }
-
-  undo(): Promise<boolean> {
-    return this.#queue.enqueueHistory("undo");
-  }
-  redo(): Promise<boolean> {
-    return this.#queue.enqueueHistory("redo");
-  }
-  hasPendingWrites(): boolean {
-    return this.#queue.hasPendingWrites();
-  }
-  flushForClose(deadlineMs: number, ensureConnected: () => Promise<boolean>): Promise<boolean> {
-    return this.#queue.flushForClose(deadlineMs, ensureConnected);
   }
 
   beginUndoGroup(): () => void {

@@ -69,15 +69,10 @@ export function LiveSearchQueryEditor({
   };
 
   const handleStartEmptyExpression = () => {
-    void replica.dispatch({ kind: "ensureSearchExpression", node: searchNode }).then(async (ensured) => {
-      if (ensured === undefined) {
-        return;
-      }
-      const created = await replica.dispatch({ kind: "create", parent: ensured.container });
+    void replica.dispatch({ kind: "createSearchExpressionChild", node: searchNode }).then((created) => {
       if (created !== undefined) {
-        const containerPath = extendPath(searchPath, ensured.key);
-        const targetPath = pathKeyOf(extendPath(containerPath, created.key));
-        pane.directFocus(created.node, 0, undefined, targetPath);
+        const containerPath = extendPath(searchPath, created.containerKey);
+        pane.directFocus(created.node, 0, undefined, pathKeyOf(extendPath(containerPath, created.key)));
       }
     });
   };

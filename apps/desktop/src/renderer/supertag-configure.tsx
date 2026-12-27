@@ -109,38 +109,22 @@ export function SupertagConfigurePage({
   };
 
   const handleCreateTemplateField = (dataType: FieldDataType) => {
-    void (async () => {
-      const leaf = await replica.dispatch({ kind: "create", parent: supertag });
-      if (leaf === undefined) {
-        return;
-      }
-      const became = await replica.dispatch({
-        kind: "becomeTuple",
-        line: { parent: supertag, node: leaf.node },
+    void replica
+      .dispatch({
+        kind: "createTuple",
+        parent: supertag,
         field: { name: "" },
+        ...(dataType !== "plain" ? { configPatch: { dataType } } : {}),
+      })
+      .then((created) => {
+        if (created !== undefined) {
+          pane.directFocus(created.tuple, 0, undefined, pathKeyOf(extendPath([supertagKey], created.key)));
+        }
       });
-      if (became === undefined) {
-        return;
-      }
-      if (dataType !== "plain" && became.definition !== undefined) {
-        await replica.dispatch({ kind: "configureField", fieldAddress: became.definition, patch: { dataType } });
-      }
-      const targetPath = pathKeyOf(extendPath([supertagKey], became.key));
-      pane.directFocus(became.tuple, 0, undefined, targetPath);
-    })();
   };
 
   const handleInsertExistingTemplateField = (fieldId: NodeId) => {
-    void (async () => {
-      const leaf = await replica.dispatch({ kind: "create", parent: supertag });
-      if (leaf !== undefined) {
-        await replica.dispatch({
-          kind: "becomeTuple",
-          line: { parent: supertag, node: leaf.node },
-          field: { id: fieldId },
-        });
-      }
-    })();
+    void replica.dispatch({ kind: "createTuple", parent: supertag, field: { id: fieldId } });
   };
 
   return (

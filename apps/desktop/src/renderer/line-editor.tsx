@@ -20,12 +20,12 @@ import { mountLineEditorView } from "./line-editor-view.ts";
 import { reportLineSelectionToolbar } from "./line-selection-toolbar.ts";
 import { useOptionalSelectionToolbar } from "./selection-toolbar-context.tsx";
 import { useUiPreferences } from "./ui-preferences.ts";
+import { NOOP_SUBSCRIBE } from "./use-editor-query.ts";
 import { stepProseMirrorWrappedVertical, VIM_CURSOR_PLUGIN_KEY, type LineEditorVimRuntime } from "./vim-prosemirror.ts";
 
 export type { LineAction } from "./line-shortcuts.ts";
 export type { Focus, FocusFallback, LineRange } from "./line-editor-events.ts";
 
-const NOOP_SUBSCRIBE = () => () => {};
 const NO_VIM_MODE = () => undefined;
 
 export function LineEditor(props: LineEditorProps) {
@@ -94,26 +94,25 @@ export function LineEditor(props: LineEditorProps) {
     const awaitingAck = props.hasPendingEdit?.() === true;
     let activeDoc = view.state.doc;
     let docUpdated = false;
-    if (
-      !composing &&
-      !awaitingAck &&
-      (!sameRuns(lastRuns.current, props.runs) || !lineDocument(props.runs).eq(view.state.doc))
-    ) {
+    if (!composing && !awaitingAck) {
+      const runsChanged = !sameRuns(lastRuns.current, props.runs);
       const next = lineDocument(props.runs);
-      lastRuns.current = props.runs;
-      if (!next.eq(view.state.doc)) {
-        activeDoc = next;
-        docUpdated = true;
-        const end = next.content.size - 1;
-        const { anchor, head } = view.state.selection;
-        view.updateState(
-          EditorState.create({
-            doc: next,
-            selection: TextSelection.create(next, Math.min(anchor, end), Math.min(head, end)),
-            storedMarks: view.state.storedMarks,
-            plugins: view.state.plugins,
-          }),
-        );
+      if (runsChanged || !next.eq(view.state.doc)) {
+        lastRuns.current = props.runs;
+        if (!next.eq(view.state.doc)) {
+          activeDoc = next;
+          docUpdated = true;
+          const end = next.content.size - 1;
+          const { anchor, head } = view.state.selection;
+          view.updateState(
+            EditorState.create({
+              doc: next,
+              selection: TextSelection.create(next, Math.min(anchor, end), Math.min(head, end)),
+              storedMarks: view.state.storedMarks,
+              plugins: view.state.plugins,
+            }),
+          );
+        }
       }
     }
     const nextAttributes = editorAttributes(nodeInputLabel, props, activeDoc.content.size <= 2, vimMode);

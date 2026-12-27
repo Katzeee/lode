@@ -1,6 +1,6 @@
 // Purpose: Renders a Supertag Homepage with clean header actions, underlined search view tabs matching the reference "+ Add view" flow, Command Registry integration, and navigation to the 2nd-level Configure page.
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addressKey, storedNode, type NodeAddress, type SupertagHomepage, type ViewType } from "@lode/core/client";
 import { Button, DropdownMenu, EmptyState, Flex, Icon, Page, PageBar, Tabs, type BreadcrumbItem } from "@cairn/ui";
 import { List as ListIcon, Plus, Search as SearchIcon, SlidersHorizontal, Table2 } from "lucide-react";
@@ -56,8 +56,12 @@ export function SupertagPage({
     setSelectedTab(undefined);
   }, [replica, supertagAddrKey]);
 
+  const entryKeysRef = useRef<Readonly<Record<string, string>>>({});
+  const keyForEntry = (node: NodeAddress): string => entryKeysRef.current[addressKey(node)] ?? addressKey(node);
   const preliminaryEntry =
-    homepage.entries.find((entry) => addressKey(entry.node) === selectedTab) ?? homepage.entries[0];
+    homepage.entries.find(
+      (entry) => keyForEntry(entry.node) === selectedTab || addressKey(entry.node) === selectedTab,
+    ) ?? homepage.entries[0];
   const preliminaryEntryKey = preliminaryEntry === undefined ? "" : addressKey(preliminaryEntry.node);
   const pageQuery = useMemo(
     () =>
@@ -72,8 +76,8 @@ export function SupertagPage({
   const pageData = useEditorQuery(replica, pageQuery);
   const activeHomepage = pageData?.homepage ?? homepage;
   const entryKeys = pageData?.entryKeys ?? {};
+  entryKeysRef.current = entryKeys;
   const rootStableKey = pageData?.rootKey ?? rootAddrKey;
-  const keyForEntry = (node: NodeAddress): string => entryKeys[addressKey(node)] ?? addressKey(node);
 
   const activeEntry =
     activeHomepage.entries.find(
@@ -132,16 +136,17 @@ export function SupertagPage({
       setCreateRowSignal((count) => count + 1);
       return;
     }
-    void replica.dispatch({ kind: "create", parent: replica.system.home }).then(async (created) => {
-      if (created !== undefined) {
-        await replica.dispatch({
-          kind: "addTag",
-          nodes: [created.node],
-          tag: storedNode(activeHomepage.supertag),
-        });
-        onOpenNode(created.node);
-      }
-    });
+    void replica
+      .dispatch({
+        kind: "create",
+        parent: replica.system.home,
+        tag: storedNode(activeHomepage.supertag),
+      })
+      .then((created) => {
+        if (created !== undefined) {
+          onOpenNode(created.node);
+        }
+      });
   };
 
   // Matches the reference "$pt -> onAddTabClick": "+ Add view" creates search views for everything tagged #<name>.

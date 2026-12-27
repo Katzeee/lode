@@ -134,13 +134,14 @@ export function FieldOptionPicker({
       return;
     }
     if (entry.kind === "create-option" && fieldDefinition !== undefined) {
-      void replica
-        .dispatch({ kind: "addFieldOption", fieldAddress: fieldDefinition, name: entry.name })
-        .then((created) => {
-          if (created !== undefined) {
-            applyPickedOption(created.node);
-          }
-        });
+      const mode = config.cardinality === "list" && context !== "search" ? "append" : "replace";
+      void replica.dispatch({
+        kind: "createAndPickFieldOption",
+        tupleAddress,
+        fieldAddress: fieldDefinition,
+        name: entry.name,
+        mode,
+      });
       return;
     }
     onAddEmptyValue();

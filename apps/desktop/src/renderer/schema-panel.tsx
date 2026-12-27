@@ -98,7 +98,6 @@ export function JournalDefaultsSection({ replica, closing, onOpenNode }: Journal
   const schemaQuery = useMemo(() => ({ kind: "schemaPanel" }) as const, []);
   const data = useEditorQuery(replica, schemaQuery);
 
-  const published = data?.publishedSupertags ?? [];
   const publishedItems = data?.publishedSupertagItems ?? [];
   const rows = GRANULARITIES.map(({ key, labelKey }) => {
     const configured = (data?.journalDefaultTags[key] ?? []).map((entry) => ({
@@ -116,23 +115,10 @@ export function JournalDefaultsSection({ replica, closing, onOpenNode }: Journal
   const needsPreset = data !== undefined && rows.some((row) => row.configured.length === 0);
 
   const setupDefaults = () => {
-    void (async () => {
-      const byName = new Map(published.map((entry) => [entry.name.trim().toLowerCase(), entry.node]));
-      for (const { key, defaultTagName } of GRANULARITIES) {
-        if ((data?.journalDefaultTags[key].length ?? 0) > 0) {
-          continue;
-        }
-        let tag = byName.get(defaultTagName);
-        if (tag === undefined) {
-          tag = await replica.dispatch({ kind: "createSupertag", name: defaultTagName });
-          if (tag === undefined) {
-            continue;
-          }
-          byName.set(defaultTagName, tag);
-        }
-        await replica.dispatch({ kind: "addJournalDefaultTag", granularity: key, tag });
-      }
-    })();
+    void replica.dispatch({
+      kind: "setupJournalDefaultTags",
+      defaults: GRANULARITIES.map(({ key, defaultTagName }) => ({ granularity: key, tagName: defaultTagName })),
+    });
   };
 
   return (

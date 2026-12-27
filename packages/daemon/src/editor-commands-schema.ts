@@ -119,35 +119,31 @@ export const schemaCommandHandlers = defineCommandHandlers({
     return exec(toggleCheckboxField, command.tupleAddress);
   },
   createTuple(workspace, command, exec) {
-    const tuple =
-      command.configPatch !== undefined
-        ? exec((scope) => {
-            const created = createTuple(
-              scope,
-              command.parent,
-              command.field,
-              command.initialValue,
-              command.todayIso,
-              command.position,
-            );
-            if (created !== undefined) {
-              const def = workspace.readNodeHeader(created).definition;
-              if (def !== undefined) {
-                configureField(scope, def, command.configPatch!);
-              }
-            }
-            return created;
-          })
-        : exec(createTuple, command.parent, command.field, command.initialValue, command.todayIso, command.position);
-    if (tuple === undefined) {
-      return undefined;
+    const endGroup = command.configPatch !== undefined ? workspace.beginUndoGroup() : undefined;
+    try {
+      const tuple = exec(
+        createTuple,
+        command.parent,
+        command.field,
+        command.initialValue,
+        command.todayIso,
+        command.position,
+      );
+      if (tuple === undefined) {
+        return undefined;
+      }
+      const def = workspace.readNodeHeader(tuple).definition;
+      if (command.configPatch !== undefined && def !== undefined) {
+        exec(configureField, def, command.configPatch);
+      }
+      return {
+        tuple,
+        key: workspace.readStableId(tuple),
+        ...(def !== undefined ? { definition: def } : {}),
+      };
+    } finally {
+      endGroup?.();
     }
-    const def = workspace.readNodeHeader(tuple).definition;
-    return {
-      tuple,
-      key: workspace.readStableId(tuple),
-      ...(def !== undefined ? { definition: def } : {}),
-    };
   },
   becomeTuple(workspace, command, exec) {
     const tuple = exec(becomeTuple, command.line, command.field, command.initialValue, command.todayIso);

@@ -8,6 +8,7 @@ import { useCommandHost } from "./command-host-context.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
 import { LineEditor, type Focus, type LineAction } from "./line-editor.tsx";
+import { useNodeEditSyncTick } from "./use-editor-query.ts";
 import { runsTextLength } from "./workspace-helpers.ts";
 
 export type EditablePageTitleProps = Readonly<{
@@ -46,6 +47,7 @@ export function EditablePageTitle({
   const [editing, setEditing] = useState(false);
   const [focus, setFocus] = useState<Focus>();
   const nodeKey = addressKey(node);
+  const syncTick = useNodeEditSyncTick(replica, nodeKey);
 
   useEffect(() => {
     setEditing(false);
@@ -148,6 +150,7 @@ export function EditablePageTitle({
         }
         placeholder={t("nav.untitled")}
         runs={runs}
+        syncTick={syncTick}
         writable={writable}
       />
     );

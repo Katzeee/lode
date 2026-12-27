@@ -16,6 +16,9 @@ export function runWorkspaceHistory(replica: EditorWorkspace, action: "undo" | "
     return false;
   }
   const canRun = action === "undo" ? replica.canUndo() : replica.canRedo();
+  if (!canRun && !replica.hasPendingWrites()) {
+    return false;
+  }
   void (action === "undo" ? replica.undo() : replica.redo()).catch(() => {});
   return canRun;
 }

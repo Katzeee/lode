@@ -16,6 +16,7 @@ import {
   type WindowSearchEntry,
 } from "./search-recents.ts";
 import { supertagHueByName } from "./supertag-hue.ts";
+import { useWorkspaceSearchQuery } from "./use-workspace-search-query.ts";
 import type { WindowSearch, WorkspaceSessions } from "./workspace-sessions.ts";
 
 type SearchDialogProps = Readonly<{
@@ -40,8 +41,6 @@ export function SearchDialog({
   const { t } = useI18n();
   const { scopeRegistry, ui, vimHost } = useCommandHost();
   const [query, setQuery] = useState("");
-  const [response, setResponse] = useState<{ term: string; value: WindowSearch }>();
-  const [lastEntries, setLastEntries] = useState<readonly WindowSearchEntry[]>();
   const [recentItems, setRecentItems] = useState<readonly RecentSearchEntry[]>([]);
   const [selectionStatus, setSelectionStatus] = useState<"opening" | "notCaughtUp" | "gone">();
   const opening = useRef<AbortController | undefined>(undefined);
@@ -60,8 +59,6 @@ export function SearchDialog({
         selectedHitRef.current = false;
       }
       setQuery("");
-      setResponse(undefined);
-      setLastEntries(undefined);
     } else if (wasOpenRef.current && !selectedHitRef.current) {
       const saved = preOpenFocusRef.current;
       requestAnimationFrame(() => restoreFocusAfterOverlay(saved.el, saved.region, scopeRegistry));
@@ -104,34 +101,25 @@ export function SearchDialog({
     };
   }, [open, isEmptyQuery, sessions, recentNodes, activeAreaIds, t]);
 
+  const searchState = useWorkspaceSearchQuery<WindowSearch, readonly WindowSearchEntry[]>({
+    enabled: open && !isEmptyQuery,
+    scopeKey: "global-search",
+    requestKey: query,
+    debounceMs: 100,
+    retryMs: 200,
+    run: (signal) => sessions.searchNodes(query, 16, signal),
+    isPending: (value) => value.pending,
+    extractReady: (value) =>
+      !value.unavailable && (!value.pending || value.entries.length > 0) ? value.entries : undefined,
+    onCleanup: () => opening.current?.abort(),
+  });
+
   useEffect(() => {
     setSelectionStatus(undefined);
-    if (!open || isEmptyQuery) {
-      setResponse(undefined);
-      setLastEntries(undefined);
-      return;
-    }
-    const lifetime = new AbortController();
-    let timer: ReturnType<typeof setTimeout>;
-    const load = async () => {
-      const value = await sessions.searchNodes(query, 16, lifetime.signal);
-      if (!lifetime.signal.aborted) {
-        setResponse({ term: query, value });
-        if (!value.unavailable && (!value.pending || value.entries.length > 0)) {
-          setLastEntries(value.entries);
-        }
-        if (value.pending) {
-          timer = setTimeout(() => void load(), 200);
-        }
-      }
-    };
-    timer = setTimeout(() => void load(), 100);
-    return () => {
-      lifetime.abort();
-      opening.current?.abort();
-      clearTimeout(timer);
-    };
-  }, [open, isEmptyQuery, query, sessions]);
+  }, [open, isEmptyQuery, query]);
+
+  const response = searchState.result === undefined ? undefined : { term: query, value: searchState.result };
+  const lastEntries = searchState.lastReady;
 
   const { entries: results, emptyKey } = useMemo(
     () => resolveSearchDialogView(query, response, lastEntries),

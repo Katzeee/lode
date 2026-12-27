@@ -1,6 +1,6 @@
 // Purpose: Shared helpers for generic Node View sorting and toolbar capability resolution over EditorWorkspace.
 
-import type { NodeAddress, ViewSort, ViewSortField, ViewType } from "@lode/core/client";
+import type { NodeAddress, NodeId, ViewSort, ViewSortField, ViewType } from "@lode/core/client";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 
 export type ViewToolbarCapabilities = Readonly<{
@@ -76,4 +76,20 @@ export function clearViewSort(workspace: EditorWorkspace, address: NodeAddress, 
     sort: [],
     accountId,
   });
+}
+
+export function toggleViewColumn(
+  workspace: EditorWorkspace,
+  address: NodeAddress,
+  fieldId: NodeId,
+  columns: readonly NodeId[],
+  checked: boolean,
+  accountId?: string,
+): void {
+  const next = checked
+    ? columns.includes(fieldId)
+      ? columns
+      : [...columns, fieldId]
+    : columns.filter((col) => col !== fieldId);
+  void workspace.dispatch({ kind: "setViewColumns", address, columns: next, accountId });
 }

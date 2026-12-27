@@ -13,7 +13,7 @@ import {
 } from "./outline-selection.ts";
 import { PaneSiteRegistry } from "./pane-navigation-actions.ts";
 import { nextSideSlotRowMemory, type PaneNavLane } from "./pane-navigation.ts";
-import { flushAndReconcilePaneFocus } from "./pane-focus-arbiter.tsx";
+import { flushAndReconcilePaneFocus } from "./pane-focus-reconcile.ts";
 import {
   createPaneFocusScope,
   focusPaneContainer,
@@ -57,22 +57,27 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     [registry],
   );
 
-  const reconcileSelection = useCallback(() => {
-    const model = registry.getModel();
-    const retained = pendingRetainPaths.current;
-    pendingRetainPaths.current = undefined;
+  const applyReconciledSelection = useCallback((allRows: readonly TreeRow[], retained?: readonly string[]) => {
     setSelection((cur) => {
-      const next = reconcilePaneSelection(
-        cur,
-        model.all.map((entry) => entry.row),
-        retained,
-      );
+      const next = reconcilePaneSelection(cur, allRows, retained);
       if (next.focusKey !== undefined) {
         focusedPathKeyRef.current = next.focusKey;
       }
       return next.selection;
     });
-  }, [registry]);
+  }, []);
+
+  const reconcileSelection = useCallback(() => {
+    const allRows = registry.getModel().all.map((entry) => entry.row);
+    const retained = pendingRetainPaths.current;
+    if (retained !== undefined) {
+      const retainedSet = new Set(retained);
+      if (allRows.some((row) => retainedSet.has(row.pathKey)) || !replica.hasPendingSubscriptionUpdates) {
+        pendingRetainPaths.current = undefined;
+      }
+    }
+    applyReconciledSelection(allRows, retained);
+  }, [applyReconciledSelection, registry, replica]);
 
   /** Runs ONCE at the Pane tail after all child views & editors commit. */
   const reconcileFocus = useCallback(() => {
@@ -90,10 +95,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
   }, [focusController, host.scopeRegistry, paneRef, paneScopeId, registry, replica]);
 
   const clearFocus = useCallback(() => {
-    focusedPathKeyRef.current = undefined;
-    lastFocusAnchorRef.current = undefined;
-    navLaneRef.current = undefined;
-    sideRowRef.current = undefined;
+    focusedPathKeyRef.current = lastFocusAnchorRef.current = navLaneRef.current = sideRowRef.current = undefined;
   }, []);
 
   useEffect(() => {
@@ -121,7 +123,19 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     setSelection((cur) => selectSinglePath(pathKey, cur));
     focusedPathKeyRef.current = pathKey;
   }, []);
-  const retainSelectionPaths = useCallback((paths: readonly string[]) => void (pendingRetainPaths.current = paths), []);
+  const retainSelectionPaths = useCallback(
+    (paths: readonly string[]) => {
+      const allRows = registry.getModel().all.map((entry) => entry.row);
+      const retainedSet = new Set(paths);
+      if (allRows.some((row) => retainedSet.has(row.pathKey))) {
+        pendingRetainPaths.current = undefined;
+        applyReconciledSelection(allRows, paths);
+      } else {
+        pendingRetainPaths.current = paths;
+      }
+    },
+    [applyReconciledSelection, registry],
+  );
   const onContextMenuOpenChange = useCallback(
     (row: TreeRow, open: boolean) => setSelection((cur) => updateContextMenuAnchor(cur, row.pathKey, open)),
     [],
@@ -182,31 +196,24 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     },
     [buildRowsTarget],
   );
-  const onRowFocus = useCallback(
-    (row: TreeRow) => {
+  const focusItem = useCallback(
+    (key: string, anchorKey?: string) => {
       focusController.abortPending();
-      optionsRef.current.clearPinnedEditRow?.(row.pathKey);
-      setSelection((cur) => applyRowFocusSelection(cur, row.pathKey));
-      recordFocusedPath(row.pathKey);
-      lastFocusAnchorRef.current = capturePaneFocusAnchor(registry.getModel(), row.pathKey);
-      activatePane();
-    },
-    [activatePane, focusController, recordFocusedPath, registry, replica],
-  );
-  const onSiteFocus = useCallback(
-    (siteKey: string) => {
-      focusController.abortPending();
-      optionsRef.current.clearPinnedEditRow?.(siteKey);
-      setSelection((cur) => applyRowFocusSelection(cur, siteKey));
-      recordFocusedPath(siteKey);
+      optionsRef.current.clearPinnedEditRow?.(key);
+      setSelection((cur) => applyRowFocusSelection(cur, key));
+      recordFocusedPath(key);
       const model = registry.getModel();
-      const hostKey = model.sitesByKey.get(siteKey)?.hostRowPathKey;
-      if (hostKey !== undefined && model.byPathKey.has(hostKey)) {
-        lastFocusAnchorRef.current = capturePaneFocusAnchor(model, hostKey);
+      if (anchorKey !== undefined && model.byPathKey.has(anchorKey)) {
+        lastFocusAnchorRef.current = capturePaneFocusAnchor(model, anchorKey);
       }
       activatePane();
     },
-    [activatePane, focusController, recordFocusedPath, registry, replica],
+    [activatePane, focusController, recordFocusedPath, registry],
+  );
+  const onRowFocus = useCallback((row: TreeRow) => focusItem(row.pathKey, row.pathKey), [focusItem]);
+  const onSiteFocus = useCallback(
+    (siteKey: string) => focusItem(siteKey, registry.getModel().sitesByKey.get(siteKey)?.hostRowPathKey),
+    [focusItem, registry],
   );
   const onRowMouseDown = useCallback(
     (row: TreeRow, event: ReactMouseEvent<HTMLDivElement>) => {
@@ -233,7 +240,7 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     setRawSelection: setSelection,
   });
   const focusPane = useCallback(
-    (): boolean =>
+    () =>
       focusPaneContainer(
         paneRef.current,
         focusedPathKeyRef.current,
@@ -284,25 +291,20 @@ export function usePaneSelection(options: PaneSelectionOptions) {
     () => ({
       paneScopeId,
       selection,
+      ...nav,
       syncView: registry.syncView,
       unregisterView: registry.unregisterView,
       syncAuxSite: registry.syncAuxSite,
       unregisterAuxSite: registry.unregisterAuxSite,
       registerSiteHandlers: registry.registerSiteHandlers,
-      resetNavMemory: nav.resetNavMemory,
       reconcileSelection,
       reconcileFocus,
       activatePane,
       clearSelection: clearRowSelection,
       clearFocus,
       retainSelectionPaths,
-      navigateVertical: nav.navigateVertical,
-      navigateHorizontal: nav.navigateHorizontal,
-      navigateTab: nav.navigateTab,
-      stepSelection: nav.stepSelection,
       buildRowsTarget,
       buildMenuTarget,
-      copyRows: nav.copyRows,
       onRowFocus,
       onSiteFocus,
       onRowMouseDown,

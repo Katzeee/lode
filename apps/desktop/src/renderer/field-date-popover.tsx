@@ -35,20 +35,14 @@ export function FieldDatePopover({
   const applyDate = (nextIso: string) => {
     setOpen(false);
     onClose?.();
-    if (nextIso === "") {
-      if (firstValueNode !== undefined) {
-        void replica.dispatch({ kind: "setDateValue", address: firstValueNode, isoDate: "" });
-      }
+    if (nextIso === "" && firstValueNode === undefined) {
       return;
     }
-    if (firstValueNode !== undefined) {
-      void replica.dispatch({ kind: "setDateValue", address: firstValueNode, isoDate: nextIso });
-      return;
-    }
-    void replica.dispatch({ kind: "create", parent: tupleAddress }).then((created) => {
-      if (created !== undefined) {
-        void replica.dispatch({ kind: "setDateValue", address: created.node, isoDate: nextIso });
-      }
+    void replica.dispatch({
+      kind: "setFieldDateValue",
+      tupleAddress,
+      ...(firstValueNode !== undefined ? { valueNode: firstValueNode } : {}),
+      isoDate: nextIso,
     });
   };
 
