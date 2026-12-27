@@ -3,7 +3,7 @@
 import { join } from "node:path";
 import { app } from "electron";
 import { resolveProfile } from "@lode/daemon/profile";
-import type { List, Mount, Response } from "@lode/daemon/protocol";
+import { DAEMON_BUILD, type List, type Mount, type Response } from "@lode/daemon/protocol";
 import {
   DEFAULT_DESKTOP_IDLE_MS,
   connectDaemon,
@@ -15,6 +15,9 @@ function desktopDaemonOptions(): EnsureDaemonOptions {
   return {
     profile: app.getPath("userData"),
     idleMs: DEFAULT_DESKTOP_IDLE_MS,
+    expectedBuild: DAEMON_BUILD,
+    restartOnMismatch: false,
+    clientRole: "interactive",
     spawn: (resolvedProfile, idleMs) => ({
       command: process.execPath,
       args: [join(__dirname, "daemon.cjs"), resolvedProfile, "--idle-ms", String(idleMs)],

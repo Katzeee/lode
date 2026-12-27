@@ -3,16 +3,9 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { basename } from "node:path";
-import {
-  LodeAppError,
-  type AppMethod,
-  type AppMethodMap,
-  type CommandOrigin,
-  type DocId,
-  type DryRunResult,
-} from "@lode/app/contract";
+import { LodeAppError, type AppMethod, type AppMethodMap, type DocId, type DryRunResult } from "@lode/app/contract";
 import { defaultWorkspaceDirectory, readLastWorkspace, writeLastWorkspace } from "@lode/daemon/profile";
-import type { AppRequest, MountedWorkspace } from "@lode/daemon/protocol";
+import { DAEMON_BUILD, type AppRequest, type ClientRole, type MountedWorkspace } from "@lode/daemon/protocol";
 import { DEFAULT_CLI_IDLE_MS, type EnsureDaemonOptions } from "@lode/daemon/runtime";
 import { defaultDaemonSpawn } from "@lode/daemon/spawn";
 
@@ -21,13 +14,13 @@ export type LodeClientOptions = Readonly<{
   idleMs?: number;
   startTimeoutMs?: number;
   restartOnMismatch?: boolean;
-  defaultOrigin?: CommandOrigin;
+  expectedBuild?: string;
+  sessionRole?: ClientRole;
   sessionId?: string;
   spawn?: EnsureDaemonOptions["spawn"];
 }>;
 
 export type AppCallOptions = Readonly<{
-  origin?: CommandOrigin;
   requestId?: string;
   timeoutMs?: number;
   retryOnDisconnect?: boolean;
@@ -45,6 +38,8 @@ export function toEnsureOptions(
     idleMs?: number;
     startTimeoutMs?: number;
     restartOnMismatch?: boolean;
+    expectedBuild?: string;
+    sessionRole?: ClientRole;
     spawn?: EnsureDaemonOptions["spawn"];
   },
 ): EnsureDaemonOptions {
@@ -52,7 +47,9 @@ export function toEnsureOptions(
     profile,
     idleMs: options.idleMs ?? DEFAULT_CLI_IDLE_MS,
     startTimeoutMs: options.startTimeoutMs,
-    restartOnMismatch: options.restartOnMismatch,
+    restartOnMismatch: options.restartOnMismatch ?? false,
+    expectedBuild: options.expectedBuild ?? DAEMON_BUILD,
+    clientRole: options.sessionRole ?? "automation",
     spawn: options.spawn ?? defaultDaemonSpawn,
   };
 }
@@ -60,7 +57,6 @@ export function toEnsureOptions(
 export function buildAppRequest<M extends AppMethod>(
   sessionId: string,
   workspace: DocId,
-  origin: CommandOrigin,
   method: M,
   params: AppMethodMap[M]["params"],
   extra: Readonly<{ requestId?: string; dryRun?: boolean; stream?: boolean; chunkSize?: number }>,
@@ -71,7 +67,6 @@ export function buildAppRequest<M extends AppMethod>(
     ...(extra.requestId !== undefined ? { requestId: extra.requestId } : {}),
     sessionId,
     workspace,
-    origin,
     method,
     params,
     ...(extra.dryRun ? { dryRun: true } : {}),

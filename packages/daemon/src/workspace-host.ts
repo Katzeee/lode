@@ -71,6 +71,11 @@ export class WorkspaceHost {
     const failures: unknown[] = [];
     for (const { authority, search, lock } of this.#hosted.values()) {
       try {
+        await authority.drain();
+      } catch (error) {
+        failures.push(error);
+      }
+      try {
         await search.close();
       } catch (error) {
         failures.push(error);

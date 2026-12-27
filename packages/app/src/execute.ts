@@ -1,7 +1,7 @@
 // Purpose: Dispatches transport-agnostic App API methods against a hot Workspace replica and QueryPort via an exhaustive handler map.
 
 import type { CommandOrigin, Workspace } from "@lode/core";
-import { LodeAppError, type AppMethod, type AppMethodMap } from "./contract.ts";
+import { getAppOperation, LodeAppError, type AppMethod, type AppMethodMap } from "./contract.ts";
 import {
   fieldSetUseCase,
   historyRedoUseCase,
@@ -74,10 +74,16 @@ export async function executeAppMethod<M extends AppMethod>(
   if (!Object.hasOwn(APP_HANDLERS, method)) {
     throw new LodeAppError("UNSUPPORTED", `Unsupported App API method: ${String(method)}`);
   }
+  const origin: CommandOrigin = options.origin ?? "automation";
+  if (getAppOperation(method).requiresInteractive && origin !== "user") {
+    throw new LodeAppError("FORBIDDEN", `Method "${method}" requires an interactive user session`, {
+      hint: "Automation clients (CLI/MCP) cannot modify interactive device Undo history.",
+    });
+  }
   const ctx: AppHandlerContext = {
     workspace,
     queryPort,
-    origin: options.origin ?? "automation",
+    origin,
     now: options.now,
   };
   const handler: (

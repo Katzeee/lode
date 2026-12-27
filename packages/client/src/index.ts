@@ -73,6 +73,7 @@ export {
   DAEMON_CAPABILITIES,
   protocolVersion,
   type AppChunkResponse,
+  type ClientRole,
   type DaemonCapability,
   type DaemonEvent,
   type DaemonInfo,

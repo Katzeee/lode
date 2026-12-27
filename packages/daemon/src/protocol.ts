@@ -1,11 +1,14 @@
 // Purpose: Defines the versioned local daemon protocol for Sync, Search, Handshake, Events, and App API messages.
 
-import type { AppErrorPayload, AppMethod, AppMethodMap, CommandOrigin } from "@lode/app/contract";
+import type { AppErrorPayload, AppMethod, AppMethodMap } from "@lode/app/contract";
 import type { DocId, NodeAddress, RankedSearchEntry, SearchEntry, WorkspaceUpdate, WorkspaceVersion } from "@lode/core";
 import type { Lease } from "@lode/store";
+import daemonPackage from "../package.json" with { type: "json" };
 
 export const protocolVersion = 4;
-export const DAEMON_BUILD = "0.1.0-kernel.2";
+export const DAEMON_BUILD = `${daemonPackage.version}-p${protocolVersion}`;
+
+export type ClientRole = "automation" | "interactive";
 
 export type DaemonCapability = "sync" | "search" | "app" | "events" | "stream" | "dryRun";
 export const DAEMON_CAPABILITIES: readonly DaemonCapability[] = ["sync", "search", "app", "events", "stream", "dryRun"];
@@ -19,6 +22,7 @@ export type Handshake = {
   type: "handshake";
   protocol: number;
   clientBuild?: string;
+  clientRole?: ClientRole;
 };
 
 export type Shutdown = { type: "shutdown" };
@@ -73,7 +77,6 @@ export type AppRequest<M extends AppMethod = AppMethod> = {
   requestId?: string;
   sessionId?: string;
   workspace: DocId;
-  origin?: CommandOrigin;
   method: M;
   params: AppMethodMap[M]["params"];
   dryRun?: boolean;

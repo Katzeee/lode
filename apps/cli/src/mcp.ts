@@ -61,7 +61,7 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<void
   };
   let client: LodeClient | undefined;
   const getClient = async (): Promise<LodeClient> => {
-    client ??= await LodeClient.connect({ profile: options.profile, defaultOrigin: "automation" });
+    client ??= await LodeClient.connect({ profile: options.profile });
     return client;
   };
 
@@ -122,10 +122,9 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<void
                 workspace: typeof ws.id,
                 methodName: typeof method,
                 params: Record<string, unknown>,
-                callOptions: { origin: "automation"; requestId?: string },
+                callOptions: { requestId?: string },
               ) => Promise<{ data: unknown }>;
               const result = await callMethod(ws.id, method, rest, {
-                origin: "automation",
                 ...(typeof requestId === "string" ? { requestId } : {}),
               });
               data = result.data;

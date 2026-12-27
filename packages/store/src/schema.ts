@@ -1,4 +1,14 @@
-// Purpose: Defines the authoritative WAL database for snapshots, incrementals and peer leases.
+// Purpose: Defines the authoritative WAL database for snapshots, incrementals, peer leases, and durable App idempotency.
+
+export const idempotencyTableSchema = `
+  CREATE TABLE IF NOT EXISTS app_idempotency (
+    request_id TEXT PRIMARY KEY,
+    fingerprint TEXT NOT NULL,
+    result BLOB NOT NULL,
+    version BLOB NOT NULL,
+    seq INTEGER NOT NULL
+  ) STRICT;
+`;
 
 export const schema = `
   CREATE TABLE snapshots (
@@ -27,4 +37,5 @@ export const schema = `
     session TEXT,
     counter INTEGER NOT NULL DEFAULT 0
   ) STRICT;
+  ${idempotencyTableSchema}
 `;

@@ -2,20 +2,14 @@
 
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, realpathSync } from "node:fs";
-import {
-  APP_MUTATION_METHODS,
-  LodeAppError,
-  type AppMethod,
-  type AppMethodMap,
-  type CommandOrigin,
-  type DocId,
-} from "@lode/app/contract";
+import { APP_MUTATION_METHODS, LodeAppError, type AppMethod, type AppMethodMap, type DocId } from "@lode/app/contract";
 import type { DaemonConnection } from "@lode/daemon/client";
 import { resolveProfile, writeLastWorkspace } from "@lode/daemon/profile";
 import {
   DAEMON_BUILD,
   protocolVersion,
   type AppChunkResponse,
+  type ClientRole,
   type DaemonCapability,
   type DaemonEvent,
   type DaemonInfo,
@@ -41,7 +35,7 @@ export class LodeClient {
   readonly profile: string;
   readonly sessionId: string;
   readonly #options: LodeClientOptions;
-  readonly #defaultOrigin: CommandOrigin;
+  readonly #sessionRole: ClientRole;
   readonly #eventListeners = new Set<(event: DaemonEvent) => void>();
   readonly #subscriptions = new Map<DocId | "*", { excludeSelf: boolean }>();
   #connection: DaemonConnection | undefined;
@@ -54,7 +48,7 @@ export class LodeClient {
     this.#connection = connection;
     this.#info = info;
     this.#options = options;
-    this.#defaultOrigin = options.defaultOrigin ?? "automation";
+    this.#sessionRole = options.sessionRole ?? "automation";
     this.#bindConnection(connection);
   }
 
@@ -92,7 +86,8 @@ export class LodeClient {
     const response = await connection.request({
       type: "handshake",
       protocol: protocolVersion,
-      clientBuild: DAEMON_BUILD,
+      clientBuild: this.#options.expectedBuild ?? DAEMON_BUILD,
+      clientRole: this.#sessionRole,
     });
     if (response.type !== "daemonInfo") {
       throw new LodeAppError("INTERNAL", "Unexpected response to daemon handshake");
@@ -185,17 +180,10 @@ export class LodeClient {
   ): Promise<Readonly<{ data: unknown; version: unknown }>> {
     const executeOnce = async () => {
       const connection = await this.#ensureConnected();
-      const message = buildAppRequest(
-        this.sessionId,
-        workspace,
-        options.origin ?? this.#defaultOrigin,
-        method,
-        params,
-        {
-          requestId: options.requestId,
-          dryRun: options.dryRun,
-        },
-      );
+      const message = buildAppRequest(this.sessionId, workspace, method, params, {
+        requestId: options.requestId,
+        dryRun: options.dryRun,
+      });
       const response = await connection.request(message, { timeoutMs: options.timeoutMs ?? 30_000 });
       if (response.type !== "appResult") {
         throw new LodeAppError("INTERNAL", `Unexpected response type: ${response.type}`);
@@ -216,7 +204,7 @@ export class LodeClient {
     options: AppCallOptions & Readonly<{ chunkSize?: number }> = {},
   ): Promise<AppChunkResponse> {
     const connection = await this.#ensureConnected();
-    const message = buildAppRequest(this.sessionId, workspace, options.origin ?? this.#defaultOrigin, method, params, {
+    const message = buildAppRequest(this.sessionId, workspace, method, params, {
       requestId: options.requestId,
       stream: true,
       chunkSize: options.chunkSize,

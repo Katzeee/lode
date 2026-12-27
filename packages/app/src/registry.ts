@@ -13,6 +13,7 @@ export type AppParamSchema = Readonly<{
 export type AppOperationSpec = Readonly<{
   method: AppMethod;
   mutating: boolean;
+  requiresInteractive?: boolean;
   streamKey?: string;
   mcpName?: string;
   description: string;
@@ -256,12 +257,14 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
   "history.undo": {
     method: "history.undo",
     mutating: true,
+    requiresInteractive: true,
     description: "Undo the latest interactive user command.",
     paramsSchema: { type: "object", properties: {} },
   },
   "history.redo": {
     method: "history.redo",
     mutating: true,
+    requiresInteractive: true,
     description: "Redo the latest undone interactive user command.",
     paramsSchema: { type: "object", properties: {} },
   },

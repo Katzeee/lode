@@ -1,27 +1,38 @@
-// Purpose: Serves one local endpoint per profile for Sync, Search, Handshake, Events, and App API requests.
+// Purpose: Serves one local endpoint per profile with connection-owned roles and graceful in-flight request draining.
 
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { createServer, type Socket } from "node:net";
 import { dirname } from "node:path";
-import type { Lease } from "@lode/store";
+import { setTimeout as delay } from "node:timers/promises";
 import { handleAppRequest } from "./app-dispatch.ts";
 import { daemonEndpoint } from "./endpoint.ts";
 import { receive, send } from "./framing.ts";
 import { lockProfile } from "./lock.ts";
-import { DAEMON_BUILD, DAEMON_CAPABILITIES, protocolVersion, type Request, type Response } from "./protocol.ts";
-import type { Authority } from "./replica.ts";
+import {
+  DAEMON_BUILD,
+  DAEMON_CAPABILITIES,
+  protocolVersion,
+  type ClientRole,
+  type Request,
+  type Response,
+} from "./protocol.ts";
 import {
   addSubscriber,
   broadcastDaemonEvent,
   finishQuery,
+  handleSyncProtocolMessage,
   removeSubscriber,
   type SubscriberMap,
+  type SyncSessionState,
 } from "./serve-helpers.ts";
 import { WorkspaceHost } from "./workspace-host.ts";
 
+const DEFAULT_DRAIN_TIMEOUT_MS = 5_000;
+
 export type ServeOptions = Readonly<{
   idleMs?: number;
+  drainTimeoutMs?: number;
   searchWorkerFile?: string | URL;
   build?: string;
   handleSignals?: boolean;
@@ -52,6 +63,7 @@ export async function serve(profile: string, options: ServeOptions = {}): Promis
         host,
         subscribers,
         idleMs: options.idleMs ?? 30_000,
+        drainTimeoutMs: options.drainTimeoutMs ?? DEFAULT_DRAIN_TIMEOUT_MS,
         build: options.build ?? DAEMON_BUILD,
         handleSignals: options.handleSignals ?? false,
       });
@@ -71,14 +83,16 @@ type ListenConfig = Readonly<{
   host: WorkspaceHost;
   subscribers: SubscriberMap;
   idleMs: number;
+  drainTimeoutMs: number;
   build: string;
   handleSignals: boolean;
 }>;
 
 async function listen(config: ListenConfig): Promise<void> {
-  const { endpoint, profile, ticket, host, subscribers, idleMs, build, handleSignals } = config;
+  const { endpoint, profile, ticket, host, subscribers, idleMs, drainTimeoutMs, build, handleSignals } = config;
   const startedAt = Date.now();
   const sockets = new Set<Socket>();
+  const inFlight = new Set<Promise<void>>();
   const done = Promise.withResolvers<void>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopping = false;
@@ -89,16 +103,19 @@ async function listen(config: ListenConfig): Promise<void> {
     }
     stopping = true;
     clearTimeout(timer);
-    for (const socket of sockets) {
-      socket.end();
-    }
-    server.close((error) => {
-      if (error === undefined) {
-        done.resolve();
-      } else {
-        done.reject(error);
-      }
+    // Stop accepting new connections immediately, drain in-flight App requests, then close client sockets.
+    const closed = new Promise<void>((resolve, reject) => {
+      server.close((error) => (error === undefined ? resolve() : reject(error)));
     });
+    void (async () => {
+      if (inFlight.size > 0) {
+        await Promise.race([Promise.allSettled([...inFlight]), delay(drainTimeoutMs)]);
+      }
+      for (const socket of sockets) {
+        socket.end();
+      }
+      await closed;
+    })().then(done.resolve, done.reject);
   };
 
   const scheduleExit = () => {
@@ -122,19 +139,24 @@ async function listen(config: ListenConfig): Promise<void> {
   }
 
   const server = createServer((socket) => {
+    if (stopping) {
+      socket.destroy();
+      return;
+    }
     sockets.add(socket);
     scheduleExit();
-    let authority: Authority | undefined;
-    let lease: Lease | undefined;
+    const session: SyncSessionState = { authority: undefined, lease: undefined };
     let queryOnly = false;
+    let connectionRole: ClientRole = "automation";
+    let roleLocked = false;
     const requestLifetime = new AbortController();
     socket.on("error", () => socket.destroy());
     socket.once("close", () => {
       requestLifetime.abort();
       subscribers.delete(socket);
-      if (lease !== undefined && authority !== undefined) {
-        authority.store.leases.release(lease, false);
-        authority.active.delete(lease.token);
+      if (session.lease !== undefined && session.authority !== undefined) {
+        session.authority.store.leases.release(session.lease, false);
+        session.authority.active.delete(session.lease.token);
       }
       sockets.delete(socket);
       scheduleExit();
@@ -145,10 +167,28 @@ async function listen(config: ListenConfig): Promise<void> {
         return;
       }
       const message = value as Request;
+      if (stopping) {
+        send(
+          socket,
+          message.type === "app"
+            ? {
+                type: "appResult",
+                id: message.id,
+                ok: false,
+                error: { code: "CONFLICT", message: "The workspace daemon is shutting down" },
+              }
+            : { type: "error", message: "The workspace daemon is shutting down" },
+        );
+        return;
+      }
       let response: Response;
       try {
         switch (message.type) {
           case "handshake":
+            if (!roleLocked) {
+              connectionRole = message.clientRole === "interactive" ? "interactive" : "automation";
+              roleLocked = true;
+            }
             response = {
               type: "daemonInfo",
               info: {
@@ -182,22 +222,34 @@ async function listen(config: ListenConfig): Promise<void> {
             removeSubscriber(subscribers, socket, message.workspace);
             response = { type: "unsubscribed" };
             break;
-          case "app":
-            void handleAppRequest(socket, host, message, requestLifetime.signal);
+          case "app": {
+            const origin = connectionRole === "interactive" ? "user" : "automation";
+            const task = handleAppRequest(socket, host, message, origin, requestLifetime.signal).finally(() => {
+              inFlight.delete(task);
+            });
+            inFlight.add(task);
             return;
+          }
           case "searchNodes":
           case "searchTags":
           case "searchMentions": {
-            if (authority !== undefined) {
+            if (session.authority !== undefined) {
               throw new Error("Search requires a separate read-only connection");
             }
             queryOnly = true;
             const hosted = host.attach(message.workspace);
-            void hosted.search.query(message, requestLifetime.signal).then(
-              (result) => finishQuery(socket, { type: "searchResult", result }),
-              (error: unknown) =>
-                finishQuery(socket, { type: "error", message: error instanceof Error ? error.message : String(error) }),
-            );
+            const task = hosted.search
+              .query(message, requestLifetime.signal)
+              .then(
+                (result) => finishQuery(socket, { type: "searchResult", result }),
+                (error: unknown) =>
+                  finishQuery(socket, {
+                    type: "error",
+                    message: error instanceof Error ? error.message : String(error),
+                  }),
+              )
+              .finally(() => inFlight.delete(task));
+            inFlight.add(task);
             return;
           }
           case "list":
@@ -207,63 +259,19 @@ async function listen(config: ListenConfig): Promise<void> {
             response = { type: "mounted", workspace: host.mount(message) };
             break;
           case "attach": {
-            if (authority !== undefined) {
+            if (session.authority !== undefined) {
               throw new Error("This connection is already attached to a workspace");
             }
             const hosted = host.attach(message.workspace);
-            authority = hosted.authority;
+            session.authority = hosted.authority;
             response = { type: "attached", workspace: hosted.workspace };
             break;
           }
-          case "hello": {
-            if (
-              authority === undefined ||
-              lease !== undefined ||
-              authority.active.has(message.token) ||
-              message.protocol !== protocolVersion ||
-              typeof message.token !== "string" ||
-              message.token.length !== 36 ||
-              message.version.id !== authority.store.id
-            ) {
-              throw new Error("Workspace identity, sync protocol or session did not match");
-            }
-            const base = authority.store.base();
-            if (message.generation !== base.generation || !Buffer.from(base.version).equals(message.version.version)) {
-              response = { type: "refresh" };
-              break;
-            }
-            lease =
-              message.peer === undefined
-                ? authority.store.leases.allocate(message.token)
-                : authority.store.leases.resume(message.peer, message.token);
-            authority.active.add(lease.token);
-            response = { type: "opened", lease, updates: authority.store.updates(), version: authority.version() };
+          case "hello":
+          case "sync":
+          case "release":
+            response = handleSyncProtocolMessage(session, message);
             break;
-          }
-          case "sync": {
-            if (authority === undefined || lease === undefined) {
-              throw new Error("A workspace lease is required to sync");
-            }
-            if (message.version.id !== authority.store.id) {
-              throw new Error("Workspace identity did not match");
-            }
-            if (message.push !== undefined) {
-              authority.push(lease, message.push);
-            }
-            const version = authority.version();
-            response = { type: "ack", version, pull: authority.pull(message.version, version) };
-            break;
-          }
-          case "release": {
-            if (authority === undefined || lease === undefined) {
-              throw new Error("A workspace lease is required to release");
-            }
-            authority.store.leases.release(lease, true);
-            authority.active.delete(lease.token);
-            lease = undefined;
-            response = { type: "released" };
-            break;
-          }
           default:
             throw new Error("Unknown local sync message");
         }

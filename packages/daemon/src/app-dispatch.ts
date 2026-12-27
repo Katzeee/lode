@@ -1,5 +1,6 @@
-// Purpose: Executes App API requests on a hosted workspace's hot replica and sends normal or chunked responses.
+// Purpose: Executes App API requests with daemon-owned connection origin, canonical idempotency fingerprints, and chunked streaming.
 
+import { createHash } from "node:crypto";
 import type { Socket } from "node:net";
 import {
   dryRunAppMethod,
@@ -8,6 +9,7 @@ import {
   isAppMethod,
   LodeAppError,
   toAppErrorPayload,
+  type CommandOrigin,
   type QueryPort,
 } from "@lode/app";
 import type { WorkspaceVersion } from "@lode/core";
@@ -18,10 +20,28 @@ import type { HostedWorkspace, WorkspaceHost } from "./workspace-host.ts";
 const APP_SEARCH_WAIT_MS = 10_000;
 const DEFAULT_CHUNK_SIZE = 100;
 
+export function computeRequestFingerprint(method: string, params: unknown): string {
+  return createHash("sha256").update(canonicalJson({ method, params })).digest("hex");
+}
+
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`;
+  }
+  const entries = Object.entries(value as Record<string, unknown>)
+    .filter(([, v]) => v !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
+}
+
 export async function handleAppRequest(
   socket: Socket,
   host: WorkspaceHost,
   message: AppRequest,
+  origin: CommandOrigin,
   signal: AbortSignal,
 ): Promise<void> {
   try {
@@ -31,17 +51,18 @@ export async function handleAppRequest(
     const spec = getAppOperation(message.method);
     const hosted = host.attach(message.workspace);
     const queryPort = createDaemonQueryPort(hosted, signal);
+    const fingerprint =
+      message.requestId !== undefined ? computeRequestFingerprint(message.method, message.params) : undefined;
     const { result, version } = await hosted.authority.executeApp<unknown>({
       requestId: message.requestId,
+      fingerprint,
       sessionId: message.sessionId,
       mutating: spec.mutating,
       dryRun: message.dryRun,
       run: async (workspace) =>
         message.dryRun
-          ? dryRunAppMethod(workspace, message.method, message.params)
-          : executeAppMethod(workspace, queryPort, message.method, message.params, {
-              origin: message.origin ?? "automation",
-            }),
+          ? dryRunAppMethod(workspace, message.method, message.params, { origin })
+          : executeAppMethod(workspace, queryPort, message.method, message.params, { origin }),
     });
     if (socket.destroyed || !socket.writable) {
       return;

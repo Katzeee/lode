@@ -237,7 +237,17 @@ test("interactive user origin records device Undo while automation origin does n
     const status = await executeAppMethod(workspace, queryPort, "history.status", {});
     deepStrictEqual(status, { canUndo: true, canRedo: false });
 
-    const undone = await executeAppMethod(workspace, queryPort, "history.undo", {});
+    // Automation origin is forbidden from invoking interactive device Undo/Redo.
+    await rejects(
+      executeAppMethod(workspace, queryPort, "history.undo", {}, { origin: "automation" }),
+      (error: unknown) => error instanceof LodeAppError && error.code === "FORBIDDEN",
+    );
+    await rejects(
+      executeAppMethod(workspace, queryPort, "history.redo", {}, { origin: "automation" }),
+      (error: unknown) => error instanceof LodeAppError && error.code === "FORBIDDEN",
+    );
+
+    const undone = await executeAppMethod(workspace, queryPort, "history.undo", {}, { origin: "user" });
     deepStrictEqual(undone, { changed: true, canUndo: false, canRedo: true });
 
     const home = await executeAppMethod(workspace, queryPort, "show", { target: "home", depth: 1 });

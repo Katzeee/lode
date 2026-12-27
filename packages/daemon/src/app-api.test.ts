@@ -89,16 +89,29 @@ test(
     let db: DatabaseSync | undefined;
     try {
       const conn = await openConn();
+      const interactiveConn = await openConn();
       const eventsConn = await openConn();
       const receivedEvents: DaemonEvent[] = [];
       eventsConn.onEvent((event) => receivedEvents.push(event));
       const subRes = await eventsConn.request({ type: "subscribe" });
       strictEqual(subRes.type, "subscribed");
 
-      const hs = await conn.request({ type: "handshake", protocol: protocolVersion, clientBuild: DAEMON_BUILD });
+      const hs = await conn.request({
+        type: "handshake",
+        protocol: protocolVersion,
+        clientBuild: DAEMON_BUILD,
+        clientRole: "automation",
+      });
       ok(hs.type === "daemonInfo");
       strictEqual(hs.info.protocol, protocolVersion);
       ok(hs.info.capabilities.includes("app"));
+      const ihs = await interactiveConn.request({
+        type: "handshake",
+        protocol: protocolVersion,
+        clientBuild: DAEMON_BUILD,
+        clientRole: "interactive",
+      });
+      ok(ihs.type === "daemonInfo");
 
       const mA = await conn.request({ type: "mount", directory: dirA, create: { name: "Alpha" } });
       const mB = await conn.request({ type: "mount", directory: dirB, create: { name: "Beta" } });
@@ -113,7 +126,6 @@ test(
         id: "1",
         requestId: reqId,
         workspace: wsA.id,
-        origin: "automation",
         method: "add",
         params: { text: "Idempotent Task", to: "home", todo: true },
       });
@@ -122,7 +134,6 @@ test(
         id: "2",
         requestId: reqId,
         workspace: wsA.id,
-        origin: "automation",
         method: "add",
         params: { text: "Idempotent Task", to: "home", todo: true },
       });
@@ -140,26 +151,24 @@ test(
       ok(searchRes.type === "appResult" && searchRes.ok);
       strictEqual((searchRes.data as { entries: unknown[] }).entries.length, 1);
 
-      // 3. Interleaved user origin write + automation write -> Undo only reverts user write; wsB Undo is isolated.
-      const userAddA = await conn.request({
+      // 3. Interleaved interactive write + automation write -> Undo only reverts interactive write; wsB Undo is isolated.
+      const userAddA = await interactiveConn.request({
         type: "app",
         id: "4",
         workspace: wsA.id,
-        origin: "user",
         method: "add",
         params: { text: "Interactive A", to: "home" },
       });
-      const userAddB = await conn.request({
+      const userAddB = await interactiveConn.request({
         type: "app",
         id: "5",
         workspace: wsB.id,
-        origin: "user",
         method: "add",
         params: { text: "Interactive B", to: "home" },
       });
       ok(userAddA.type === "appResult" && userAddA.ok && userAddB.type === "appResult" && userAddB.ok);
 
-      const undoA = await conn.request({
+      const undoA = await interactiveConn.request({
         type: "app",
         id: "6",
         workspace: wsA.id,
@@ -218,7 +227,6 @@ test(
         type: "app",
         id: "10",
         workspace: wsA.id,
-        origin: "automation",
         method: "add",
         params: { text: "Must Not Persist", to: "home" },
       });
@@ -333,7 +341,6 @@ test(
         type: "app",
         id: "cli-1",
         workspace: ws.id,
-        origin: "automation",
         method: "add",
         params: { text: "From Thin CLI", to: "home" },
       });
@@ -500,6 +507,12 @@ test(
     try {
       const conn = await open();
       const observer = await open();
+      await conn.request({
+        type: "handshake",
+        protocol: protocolVersion,
+        clientBuild: DAEMON_BUILD,
+        clientRole: "interactive",
+      });
       const mounted = await conn.request({ type: "mount", directory: wsDir, create: { name: "MuxTest" } });
       ok(mounted.type === "mounted");
       const wsId = mounted.workspace.id;
@@ -534,7 +547,6 @@ test(
           type: "app",
           id: "mux-1",
           sessionId: "gui-1",
-          origin: "user",
           workspace: wsId,
           method: "add",
           params: { text: "Item 1" },
@@ -543,7 +555,6 @@ test(
           type: "app",
           id: "mux-2",
           sessionId: "gui-1",
-          origin: "user",
           workspace: wsId,
           method: "add",
           params: { text: "Item 2" },

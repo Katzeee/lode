@@ -1,6 +1,6 @@
 // Purpose: Plans and validates App API mutations read-only for dry-run previews without writing CRDT ops.
 
-import { storedNode, type Workspace } from "@lode/core";
+import { storedNode, type CommandOrigin, type Workspace } from "@lode/core";
 import { getAppOperation, LodeAppError, type AppMethod, type AppMethodMap, type DryRunResult } from "./contract.ts";
 import {
   planExistingTuple,
@@ -273,18 +273,29 @@ const DRY_RUN_PLANNERS: DryRunPlannerMap = {
   },
 };
 
+export type DryRunAppOptions = Readonly<{
+  origin?: CommandOrigin;
+  now?: Date;
+}>;
+
 /** Validates and previews an App API method without modifying CRDT state. */
 export function dryRunAppMethod<M extends AppMethod>(
   workspace: Workspace,
   method: M,
   params: AppMethodMap[M]["params"],
-  now?: Date,
+  options: DryRunAppOptions = {},
 ): DryRunResult {
   if (!Object.hasOwn(DRY_RUN_PLANNERS, method)) {
     throw new LodeAppError("UNSUPPORTED", `Unsupported App API method: ${String(method)}`);
   }
-  const planner: (ctx: DryRunContext, p: AppMethodMap[M]["params"]) => DryRunResult = DRY_RUN_PLANNERS[method];
-  const result = planner({ workspace, now }, params);
   const spec = getAppOperation(method);
+  const origin: CommandOrigin = options.origin ?? "automation";
+  if (spec.requiresInteractive && origin !== "user") {
+    throw new LodeAppError("FORBIDDEN", `Method "${method}" requires an interactive user session`, {
+      hint: "Automation clients (CLI/MCP) cannot modify interactive device Undo history.",
+    });
+  }
+  const planner: (ctx: DryRunContext, p: AppMethodMap[M]["params"]) => DryRunResult = DRY_RUN_PLANNERS[method];
+  const result = planner({ workspace, now: options.now }, params);
   return { ...result, mutating: spec.mutating };
 }
