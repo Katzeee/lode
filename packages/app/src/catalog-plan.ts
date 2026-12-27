@@ -1,43 +1,127 @@
-// Purpose: Reads published tag/field catalogs, plans existing tuples via readChildStructure, and validates disambiguated specs.
+// Purpose: Reads tag/field catalogs, resolves template/optional/published fields deterministically, and plans typed writes.
 
-import { storedNode, type FieldDataType, type NodeAddress, type NodeId, type Workspace } from "@lode/core";
-import { LodeAppError, type AppErrorCandidate, type ImportNode, type TagRef } from "./contract.ts";
+import { storedNode, type FieldCardinality, type FieldDataType, type NodeId, type Workspace } from "@lode/core";
+import {
+  LodeAppError,
+  type AppErrorCandidate,
+  type FieldValueInput,
+  type ImportNode,
+  type TagRef,
+} from "./contract.ts";
 import { plainName } from "./reads.ts";
+import { normalizeIsoDateValue, stripTagPrefix } from "./target.ts";
+
+export type CatalogFieldEntry = Readonly<{
+  id: NodeId;
+  name: string;
+  dataType: FieldDataType;
+  cardinality: FieldCardinality;
+  options: readonly { readonly id: NodeId; readonly name: string }[];
+}>;
 
 export type PublishedCatalog = Readonly<{
   tags: readonly { readonly id: NodeId; readonly name: string }[];
-  fields: readonly {
-    readonly id: NodeId;
-    readonly name: string;
-    readonly dataType: FieldDataType;
-    readonly options: readonly { readonly id: NodeId; readonly name: string }[];
-  }[];
+  fields: readonly CatalogFieldEntry[];
+  fieldById: ReadonlyMap<NodeId, CatalogFieldEntry>;
   yes: NodeId;
   no: NodeId;
 }>;
 
-export type ExistingTuplePlan = Readonly<{
-  tupleAddress: NodeAddress;
-  fieldId: NodeId;
-  dataType: FieldDataType;
-  options: readonly { readonly id: NodeId; readonly name: string }[];
-  firstValueAddress: NodeAddress | undefined;
-  firstValueLength: number;
-  firstValueEditable: boolean;
+export type HostFieldScope = Readonly<{
+  templateFields: readonly CatalogFieldEntry[];
+  optionalFields: readonly CatalogFieldEntry[];
 }>;
 
-export function readPublishedCatalog(workspace: Workspace): PublishedCatalog {
-  const tags = workspace.readPublishedSupertags().map((entry) => ({ id: entry.node, name: entry.name }));
-  const fields = workspace.readPublishedFields().map((entry) => ({
-    id: entry.node,
-    name: entry.name,
-    dataType: workspace.readFieldConfig(entry.node).dataType,
-    options: workspace.readFieldOptions(entry.node).map((optId) => ({
+export type PlannedFieldAtom =
+  | Readonly<{ kind: "ref"; id: NodeId }>
+  | Readonly<{ kind: "date"; iso: string }>
+  | Readonly<{ kind: "text"; text: string }>;
+
+export type PlannedFieldWrite = Readonly<{
+  target: { readonly id: NodeId } | { readonly name: string };
+  fieldName: string;
+  atoms: readonly PlannedFieldAtom[];
+  append: boolean;
+}>;
+
+function readCatalogFieldEntry(workspace: Workspace, fieldId: NodeId): CatalogFieldEntry {
+  const config = workspace.readFieldConfig(fieldId);
+  return {
+    id: fieldId,
+    name: plainName(workspace.readNodeHeader(fieldId).name),
+    dataType: config.dataType,
+    cardinality: config.cardinality,
+    options: workspace.readFieldOptions(fieldId).map((optId) => ({
       id: optId,
       name: plainName(workspace.readNodeHeader(optId).name),
     })),
-  }));
-  return { tags, fields, yes: workspace.system.yes, no: workspace.system.no };
+  };
+}
+
+export function readPublishedCatalog(workspace: Workspace): PublishedCatalog {
+  const tags = workspace.readPublishedSupertags().map((entry) => ({ id: entry.node, name: entry.name }));
+  const fieldById = new Map<NodeId, CatalogFieldEntry>();
+  const fields: CatalogFieldEntry[] = [];
+  for (const entry of workspace.readAllFieldDefinitions()) {
+    const item = readCatalogFieldEntry(workspace, entry.node);
+    fieldById.set(entry.node, item);
+    if (entry.scope === "published") {
+      fields.push(item);
+    }
+  }
+  return { tags, fields, fieldById, yes: workspace.system.yes, no: workspace.system.no };
+}
+
+/** Collects template/own fields and optional fields visible on a host node plus any newly applied tags. */
+export function readHostFieldScope(
+  workspace: Workspace,
+  catalog: PublishedCatalog,
+  host: NodeId | undefined,
+  extraTagIds: readonly NodeId[] = [],
+): HostFieldScope {
+  const templateIds = new Set<NodeId>();
+  const templateFields: CatalogFieldEntry[] = [];
+  const optionalIds = new Set<NodeId>();
+  const optionalFields: CatalogFieldEntry[] = [];
+
+  const getEntry = (id: NodeId): CatalogFieldEntry => catalog.fieldById.get(id) ?? readCatalogFieldEntry(workspace, id);
+
+  const pushTemplate = (id: NodeId) => {
+    if (!templateIds.has(id)) {
+      templateIds.add(id);
+      templateFields.push(getEntry(id));
+    }
+  };
+  const pushOptional = (id: NodeId) => {
+    if (!templateIds.has(id) && !optionalIds.has(id)) {
+      optionalIds.add(id);
+      optionalFields.push(getEntry(id));
+    }
+  };
+
+  if (host !== undefined) {
+    for (const child of workspace.readChildStructure(host)) {
+      if (child.isTuple && child.definition !== undefined) {
+        pushTemplate(storedNode(child.definition));
+      }
+    }
+    for (const opt of workspace.readAvailableOptionalFields(host)) {
+      pushOptional(opt.field);
+    }
+  }
+
+  for (const tagId of extraTagIds) {
+    for (const child of workspace.readChildStructure(tagId)) {
+      if (child.isTuple && child.definition !== undefined) {
+        pushTemplate(storedNode(child.definition));
+      }
+    }
+    for (const opt of workspace.readSupertagOptionalFields(tagId)) {
+      pushOptional(opt.field);
+    }
+  }
+
+  return { templateFields, optionalFields };
 }
 
 export function resolveUniqueByIdOrName<T extends { readonly id: NodeId; readonly name: string }>(
@@ -67,7 +151,7 @@ export function resolveTagInCatalog(
   rawTag: string,
   allowCreate: boolean,
 ): TagRef | undefined {
-  const spec = rawTag.trim();
+  const spec = stripTagPrefix(rawTag);
   if (spec === "") {
     throw new LodeAppError("INVALID_INPUT", "Tag name or id must not be empty");
   }
@@ -77,7 +161,7 @@ export function resolveTagInCatalog(
   }
   if (!allowCreate) {
     throw new LodeAppError("NOT_FOUND", `Supertag not found: ${spec}`, {
-      hint: 'Pass "--create" to create this supertag, or run "lode tag list" to inspect existing supertags.',
+      hint: 'Create it with "lode tag create" or pass "--create-tag" to create it automatically.',
     });
   }
   return undefined;
@@ -96,101 +180,101 @@ export function parseCheckboxValue(raw: string): boolean {
   });
 }
 
-export function matchOption(
-  options: readonly { readonly id: NodeId; readonly name: string }[],
-  rawValue: string,
-): NodeId | undefined {
-  const trimmed = rawValue.trim();
-  return trimmed === "" ? undefined : resolveUniqueByIdOrName(options, trimmed, "field option")?.id;
+export function normalizeFieldValues(input: FieldValueInput): readonly string[] {
+  return typeof input === "string" ? [input] : input;
 }
 
-export function planExistingTuple(workspace: Workspace, host: NodeId, rawField: string): ExistingTuplePlan | undefined {
+export function resolveFieldInScope(
+  catalog: PublishedCatalog,
+  scope: HostFieldScope,
+  rawField: string,
+  allowCreate: boolean,
+): CatalogFieldEntry | undefined {
   const spec = rawField.trim();
-  const lowered = spec.toLowerCase();
-  const tuples = workspace
-    .readChildStructure(host)
-    .filter((child) => child.isTuple && child.definition !== undefined)
-    .map((child) => {
-      const definition = child.definition!;
-      return {
-        node: child.node,
-        definition,
-        fieldId: storedNode(definition),
-        fieldName: plainName(workspace.readNodeHeader(definition).name),
-      };
+  if (spec === "") {
+    throw new LodeAppError("INVALID_INPUT", "Field name or id must not be empty");
+  }
+  const matched =
+    resolveUniqueByIdOrName(scope.templateFields, spec, "field") ??
+    resolveUniqueByIdOrName(scope.optionalFields, spec, "optional field") ??
+    resolveUniqueByIdOrName(catalog.fields, spec, "field") ??
+    catalog.fieldById.get(spec as NodeId);
+  if (matched !== undefined) {
+    return matched;
+  }
+  if (!allowCreate) {
+    throw new LodeAppError("NOT_FOUND", `Field not found: ${spec}`, {
+      hint: 'Create it with "lode field create" / "lode tag field add", or pass "--create-field" / "--create".',
     });
-  const exact = tuples.find((entry) => entry.fieldId === spec);
-  let matched = exact;
-  if (matched === undefined) {
-    const byName = tuples.filter((entry) => entry.fieldName.toLowerCase() === lowered);
-    if (byName.length > 1) {
-      throw new LodeAppError("CONFLICT", `Ambiguous field "${spec}" matches ${byName.length} fields on node ${host}`, {
-        hint: "Specify the exact field definition NodeId instead of its name.",
-        candidates: byName.map((entry) => ({ id: entry.fieldId, name: entry.fieldName })),
-      });
+  }
+  return undefined;
+}
+
+/** Plans and validates a single- or multi-value field write before entering a CommandScope. */
+export function planFieldWrite(
+  catalog: PublishedCatalog,
+  scope: HostFieldScope,
+  rawField: string,
+  rawValues: readonly string[],
+  options: Readonly<{ allowCreate: boolean; append: boolean }>,
+): PlannedFieldWrite {
+  if (rawValues.length === 0) {
+    throw new LodeAppError("INVALID_INPUT", `Field "${rawField}" requires at least one value`);
+  }
+  const spec = rawField.trim();
+  const resolved = resolveFieldInScope(catalog, scope, spec, options.allowCreate);
+  const atoms: PlannedFieldAtom[] = rawValues.map((rawValue): PlannedFieldAtom => {
+    if (resolved?.dataType === "checkbox") {
+      return { kind: "ref", id: parseCheckboxValue(rawValue) ? catalog.yes : catalog.no };
     }
-    matched = byName[0];
-  }
-  if (matched === undefined) {
-    return undefined;
-  }
-  const config = workspace.readFieldConfig(matched.definition);
-  const options = workspace.readFieldOptions(matched.definition).map((optId) => ({
-    id: optId,
-    name: plainName(workspace.readNodeHeader(optId).name),
-  }));
-  const firstValue = workspace.readChildStructure(matched.node)[0];
-  const firstValueHeader = firstValue !== undefined ? workspace.readNodeHeader(firstValue.node) : undefined;
+    if (resolved?.dataType === "date") {
+      return { kind: "date", iso: normalizeIsoDateValue(rawValue) };
+    }
+    if (resolved !== undefined) {
+      const trimmed = rawValue.trim();
+      const matchedOpt =
+        trimmed === "" ? undefined : resolveUniqueByIdOrName(resolved.options, trimmed, "field option")?.id;
+      if (matchedOpt !== undefined) {
+        return { kind: "ref", id: matchedOpt };
+      }
+    }
+    return { kind: "text", text: rawValue };
+  });
   return {
-    tupleAddress: matched.node,
-    fieldId: matched.fieldId,
-    dataType: config.dataType,
-    options,
-    firstValueAddress: firstValue?.node,
-    firstValueLength: firstValueHeader !== undefined ? plainName(firstValueHeader.name).length : 0,
-    firstValueEditable: firstValueHeader?.canEditName ?? false,
+    target: resolved !== undefined ? { id: resolved.id } : { name: spec },
+    fieldName: resolved?.name ?? spec,
+    atoms,
+    append: options.append,
   };
 }
 
-export function validateFieldWritePlan(
+/** Pre-validates a tree of ImportNode specs (tags, template/optional fields, and values) before mutation. */
+export function validateNodeSpecs(
+  workspace: Workspace,
   catalog: PublishedCatalog,
-  rawField: string,
-  rawValue: string,
-  existing: ExistingTuplePlan | undefined,
-): void {
-  const fieldSpec = rawField.trim();
-  if (fieldSpec === "") {
-    throw new LodeAppError("INVALID_INPUT", "Field name or id must not be empty");
-  }
-  if (existing !== undefined) {
-    if (existing.dataType === "checkbox") {
-      parseCheckboxValue(rawValue);
-      return;
-    }
-    const matchedOpt = matchOption(existing.options, rawValue);
-    if (matchedOpt === undefined && existing.firstValueAddress !== undefined && !existing.firstValueEditable) {
-      throw new LodeAppError("FORBIDDEN", "This node name cannot be edited");
-    }
-    return;
-  }
-  const published = resolveUniqueByIdOrName(catalog.fields, fieldSpec, "field");
-  if (published?.dataType === "checkbox") {
-    parseCheckboxValue(rawValue);
-  } else if (published !== undefined) {
-    matchOption(published.options, rawValue);
-  }
-}
-
-export function validateNodeSpecs(catalog: PublishedCatalog, nodes: readonly ImportNode[]): number {
+  nodes: readonly ImportNode[],
+  options: Readonly<{ createTag: boolean; createField: boolean }>,
+): number {
   let count = 0;
-  const emptyCreated = new Map<string, TagRef>();
+  const createdTags = new Map<string, TagRef>();
   const walk = (item: ImportNode): void => {
     count += 1;
+    const tagIds: NodeId[] = [];
     for (const tag of item.tags ?? []) {
-      resolveTagInCatalog(catalog, emptyCreated, tag, true);
+      const resolved = resolveTagInCatalog(catalog, createdTags, tag, options.createTag);
+      if (resolved !== undefined) {
+        tagIds.push(resolved.id);
+      } else {
+        const clean = stripTagPrefix(tag);
+        createdTags.set(clean.toLowerCase(), { id: `pending:${clean}` as NodeId, name: clean });
+      }
     }
+    const fieldScope = readHostFieldScope(workspace, catalog, undefined, tagIds);
     for (const [field, value] of Object.entries(item.fields ?? {})) {
-      validateFieldWritePlan(catalog, field, value, undefined);
+      planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
+        allowCreate: options.createField,
+        append: false,
+      });
     }
     for (const child of item.children ?? []) {
       walk(child);

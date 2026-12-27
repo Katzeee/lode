@@ -1,6 +1,7 @@
 // Purpose: Defines the single declarative App API operation registry driving dispatch, streaming, CLI, and MCP tools.
 
 import type { AppMethod } from "./contract.ts";
+import { APP_SCHEMA_OPERATIONS } from "./registry-schema.ts";
 
 export type JsonSchemaProperty = Readonly<Record<string, unknown>>;
 
@@ -20,13 +21,19 @@ export type AppOperationSpec = Readonly<{
   paramsSchema: AppParamSchema;
 }>;
 
+const FIELD_MAP_SCHEMA = {
+  type: "object",
+  additionalProperties: { oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+} as const;
+
 export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
   show: {
     method: "show",
     mutating: false,
     streamKey: "children",
     mcpName: "lode_show",
-    description: "Show a node and its outline children (home, library, schema, trash, today, YYYY-MM-DD, or NodeId).",
+    description:
+      "Show a node and its children (home, library, schema, trash, today, YYYY-MM-DD, #Supertag, or NodeId).",
     paramsSchema: {
       type: "object",
       properties: {
@@ -48,44 +55,39 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
       type: "object",
       properties: {
         query: { type: "string" },
-        tag: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
         limit: { type: "integer", minimum: 1, maximum: 100 },
         cursor: { type: "string" },
       },
       required: ["query"],
     },
   },
-  query: {
-    method: "query",
+  "journal.read": {
+    method: "journal.read",
     mutating: false,
-    streamKey: "matches",
-    mcpName: "lode_query",
-    description: "Evaluate a saved Lode live search node.",
+    mcpName: "lode_journal_read",
+    description: "Read a daily journal entry (today or YYYY-MM-DD) without mutating the workspace.",
     paramsSchema: {
       type: "object",
       properties: {
-        target: { type: "string" },
-        limit: { type: "integer", minimum: 1, maximum: 200 },
-        cursor: { type: "string" },
+        date: { type: "string" },
+        depth: { type: "integer", minimum: 0, maximum: 10 },
       },
-      required: ["target"],
     },
   },
-  "tag.list": {
-    method: "tag.list",
-    mutating: false,
-    streamKey: "tags",
-    mcpName: "lode_tag_list",
-    description: "List published supertags in the workspace.",
-    paramsSchema: { type: "object", properties: {} },
-  },
-  "field.list": {
-    method: "field.list",
-    mutating: false,
-    streamKey: "fields",
-    mcpName: "lode_field_list",
-    description: "List published field definitions in the workspace.",
-    paramsSchema: { type: "object", properties: {} },
+  "journal.add": {
+    method: "journal.add",
+    mutating: true,
+    mcpName: "lode_journal_add",
+    description: "Create a daily journal day if missing and optionally append a new child entry.",
+    paramsSchema: {
+      type: "object",
+      properties: {
+        date: { type: "string" },
+        text: { type: "string" },
+        depth: { type: "integer", minimum: 0, maximum: 10 },
+      },
+    },
   },
   add: {
     method: "add",
@@ -99,40 +101,36 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
         text: { type: "string" },
         to: { type: "string" },
         tags: { type: "array", items: { type: "string" } },
-        fields: { type: "object", additionalProperties: { type: "string" } },
+        fields: FIELD_MAP_SCHEMA,
         todo: { type: "boolean" },
         position: { type: "integer", minimum: 0 },
+        createTag: { type: "boolean" },
+        createField: { type: "boolean" },
       },
       required: ["text"],
-    },
-  },
-  journal: {
-    method: "journal",
-    mutating: true,
-    mcpName: "lode_journal",
-    description: "Read or append to a daily journal entry (today or YYYY-MM-DD).",
-    paramsSchema: {
-      type: "object",
-      properties: {
-        date: { type: "string" },
-        add: { type: "string" },
-        depth: { type: "integer", minimum: 0, maximum: 10 },
-        create: { type: "boolean" },
-      },
     },
   },
   edit: {
     method: "edit",
     mutating: true,
     mcpName: "lode_edit",
-    description: "Replace the title text of a node.",
+    description: "Atomically update a node's text, tags, fields, checkbox display, or done state.",
     paramsSchema: {
       type: "object",
       properties: {
         target: { type: "string" },
         text: { type: "string" },
+        addTags: { type: "array", items: { type: "string" } },
+        removeTags: { type: "array", items: { type: "string" } },
+        fields: FIELD_MAP_SCHEMA,
+        appendFields: FIELD_MAP_SCHEMA,
+        clearFields: { type: "array", items: { type: "string" } },
+        showCheckbox: { type: ["boolean", "null"] },
+        done: { type: "string", enum: ["done", "open", "toggle"] },
+        createTag: { type: "boolean" },
+        createField: { type: "boolean" },
       },
-      required: ["target", "text"],
+      required: ["target"],
     },
   },
   done: {
@@ -179,50 +177,7 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
       required: ["target"],
     },
   },
-  "tag.add": {
-    method: "tag.add",
-    mutating: true,
-    mcpName: "lode_tag_add",
-    description: "Apply a supertag to a node.",
-    paramsSchema: {
-      type: "object",
-      properties: {
-        target: { type: "string" },
-        tag: { type: "string" },
-        create: { type: "boolean" },
-      },
-      required: ["target", "tag"],
-    },
-  },
-  "tag.remove": {
-    method: "tag.remove",
-    mutating: true,
-    mcpName: "lode_tag_remove",
-    description: "Remove a supertag from a node.",
-    paramsSchema: {
-      type: "object",
-      properties: {
-        target: { type: "string" },
-        tag: { type: "string" },
-      },
-      required: ["target", "tag"],
-    },
-  },
-  "field.set": {
-    method: "field.set",
-    mutating: true,
-    mcpName: "lode_field_set",
-    description: "Set a field value on a node.",
-    paramsSchema: {
-      type: "object",
-      properties: {
-        target: { type: "string" },
-        field: { type: "string" },
-        value: { type: "string" },
-      },
-      required: ["target", "field", "value"],
-    },
-  },
+  ...APP_SCHEMA_OPERATIONS,
   export: {
     method: "export",
     mutating: false,
@@ -244,6 +199,8 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
       properties: {
         to: { type: "string" },
         nodes: { type: "array", items: { type: "object" } },
+        createTag: { type: "boolean" },
+        createField: { type: "boolean" },
       },
       required: ["nodes"],
     },

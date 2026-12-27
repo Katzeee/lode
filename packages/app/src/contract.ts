@@ -1,8 +1,90 @@
-// Purpose: Defines transport-agnostic App API schemas, method contracts, and structured error codes with zero runtime core imports.
+// Purpose: Defines transport-agnostic App API error codes, exhaustive AppMethodMap, and re-exports all contract types.
 
-import type { CommandOrigin, DocId, FieldCardinality, FieldDataType, NodeId } from "@lode/core";
+import type {
+  FieldClearParams,
+  FieldClearResult,
+  FieldConfigParams,
+  FieldConfigResult,
+  FieldCreateParams,
+  FieldCreateResult,
+  FieldListParams,
+  FieldListResult,
+  FieldOptionAddParams,
+  FieldOptionAddResult,
+  FieldOptionListParams,
+  FieldOptionListResult,
+  FieldOptionRemoveParams,
+  FieldOptionRemoveResult,
+  FieldPublishParams,
+  FieldPublishResult,
+  FieldSetParams,
+  FieldSetResult,
+  FieldShowParams,
+  FieldShowResult,
+  FieldSourceParams,
+  FieldSourceResult,
+  QueryCreateParams,
+  QueryCreateResult,
+  QueryEditParams,
+  QueryEditResult,
+  QueryEvalParams,
+  QueryEvalResult,
+  QueryRunParams,
+  QueryRunResult,
+  TagCreateParams,
+  TagCreateResult,
+  TagDoneMappingClearParams,
+  TagDoneMappingResult,
+  TagDoneMappingSetParams,
+  TagExtendsParams,
+  TagExtendsResult,
+  TagFieldAddParams,
+  TagFieldAddResult,
+  TagFieldMoveParams,
+  TagFieldMoveResult,
+  TagFieldRemoveParams,
+  TagFieldRemoveResult,
+  TagListResult,
+  TagShowParams,
+  TagShowResult,
+  TagTabAddParams,
+  TagTabAddResult,
+  TagTabListParams,
+  TagTabListResult,
+  TagTabRemoveParams,
+  TagTabRemoveResult,
+  TagTabReorderParams,
+  TagTabReorderResult,
+} from "./contract-schema-types.ts";
+import type {
+  AddParams,
+  AddResult,
+  DoneParams,
+  DoneResult,
+  EditParams,
+  EditResult,
+  ExportParams,
+  ExportResult,
+  HistoryStatusResult,
+  HistoryStepResult,
+  ImportParams,
+  ImportResult,
+  JournalAddParams,
+  JournalReadParams,
+  JournalResult,
+  MoveParams,
+  MoveResult,
+  NodeId,
+  RemoveParams,
+  RemoveResult,
+  SearchAppResult,
+  SearchParams,
+  ShowParams,
+  ShowResult,
+} from "./contract-types.ts";
 
-export type { CommandOrigin, DocId, FieldCardinality, FieldDataType, NodeId };
+export * from "./contract-schema-types.ts";
+export * from "./contract-types.ts";
 
 export const APP_SCHEMA_VERSION = 1;
 
@@ -59,198 +141,54 @@ export class LodeAppError extends Error {
   }
 }
 
-export type TagRef = Readonly<{ id: NodeId; name: string }>;
-
-export type FieldSummary = Readonly<{
-  tupleId: NodeId;
-  fieldId: NodeId;
-  fieldName: string;
-  values: readonly string[];
-}>;
-
-export type DoneSummary = Readonly<{
-  showCheckbox: boolean;
-  done: boolean;
-  doneAt?: number;
-}>;
-
-export type NodeSummary = Readonly<{
-  id: NodeId;
-  name: string;
-  kind?: string;
-  isSupertag: boolean;
-  isFieldDefinition: boolean;
-  tags: readonly TagRef[];
-  done?: DoneSummary;
-  fields: readonly FieldSummary[];
-  hasChildren: boolean;
-}>;
-
-export type ShowTreeNode = NodeSummary &
-  Readonly<{
-    children?: readonly ShowTreeNode[];
-    truncated?: boolean;
-  }>;
-
-export type ShowParams = Readonly<{
-  target: string;
-  depth?: number;
-  cursor?: string;
-  limit?: number;
-}>;
-
-export type ShowResult = Readonly<{
-  node: NodeSummary;
-  children: readonly ShowTreeNode[];
-  totalChildren: number;
-  nextCursor?: string;
-}>;
-
-export type SearchParams = Readonly<{
-  query: string;
-  tag?: string;
-  limit?: number;
-  cursor?: string;
-}>;
-
-export type SearchHit = Readonly<{
-  node: NodeId;
-  name: string;
-  tags: readonly string[];
-  isSupertag: boolean;
-  tier: number;
-  score: number;
-}>;
-
-export type SearchAppResult = Readonly<{
-  entries: readonly SearchHit[];
-  total: number;
-  nextCursor?: string;
-}>;
-
-export type QueryParams = Readonly<{
-  target: string;
-  limit?: number;
-  cursor?: string;
-}>;
-
-export type QueryResult = Readonly<{
-  searchNode: NodeSummary;
-  expression: string;
-  matches: readonly NodeSummary[];
-  total: number;
-  nextCursor?: string;
-}>;
-
-export type TagSummary = Readonly<{ id: NodeId; name: string; tags: readonly string[] }>;
-export type TagListResult = Readonly<{ tags: readonly TagSummary[] }>;
-
-export type FieldDefinitionSummary = Readonly<{
-  id: NodeId;
-  name: string;
-  dataType: FieldDataType;
-  cardinality: FieldCardinality;
-}>;
-export type FieldListResult = Readonly<{ fields: readonly FieldDefinitionSummary[] }>;
-
-export type AddParams = Readonly<{
-  text: string;
-  to?: string;
-  tags?: readonly string[];
-  fields?: Readonly<Record<string, string>>;
-  todo?: boolean;
-  position?: number;
-}>;
-
-export type AddResult = Readonly<{
-  parent: NodeId;
-  node: NodeSummary;
-}>;
-
-export type JournalParams = Readonly<{
-  date?: string;
-  add?: string;
-  depth?: number;
-  create?: boolean;
-}>;
-
-export type JournalResult = Readonly<{
-  date: string;
-  exists: boolean;
-  node?: NodeSummary;
-  children: readonly ShowTreeNode[];
-  added?: NodeSummary;
-}>;
-
-export type EditParams = Readonly<{ target: string; text: string }>;
-export type EditResult = Readonly<{ node: NodeSummary }>;
-
-export type DoneParams = Readonly<{ target: string; state?: "done" | "open" | "toggle" }>;
-export type DoneResult = Readonly<{ node: NodeSummary }>;
-
-export type MoveParams = Readonly<{ target: string; to: string; from?: string; position?: number }>;
-export type MoveResult = Readonly<{ node: NodeSummary; from: NodeId; to: NodeId }>;
-
-export type RemoveParams = Readonly<{ target: string; from?: string }>;
-export type RemoveResult = Readonly<{ removed: NodeId; trashed: boolean }>;
-
-export type TagAddParams = Readonly<{ target: string; tag: string; create?: boolean }>;
-export type TagRemoveParams = Readonly<{ target: string; tag: string }>;
-export type TagMutationResult = Readonly<{ node: NodeSummary; tag: TagRef; changed: boolean }>;
-
-export type FieldSetParams = Readonly<{ target: string; field: string; value: string }>;
-export type FieldSetResult = Readonly<{ node: NodeSummary; field: FieldSummary }>;
-
-export type ExportParams = Readonly<{ target?: string; depth?: number }>;
-export type ExportNode = Readonly<{
-  id: NodeId;
-  name: string;
-  tags: readonly string[];
-  done?: DoneSummary;
-  fields: Readonly<Record<string, readonly string[]>>;
-  children: readonly ExportNode[];
-}>;
-export type ExportResult = Readonly<{
-  schemaVersion: number;
-  workspaceId: DocId;
-  root: ExportNode;
-}>;
-
-export type ImportNode = Readonly<{
-  name: string;
-  tags?: readonly string[];
-  todo?: boolean;
-  done?: boolean;
-  fields?: Readonly<Record<string, string>>;
-  children?: readonly ImportNode[];
-}>;
-export type ImportParams = Readonly<{ to?: string; nodes: readonly ImportNode[] }>;
-export type ImportResult = Readonly<{ parent: NodeId; created: readonly NodeId[] }>;
-
-export type HistoryStatusResult = Readonly<{ canUndo: boolean; canRedo: boolean }>;
-export type HistoryStepResult = Readonly<{ changed: boolean; canUndo: boolean; canRedo: boolean }>;
-
 export type AppMethodMap = {
   show: { params: ShowParams; result: ShowResult };
   search: { params: SearchParams; result: SearchAppResult };
-  query: { params: QueryParams; result: QueryResult };
-  "tag.list": { params: Readonly<Record<string, never>>; result: TagListResult };
-  "field.list": { params: Readonly<Record<string, never>>; result: FieldListResult };
+  "journal.read": { params: JournalReadParams; result: JournalResult };
+  "journal.add": { params: JournalAddParams; result: JournalResult };
   add: { params: AddParams; result: AddResult };
-  journal: { params: JournalParams; result: JournalResult };
   edit: { params: EditParams; result: EditResult };
   done: { params: DoneParams; result: DoneResult };
   move: { params: MoveParams; result: MoveResult };
   remove: { params: RemoveParams; result: RemoveResult };
-  "tag.add": { params: TagAddParams; result: TagMutationResult };
-  "tag.remove": { params: TagRemoveParams; result: TagMutationResult };
+  "tag.list": { params: Readonly<Record<string, never>>; result: TagListResult };
+  "tag.show": { params: TagShowParams; result: TagShowResult };
+  "tag.create": { params: TagCreateParams; result: TagCreateResult };
+  "tag.extends.add": { params: TagExtendsParams; result: TagExtendsResult };
+  "tag.extends.remove": { params: TagExtendsParams; result: TagExtendsResult };
+  "tag.field.add": { params: TagFieldAddParams; result: TagFieldAddResult };
+  "tag.field.remove": { params: TagFieldRemoveParams; result: TagFieldRemoveResult };
+  "tag.field.move": { params: TagFieldMoveParams; result: TagFieldMoveResult };
+  "tag.doneMapping.set": { params: TagDoneMappingSetParams; result: TagDoneMappingResult };
+  "tag.doneMapping.clear": { params: TagDoneMappingClearParams; result: TagDoneMappingResult };
+  "tag.tab.list": { params: TagTabListParams; result: TagTabListResult };
+  "tag.tab.add": { params: TagTabAddParams; result: TagTabAddResult };
+  "tag.tab.remove": { params: TagTabRemoveParams; result: TagTabRemoveResult };
+  "tag.tab.reorder": { params: TagTabReorderParams; result: TagTabReorderResult };
+  "field.list": { params: FieldListParams; result: FieldListResult };
+  "field.show": { params: FieldShowParams; result: FieldShowResult };
+  "field.create": { params: FieldCreateParams; result: FieldCreateResult };
+  "field.config": { params: FieldConfigParams; result: FieldConfigResult };
+  "field.option.list": { params: FieldOptionListParams; result: FieldOptionListResult };
+  "field.option.add": { params: FieldOptionAddParams; result: FieldOptionAddResult };
+  "field.option.remove": { params: FieldOptionRemoveParams; result: FieldOptionRemoveResult };
+  "field.source.add": { params: FieldSourceParams; result: FieldSourceResult };
+  "field.source.remove": { params: FieldSourceParams; result: FieldSourceResult };
+  "field.publish": { params: FieldPublishParams; result: FieldPublishResult };
   "field.set": { params: FieldSetParams; result: FieldSetResult };
+  "field.clear": { params: FieldClearParams; result: FieldClearResult };
+  "query.run": { params: QueryRunParams; result: QueryRunResult };
+  "query.eval": { params: QueryEvalParams; result: QueryEvalResult };
+  "query.create": { params: QueryCreateParams; result: QueryCreateResult };
+  "query.edit": { params: QueryEditParams; result: QueryEditResult };
   export: { params: ExportParams; result: ExportResult };
   import: { params: ImportParams; result: ImportResult };
   "history.status": { params: Readonly<Record<string, never>>; result: HistoryStatusResult };
   "history.undo": { params: Readonly<Record<string, never>>; result: HistoryStepResult };
   "history.redo": { params: Readonly<Record<string, never>>; result: HistoryStepResult };
 };
+
+export type AppMethod = keyof AppMethodMap;
 
 export type DryRunResult = Readonly<{
   dryRun: true;
@@ -262,8 +200,6 @@ export type DryRunResult = Readonly<{
   parent?: string;
   details?: Readonly<Record<string, unknown>>;
 }>;
-
-export type AppMethod = keyof AppMethodMap;
 
 export {
   APP_METHODS,

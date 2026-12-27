@@ -1,4 +1,4 @@
-// Purpose: Implements read-only @lode/app use cases (show, search, query, tag/field listing, and export).
+// Purpose: Implements read-only node, outline, full-text search, and export @lode/app use cases.
 
 import { storedNode, type NodeAddress, type NodeId, type OutlineNameRun, type Workspace } from "@lode/core";
 import {
@@ -7,29 +7,25 @@ import {
   type ExportNode,
   type ExportParams,
   type ExportResult,
-  type FieldDefinitionSummary,
-  type FieldListResult,
   type FieldSummary,
   type NodeSummary,
-  type QueryParams,
-  type QueryResult,
   type SearchAppResult,
   type SearchHit,
   type SearchParams,
   type ShowParams,
   type ShowResult,
   type ShowTreeNode,
-  type TagListResult,
 } from "./contract.ts";
 import type { QueryPort } from "./ports.ts";
-import { resolveReadTarget } from "./target.ts";
+import { readFieldDetail, readTagDetail } from "./schema-reads.ts";
+import { resolveReadTarget, stripTagPrefix } from "./target.ts";
 
 const MAX_DEPTH = 10;
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
 
 export function plainName(runs: readonly OutlineNameRun[]): string {
-  return runs.map((run) => run.text).join("");
+  return runs.map((run) => run.caption ?? run.date ?? run.text).join("");
 }
 
 export function parseOffsetCursor(cursor: string | undefined): number {
@@ -69,11 +65,12 @@ export function normalizeDepth(depth: number | undefined, fallback = 1): number 
 function readTupleFieldSummary(workspace: Workspace, tupleNode: NodeAddress, definition: NodeAddress): FieldSummary {
   const fieldId = storedNode(definition);
   const fieldName = plainName(workspace.readNodeHeader(definition).name);
+  const { dataType } = workspace.readFieldConfig(definition);
   const values = workspace
     .readChildStructure(tupleNode)
     .map((valueChild) => plainName(workspace.readNodeHeader(valueChild.node).name))
     .filter((text) => text !== "");
-  return { tupleId: workspace.readStableId(tupleNode), fieldId, fieldName, values };
+  return { tupleId: workspace.readStableId(tupleNode), fieldId, fieldName, dataType, values };
 }
 
 export function readFieldSummaries(workspace: Workspace, address: NodeAddress): FieldSummary[] {
@@ -151,10 +148,18 @@ export function showUseCase(workspace: Workspace, params: ShowParams, now?: Date
   const offset = parseOffsetCursor(params.cursor);
   const limit = normalizeLimit(params.limit, DEFAULT_LIMIT);
   const node = readNodeSummary(workspace, targetId);
+  const supertag = node.isSupertag ? readTagDetail(workspace, targetId) : undefined;
+  const fieldDefinition = node.isFieldDefinition ? readFieldDetail(workspace, targetId) : undefined;
   const childNodes = workspace.readChildStructure(targetId).filter((child) => !child.isTuple);
   const totalChildren = childNodes.length;
   if (depth === 0) {
-    return { node, children: [], totalChildren };
+    return {
+      node,
+      children: [],
+      totalChildren,
+      ...(supertag !== undefined ? { supertag } : {}),
+      ...(fieldDefinition !== undefined ? { fieldDefinition } : {}),
+    };
   }
   const slice = childNodes.slice(offset, offset + limit);
   const ancestors = new Set<NodeId>([targetId]);
@@ -165,6 +170,8 @@ export function showUseCase(workspace: Workspace, params: ShowParams, now?: Date
     children,
     totalChildren,
     ...(nextOffset < totalChildren ? { nextCursor: String(nextOffset) } : {}),
+    ...(supertag !== undefined ? { supertag } : {}),
+    ...(fieldDefinition !== undefined ? { fieldDefinition } : {}),
   };
 }
 
@@ -179,8 +186,8 @@ export async function searchUseCase(
   }
   const offset = parseOffsetCursor(params.cursor);
   const limit = normalizeLimit(params.limit, 30);
-  const tagFilter = params.tag?.trim();
-  const fetchLimit = Math.min(100, Math.max(offset + limit, tagFilter ? 100 : offset + limit));
+  const tagFilters = (params.tags ?? []).map((t) => stripTagPrefix(t)).filter((t) => t !== "");
+  const fetchLimit = Math.min(100, Math.max(offset + limit, tagFilters.length > 0 ? 100 : offset + limit));
   const response = await queryPort.searchNodes({
     query,
     limit: fetchLimit,
@@ -200,18 +207,18 @@ export async function searchUseCase(
     tier: entry.rank.tier,
     score: entry.rank.score,
   }));
-  if (tagFilter !== undefined && tagFilter !== "") {
-    const lowered = tagFilter.toLowerCase();
+  if (tagFilters.length > 0) {
     const published = workspace.readPublishedSupertags();
-    const matchedTag = published.find((tag) => tag.node === tagFilter || tag.name.toLowerCase() === lowered);
-    entries = entries.filter((entry) => {
-      if (entry.tags.some((tag) => tag.toLowerCase() === lowered)) {
-        return true;
-      }
-      return matchedTag !== undefined
-        ? workspace.readNodeHeader(entry.node).tags.some((tag) => storedNode(tag.node) === matchedTag.node)
-        : false;
-    });
+    for (const rawFilter of tagFilters) {
+      const lowered = rawFilter.toLowerCase();
+      const matchedTag = published.find((tag) => tag.node === rawFilter || tag.name.toLowerCase() === lowered);
+      entries = entries.filter(
+        (entry) =>
+          entry.tags.some((tag) => tag.toLowerCase() === lowered) ||
+          (matchedTag !== undefined &&
+            workspace.readNodeHeader(entry.node).tags.some((tag) => storedNode(tag.node) === matchedTag.node)),
+      );
+    }
   }
   const total = entries.length;
   const page = entries.slice(offset, offset + limit);
@@ -221,48 +228,6 @@ export async function searchUseCase(
     total,
     ...(nextOffset < total ? { nextCursor: String(nextOffset) } : {}),
   };
-}
-
-export function queryUseCase(workspace: Workspace, params: QueryParams, now?: Date): QueryResult {
-  const targetId = resolveReadTarget(workspace, params.target, now);
-  const live = workspace.readLiveSearch(targetId);
-  if (live === undefined) {
-    throw new LodeAppError("INVALID_INPUT", `Node ${targetId} is not a live search node`);
-  }
-  const offset = parseOffsetCursor(params.cursor);
-  const limit = normalizeLimit(params.limit, DEFAULT_LIMIT);
-  const total = live.matches.length;
-  const page = live.matches.slice(offset, offset + limit);
-  const nextOffset = offset + page.length;
-  return {
-    searchNode: readNodeSummary(workspace, targetId),
-    expression: workspace.describeSearchExpression(targetId),
-    matches: page.map((match) => readNodeSummary(workspace, match.node)),
-    total,
-    ...(nextOffset < total ? { nextCursor: String(nextOffset) } : {}),
-  };
-}
-
-export function listTagsUseCase(workspace: Workspace): TagListResult {
-  const tags = workspace.readPublishedSupertags().map((entry) => ({
-    id: entry.node,
-    name: entry.name,
-    tags: entry.tags,
-  }));
-  return { tags };
-}
-
-export function listFieldsUseCase(workspace: Workspace): FieldListResult {
-  const fields: FieldDefinitionSummary[] = workspace.readPublishedFields().map((entry) => {
-    const config = workspace.readFieldConfig(entry.node);
-    return {
-      id: entry.node,
-      name: entry.name,
-      dataType: config.dataType,
-      cardinality: config.cardinality,
-    };
-  });
-  return { fields };
 }
 
 export function exportUseCase(workspace: Workspace, params: ExportParams, now?: Date): ExportResult {

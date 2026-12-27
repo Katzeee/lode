@@ -73,6 +73,7 @@ export {
 } from "./views/view.ts";
 export type { Command, CommandScope } from "./workspace/command-scope.ts";
 export * from "./workspace/editor-commands.ts";
+export type { FieldDefinitionCatalogEntry, FieldDefinitionScope } from "./workspace/field-catalog.ts";
 export type { NodeDebugChild, NodeDebugContainers, NodeDebugProjection, NodeDebugSnapshot } from "./workspace/debug.ts";
 export type { SupertagHomepage, SupertagHomepageEntry } from "./workspace/homepage.ts";
 export type { TableCellTuple } from "./workspace/table-cells.ts";

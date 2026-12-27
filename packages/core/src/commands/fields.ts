@@ -3,7 +3,11 @@
 import { readFieldConfig } from "../fields/reads.ts";
 import type { FieldConfigPatch } from "../fields/types.ts";
 import { writableName } from "../graph/content.ts";
-import { isFieldConfigContainer } from "../graph/field-containers.ts";
+import {
+  fieldOptionsContainerOf,
+  fieldOptionSourcesContainerOf,
+  isFieldConfigContainer,
+} from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
 import { lists } from "../graph/occurrences.ts";
@@ -11,8 +15,9 @@ import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
+import { deleteMe } from "../operations/delete.ts";
 import { ensureFieldOptionsContainer, ensureFieldOptionSourcesContainer } from "../operations/fields.ts";
-import { listUnder } from "../operations/listing.ts";
+import { listUnder, unlistFrom } from "../operations/listing.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
@@ -47,17 +52,7 @@ function canEditFieldDefinition(graph: Graph, address: NodeAddress): boolean {
   );
 }
 
-/**
- * Updates one or more configuration properties on a field definition in a single Undo step.
- * Each setting writes its own independent CRDT causal register so concurrent edits to different
- * settings merge cleanly without clobbering. Returns `false` when refused or a semantic no-op.
- */
-export function configureField(writer: Writer, fieldAddress: NodeAddress, patch: FieldConfigPatch): boolean {
-  const { graph } = writer;
-  const resolved = resolveAddress(graph, fieldAddress);
-  if (!canEditFieldDefinition(graph, resolved)) {
-    return false;
-  }
+function isValidFieldConfigPatch(graph: Graph, patch: FieldConfigPatch): boolean {
   if (patch.sourceSupertag !== undefined && patch.sourceSupertag !== null) {
     if (
       !graph.store.has(patch.sourceSupertag) ||
@@ -73,6 +68,57 @@ export function configureField(writer: Writer, fieldAddress: NodeAddress, patch:
     return false;
   }
   if (patch.maxValue !== undefined && patch.maxValue !== null && !Number.isFinite(patch.maxValue)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Creates a standalone published field definition owned and listed last by `Schema`, optionally
+ * applying `configPatch` in the same Undo step. Refuses before allocating if `configPatch` is invalid.
+ */
+export function createFieldDefinition(
+  writer: Writer,
+  name: string,
+  configPatch?: FieldConfigPatch,
+): NodeId | undefined {
+  const { graph } = writer;
+  if (configPatch !== undefined && !isValidFieldConfigPatch(graph, configPatch)) {
+    return undefined;
+  }
+  const field = newNodeId();
+  writer.create([
+    {
+      id: field,
+      parent: graph.system.schema,
+      listed: true,
+      tags: [
+        {
+          entryId: `${writer.command}:${graph.store.nextCommandSequence(writer.command)}`,
+          tag: graph.system.fieldDefinition,
+          order: 0,
+        },
+      ],
+    },
+  ]);
+  if (name !== "") {
+    writableName(graph, field).insert(0, name);
+  }
+  if (configPatch !== undefined) {
+    configureField(writer, field, configPatch);
+  }
+  return field;
+}
+
+/**
+ * Updates one or more configuration properties on a field definition in a single Undo step.
+ * Each setting writes its own independent CRDT causal register so concurrent edits to different
+ * settings merge cleanly without clobbering. Returns `false` when refused or a semantic no-op.
+ */
+export function configureField(writer: Writer, fieldAddress: NodeAddress, patch: FieldConfigPatch): boolean {
+  const { graph } = writer;
+  const resolved = resolveAddress(graph, fieldAddress);
+  if (!canEditFieldDefinition(graph, resolved) || !isValidFieldConfigPatch(graph, patch)) {
     return false;
   }
 
@@ -162,6 +208,25 @@ export function addFieldOption(writer: Writer, fieldAddress: NodeAddress, name: 
   return option;
 }
 
+/** Removes an option node from `field`'s derived pre-determined options container. */
+export function removeFieldOption(writer: Writer, fieldAddress: NodeAddress, option: NodeId): boolean {
+  const { graph } = writer;
+  const resolved = resolveAddress(graph, fieldAddress);
+  if (!canEditFieldDefinition(graph, resolved)) {
+    return false;
+  }
+  const field = nodeForWrite(writer, resolved);
+  if (field === undefined) {
+    return false;
+  }
+  const container = fieldOptionsContainerOf(graph, field);
+  if (container === undefined || !lists(graph, container, option)) {
+    return false;
+  }
+  deleteMe(writer, option, container);
+  return !lists(graph, container, option);
+}
+
 /** Adds a reference to a node or live search into `field`'s derived dynamic option-sources container. */
 export function addFieldOptionSource(writer: Writer, fieldAddress: NodeAddress, source: NodeId): boolean {
   const { graph } = writer;
@@ -191,6 +256,25 @@ export function addFieldOptionSource(writer: Writer, fieldAddress: NodeAddress, 
   }
   listUnder(writer, source, container);
   return lists(graph, container, source);
+}
+
+/** Removes a dynamic option source reference from `field`'s option-sources container without trashing the source. */
+export function removeFieldOptionSource(writer: Writer, fieldAddress: NodeAddress, source: NodeId): boolean {
+  const { graph } = writer;
+  const resolved = resolveAddress(graph, fieldAddress);
+  if (!canEditFieldDefinition(graph, resolved)) {
+    return false;
+  }
+  const field = nodeForWrite(writer, resolved);
+  if (field === undefined) {
+    return false;
+  }
+  const container = fieldOptionSourcesContainerOf(graph, field);
+  if (container === undefined || !lists(graph, container, source)) {
+    return false;
+  }
+  unlistFrom(writer, source, container);
+  return !lists(graph, container, source);
 }
 
 /**

@@ -45,13 +45,17 @@ export const ensureSearchExpression = editorCommand(search.ensureSearchExpressio
 export const setSearchExpression = editorCommand(search.setSearchExpression);
 export const appendSearchClause = editorCommand(search.appendSearchClause);
 
+export const createFieldDefinition = editorCommand(fields.createFieldDefinition);
 export const configureField = editorCommand(fields.configureField);
 export const addFieldOption = editorCommand(fields.addFieldOption);
+export const removeFieldOption = editorCommand(fields.removeFieldOption);
 export const addFieldOptionSource = editorCommand(fields.addFieldOptionSource);
+export const removeFieldOptionSource = editorCommand(fields.removeFieldOptionSource);
 export const makeFieldDiscoverable = editorCommand(fields.makeFieldDiscoverable);
 export const setTupleVertical = editorCommand(tuples.setTupleVertical);
 export const toggleCheckboxField = editorCommand(tuples.toggleCheckboxField);
 export const createTuple = editorCommand(tuples.createTuple);
+export const ensureFieldTuple = editorCommand(tuples.ensureFieldTuple);
 export const becomeTuple = editorCommand(tuples.becomeTuple);
 
 export const setNodeView = editorCommand(views.setNodeView);
@@ -122,4 +126,7 @@ export const editText = editorCommand(text.editText);
 export const enterReference = editorCommand(values.enterReference);
 export const replaceFieldValue = editorCommand(values.replaceFieldValue);
 export const addFieldValue = editorCommand(values.addFieldValue);
+export const replaceTextFieldValue = editorCommand(values.replaceTextFieldValue);
+export const appendTextFieldValue = editorCommand(values.appendTextFieldValue);
+export const clearFieldValues = editorCommand(values.clearFieldValues);
 export const pickFieldOption = editorCommand(values.pickFieldOption);

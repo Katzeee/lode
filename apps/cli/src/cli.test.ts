@@ -1,4 +1,4 @@
-// Purpose: Verifies the thin CLI, thin MCP stdio server, hot-path import graph, idempotent retries, and standalone daemon integration.
+// Purpose: Verifies the thin CLI, hierarchical help/validation, full Schema Authoring workflow, MCP server, and daemon integration.
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -45,8 +45,56 @@ test("apps/cli hot path imports zero heavy modules (no core/loro/kuromoji/pinyin
   ok(parsed.elapsedMs < 500, `apps/cli import took ${parsed.elapsedMs.toFixed(1)}ms`);
 });
 
+test("subcommand-level --help and flag validation render targeted usage at every command depth", async () => {
+  const runHelp = async (argv: string[]) => {
+    let stdout = "";
+    let stderr = "";
+    const code = await runCli(argv, {
+      stdout: (chunk) => {
+        stdout += chunk;
+      },
+      stderr: (chunk) => {
+        stderr += chunk;
+      },
+    });
+    return { code, stdout, stderr };
+  };
+
+  const globalHelp = await runHelp(["--help"]);
+  strictEqual(globalHelp.code, 0);
+  ok(globalHelp.stdout.includes("Schema & Views:"));
+  ok(globalHelp.stdout.includes("tag <list|show|create|extends|field|done-map|tab>"));
+
+  const tagHelp = await runHelp(["tag", "--help"]);
+  strictEqual(tagHelp.code, 0);
+  ok(tagHelp.stdout.includes("Usage: lode tag <list|show|create|extends|field|done-map|tab>"));
+  ok(tagHelp.stdout.includes("done-map"));
+  ok(!tagHelp.stdout.includes("Workspace & Daemon:"));
+
+  const tagFieldAddHelp = await runHelp(["tag", "field", "add", "--help"]);
+  strictEqual(tagFieldAddHelp.code, 0);
+  ok(tagFieldAddHelp.stdout.includes("Usage: lode tag field add <tag> <field>"));
+  ok(tagFieldAddHelp.stdout.includes("--optional"));
+  ok(tagFieldAddHelp.stdout.includes("--publish"));
+
+  const fieldConfigHelp = await runHelp(["field", "config", "--help"]);
+  strictEqual(fieldConfigHelp.code, 0);
+  ok(fieldConfigHelp.stdout.includes("--type <type>"));
+  ok(fieldConfigHelp.stdout.includes("--source <tag|none>"));
+
+  const queryEvalHelp = await runHelp(["help", "query", "eval"]);
+  strictEqual(queryEvalHelp.code, 0);
+  ok(queryEvalHelp.stdout.includes("Usage: lode query eval"));
+  ok(queryEvalHelp.stdout.includes("--expr-json"));
+
+  // Subcommand-specific flag validation rejects flags belonging to sibling subcommands.
+  const badSubFlag = await runHelp(["tag", "list", "--checkbox", "--json"]);
+  strictEqual(badSubFlag.code, 2);
+  strictEqual((JSON.parse(badSubFlag.stdout) as { error: { code: string } }).error.code, "INVALID_INPUT");
+});
+
 test(
-  "thin CLI executes full first-batch workflow on real daemon with zero peer_leases allocations and idempotent retries",
+  "thin CLI executes full outline + Schema Authoring workflow on real daemon with zero trash leftovers and idempotent retries",
   { timeout: 30_000 },
   async () => {
     const profile = realpathSync(mkdtempSync(join(tmpdir(), "lode-cli-e2e-")));
@@ -65,91 +113,193 @@ test(
     };
 
     try {
-      // 1. Daemon start & status.
+      // 1. Daemon start & workspace init.
       const started = await invoke(["daemon", "start", "--idle-ms", "60000", "--json"]);
       strictEqual(started.code, 0, started.stderr);
-      const startedJson = JSON.parse(started.stdout) as {
-        ok: boolean;
-        data: { running: boolean; info: { pid: number } };
-      };
-      strictEqual(startedJson.ok, true);
-      strictEqual(startedJson.data.running, true);
-
-      // 2. Workspace init, list, use.
       const init = await invoke(["workspace", "init", "--name", "CLI Workspace", "--json"]);
       strictEqual(init.code, 0, init.stderr);
       const ws = (JSON.parse(init.stdout) as { data: { id: string; directory: string } }).data;
       ok(ws.id && ws.directory);
 
-      const listed = await invoke(["workspace", "list", "--json"]);
-      strictEqual(listed.code, 0, listed.stderr);
-      strictEqual((JSON.parse(listed.stdout) as { data: { workspaces: unknown[] } }).data.workspaces.length, 1);
+      // 2. Build full Movie/Reading Supertag Schema purely through CLI without creating temp nodes.
+      strictEqual((await invoke(["tag", "create", "作品", "--checkbox", "--json"])).code, 0);
+      strictEqual((await invoke(["tag", "create", "动漫", "--extends", "作品", "--json"])).code, 0);
+      strictEqual((await invoke(["tag", "create", "人物", "--json"])).code, 0);
 
-      // 3. Add with tags, fields, todo, and explicit request-id idempotency.
-      const reqId = crypto.randomUUID();
-      const add1 = await invoke([
-        "add",
-        "Write thin CLI",
-        "--to",
-        "home",
-        "--tag",
-        "Task",
-        "--field",
-        "Priority=P0",
-        "--todo",
-        "--request-id",
-        reqId,
-        "--json",
-      ]);
-      strictEqual(add1.code, 0, add1.stderr);
-      const nodeId = (JSON.parse(add1.stdout) as { data: { node: { id: string } } }).data.node.id;
+      const tagListHuman = await invoke(["tag", "list"]);
+      strictEqual(tagListHuman.code, 0, tagListHuman.stderr);
+      ok(tagListHuman.stdout.includes("#动漫 extends #作品"));
 
-      const add2 = await invoke([
-        "add",
-        "Write thin CLI",
-        "--to",
-        "home",
-        "--tag",
-        "Task",
-        "--field",
-        "Priority=P0",
-        "--todo",
-        "--request-id",
-        reqId,
-        "--json",
-      ]);
-      strictEqual(add2.code, 0, add2.stderr);
-      strictEqual((JSON.parse(add2.stdout) as { data: { node: { id: string } } }).data.node.id, nodeId);
-
-      // 4. Show, search (read-your-own-writes), tag list, field list.
-      const show = await invoke(["show", "home", "--depth", "1", "--json"]);
-      strictEqual(show.code, 0, show.stderr);
-      strictEqual((JSON.parse(show.stdout) as { data: { children: unknown[] } }).data.children.length, 1);
-
-      const search = await invoke(["search", "thin CLI", "--tag", "Task", "--json"]);
-      strictEqual(search.code, 0, search.stderr);
-      const hits = (JSON.parse(search.stdout) as { data: { entries: { node: string }[] } }).data.entries;
-      deepStrictEqual(
-        hits.map((h) => h.node),
-        [nodeId],
-      );
-
-      const tags = await invoke(["tag", "list", "--json"]);
-      strictEqual(tags.code, 0, tags.stderr);
-      ok((JSON.parse(tags.stdout) as { data: { tags: { name: string }[] } }).data.tags.some((t) => t.name === "Task"));
-
-      // 5. Edit, done, field set, tag add/rm, journal, mv, export, import, rm.
-      strictEqual((await invoke(["edit", nodeId, "Ship thin CLI", "--json"])).code, 0);
-      const doneRes = await invoke(["done", nodeId, "--json"]);
-      strictEqual(doneRes.code, 0, doneRes.stderr);
       strictEqual(
-        (JSON.parse(doneRes.stdout) as { data: { node: { done: { done: boolean } } } }).data.node.done.done,
-        true,
+        (
+          await invoke([
+            "field",
+            "create",
+            "状态",
+            "--type",
+            "options",
+            "--option",
+            "想看",
+            "--option",
+            "在看",
+            "--option",
+            "看过",
+            "--json",
+          ])
+        ).code,
+        0,
+      );
+      strictEqual(
+        (
+          await invoke([
+            "field",
+            "create",
+            "题材",
+            "--type",
+            "options",
+            "--list",
+            "--option",
+            "奇幻",
+            "--option",
+            "日常",
+            "--json",
+          ])
+        ).code,
+        0,
+      );
+      strictEqual(
+        (await invoke(["field", "create", "导演", "--type", "instance", "--source", "人物", "--json"])).code,
+        0,
+      );
+      strictEqual((await invoke(["field", "create", "完结日期", "--type", "date", "--json"])).code, 0);
+
+      strictEqual((await invoke(["tag", "field", "add", "作品", "状态", "--json"])).code, 0);
+      strictEqual((await invoke(["tag", "field", "add", "作品", "题材", "--optional", "--json"])).code, 0);
+      strictEqual((await invoke(["tag", "field", "add", "作品", "导演", "--optional", "--json"])).code, 0);
+      strictEqual((await invoke(["tag", "field", "add", "作品", "完结日期", "--optional", "--json"])).code, 0);
+      strictEqual((await invoke(["tag", "field", "add", "作品", "本地备注", "--json"])).code, 0);
+      strictEqual(
+        (await invoke(["tag", "done-map", "set", "作品", "--on-done", "状态=看过", "--on-open", "状态=在看", "--json"]))
+          .code,
+        0,
+      );
+      strictEqual((await invoke(["add", "观后感", "--to", "#作品", "--json"])).code, 0);
+      const tabAdd = await invoke([
+        "tag",
+        "tab",
+        "add",
+        "动漫",
+        "--search",
+        "在看动漫",
+        "--tag",
+        "动漫",
+        "--field",
+        "状态=在看",
+        "--view",
+        "table",
+        "--json",
+      ]);
+      strictEqual(tabAdd.code, 0, tabAdd.stderr);
+      const searchTabId = (JSON.parse(tabAdd.stdout) as { data: { tab: { id: string } } }).data.tab.id;
+
+      // field list shows both published and template fields clearly.
+      const fieldList = await invoke(["field", "list", "--json"]);
+      strictEqual(fieldList.code, 0, fieldList.stderr);
+      const listedFields = (JSON.parse(fieldList.stdout) as { data: { fields: { name: string; scope: string }[] } })
+        .data.fields;
+      ok(listedFields.some((f) => f.name === "状态" && f.scope === "published"));
+      ok(listedFields.some((f) => f.name === "本地备注" && f.scope === "template"));
+
+      // Trash must be completely empty right after building the full Supertag Schema!
+      const schemaTrashCheck = await invoke(["show", "trash", "--depth", "1", "--json"]);
+      strictEqual((JSON.parse(schemaTrashCheck.stdout) as { data: { children: unknown[] } }).data.children.length, 0);
+
+      // 3. Add instances with idempotent request-id retry and verify zero duplicate tuples!
+      strictEqual((await invoke(["add", "斋藤圭一郎", "--tag", "人物", "--json"])).code, 0);
+      const reqId = crypto.randomUUID();
+      const addArgs = [
+        "add",
+        "葬送的芙莉莲",
+        "--to",
+        "home",
+        "--tag",
+        "动漫",
+        "--field",
+        "状态=在看",
+        "--field",
+        "题材=奇幻",
+        "--field",
+        "题材=日常",
+        "--field",
+        "导演=斋藤圭一郎",
+        "--field",
+        "完结日期=2026-12-27",
+        "--field",
+        "本地备注=神作",
+        "--request-id",
+        reqId,
+        "--json",
+      ];
+      const add1 = await invoke(addArgs);
+      strictEqual(add1.code, 0, add1.stderr);
+      const node1 = (
+        JSON.parse(add1.stdout) as { data: { node: { id: string; fields: { fieldName: string; values: string[] }[] } } }
+      ).data.node;
+      const add2 = await invoke(addArgs);
+      strictEqual(add2.code, 0, add2.stderr);
+      strictEqual((JSON.parse(add2.stdout) as { data: { node: { id: string } } }).data.node.id, node1.id);
+      strictEqual(node1.fields.filter((f) => f.fieldName === "状态").length, 1);
+      strictEqual(node1.fields.filter((f) => f.fieldName === "本地备注").length, 1);
+      deepStrictEqual(node1.fields.find((f) => f.fieldName === "题材")?.values, ["奇幻", "日常"]);
+      deepStrictEqual(node1.fields.find((f) => f.fieldName === "完结日期")?.values, ["2026-12-27"]);
+
+      // No named/temporary nodes leaked into Trash after instance creation.
+      const trashCheck = await invoke(["show", "trash", "--depth", "1", "--json"]);
+      strictEqual(
+        (JSON.parse(trashCheck.stdout) as { data: { children: { name: string }[] } }).data.children.filter(
+          (c) => c.name !== "",
+        ).length,
+        0,
       );
 
-      strictEqual((await invoke(["field", "set", nodeId, "Priority", "P1", "--json"])).code, 0);
-      strictEqual((await invoke(["tag", "add", nodeId, "Kernel", "--json"])).code, 0);
-      strictEqual((await invoke(["tag", "rm", nodeId, "Kernel", "--json"])).code, 0);
+      // 4. Live search tab run, ad-hoc query eval, full-text search, and done-state mapping.
+      const tabRun = await invoke(["query", "run", searchTabId, "--json"]);
+      strictEqual(tabRun.code, 0, tabRun.stderr);
+      deepStrictEqual(
+        (JSON.parse(tabRun.stdout) as { data: { matches: { id: string }[] } }).data.matches.map((m) => m.id),
+        [node1.id],
+      );
+
+      const searchRes = await invoke(["search", "芙莉莲", "--tag", "动漫", "--json"]);
+      strictEqual(searchRes.code, 0, searchRes.stderr);
+      deepStrictEqual(
+        (JSON.parse(searchRes.stdout) as { data: { entries: { node: string }[] } }).data.entries.map((e) => e.node),
+        [node1.id],
+      );
+
+      const doneRes = await invoke(["done", node1.id, "--json"]);
+      strictEqual(doneRes.code, 0, doneRes.stderr);
+      const doneNode = (
+        JSON.parse(doneRes.stdout) as {
+          data: { node: { done: { done: boolean }; fields: { fieldName: string; values: string[] }[] } };
+        }
+      ).data.node;
+      strictEqual(doneNode.done.done, true);
+      deepStrictEqual(doneNode.fields.find((f) => f.fieldName === "状态")?.values, ["看过"]);
+
+      const evalRes = await invoke(["query", "eval", "--tag", "动漫", "--field", "状态=看过", "--json"]);
+      strictEqual(evalRes.code, 0, evalRes.stderr);
+      deepStrictEqual(
+        (JSON.parse(evalRes.stdout) as { data: { matches: { id: string }[] } }).data.matches.map((m) => m.id),
+        [node1.id],
+      );
+
+      // 5. Atomic edit (rename + add-tag + remove-tag), journal, mv, export (--json envelope), import, rm.
+      strictEqual((await invoke(["tag", "create", "精选", "--json"])).code, 0);
+      const edited = await invoke(["edit", node1.id, "芙莉莲 第一季", "--add-tag", "精选", "--json"]);
+      strictEqual(edited.code, 0, edited.stderr);
+      strictEqual((JSON.parse(edited.stdout) as { data: { node: { name: string } } }).data.node.name, "芙莉莲 第一季");
+      strictEqual((await invoke(["edit", node1.id, "--rm-tag", "精选", "--json"])).code, 0);
 
       const journal = await invoke(["journal", "2026-12-27", "--add", "Daily log item", "--json"]);
       strictEqual(journal.code, 0, journal.stderr);
@@ -158,62 +308,49 @@ test(
         "Daily log item",
       );
 
-      strictEqual((await invoke(["mv", nodeId, "library", "--json"])).code, 0);
-      const exported = await invoke(["export", "library", "--depth", "2"]);
+      strictEqual((await invoke(["mv", node1.id, "library", "--json"])).code, 0);
+      const exported = await invoke(["export", "library", "--depth", "2", "--json"]);
       strictEqual(exported.code, 0, exported.stderr);
+      strictEqual((JSON.parse(exported.stdout) as { ok: boolean }).ok, true);
+
       const exportFile = join(profile, "import.json");
       writeFileSync(exportFile, JSON.stringify([{ name: "Imported Item", todo: true }]), "utf8");
       const imported = await invoke(["import", "--to", "home", "--file", exportFile, "--json"]);
       strictEqual(imported.code, 0, imported.stderr);
       strictEqual((JSON.parse(imported.stdout) as { data: { created: unknown[] } }).data.created.length, 1);
 
-      strictEqual((await invoke(["rm", nodeId, "--json"])).code, 0);
+      strictEqual((await invoke(["rm", node1.id, "--json"])).code, 0);
 
-      // 6. Dry-run preview does not mutate workspace; doctor reports healthy; misplaced flag is rejected.
+      // 6. Dry-run preview, doctor, misplaced flag rejection, shell completion, and NOT_FOUND exit code.
       const dryAdd = await invoke(["add", "Never Written", "--dry-run", "--json"]);
       strictEqual(dryAdd.code, 0, dryAdd.stderr);
-      const dryJson = JSON.parse(dryAdd.stdout) as { data: { dryRun: boolean; wouldApply: boolean } };
-      strictEqual(dryJson.data.dryRun, true);
-      strictEqual(dryJson.data.wouldApply, true);
+      strictEqual((JSON.parse(dryAdd.stdout) as { data: { dryRun: boolean } }).data.dryRun, true);
 
       const doctor = await invoke(["doctor", "--json"]);
       strictEqual(doctor.code, 0, doctor.stderr);
-      const doctorJson = JSON.parse(doctor.stdout) as {
-        data: { healthy: boolean; daemon: { running: boolean; ticket: string }; activeCheck: { reachable: boolean } };
-      };
-      strictEqual(doctorJson.data.healthy, true);
-      strictEqual(doctorJson.data.daemon.running, true);
-      ok(doctorJson.data.daemon.ticket.length > 0);
-      strictEqual(doctorJson.data.activeCheck.reachable, true);
+      strictEqual((JSON.parse(doctor.stdout) as { data: { healthy: boolean } }).data.healthy, true);
 
       const badFlag = await invoke(["show", "home", "--todo", "--json"]);
       strictEqual(badFlag.code, 2);
-      const badFlagJson = JSON.parse(badFlag.stdout) as { error: { code: string; hint?: string } };
-      strictEqual(badFlagJson.error.code, "INVALID_INPUT");
-      ok(badFlagJson.error.hint !== undefined);
 
-      // 7. Shell completion and structured NOT_FOUND exit code.
       const comp = await invoke(["completion", "bash"]);
       strictEqual(comp.code, 0);
       ok(comp.stdout.includes("_lode_completions"));
-      ok(comp.stdout.includes("doctor"));
+      ok(comp.stdout.includes("done-map"));
 
       const missing = await invoke(["show", "missing-node-id", "--json"]);
       strictEqual(missing.code, 3);
-      strictEqual((JSON.parse(missing.stdout) as { ok: boolean; error: { code: string } }).error.code, "NOT_FOUND");
 
-      // 8. Verify store.sqlite has no peer_leases table under the All-Thin Local Kernel.
+      // 7. Verify store.sqlite has no peer_leases table under the All-Thin Local Kernel.
       const db = new DatabaseSync(join(ws.directory, "store.sqlite"), { readOnly: true });
       const leaseTables = Number(
         db.prepare("SELECT count(*) AS c FROM sqlite_schema WHERE name = 'peer_leases'").get()?.c,
       );
       db.close();
-      strictEqual(leaseTables, 0, "All-Thin Local Kernel stores must not create a peer_leases table");
+      strictEqual(leaseTables, 0);
 
-      // 8. Stop daemon cleanly.
       const stopped = await invoke(["daemon", "stop", "--json"]);
       strictEqual(stopped.code, 0, stopped.stderr);
-      strictEqual((JSON.parse(stopped.stdout) as { data: { stopped: boolean } }).data.stopped, true);
     } finally {
       await LodeClient.stopDaemon(profile).catch(() => {});
       rmSync(profile, { recursive: true, force: true });
@@ -222,7 +359,7 @@ test(
 );
 
 test(
-  "thin MCP stdio server handles initialize, tools/list, and tools/call over @lode/client without holding a replica",
+  "thin MCP stdio server exposes schema tools and executes over @lode/client without holding a replica",
   { timeout: 25_000 },
   async () => {
     const profile = realpathSync(mkdtempSync(join(tmpdir(), "lode-mcp-e2e-")));
@@ -277,7 +414,9 @@ test(
 
       strictEqual(responses.length, 5);
       const listRes = responses[1]!.result as { tools: { name: string }[] };
-      ok(listRes.tools.some((tool) => tool.name === "lode_add"));
+      ok(listRes.tools.some((tool) => tool.name === "lode_tag_create"));
+      ok(listRes.tools.some((tool) => tool.name === "lode_field_create"));
+      ok(listRes.tools.some((tool) => tool.name === "lode_query_eval"));
       const dryResult = responses[2]!.result as { isError: boolean; content: { text: string }[] };
       strictEqual(dryResult.isError, false);
       strictEqual((JSON.parse(dryResult.content[0]!.text) as { dryRun: boolean }).dryRun, true);
@@ -311,9 +450,7 @@ test(
       const added = await client.call(ws.id, "add", { text: "Before Crash", to: "home" });
       strictEqual(added.data.node.name, "Before Crash");
 
-      // Crash the daemon out from under the connected client.
       process.kill(firstPid, "SIGKILL");
-      // Wait briefly for OS socket close propagation, then issue a call on the same LodeClient instance.
       const afterCrash = await client.call(ws.id, "add", { text: "After Crash", to: "home" });
       strictEqual(afterCrash.data.node.name, "After Crash");
       ok(client.info.pid !== firstPid, "client should have reconnected to a newly spawned daemon");

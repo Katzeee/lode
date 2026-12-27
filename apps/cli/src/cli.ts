@@ -1,4 +1,4 @@
-// Purpose: Executes one thin CLI invocation with structured stdout/stderr formatting and process exit codes.
+// Purpose: Executes one thin CLI invocation with multi-level help, structured stdout/stderr formatting, and exit codes.
 
 import { LodeAppError } from "@lode/client";
 import { boolFlag, parseCliArgs, stringFlag } from "./args.ts";
@@ -35,11 +35,15 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
   try {
     const parsed = parseCliArgs(argv);
     json = boolFlag(parsed, "json");
-    if (boolFlag(parsed, "help") || parsed.positionals.length === 0) {
-      io.stdout(renderHelpText());
+    if (parsed.positionals[0] === "help") {
+      io.stdout(renderHelpText(parsed.positionals.slice(1)));
       return 0;
     }
-    if (parsed.positionals[0] === "mcp") {
+    if (boolFlag(parsed, "help") || parsed.positionals.length === 0) {
+      io.stdout(renderHelpText(parsed.commandPath));
+      return 0;
+    }
+    if (parsed.commandPath[0] === "mcp") {
       await runMcpServer({
         profile: stringFlag(parsed, "profile"),
         workspace: stringFlag(parsed, "workspace"),

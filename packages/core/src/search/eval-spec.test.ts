@@ -1,0 +1,75 @@
+// Purpose: Guards read-only ad-hoc SearchClauseSpec evaluation across supertags, inherited tags, fields, done states, and combinators.
+
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { test } from "node:test";
+import {
+  Workspace,
+  addFieldOption,
+  addTag,
+  createFieldDefinition,
+  createSupertag,
+  createTuple,
+  createWithText,
+  ensureFieldTuple,
+  replaceFieldValue,
+  setDone,
+  setShowCheckbox,
+} from "../index.ts";
+
+test("evaluateSearchClauses matches inherited supertags, fields, done states, and boolean combinators without writing", () => {
+  const w = Workspace.create(1n, { name: "EvalSpec" });
+  try {
+    const work = w.execute(createSupertag, "Work");
+    const anime = w.execute(createSupertag, "Anime");
+    ok(w.execute(addTag, [anime], work));
+    const status = w.execute(createFieldDefinition, "Status", { dataType: "options" })!;
+    const watching = w.execute(addFieldOption, status, "Watching")!;
+    const finished = w.execute(addFieldOption, status, "Finished")!;
+    ok(w.execute(createTuple, work, { id: status }));
+
+    const a = w.execute(createWithText, w.system.home, [{ insert: "Frieren" }])!;
+    ok(w.execute(addTag, [a], anime));
+    ok(w.execute(setShowCheckbox, a, true));
+    const aTuple = w.execute(ensureFieldTuple, a, { id: status })!;
+    ok(w.execute(replaceFieldValue, aTuple, watching));
+
+    const b = w.execute(createWithText, w.system.home, [{ insert: "Monster" }])!;
+    ok(w.execute(addTag, [b], anime));
+    ok(w.execute(setShowCheckbox, b, true));
+    ok(w.execute(setDone, b, true));
+    const bTuple = w.execute(ensureFieldTuple, b, { id: status })!;
+    ok(w.execute(replaceFieldValue, bTuple, finished));
+
+    const versionBefore = w.version();
+
+    // Inherited supertag match.
+    const allWorks = w.evaluateSearchClauses([{ type: "supertag", tag: work }]);
+    strictEqual(allWorks.length, 2);
+
+    // Exact field value match + done filter.
+    const watchingAnime = w.evaluateSearchClauses([
+      { type: "supertag", tag: anime },
+      { type: "field", field: status, match: { kind: "equals", value: watching } },
+      { type: "done", done: false },
+    ]);
+    deepStrictEqual(
+      watchingAnime.map((m) => m.node),
+      [a],
+    );
+
+    // Text + NOT combinator.
+    const notFrieren = w.evaluateSearchClauses([
+      { type: "supertag", tag: work },
+      { type: "not", clause: { type: "text", text: "frieren" } },
+    ]);
+    deepStrictEqual(
+      notFrieren.map((m) => m.node),
+      [b],
+    );
+
+    // Pure read: CRDT version must not advance.
+    deepStrictEqual(w.version(), versionBefore);
+  } finally {
+    w.close();
+  }
+});

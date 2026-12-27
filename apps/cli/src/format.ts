@@ -1,19 +1,28 @@
-// Purpose: Formats human-readable CLI trees, tables, JSON envelopes, and maps error codes to process exit codes.
+// Purpose: Formats human-readable CLI trees, JSON envelopes, and maps App error codes to process exit codes.
 
 import {
   DaemonVersionMismatchError,
   LodeAppError,
   type AppErrorCode,
   type DaemonInfo,
-  type FieldListResult,
   type MountedWorkspace,
   type NodeSummary,
-  type QueryResult,
   type SearchAppResult,
   type ShowResult,
   type ShowTreeNode,
-  type TagListResult,
 } from "@lode/client";
+import { formatFieldDetail, formatTagDetail } from "./format-schema.ts";
+
+export {
+  formatFieldDetail,
+  formatFieldList,
+  formatFieldOptions,
+  formatQueryEvalResult,
+  formatQueryRunResult,
+  formatTagDetail,
+  formatTagList,
+  formatTagTabs,
+} from "./format-schema.ts";
 
 export function exitCodeForError(error: unknown): number {
   if (error instanceof DaemonVersionMismatchError) {
@@ -54,6 +63,12 @@ export function formatNodeLine(node: NodeSummary): string {
 }
 
 export function formatShowResult(result: ShowResult): string {
+  if (result.supertag !== undefined) {
+    return formatTagDetail(result.supertag);
+  }
+  if (result.fieldDefinition !== undefined) {
+    return formatFieldDetail(result.fieldDefinition);
+  }
   const lines: string[] = [formatNodeLine(result.node)];
   for (const field of result.node.fields) {
     lines.push(`  ${field.fieldName}: ${field.values.join(", ") || "(empty)"}`);
@@ -91,21 +106,6 @@ export function formatSearchResult(result: SearchAppResult): string {
   return `${lines.join("\n")}\n`;
 }
 
-export function formatQueryResult(result: QueryResult): string {
-  const lines: string[] = [`${result.searchNode.name || result.searchNode.id}: ${result.expression}`];
-  if (result.matches.length === 0) {
-    lines.push("No matches.");
-  } else {
-    for (const match of result.matches) {
-      lines.push(`- ${formatNodeLine(match)}`);
-    }
-  }
-  if (result.nextCursor !== undefined) {
-    lines.push(`... more results available (--cursor ${result.nextCursor})`);
-  }
-  return `${lines.join("\n")}\n`;
-}
-
 export function formatWorkspaces(workspaces: readonly MountedWorkspace[], active?: string): string {
   if (workspaces.length === 0) {
     return "No workspaces mounted.\n";
@@ -126,19 +126,4 @@ export function formatDaemonStatus(status: Readonly<{ profile: string; running: 
     `capabilities: ${info.capabilities.join(", ")}`,
     `workspaces: ${info.workspaces.length}, connections: ${info.activeConnections}`,
   ].join("\n")}\n`;
-}
-
-export function formatTagList(result: TagListResult): string {
-  return result.tags.length === 0
-    ? "No supertags.\n"
-    : `${result.tags.map((tag) => `#${tag.name || "(untitled)"}  (${tag.id})`).join("\n")}\n`;
-}
-
-export function formatFieldList(result: FieldListResult): string {
-  if (result.fields.length === 0) {
-    return "No published fields.\n";
-  }
-  return `${result.fields
-    .map((field) => `${field.name || "(untitled)"} [${field.dataType}/${field.cardinality}]  (${field.id})`)
-    .join("\n")}\n`;
 }

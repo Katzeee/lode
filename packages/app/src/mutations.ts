@@ -1,14 +1,13 @@
-// Purpose: Implements core outline and journal mutating @lode/app use cases with pre-write planning.
+// Purpose: Implements node add, atomic edit, done, move, and remove @lode/app use cases with pre-write planning.
 
 import {
+  clearFieldValues,
   create,
   createWithText,
-  deleteFromOwner,
-  deleteOccurrence,
-  findOrCreateJournalPart,
-  move,
+  removeTag,
   setDone,
   setShowCheckbox,
+  storedNode,
   toggleDone,
   type CommandOrigin,
   type CommandScope,
@@ -24,34 +23,83 @@ import {
   type EditParams,
   type EditResult,
   type ImportNode,
-  type JournalParams,
-  type JournalResult,
-  type MoveParams,
-  type MoveResult,
-  type RemoveParams,
-  type RemoveResult,
   type TagRef,
 } from "./contract.ts";
 import {
   applyPlannedFieldWrite,
   applyPlannedTag,
   applyTextReplacement,
+  normalizeFieldValues,
+  planFieldWrite,
+  readHostFieldScope,
   readPublishedCatalog,
-  validateNodeSpecs,
+  resolveFieldInScope,
+  resolveTagInCatalog,
+  type PlannedFieldWrite,
   type PublishedCatalog,
 } from "./field-write.ts";
-import { buildTreeNode, normalizeDepth, plainName, readNodeSummary } from "./reads.ts";
-import { normalizeJournalDate, planWriteParent, resolvePlannedParent, resolveReadTarget } from "./target.ts";
+import { plainName, readNodeSummary } from "./reads.ts";
+import { planWriteParent, resolvePlannedParent, resolveReadTarget, stripTagPrefix } from "./target.ts";
 
-export function createNodeWithSpec(
+export {
+  historyRedoUseCase,
+  historyStatusUseCase,
+  historyUndoUseCase,
+  importUseCase,
+  journalAddUseCase,
+  journalReadUseCase,
+  moveUseCase,
+  removeUseCase,
+} from "./mutations-journal-import.ts";
+
+export type PlannedNodeCreation = Readonly<{
+  spec: ImportNode;
+  fieldPlans: readonly PlannedFieldWrite[];
+  children: readonly PlannedNodeCreation[];
+}>;
+
+export function planNodeCreationTree(
+  workspace: Workspace,
+  catalog: PublishedCatalog,
+  spec: ImportNode,
+  options: Readonly<{ createTag: boolean; createField: boolean }>,
+  createdTags: Map<string, TagRef>,
+): PlannedNodeCreation {
+  const tagIds: NodeId[] = [];
+  for (const tag of spec.tags ?? []) {
+    const resolved = resolveTagInCatalog(catalog, createdTags, tag, options.createTag);
+    if (resolved !== undefined) {
+      tagIds.push(resolved.id);
+    } else {
+      const clean = stripTagPrefix(tag);
+      createdTags.set(clean.toLowerCase(), { id: `pending:${clean}` as NodeId, name: clean });
+    }
+  }
+  const fieldScope = readHostFieldScope(workspace, catalog, undefined, tagIds);
+  const fieldPlans = Object.entries(spec.fields ?? {}).map(([field, value]) =>
+    planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
+      allowCreate: options.createField,
+      append: false,
+    }),
+  );
+  const children = (spec.children ?? []).map((child) =>
+    planNodeCreationTree(workspace, catalog, child, options, createdTags),
+  );
+  return { spec, fieldPlans, children };
+}
+
+export function executeNodeCreationTree(
   catalog: PublishedCatalog,
   createdTags: Map<string, TagRef>,
   scope: CommandScope,
   parent: NodeId,
-  spec: ImportNode,
+  planned: PlannedNodeCreation,
   position: number | undefined,
+  allowCreateTag: boolean,
+  createdIds: NodeId[],
   now?: Date,
 ): NodeId {
+  const { spec } = planned;
   const created =
     spec.name === ""
       ? create(scope, parent, position)
@@ -59,8 +107,9 @@ export function createNodeWithSpec(
   if (created === undefined) {
     throw new LodeAppError("FORBIDDEN", `Cannot create child under ${parent}`);
   }
+  createdIds.push(created);
   for (const tag of spec.tags ?? []) {
-    applyPlannedTag(catalog, createdTags, scope, created, tag, true);
+    applyPlannedTag(catalog, createdTags, scope, created, tag, allowCreateTag);
   }
   if (spec.todo || spec.done) {
     setShowCheckbox(scope, created, true);
@@ -68,8 +117,11 @@ export function createNodeWithSpec(
   if (spec.done) {
     setDone(scope, created, true);
   }
-  for (const [field, value] of Object.entries(spec.fields ?? {})) {
-    applyPlannedFieldWrite(catalog, scope, created, field, value, undefined, now);
+  for (const fieldPlan of planned.fieldPlans) {
+    applyPlannedFieldWrite(scope, created, fieldPlan, now);
+  }
+  for (const child of planned.children) {
+    executeNodeCreationTree(catalog, createdTags, scope, created, child, undefined, allowCreateTag, createdIds, now);
   }
   return created;
 }
@@ -81,122 +133,153 @@ export function addUseCase(workspace: Workspace, params: AddParams, origin: Comm
   const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
   const catalog = readPublishedCatalog(workspace);
   const spec: ImportNode = { name: params.text, tags: params.tags, todo: params.todo, fields: params.fields };
-  validateNodeSpecs(catalog, [spec]);
+  const allowCreateTag = params.createTag === true;
+  const allowCreateField = params.createField === true;
+  const planned = planNodeCreationTree(
+    workspace,
+    catalog,
+    spec,
+    { createTag: allowCreateTag, createField: allowCreateField },
+    new Map(),
+  );
   const { parent, created } = workspace.executeWithOrigin(origin, (scope) => {
     const parentId = resolvePlannedParent(scope, parentPlan);
-    const nodeId = createNodeWithSpec(catalog, new Map(), scope, parentId, spec, params.position, now);
+    const createdIds: NodeId[] = [];
+    const nodeId = executeNodeCreationTree(
+      catalog,
+      new Map(),
+      scope,
+      parentId,
+      planned,
+      params.position,
+      allowCreateTag,
+      createdIds,
+      now,
+    );
     return { parent: parentId, created: nodeId };
   });
   return { parent, node: readNodeSummary(workspace, created) };
 }
 
-export function journalUseCase(
-  workspace: Workspace,
-  params: JournalParams,
-  origin: CommandOrigin,
-  now?: Date,
-): JournalResult {
-  const date = normalizeJournalDate(params.date, now);
-  const depth = normalizeDepth(params.depth, 1);
-  if (params.add !== undefined) {
-    const catalog = readPublishedCatalog(workspace);
-    const { journalId, addedId } = workspace.executeWithOrigin(origin, (scope) => {
-      const dayId = findOrCreateJournalPart(scope, date, "day");
-      const created = createNodeWithSpec(catalog, new Map(), scope, dayId, { name: params.add! }, undefined, now);
-      return { journalId: dayId, addedId: created };
+function resolveRemoveTagOnHost(workspace: Workspace, hostId: NodeId, rawTag: string) {
+  const spec = stripTagPrefix(rawTag);
+  if (spec === "") {
+    throw new LodeAppError("INVALID_INPUT", "Tag name or id must not be empty");
+  }
+  const lowered = spec.toLowerCase();
+  const header = workspace.readNodeHeader(hostId);
+  const exact = header.tags.find((tag) => storedNode(tag.node) === spec);
+  let matched = exact;
+  if (matched === undefined) {
+    const byName = header.tags.filter((tag) => plainName(tag.name).toLowerCase() === lowered);
+    if (byName.length > 1) {
+      throw new LodeAppError(
+        "CONFLICT",
+        `Ambiguous supertag "${spec}" matches ${byName.length} tags on node ${hostId}`,
+        {
+          hint: "Specify the exact supertag NodeId instead of its name.",
+          candidates: byName.map((tag) => ({ id: storedNode(tag.node), name: plainName(tag.name) })),
+        },
+      );
+    }
+    matched = byName[0];
+  }
+  if (matched === undefined) {
+    throw new LodeAppError("NOT_FOUND", `Tag "${spec}" is not present on node ${hostId}`, {
+      hint: 'Run "lode show <target>" to inspect the tags applied to this node.',
     });
-    const tree = buildTreeNode(workspace, journalId, depth, new Set());
-    return {
-      date,
-      exists: true,
-      node: readNodeSummary(workspace, journalId),
-      children: tree.children ?? [],
-      added: readNodeSummary(workspace, addedId),
-    };
   }
-  let journalId = workspace.findJournalPart(date, "day");
-  if (journalId === undefined && params.create) {
-    journalId = workspace.executeWithOrigin(origin, (scope) => findOrCreateJournalPart(scope, date, "day"));
-  }
-  if (journalId === undefined) {
-    return { date, exists: false, children: [] };
-  }
-  const tree = buildTreeNode(workspace, journalId, depth, new Set());
-  return { date, exists: true, node: readNodeSummary(workspace, journalId), children: tree.children ?? [] };
+  return matched.node;
 }
 
 export function editUseCase(workspace: Workspace, params: EditParams, origin: CommandOrigin, now?: Date): EditResult {
   const targetId = resolveReadTarget(workspace, params.target, now);
   const header = workspace.readNodeHeader(targetId);
   const currentLength = plainName(header.name).length;
+  const currentDone = workspace.readDoneState(targetId);
+  const catalog = readPublishedCatalog(workspace);
+  const allowCreateTag = params.createTag === true;
+  const allowCreateField = params.createField === true;
+
+  const extraTagIds: NodeId[] = [];
+  const tempCreated = new Map<string, TagRef>();
+  for (const tag of params.addTags ?? []) {
+    const resolved = resolveTagInCatalog(catalog, tempCreated, tag, allowCreateTag);
+    if (resolved !== undefined) {
+      extraTagIds.push(resolved.id);
+    } else {
+      const clean = stripTagPrefix(tag);
+      tempCreated.set(clean.toLowerCase(), { id: `pending:${clean}` as NodeId, name: clean });
+    }
+  }
+  const removeTagAddresses = (params.removeTags ?? []).map((tag) => resolveRemoveTagOnHost(workspace, targetId, tag));
+  const fieldScope = readHostFieldScope(workspace, catalog, targetId, extraTagIds);
+
+  const replacePlans = Object.entries(params.fields ?? {}).map(([field, value]) =>
+    planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
+      allowCreate: allowCreateField,
+      append: false,
+    }),
+  );
+  const appendPlans = Object.entries(params.appendFields ?? {}).map(([field, value]) =>
+    planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
+      allowCreate: allowCreateField,
+      append: true,
+    }),
+  );
+  const clearTupleAddresses = (params.clearFields ?? []).map((rawField) => {
+    const fieldEntry = resolveFieldInScope(catalog, fieldScope, rawField, false)!;
+    const tuple = workspace
+      .readChildStructure(targetId)
+      .find(
+        (child) => child.isTuple && child.definition !== undefined && storedNode(child.definition) === fieldEntry.id,
+      );
+    return tuple?.node;
+  });
+
   workspace.executeWithOrigin(origin, (scope) => {
-    applyTextReplacement(scope, targetId, currentLength, header.canEditName, params.text);
+    if (params.text !== undefined) {
+      applyTextReplacement(scope, targetId, currentLength, header.canEditName, params.text);
+    }
+    const createdTags = new Map<string, TagRef>();
+    for (const tag of params.addTags ?? []) {
+      applyPlannedTag(catalog, createdTags, scope, targetId, tag, allowCreateTag);
+    }
+    for (const tagAddr of removeTagAddresses) {
+      removeTag(scope, [targetId], tagAddr);
+    }
+    if (params.showCheckbox !== undefined) {
+      setShowCheckbox(scope, targetId, params.showCheckbox);
+    }
+    for (const tupleAddr of clearTupleAddresses) {
+      if (tupleAddr !== undefined) {
+        clearFieldValues(scope, tupleAddr);
+      }
+    }
+    for (const plan of replacePlans) {
+      applyPlannedFieldWrite(scope, targetId, plan, now);
+    }
+    for (const plan of appendPlans) {
+      applyPlannedFieldWrite(scope, targetId, plan, now);
+    }
+    if (params.done !== undefined) {
+      if (params.done === "toggle") {
+        if (!currentDone.showCheckbox && params.showCheckbox !== false) {
+          setShowCheckbox(scope, targetId, true);
+        }
+        toggleDone(scope, targetId);
+      } else {
+        const wantDone = params.done === "done";
+        if (wantDone && !currentDone.showCheckbox && params.showCheckbox !== false) {
+          setShowCheckbox(scope, targetId, true);
+        }
+        setDone(scope, targetId, wantDone);
+      }
+    }
   });
   return { node: readNodeSummary(workspace, targetId) };
 }
 
 export function doneUseCase(workspace: Workspace, params: DoneParams, origin: CommandOrigin, now?: Date): DoneResult {
-  const targetId = resolveReadTarget(workspace, params.target, now);
-  const mode = params.state ?? "done";
-  const current = workspace.readDoneState(targetId);
-  workspace.executeWithOrigin(origin, (scope) => {
-    if (mode === "toggle") {
-      if (!current.showCheckbox) {
-        setShowCheckbox(scope, targetId, true);
-      }
-      toggleDone(scope, targetId);
-      return;
-    }
-    const wantDone = mode === "done";
-    if (wantDone && !current.showCheckbox) {
-      setShowCheckbox(scope, targetId, true);
-    }
-    setDone(scope, targetId, wantDone);
-  });
-  return { node: readNodeSummary(workspace, targetId) };
-}
-
-export function moveUseCase(workspace: Workspace, params: MoveParams, origin: CommandOrigin, now?: Date): MoveResult {
-  if (params.position !== undefined && (!Number.isInteger(params.position) || params.position < 0)) {
-    throw new LodeAppError("INVALID_INPUT", "Position must be a non-negative integer");
-  }
-  const targetId = resolveReadTarget(workspace, params.target, now);
-  const fromId =
-    params.from !== undefined ? resolveReadTarget(workspace, params.from, now) : workspace.readAncestors(targetId)[0];
-  if (fromId === undefined) {
-    throw new LodeAppError("CONFLICT", `Cannot determine current parent of node ${targetId}`);
-  }
-  const destinationPlan = planWriteParent(workspace, params.to, now);
-  const toId = workspace.executeWithOrigin(origin, (scope) => {
-    const destination = resolvePlannedParent(scope, destinationPlan);
-    const moved = move(scope, { parent: fromId, node: targetId }, destination, params.position);
-    if (!moved) {
-      throw new LodeAppError("FORBIDDEN", `Cannot move node ${targetId} from ${fromId} to ${destination}`);
-    }
-    return destination;
-  });
-  return { node: readNodeSummary(workspace, targetId), from: fromId, to: toId };
-}
-
-export function removeUseCase(
-  workspace: Workspace,
-  params: RemoveParams,
-  origin: CommandOrigin,
-  now?: Date,
-): RemoveResult {
-  const targetId = resolveReadTarget(workspace, params.target, now);
-  const fromId = params.from !== undefined ? resolveReadTarget(workspace, params.from, now) : undefined;
-  workspace.executeWithOrigin(origin, (scope) => {
-    if (fromId !== undefined) {
-      if (!deleteOccurrence(scope, { parent: fromId, node: targetId })) {
-        throw new LodeAppError("FORBIDDEN", `Cannot remove occurrence of ${targetId} from ${fromId}`);
-      }
-      return;
-    }
-    if (!deleteFromOwner(scope, targetId)) {
-      throw new LodeAppError("FORBIDDEN", `Cannot delete node ${targetId}`);
-    }
-  });
-  const trashed = fromId === undefined || workspace.readAncestors(targetId)[0] === workspace.system.trash;
-  return { removed: targetId, trashed };
+  return editUseCase(workspace, { target: params.target, done: params.state ?? "done" }, origin, now);
 }

@@ -1,35 +1,35 @@
-// Purpose: Applies pre-planned text edits, tag applications, and field writes inside a CommandScope.
+// Purpose: Applies pre-planned text edits, tags, field config patches, and typed multi-value field writes in CommandScope.
 
 import {
+  addFieldValue,
   addTag,
-  create,
+  appendTextFieldValue,
   createAndApplyTag,
-  createTuple,
-  createWithText,
   editText,
+  ensureFieldTuple,
   replaceFieldValue,
+  replaceTextFieldValue,
   type CommandScope,
+  type FieldConfigPatch,
   type NodeAddress,
   type NodeId,
+  type Workspace,
 } from "@lode/core";
-import {
-  matchOption,
-  parseCheckboxValue,
-  resolveTagInCatalog,
-  resolveUniqueByIdOrName,
-  type ExistingTuplePlan,
-  type PublishedCatalog,
-} from "./catalog-plan.ts";
-import { LodeAppError, type TagRef } from "./contract.ts";
-import { todayIsoDate } from "./target.ts";
+import { resolveTagInCatalog, type PlannedFieldWrite, type PublishedCatalog } from "./catalog-plan.ts";
+import { LodeAppError, type FieldConfigPatchInput, type TagRef } from "./contract.ts";
+import { resolveSupertagTarget, stripTagPrefix, todayIsoDate } from "./target.ts";
 
 export {
-  planExistingTuple,
+  normalizeFieldValues,
+  planFieldWrite,
+  readHostFieldScope,
   readPublishedCatalog,
+  resolveFieldInScope,
   resolveTagInCatalog,
-  validateFieldWritePlan,
   validateNodeSpecs,
-  type ExistingTuplePlan,
+  type CatalogFieldEntry,
+  type HostFieldScope,
+  type PlannedFieldWrite,
   type PublishedCatalog,
 } from "./catalog-plan.ts";
 
@@ -65,7 +65,7 @@ export function applyPlannedTag(
   rawTag: string,
   allowCreate: boolean,
 ): TagRef {
-  const spec = rawTag.trim();
+  const spec = stripTagPrefix(rawTag);
   const existing = resolveTagInCatalog(catalog, createdTags, spec, allowCreate);
   if (existing !== undefined) {
     const offered = addTag(scope, [host], existing.id);
@@ -83,64 +83,53 @@ export function applyPlannedTag(
   return ref;
 }
 
-export function applyPlannedFieldWrite(
-  catalog: PublishedCatalog,
-  scope: CommandScope,
-  host: NodeId,
-  rawField: string,
-  rawValue: string,
-  existing: ExistingTuplePlan | undefined,
-  now?: Date,
-): NodeId | undefined {
-  const fieldSpec = rawField.trim();
-  if (fieldSpec === "") {
-    throw new LodeAppError("INVALID_INPUT", "Field name or id must not be empty");
+/** Resolves a FieldConfigPatchInput into a validated Core FieldConfigPatch before entering a write scope. */
+export function resolveFieldConfigPatch(workspace: Workspace, input: FieldConfigPatchInput): FieldConfigPatch {
+  if (input.minValue !== undefined && input.minValue !== null && !Number.isFinite(input.minValue)) {
+    throw new LodeAppError("INVALID_INPUT", "minValue must be a finite number");
   }
-  if (existing !== undefined) {
-    if (existing.dataType === "checkbox") {
-      const targetValue = parseCheckboxValue(rawValue) ? catalog.yes : catalog.no;
-      replaceFieldValue(scope, existing.tupleAddress, targetValue);
-      return existing.fieldId;
-    }
-    const matchedOpt = matchOption(existing.options, rawValue);
-    if (matchedOpt !== undefined) {
-      replaceFieldValue(scope, existing.tupleAddress, matchedOpt);
-      return existing.fieldId;
-    }
-    if (existing.firstValueAddress !== undefined) {
-      applyTextReplacement(
-        scope,
-        existing.firstValueAddress,
-        existing.firstValueLength,
-        existing.firstValueEditable,
-        rawValue,
-      );
-      return existing.fieldId;
-    }
-    const createdValue =
-      rawValue === ""
-        ? create(scope, existing.tupleAddress)
-        : createWithText(scope, existing.tupleAddress, [{ insert: rawValue }]);
-    if (createdValue === undefined) {
-      throw new LodeAppError("FORBIDDEN", "Cannot write value to this field");
-    }
-    return existing.fieldId;
+  if (input.maxValue !== undefined && input.maxValue !== null && !Number.isFinite(input.maxValue)) {
+    throw new LodeAppError("INVALID_INPUT", "maxValue must be a finite number");
   }
+  const sourceSupertag =
+    input.sourceSupertag === undefined || input.sourceSupertag === null
+      ? input.sourceSupertag
+      : resolveSupertagTarget(workspace, input.sourceSupertag);
+  return {
+    ...(input.dataType !== undefined ? { dataType: input.dataType } : {}),
+    ...(input.cardinality !== undefined ? { cardinality: input.cardinality } : {}),
+    ...(input.required !== undefined ? { required: input.required } : {}),
+    ...(input.hideField !== undefined ? { hideField: input.hideField } : {}),
+    ...(input.autocollect !== undefined ? { autocollect: input.autocollect } : {}),
+    ...(sourceSupertag !== undefined ? { sourceSupertag } : {}),
+    ...(input.minValue !== undefined ? { minValue: input.minValue } : {}),
+    ...(input.maxValue !== undefined ? { maxValue: input.maxValue } : {}),
+    ...(input.autoInit !== undefined ? { autoInit: input.autoInit } : {}),
+  };
+}
 
-  const published = resolveUniqueByIdOrName(catalog.fields, fieldSpec, "field");
-  const defSpec = published !== undefined ? { id: published.id } : { name: fieldSpec };
-  const isCheckbox = published?.dataType === "checkbox";
-  const matchedOption = published !== undefined ? matchOption(published.options, rawValue) : undefined;
-  const initialValue = isCheckbox || matchedOption !== undefined ? "" : rawValue;
-  const createdTuple = createTuple(scope, host, defSpec, initialValue, todayIsoDate(now));
-  if (createdTuple === undefined) {
-    throw new LodeAppError("FORBIDDEN", `Cannot set field "${fieldSpec}" on node ${host}`);
+/** Applies a pre-planned field write inside `CommandScope`, reusing projected/optional tuples first. */
+export function applyPlannedFieldWrite(scope: CommandScope, host: NodeId, plan: PlannedFieldWrite, now?: Date): NodeId {
+  const tupleId = ensureFieldTuple(scope, host, plan.target, todayIsoDate(now));
+  if (tupleId === undefined) {
+    throw new LodeAppError("FORBIDDEN", `Cannot set field "${plan.fieldName}" on node ${host}`);
   }
-  if (isCheckbox) {
-    const targetValue = parseCheckboxValue(rawValue) ? catalog.yes : catalog.no;
-    replaceFieldValue(scope, createdTuple, targetValue);
-  } else if (matchedOption !== undefined) {
-    replaceFieldValue(scope, createdTuple, matchedOption);
-  }
-  return published?.id;
+  plan.atoms.forEach((atom, index) => {
+    const append = plan.append || index > 0;
+    const ok =
+      atom.kind === "ref"
+        ? append
+          ? addFieldValue(scope, tupleId, atom.id)
+          : replaceFieldValue(scope, tupleId, atom.id)
+        : atom.kind === "date"
+          ? append
+            ? appendTextFieldValue(scope, tupleId, atom.iso, "date")
+            : replaceTextFieldValue(scope, tupleId, atom.iso, "date")
+          : append
+            ? appendTextFieldValue(scope, tupleId, atom.text, "plain")
+            : replaceTextFieldValue(scope, tupleId, atom.text, "plain");
+    // No-op when value is already equal on replace/append; only throw if tuple is invalid (handled above).
+    void ok;
+  });
+  return tupleId;
 }

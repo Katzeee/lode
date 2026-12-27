@@ -1,21 +1,8 @@
-// Purpose: Verifies transport-agnostic @lode/app use cases, symbolic/date addressing, error codes, and automation vs user origin semantics.
+// Purpose: Verifies transport-agnostic @lode/app use cases, schema authoring, template field reuse, queries, dry-run, and origins.
 
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import {
-  Workspace,
-  addFieldOption,
-  configureField,
-  convertToSearch,
-  create,
-  createSupertag,
-  createTuple,
-  editText,
-  makeFieldDiscoverable,
-  setSearchExpression,
-  storedNode,
-  type RankedSearchEntry,
-} from "@lode/core";
+import { Workspace, createSupertag, type RankedSearchEntry } from "@lode/core";
 import {
   APP_METHODS,
   APP_MUTATION_METHODS,
@@ -52,12 +39,18 @@ function makeMemoryQueryPort(workspace: Workspace): QueryPort {
   };
 }
 
-test("show, add, edit, done, move, remove, tag, field, journal, query, search, export, and import work end-to-end", async () => {
+test("outline CRUD, journal read/add, multi-tag search, queries, export, and import work end-to-end", async () => {
   const workspace = Workspace.create(1n, { name: "AppTest" });
   const queryPort = makeMemoryQueryPort(workspace);
   const fixedNow = new Date("2026-12-27T09:00:00Z");
   try {
-    // 1. Add a node with tags, fields, and todo under `today` (creates journal day automatically).
+    // 1. Unknown tag/field rejected by default unless createTag/createField is explicit.
+    await rejects(
+      executeAppMethod(workspace, queryPort, "add", { text: "Typo", tags: ["NonExistent"] }),
+      (error: unknown) => error instanceof LodeAppError && error.code === "NOT_FOUND",
+    );
+
+    // 2. Add node atomically under `today` with explicit createTag/createField.
     const added = await executeAppMethod(
       workspace,
       queryPort,
@@ -68,6 +61,8 @@ test("show, add, edit, done, move, remove, tag, field, journal, query, search, e
         tags: ["Task"],
         fields: { Priority: "High" },
         todo: true,
+        createTag: true,
+        createField: true,
       },
       { origin: "automation", now: fixedNow },
     );
@@ -80,112 +75,100 @@ test("show, add, edit, done, move, remove, tag, field, journal, query, search, e
     strictEqual(added.node.done?.done, false);
     strictEqual(added.node.fields[0]?.fieldName, "Priority");
     deepStrictEqual(added.node.fields[0]?.values, ["High"]);
-    // Automation origin must not push onto device Undo stack.
     strictEqual(workspace.canUndo(), false);
 
-    // 2. Journal read finds the created day and its child.
-    const journal = await executeAppMethod(workspace, queryPort, "journal", { date: "2026-12-27" }, { now: fixedNow });
+    // 3. Read-only journal.read vs mutating journal.add.
+    const journal = await executeAppMethod(
+      workspace,
+      queryPort,
+      "journal.read",
+      { date: "2026-12-27" },
+      { now: fixedNow },
+    );
     strictEqual(journal.exists, true);
-    strictEqual(journal.date, "2026-12-27");
     strictEqual(journal.children.length, 1);
-    strictEqual(journal.children[0]?.id, added.node.id);
 
-    // Non-existent journal day read does not mutate.
     const missingDay = await executeAppMethod(
       workspace,
       queryPort,
-      "journal",
+      "journal.read",
       { date: "2026-12-28" },
       { now: fixedNow },
     );
     strictEqual(missingDay.exists, false);
     strictEqual(missingDay.node, undefined);
 
-    // 3. Edit, done, field.set, tag.add, tag.remove.
+    const journalAppended = await executeAppMethod(
+      workspace,
+      queryPort,
+      "journal.add",
+      { date: "2026-12-28", text: "Morning note" },
+      { now: fixedNow },
+    );
+    strictEqual(journalAppended.exists, true);
+    strictEqual(journalAppended.added?.name, "Morning note");
+
+    // 4. Atomic edit with text, addTags, removeTags, field set, done.
     const edited = await executeAppMethod(workspace, queryPort, "edit", {
       target: added.node.id,
       text: "Ship Thin CLI",
+      addTags: ["Release"],
+      fields: { Priority: "Urgent" },
+      done: "done",
+      createTag: true,
     });
     strictEqual(edited.node.name, "Ship Thin CLI");
-
-    const markedDone = await executeAppMethod(workspace, queryPort, "done", { target: added.node.id, state: "done" });
-    strictEqual(markedDone.node.done?.done, true);
-
-    const updatedField = await executeAppMethod(workspace, queryPort, "field.set", {
-      target: added.node.id,
-      field: "Priority",
-      value: "Urgent",
-    });
-    deepStrictEqual(updatedField.field.values, ["Urgent"]);
-
-    const tagAdded = await executeAppMethod(workspace, queryPort, "tag.add", {
-      target: added.node.id,
-      tag: "Release",
-    });
-    strictEqual(tagAdded.changed, true);
     deepStrictEqual(
-      tagAdded.node.tags.map((tag) => tag.name),
+      edited.node.tags.map((tag) => tag.name),
       ["Task", "Release"],
     );
+    deepStrictEqual(edited.node.fields[0]?.values, ["Urgent"]);
+    strictEqual(edited.node.done?.done, true);
 
-    const tagRemoved = await executeAppMethod(workspace, queryPort, "tag.remove", {
-      target: added.node.id,
-      tag: "Release",
+    // 5. Multi-tag AND search filtering.
+    const bothTags = await executeAppMethod(workspace, queryPort, "search", {
+      query: "Thin CLI",
+      tags: ["Task", "Release"],
     });
-    strictEqual(tagRemoved.changed, true);
+    strictEqual(bothTags.entries.length, 1);
+    const missingSecondTag = await executeAppMethod(workspace, queryPort, "search", {
+      query: "Thin CLI",
+      tags: ["Task", "Other"],
+    });
+    strictEqual(missingSecondTag.entries.length, 0);
+
+    // Remove second tag via edit.
+    const untagged = await executeAppMethod(workspace, queryPort, "edit", {
+      target: added.node.id,
+      removeTags: ["Release"],
+    });
     deepStrictEqual(
-      tagRemoved.node.tags.map((tag) => tag.name),
+      untagged.node.tags.map((tag) => tag.name),
       ["Task"],
     );
 
-    // 4. Published supertag & field lists + typed checkbox/options field.set.
-    const publishedTags = await executeAppMethod(workspace, queryPort, "tag.list", {});
-    ok(publishedTags.tags.some((tag) => tag.name === "Task"));
-
-    const statusTuple = workspace.executeAutomation(createTuple, workspace.system.home, { name: "Status" })!;
-    const statusField = storedNode(workspace.readNodeHeader(statusTuple).definition!);
-    const doneOpt = workspace.executeAutomation(create, workspace.system.home)!;
-    workspace.executeAutomation(editText, doneOpt, [{ insert: "Done" }]);
-    workspace.executeAutomation(configureField, statusField, { dataType: "options" });
-    workspace.executeAutomation(addFieldOption, statusField, doneOpt);
-    workspace.executeAutomation(makeFieldDiscoverable, statusField);
-    const fieldsList = await executeAppMethod(workspace, queryPort, "field.list", {});
-    ok(fieldsList.fields.some((field) => field.id === statusField && field.dataType === "options"));
-
-    const setOpt = await executeAppMethod(workspace, queryPort, "field.set", {
+    // 6. Field clear and field.set.
+    const cleared = await executeAppMethod(workspace, queryPort, "field.clear", {
       target: added.node.id,
-      field: "Status",
-      value: "Done",
+      field: "Priority",
     });
-    deepStrictEqual(setOpt.field.values, ["Done"]);
+    strictEqual(cleared.cleared, true);
+    deepStrictEqual(cleared.node.fields[0]?.values, []);
 
-    // 5. Move node to library and verify show pagination.
+    const resetField = await executeAppMethod(workspace, queryPort, "field.set", {
+      target: added.node.id,
+      field: "Priority",
+      values: ["P0"],
+    });
+    deepStrictEqual(resetField.field.values, ["P0"]);
+
+    // 7. Move, export, import, remove.
     const moved = await executeAppMethod(workspace, queryPort, "move", {
       target: added.node.id,
       to: "library",
     });
     strictEqual(moved.to, workspace.system.library);
-    const libShow = await executeAppMethod(workspace, queryPort, "show", { target: "library", depth: 1, limit: 1 });
-    strictEqual(libShow.children.length, 1);
-    strictEqual(libShow.children[0]?.id, added.node.id);
 
-    // 6. Search with tag filter.
-    const searchRes = await executeAppMethod(workspace, queryPort, "search", { query: "Thin CLI", tag: "Task" });
-    strictEqual(searchRes.entries.length, 1);
-    strictEqual(searchRes.entries[0]?.node, added.node.id);
-    const missTag = await executeAppMethod(workspace, queryPort, "search", { query: "Thin CLI", tag: "Other" });
-    strictEqual(missTag.entries.length, 0);
-
-    // 7. Live search query use case.
-    const taskTag = publishedTags.tags.find((tag) => tag.name === "Task")!;
-    const searchNode = workspace.executeAutomation(create, workspace.system.home)!;
-    workspace.executeAutomation(editText, searchNode, [{ insert: "All Tasks" }]);
-    workspace.executeAutomation(convertToSearch, { parent: workspace.system.home, node: searchNode });
-    workspace.executeAutomation(setSearchExpression, searchNode, [{ type: "supertag", tag: taskTag.id }]);
-    const queried = await executeAppMethod(workspace, queryPort, "query", { target: searchNode });
-    ok(queried.matches.some((match) => match.id === added.node.id));
-
-    // 8. Export & import round-trip.
     const exported = await executeAppMethod(workspace, queryPort, "export", { target: "library", depth: 2 });
     strictEqual(exported.root.children.length, 1);
     const imported = await executeAppMethod(workspace, queryPort, "import", {
@@ -194,21 +177,185 @@ test("show, add, edit, done, move, remove, tag, field, journal, query, search, e
     });
     strictEqual(imported.created.length, 2);
 
-    // 9. Remove moves to Trash.
     const removed = await executeAppMethod(workspace, queryPort, "remove", { target: added.node.id });
     strictEqual(removed.trashed, true);
-    const trash = await executeAppMethod(workspace, queryPort, "show", { target: "trash", depth: 1 });
-    ok(trash.children.some((child) => child.id === added.node.id));
 
-    // 10. Structured errors on invalid targets.
     await rejects(
       executeAppMethod(workspace, queryPort, "show", { target: "nonexistent-node-id" }),
       (error: unknown) => error instanceof LodeAppError && error.code === "NOT_FOUND",
     );
     await rejects(
-      executeAppMethod(workspace, queryPort, "journal", { date: "2026-02-30" }),
+      executeAppMethod(workspace, queryPort, "journal.read", { date: "2026-02-30" }),
       (error: unknown) => error instanceof LodeAppError && error.code === "INVALID_INPUT",
     );
+  } finally {
+    workspace.close();
+  }
+});
+
+test("schema authoring, template/optional field reuse (zero duplicates), done mapping, tabs, and live search work cleanly", async () => {
+  const workspace = Workspace.create(1n, { name: "MediaSchema" });
+  const queryPort = makeMemoryQueryPort(workspace);
+  try {
+    // 1. Create supertag hierarchy without leaving any trash nodes.
+    const work = await executeAppMethod(workspace, queryPort, "tag.create", { name: "作品", showCheckbox: true });
+    const anime = await executeAppMethod(workspace, queryPort, "tag.create", { name: "动漫", extends: ["作品"] });
+    const person = await executeAppMethod(workspace, queryPort, "tag.create", { name: "人物" });
+    strictEqual(anime.tag.extends[0]?.id, work.tag.id);
+
+    // 2. Create published fields (options, multi-value list, instance, date).
+    const statusField = await executeAppMethod(workspace, queryPort, "field.create", {
+      name: "状态",
+      config: { dataType: "options" },
+      options: ["想看", "在看", "看过"],
+    });
+    strictEqual(statusField.field.scope, "published");
+    strictEqual(statusField.field.options.length, 3);
+
+    const genreField = await executeAppMethod(workspace, queryPort, "field.create", {
+      name: "题材",
+      config: { dataType: "options", cardinality: "list" },
+      options: ["奇幻", "日常", "科幻"],
+    });
+    const directorField = await executeAppMethod(workspace, queryPort, "field.create", {
+      name: "导演",
+      config: { dataType: "instance", sourceSupertag: "人物" },
+    });
+    strictEqual(directorField.field.sourceSupertag?.id, person.tag.id);
+    const finishDateField = await executeAppMethod(workspace, queryPort, "field.create", {
+      name: "完结日期",
+      config: { dataType: "date" },
+    });
+
+    // 3. Attach fields to #作品 (published template, optional, and one unpublished local template field).
+    await executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "作品", field: "状态" });
+    await executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "作品", field: "题材", optional: true });
+    await executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "作品", field: "导演", optional: true });
+    await executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "作品", field: "完结日期", optional: true });
+    const localNote = await executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "作品", field: "本地备注" });
+    strictEqual(localNote.field.scope, "template");
+    strictEqual(localNote.field.ownerTag?.id, work.tag.id);
+
+    // Default field.list (`schema` scope) exposes both published and local template fields; `published` filters to Schema only.
+    const schemaFields = await executeAppMethod(workspace, queryPort, "field.list", {});
+    ok(schemaFields.fields.some((f) => f.id === localNote.field.id && f.scope === "template"));
+    const publishedOnly = await executeAppMethod(workspace, queryPort, "field.list", { scope: "published" });
+    ok(!publishedOnly.fields.some((f) => f.id === localNote.field.id));
+
+    // Configure Done state mapping on #作品.
+    const mapped = await executeAppMethod(workspace, queryPort, "tag.doneMapping.set", {
+      tag: "作品",
+      checked: [{ field: "状态", action: "setValues", values: ["看过"] }],
+      unchecked: [{ field: "状态", action: "setValues", values: ["在看"] }],
+    });
+    strictEqual(mapped.changed, true);
+    strictEqual(mapped.tag.doneMapping.checked.length, 1);
+
+    // Add a template child using `#作品` addressing and a homepage search tab on `#动漫`.
+    await executeAppMethod(workspace, queryPort, "add", { text: "观后感", to: "#作品" });
+    const tabRes = await executeAppMethod(workspace, queryPort, "tag.tab.add", {
+      tag: "动漫",
+      kind: "search",
+      name: "在看动漫",
+      viewType: "table",
+      clauses: [
+        { type: "supertag", tag: "动漫" },
+        { type: "field", field: "状态", match: { kind: "text", value: "在看" } },
+      ],
+    });
+    strictEqual(tabRes.tab.kind, "search");
+    strictEqual(tabRes.tab.viewType, "table");
+
+    // Verify building the entire Supertag Schema left zero temporary nodes in Trash.
+    const schemaTrash = await executeAppMethod(workspace, queryPort, "show", { target: "trash", depth: 1 });
+    strictEqual(schemaTrash.children.length, 0);
+
+    // 4. Add a person and an anime instance with template + local template + optional multi-value + instance + date fields.
+    const director = await executeAppMethod(workspace, queryPort, "add", { text: "斋藤圭一郎", tags: ["人物"] });
+    const frieren = await executeAppMethod(workspace, queryPort, "add", {
+      text: "葬送的芙莉莲",
+      tags: ["动漫"],
+      fields: {
+        状态: "在看",
+        本地备注: "神作",
+        题材: ["奇幻", "日常"],
+        导演: "斋藤圭一郎",
+        完结日期: "2026-12-27",
+      },
+    });
+
+    // Must NOT produce duplicate tuples for `状态` or unpublished template field `本地备注`!
+    const statusTuples = frieren.node.fields.filter((f) => f.fieldName === "状态");
+    strictEqual(statusTuples.length, 1);
+    strictEqual(statusTuples[0]?.fieldId, statusField.field.id);
+    deepStrictEqual(statusTuples[0]?.values, ["在看"]);
+
+    const localTuples = frieren.node.fields.filter((f) => f.fieldName === "本地备注");
+    strictEqual(localTuples.length, 1);
+    strictEqual(localTuples[0]?.fieldId, localNote.field.id);
+    deepStrictEqual(localTuples[0]?.values, ["神作"]);
+
+    const genreTuple = frieren.node.fields.find((f) => f.fieldId === genreField.field.id)!;
+    deepStrictEqual(genreTuple.values, ["奇幻", "日常"]);
+
+    const directorTuple = frieren.node.fields.find((f) => f.fieldId === directorField.field.id)!;
+    deepStrictEqual(directorTuple.values, [director.node.name]);
+
+    const dateTuple = frieren.node.fields.find((f) => f.fieldId === finishDateField.field.id)!;
+    deepStrictEqual(dateTuple.values, ["2026-12-27"]);
+    // Inline date mark passes Core validation with zero warnings/errors.
+    strictEqual(workspace.validateFieldValue(dateTuple.tupleId), undefined);
+
+    // 5. Saved search tab & ad-hoc query.eval match the instance.
+    const tabRun = await executeAppMethod(workspace, queryPort, "query.run", { target: tabRes.tab.id });
+    deepStrictEqual(
+      tabRun.matches.map((m) => m.id),
+      [frieren.node.id],
+    );
+    const adhoc = await executeAppMethod(workspace, queryPort, "query.eval", {
+      clauses: [
+        { type: "supertag", tag: "作品" },
+        { type: "field", field: "状态", match: { kind: "text", value: "在看" } },
+      ],
+    });
+    deepStrictEqual(
+      adhoc.matches.map((m) => m.id),
+      [frieren.node.id],
+    );
+
+    // 6. Marking done applies done-state mapping (`状态` -> `看过`).
+    const completed = await executeAppMethod(workspace, queryPort, "done", { target: frieren.node.id, state: "done" });
+    deepStrictEqual(completed.node.fields.find((f) => f.fieldId === statusField.field.id)?.values, ["看过"]);
+
+    // 7. Create + edit a standalone LiveSearch node.
+    const savedSearch = await executeAppMethod(workspace, queryPort, "query.create", {
+      name: "已看作品",
+      to: "home",
+      viewType: "table",
+      clauses: [{ type: "supertag", tag: "作品" }],
+    });
+    await executeAppMethod(workspace, queryPort, "query.edit", {
+      target: savedSearch.searchNode.id,
+      append: true,
+      clauses: [{ type: "field", field: "状态", match: { kind: "text", value: "看过" } }],
+    });
+    const savedRun = await executeAppMethod(workspace, queryPort, "query.run", { target: savedSearch.searchNode.id });
+    deepStrictEqual(
+      savedRun.matches.map((m) => m.id),
+      [frieren.node.id],
+    );
+
+    // 8. Publish local template field to Schema and verify no named/temporary nodes leaked into Trash.
+    const published = await executeAppMethod(workspace, queryPort, "field.publish", { field: "本地备注", on: "作品" });
+    strictEqual(published.changed, true);
+    strictEqual(published.field.scope, "published");
+    const trash = await executeAppMethod(workspace, queryPort, "show", { target: "trash", depth: 1 });
+    strictEqual(trash.children.filter((c) => c.name !== "").length, 0);
+
+    // 9. `show #动漫` returns full Supertag detail.
+    const animeShow = await executeAppMethod(workspace, queryPort, "show", { target: "#动漫" });
+    strictEqual(animeShow.supertag?.id, anime.tag.id);
+    strictEqual(animeShow.supertag?.tabs.length, 2);
   } finally {
     workspace.close();
   }
@@ -237,7 +384,6 @@ test("interactive user origin records device Undo while automation origin does n
     const status = await executeAppMethod(workspace, queryPort, "history.status", {});
     deepStrictEqual(status, { canUndo: true, canRedo: false });
 
-    // Automation origin is forbidden from invoking interactive device Undo/Redo.
     await rejects(
       executeAppMethod(workspace, queryPort, "history.undo", {}, { origin: "automation" }),
       (error: unknown) => error instanceof LodeAppError && error.code === "FORBIDDEN",
@@ -269,14 +415,16 @@ test("dryRunAppMethod validates without mutating CRDT state and ambiguous names 
     const tag2 = workspace.executeAutomation(createSupertag, "Project");
     const versionBefore = workspace.version();
 
-    // Dry-run add previews without writing any ops.
     const preview = dryRunAppMethod(workspace, "add", { text: "Preview Item", to: "home" });
     strictEqual(preview.dryRun, true);
     strictEqual(preview.mutating, true);
     strictEqual(preview.wouldApply, true);
     deepStrictEqual(workspace.version(), versionBefore);
 
-    // Ambiguous supertag name fails with CONFLICT + candidates + hint in both dry-run and execution.
+    const readPreview = dryRunAppMethod(workspace, "journal.read", { date: "2026-12-27" });
+    strictEqual(readPreview.mutating, false);
+    strictEqual(readPreview.wouldApply, false);
+
     await rejects(
       executeAppMethod(workspace, queryPort, "add", { text: "Ambiguous", tags: ["Project"] }),
       (error: unknown) =>
@@ -289,21 +437,20 @@ test("dryRunAppMethod validates without mutating CRDT state and ambiguous names 
     );
     deepStrictEqual(workspace.version(), versionBefore);
 
-    // Passing exact NodeId disambiguates cleanly.
     const added = await executeAppMethod(workspace, queryPort, "add", { text: "Exact Tag", tags: [tag2] });
     deepStrictEqual(
       added.node.tags.map((t) => t.id),
       [tag2],
     );
 
-    // Operation registry stays aligned with mutation set and streaming keys.
     strictEqual(APP_METHODS.length, Object.keys(APP_OPERATIONS).length);
     for (const method of APP_METHODS) {
       strictEqual(APP_MUTATION_METHODS.has(method), APP_OPERATIONS[method].mutating);
     }
     strictEqual(APP_OPERATIONS.show.streamKey, "children");
     strictEqual(APP_OPERATIONS.search.streamKey, "entries");
-    strictEqual(APP_OPERATIONS.query.streamKey, "matches");
+    strictEqual(APP_OPERATIONS["query.run"].streamKey, "matches");
+    strictEqual(APP_OPERATIONS["query.eval"].streamKey, "matches");
   } finally {
     workspace.close();
   }

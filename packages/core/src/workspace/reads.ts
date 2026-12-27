@@ -42,8 +42,11 @@ import {
   readLiveSearch,
   searchExpressionAt,
   type LiveSearch,
+  type SearchMatch,
   type SearchOptions,
 } from "../search/reads.ts";
+import { evaluateSearchClauses } from "../search/eval-spec.ts";
+import type { SearchClauseSpec } from "../search/query.ts";
 import { support, workspaceEditors } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { NodeReference } from "../store/reference.ts";
@@ -51,6 +54,7 @@ import { readNodeView, readViewItems, type NodeViewItems } from "../views/reads.
 import type { EffectiveNodeView } from "../views/view.ts";
 import { readAncestors } from "./ancestors.ts";
 import { readNodeDebugSnapshot, type NodeDebugSnapshot } from "./debug.ts";
+import { readAllFieldDefinitions, type FieldDefinitionCatalogEntry } from "./field-catalog.ts";
 import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
 import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
 import { readJournalDefaultTags } from "./journal-defaults.ts";
@@ -138,6 +142,10 @@ export abstract class WorkspaceReads {
     return searchReads.readPublishedFields(this.committedGraph());
   }
 
+  readAllFieldDefinitions(): FieldDefinitionCatalogEntry[] {
+    return readAllFieldDefinitions(this.committedGraph());
+  }
+
   isInsideSearchExpression(address: NodeAddress): boolean {
     const graph = this.committedGraph();
     return isInsideSearchExpression(graph, storedNode(resolveAddress(graph, address)));
@@ -145,6 +153,10 @@ export abstract class WorkspaceReads {
 
   readLiveSearch(address: NodeAddress, options?: SearchOptions): LiveSearch | undefined {
     return readLiveSearch(this.committedGraph(), address, options);
+  }
+
+  evaluateSearchClauses(clauses: readonly SearchClauseSpec[], options?: SearchOptions): SearchMatch[] {
+    return evaluateSearchClauses(this.committedGraph(), clauses, options);
   }
 
   readSearchExpressionContainer(address: NodeAddress): NodeAddress | undefined {

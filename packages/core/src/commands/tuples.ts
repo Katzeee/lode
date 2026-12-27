@@ -20,6 +20,7 @@ import { removeChild } from "../operations/listing.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { hasNonEmptyChildrenAt } from "../projection/emptiness.ts";
+import { readAvailableOptionalFields } from "../projection/optional-fields.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -31,8 +32,9 @@ import { nameLength } from "../store/text.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
-import { createAt, visiblePositionAt } from "./outline.ts";
 import { configureField } from "./fields.ts";
+import { insertOptionalField } from "./optional-fields.ts";
+import { createAt, visiblePositionAt } from "./outline.ts";
 import { replaceFieldValue } from "./values.ts";
 
 export type BecomeTupleField = { readonly id: NodeId } | { readonly name: string };
@@ -77,6 +79,39 @@ export function toggleCheckboxField(writer: Writer, tupleAddress: NodeAddress): 
   const currentId = firstChild === undefined ? undefined : storedNode(resolveAddress(graph, firstChild.node));
   const nextValue = currentId === graph.system.yes ? graph.system.no : graph.system.yes;
   return replaceFieldValue(writer, resolved, nextValue);
+}
+
+/**
+ * Resolves and materializes an existing or projected field tuple (or available optional field) on
+ * `hostAddress`, or creates a new tuple when none exists yet, inside one atomic command scope.
+ */
+export function ensureFieldTuple(
+  writer: Writer,
+  hostAddress: NodeAddress,
+  field: BecomeTupleField,
+  todayIso?: string,
+): NodeId | undefined {
+  const { graph } = writer;
+  const resolvedHost = resolveAddress(graph, hostAddress);
+  if ("id" in field) {
+    if (!isValidBecomeTupleField(graph, field)) {
+      return undefined;
+    }
+    for (const line of outlineLines(graph, resolvedHost)) {
+      const entry = resolveAddress(graph, line.node);
+      if (!isTupleAt(graph, entry)) {
+        continue;
+      }
+      const def = definitionAt(graph, entry);
+      if (def !== undefined && storedNode(def) === field.id) {
+        return nodeForWrite(writer, entry);
+      }
+    }
+    if (readAvailableOptionalFields(graph, resolvedHost).some((entry) => entry.field === field.id)) {
+      return insertOptionalField(writer, resolvedHost, field.id);
+    }
+  }
+  return createTuple(writer, resolvedHost, field, "", todayIso);
 }
 
 /**

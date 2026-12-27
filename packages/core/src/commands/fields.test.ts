@@ -9,11 +9,14 @@ import {
   addFieldValue,
   addSupertagNoteTab,
   addTag,
+  appendTextFieldValue,
   becomeTuple,
+  clearFieldValues,
   configureField,
   convertToSearch,
   convertToSupertag,
   create,
+  createFieldDefinition,
   createOptionalField,
   createSupertag,
   createTuple,
@@ -21,15 +24,19 @@ import {
   deleteFromOwner,
   deleteOccurrence,
   editText,
+  ensureFieldTuple,
   findOrCreateJournalPart,
   insertOptionalField,
   insertReference,
   isProjected,
   makeFieldDiscoverable,
   pin,
+  removeFieldOption,
+  removeFieldOptionSource,
   removeOptionalField,
   removeTag,
   replaceFieldValue,
+  replaceTextFieldValue,
   setDateValue,
   setDone,
   setDoneStateMapping,
@@ -1281,4 +1288,61 @@ test("createTuple, createWithText, and projected template rows execute atomicall
   equal(w.execute(createTuple, w.system.trash, { name: "" }), undefined);
   equal(w.execute(createTuple, searchNode, { name: "" }), undefined);
   deepStrictEqual(w.version(), verBefore);
+});
+
+test("createFieldDefinition, removeFieldOption/Source, ensureFieldTuple, and text/date/clear field writes maintain invariants", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Media");
+
+  // createFieldDefinition refuses invalid sourceSupertag before allocating anything.
+  const verBefore = w.version();
+  equal(w.execute(createFieldDefinition, "Broken", { dataType: "instance", sourceSupertag: w.system.home }), undefined);
+  deepStrictEqual(w.version(), verBefore);
+
+  // Standalone published field with options & sources.
+  const statusField = w.execute(createFieldDefinition, "Status", { dataType: "options" })!;
+  ok(w.readPublishedFields().some((f) => f.node === statusField));
+  const optA = w.execute(addFieldOption, statusField, "Watching")!;
+  const optB = w.execute(addFieldOption, statusField, "Dropped")!;
+  deepStrictEqual(w.readFieldOptions(statusField), [optA, optB]);
+  ok(w.execute(removeFieldOption, statusField, optB));
+  deepStrictEqual(w.readFieldOptions(statusField), [optA]);
+
+  const sourceList = named(w, "ExtraOptions");
+  const extraOpt = named(w, "Queued", sourceList);
+  ok(w.execute(addFieldOptionSource, statusField, sourceList));
+  deepStrictEqual(w.readFieldOptions(statusField), [optA, extraOpt]);
+  ok(w.execute(removeFieldOptionSource, statusField, sourceList));
+  deepStrictEqual(w.readFieldOptions(statusField), [optA]);
+
+  // Attach template field + optional field on #Media, then verify ensureFieldTuple reuses both without duplicates.
+  ok(w.execute(createTuple, tag, { id: statusField }));
+  const optCreated = w.execute(createOptionalField, tag, "Note")!;
+  const allCatalog = w.readAllFieldDefinitions();
+  equal(allCatalog.find((e) => e.node === statusField)?.scope, "published");
+  equal(allCatalog.find((e) => e.node === optCreated.field)?.scope, "optional");
+  equal(allCatalog.find((e) => e.node === optCreated.field)?.ownerTag, tag);
+
+  const item = named(w, "Frieren");
+  ok(w.execute(addTag, [item], tag));
+  const statusTuple = w.execute(ensureFieldTuple, item, { id: statusField })!;
+  ok(w.execute(replaceFieldValue, statusTuple, optA));
+  // Replacing option reference with plain text must allocate a fresh value node rather than mutating optA!
+  ok(w.execute(replaceTextFieldValue, statusTuple, "Custom", "plain"));
+  equal(
+    w
+      .readNodeHeader(optA)
+      .name.map((r) => r.text)
+      .join(""),
+    "Watching",
+  );
+
+  const noteTuple = w.execute(ensureFieldTuple, item, { id: optCreated.field })!;
+  ok(w.execute(replaceTextFieldValue, noteTuple, "2026-12-27", "date"));
+  ok(w.execute(appendTextFieldValue, noteTuple, "Second", "plain"));
+  equal(w.readChildStructure(noteTuple).length, 2);
+  ok(w.execute(clearFieldValues, noteTuple));
+  equal(w.isFieldValueEmpty(noteTuple), true);
+  // Zero duplicate tuples on item.
+  equal(w.readChildStructure(item).filter((c) => c.isTuple).length, 2);
 });

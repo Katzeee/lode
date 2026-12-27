@@ -1,18 +1,26 @@
 // Purpose: Plans and validates App API mutations read-only for dry-run previews without writing CRDT ops.
 
-import { storedNode, type CommandOrigin, type Workspace } from "@lode/core";
-import { getAppOperation, LodeAppError, type AppMethod, type AppMethodMap, type DryRunResult } from "./contract.ts";
+import type { CommandOrigin, NodeId, Workspace } from "@lode/core";
 import {
-  planExistingTuple,
+  getAppOperation,
+  LodeAppError,
+  type AppMethod,
+  type AppMethodMap,
+  type DryRunResult,
+  type TagRef,
+} from "./contract.ts";
+import { SCHEMA_DRY_RUN_PLANNERS, type DryRunContext } from "./dry-run-schema.ts";
+import {
+  normalizeFieldValues,
+  planFieldWrite,
+  readHostFieldScope,
   readPublishedCatalog,
+  resolveFieldInScope,
   resolveTagInCatalog,
-  validateFieldWritePlan,
   validateNodeSpecs,
 } from "./field-write.ts";
 import { normalizeDepth, plainName } from "./reads.ts";
-import { normalizeJournalDate, planWriteParent, resolveReadTarget, type ParentPlan } from "./target.ts";
-
-type DryRunContext = Readonly<{ workspace: Workspace; now?: Date }>;
+import { normalizeJournalDate, planWriteParent, resolveReadTarget, stripTagPrefix, type ParentPlan } from "./target.ts";
 
 type DryRunPlannerMap = {
   [M in AppMethod]: (ctx: DryRunContext, params: AppMethodMap[M]["params"]) => DryRunResult;
@@ -39,16 +47,20 @@ const readOnlyDryRun = (method: AppMethod): DryRunResult => ({
 const DRY_RUN_PLANNERS: DryRunPlannerMap = {
   show: () => readOnlyDryRun("show"),
   search: () => readOnlyDryRun("search"),
-  query: () => readOnlyDryRun("query"),
-  "tag.list": () => readOnlyDryRun("tag.list"),
-  "field.list": () => readOnlyDryRun("field.list"),
+  "journal.read": () => readOnlyDryRun("journal.read"),
   export: () => readOnlyDryRun("export"),
   "history.status": () => readOnlyDryRun("history.status"),
+  ...SCHEMA_DRY_RUN_PLANNERS,
   add: ({ workspace, now }, params) => {
     validatePosition(params.position);
     const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
     const catalog = readPublishedCatalog(workspace);
-    validateNodeSpecs(catalog, [{ name: params.text, tags: params.tags, todo: params.todo, fields: params.fields }]);
+    validateNodeSpecs(
+      workspace,
+      catalog,
+      [{ name: params.text, tags: params.tags, todo: params.todo, fields: params.fields }],
+      { createTag: params.createTag === true, createField: params.createField === true },
+    );
     const parent = formatParentPlan(parentPlan);
     return {
       dryRun: true,
@@ -65,49 +77,82 @@ const DRY_RUN_PLANNERS: DryRunPlannerMap = {
       },
     };
   },
-  journal: ({ workspace, now }, params) => {
+  "journal.add": ({ workspace, now }, params) => {
     const date = normalizeJournalDate(params.date, now);
     normalizeDepth(params.depth, 1);
     const exists = workspace.findJournalPart(date, "day") !== undefined;
-    if (params.add !== undefined) {
+    if (params.text !== undefined) {
       return {
         dryRun: true,
-        method: "journal",
+        method: "journal.add",
         mutating: true,
         wouldApply: true,
         parent: `journal:${date}`,
         summary: exists
-          ? `Would append "${params.add}" to journal ${date}.`
-          : `Would create journal ${date} and append "${params.add}".`,
+          ? `Would append "${params.text}" to journal ${date}.`
+          : `Would create journal ${date} and append "${params.text}".`,
       };
     }
-    const wouldCreate = Boolean(params.create) && !exists;
     return {
       dryRun: true,
-      method: "journal",
+      method: "journal.add",
       mutating: true,
-      wouldApply: wouldCreate,
+      wouldApply: !exists,
       parent: `journal:${date}`,
-      summary: wouldCreate ? `Would create journal ${date}.` : `Journal ${date} needs no write.`,
+      summary: exists ? `Journal ${date} already exists.` : `Would create journal ${date}.`,
     };
   },
   edit: ({ workspace, now }, params) => {
     const target = resolveReadTarget(workspace, params.target, now);
     const header = workspace.readNodeHeader(target);
-    if (!header.canEditName) {
+    if (params.text !== undefined && !header.canEditName) {
       throw new LodeAppError("FORBIDDEN", "This node name cannot be edited");
     }
+    const catalog = readPublishedCatalog(workspace);
+    const extraTagIds: NodeId[] = [];
+    const tempCreated = new Map<string, TagRef>();
+    for (const tag of params.addTags ?? []) {
+      const resolved = resolveTagInCatalog(catalog, tempCreated, tag, params.createTag === true);
+      if (resolved !== undefined) {
+        extraTagIds.push(resolved.id);
+      } else {
+        const clean = stripTagPrefix(tag);
+        tempCreated.set(clean.toLowerCase(), { id: `pending:${clean}` as NodeId, name: clean });
+      }
+    }
+    const fieldScope = readHostFieldScope(workspace, catalog, target, extraTagIds);
+    for (const [field, value] of Object.entries(params.fields ?? {})) {
+      planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
+        allowCreate: params.createField === true,
+        append: false,
+      });
+    }
+    for (const [field, value] of Object.entries(params.appendFields ?? {})) {
+      planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
+        allowCreate: params.createField === true,
+        append: true,
+      });
+    }
+    for (const field of params.clearFields ?? []) {
+      resolveFieldInScope(catalog, fieldScope, field, false);
+    }
     const before = plainName(header.name);
-    const wouldApply = before !== params.text;
+    const hasChanges =
+      (params.text !== undefined && params.text !== before) ||
+      (params.addTags?.length ?? 0) > 0 ||
+      (params.removeTags?.length ?? 0) > 0 ||
+      Object.keys(params.fields ?? {}).length > 0 ||
+      Object.keys(params.appendFields ?? {}).length > 0 ||
+      (params.clearFields?.length ?? 0) > 0 ||
+      params.showCheckbox !== undefined ||
+      params.done !== undefined;
     return {
       dryRun: true,
       method: "edit",
       mutating: true,
-      wouldApply,
+      wouldApply: hasChanges,
       target,
-      summary: wouldApply
-        ? `Would rename ${target} from "${before}" to "${params.text}".`
-        : `Node ${target} already has text "${params.text}".`,
+      summary: hasChanges ? `Would update node ${target}.` : `No changes specified for node ${target}.`,
     };
   },
   done: ({ workspace, now }, params) => {
@@ -162,85 +207,16 @@ const DRY_RUN_PLANNERS: DryRunPlannerMap = {
           : `Would move ${target} to Trash.`,
     };
   },
-  "tag.add": ({ workspace, now }, params) => {
-    const target = resolveReadTarget(workspace, params.target, now);
-    const catalog = readPublishedCatalog(workspace);
-    const resolved = resolveTagInCatalog(catalog, new Map(), params.tag, params.create !== false);
-    const alreadyTagged =
-      resolved !== undefined &&
-      workspace.readNodeHeader(target).tags.some((tag) => workspace.readStableId(tag.node) === resolved.id);
-    return {
-      dryRun: true,
-      method: "tag.add",
-      mutating: true,
-      wouldApply: !alreadyTagged,
-      target,
-      summary: alreadyTagged
-        ? `Node ${target} already has tag "${resolved.name}".`
-        : resolved !== undefined
-          ? `Would apply tag "${resolved.name}" (${resolved.id}) to ${target}.`
-          : `Would create and apply tag "${params.tag.trim()}" to ${target}.`,
-    };
-  },
-  "tag.remove": ({ workspace, now }, params) => {
-    const target = resolveReadTarget(workspace, params.target, now);
-    const spec = params.tag.trim();
-    if (spec === "") {
-      throw new LodeAppError("INVALID_INPUT", "Tag name or id must not be empty");
-    }
-    const lowered = spec.toLowerCase();
-    const header = workspace.readNodeHeader(target);
-    const exact = header.tags.find((tag) => storedNode(tag.node) === spec);
-    let matched = exact;
-    if (matched === undefined) {
-      const byName = header.tags.filter((tag) => plainName(tag.name).toLowerCase() === lowered);
-      if (byName.length > 1) {
-        throw new LodeAppError(
-          "CONFLICT",
-          `Ambiguous supertag "${spec}" matches ${byName.length} tags on node ${target}`,
-          {
-            hint: "Specify the exact supertag NodeId instead of its name.",
-            candidates: byName.map((tag) => ({ id: storedNode(tag.node), name: plainName(tag.name) })),
-          },
-        );
-      }
-      matched = byName[0];
-    }
-    if (matched === undefined) {
-      throw new LodeAppError("NOT_FOUND", `Tag "${spec}" is not present on node ${target}`, {
-        hint: 'Run "lode show <target>" to inspect the tags applied to this node.',
-      });
-    }
-    return {
-      dryRun: true,
-      method: "tag.remove",
-      mutating: true,
-      wouldApply: true,
-      target,
-      summary: `Would remove tag "${plainName(matched.name)}" (${storedNode(matched.node)}) from ${target}.`,
-    };
-  },
-  "field.set": ({ workspace, now }, params) => {
-    const target = resolveReadTarget(workspace, params.target, now);
-    const catalog = readPublishedCatalog(workspace);
-    const existing = planExistingTuple(workspace, target, params.field);
-    validateFieldWritePlan(catalog, params.field, params.value, existing);
-    return {
-      dryRun: true,
-      method: "field.set",
-      mutating: true,
-      wouldApply: true,
-      target,
-      summary: `Would set field "${params.field.trim()}" to "${params.value}" on ${target}.`,
-    };
-  },
   import: ({ workspace, now }, params) => {
     if (!Array.isArray(params.nodes) || params.nodes.length === 0) {
       throw new LodeAppError("INVALID_INPUT", "Import requires a non-empty nodes array");
     }
     const parent = formatParentPlan(planWriteParent(workspace, params.to ?? "home", now));
     const catalog = readPublishedCatalog(workspace);
-    const count = validateNodeSpecs(catalog, params.nodes);
+    const count = validateNodeSpecs(workspace, catalog, params.nodes, {
+      createTag: params.createTag === true,
+      createField: params.createField === true,
+    });
     return {
       dryRun: true,
       method: "import",
