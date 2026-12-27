@@ -21,6 +21,6 @@ In Home, `草稿`, `桌面发布复核`, the block reference under `发布说明
 
 After opening `桌面发布复核`, compare its locally edited `清单` with the live `清单` under `发布说明`. Edit the `任务` template in Supertags to see which children update. `桌面发布复核` also contains the aliased reference `草稿链接`. Search for `发布说明` or `Release` with Ctrl/⌘+K. Today shows the `#day` template child `日计划`.
 
-Home supports Enter to split or add a row, Tab and Shift+Tab to move between levels, and Ctrl/⌘+Z and Ctrl+Y/⌘+Shift+Z for undo and redo. The replica edits in the renderer. Its preload reads the latest `store.sqlite` snapshot over read-only SQLite, and the daemon socket carries the subsequent updates. The daemon compacts its log after 200 frames or 2 MiB, and on idle exit after 30 seconds.
+Home supports Enter to split or add a row, Tab and Shift+Tab to move between levels, and Ctrl/⌘+Z and Ctrl+Y/⌘+Shift+Z for undo and redo. The renderer runs as a thin client over the local profile daemon, which owns the workspace replica, device-level Undo, and SQLite persistence (see `docs/local-kernel.md`).
 
 Run `pnpm verify` after building Cairn. Run `pnpm test:desktop` after `pnpm build:desktop` to exercise the built app, including killing its workspace daemon and verifying recovery from SQLite.

@@ -52,8 +52,9 @@ mechanisms with CRDT-native primitives over one Loro document per workspace:
   Undo so one replica's Undo never erases another replica's concurrent work on the same node. A node
   is **present** while some non-undone command holds `support` on it directly or transitively
   through any physically owned descendant; withdrawing all support makes the node read as Trash.
-- **Commands, guards, and materialization.** Every user mutation runs as one command through a
-  single writer and records one Undo step (peer-isolated: Undo withdraws only that peer's writes).
+- **Commands, guards, and materialization.** Every mutation runs as one command through a single
+  writer: interactive commands record one peer-isolated Undo step (withdrawing only that peer's
+  writes), while automation commands commit under an Undo-excluded origin and revert on failure.
   Guards validate addresses before materializing anything, and semantic no-ops return before
   touching any node so they add no support, materialize nothing, and record no Undo step.
 - **Projection resolution and materialization.** Reads never allocate. A projected address resolves

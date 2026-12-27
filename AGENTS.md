@@ -86,6 +86,9 @@ Use `type: description` (for example `feat: add entity persistence`).
 
 - Ask the user before creating or editing documentation; docs capture durable architecture and
   invariants, not per-feature details.
+- Read `docs/core-architecture.md` before changing the domain model, CRDT storage, projection, or
+  core commands; read `docs/local-kernel.md` before changing the daemon, thin-client boundary,
+  Editor/App APIs, device Undo, or persistence.
 - `docs/agents/` holds instructions for agent tools and workflows; read
   `docs/agents/wayfinder/wayfinder.md` before running Wayfinder.
 - `_local/` (git-ignored) is the first home for anything kept out of version control. Give each
