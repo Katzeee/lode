@@ -1,4 +1,4 @@
-// Purpose: Defines the single declarative App API operation registry driving dispatch, streaming, CLI, and MCP tools.
+// Purpose: Defines the single declarative App API operation registry, deriving each entry's `method` from its key.
 
 import type { AppMethod } from "./contract.ts";
 import { APP_SCHEMA_OPERATIONS } from "./registry-schema.ts";
@@ -11,8 +11,7 @@ export type AppParamSchema = Readonly<{
   required?: readonly string[];
 }>;
 
-export type AppOperationSpec = Readonly<{
-  method: AppMethod;
+export type RawAppOperationSpec = Readonly<{
   mutating: boolean;
   requiresInteractive?: boolean;
   streamKey?: string;
@@ -21,14 +20,15 @@ export type AppOperationSpec = Readonly<{
   paramsSchema: AppParamSchema;
 }>;
 
+export type AppOperationSpec = RawAppOperationSpec & Readonly<{ method: AppMethod }>;
+
 const FIELD_MAP_SCHEMA = {
   type: "object",
   additionalProperties: { oneOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
 } as const;
 
-export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
+const RAW_APP_OPERATIONS = {
   show: {
-    method: "show",
     mutating: false,
     streamKey: "children",
     mcpName: "lode_show",
@@ -46,7 +46,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   search: {
-    method: "search",
     mutating: false,
     streamKey: "entries",
     mcpName: "lode_search",
@@ -63,7 +62,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   "journal.read": {
-    method: "journal.read",
     mutating: false,
     mcpName: "lode_journal_read",
     description: "Read a daily journal entry (today or YYYY-MM-DD) without mutating the workspace.",
@@ -76,7 +74,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   "journal.add": {
-    method: "journal.add",
     mutating: true,
     mcpName: "lode_journal_add",
     description: "Create a daily journal day if missing and optionally append a new child entry.",
@@ -90,7 +87,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   add: {
-    method: "add",
     mutating: true,
     mcpName: "lode_add",
     description:
@@ -111,7 +107,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   edit: {
-    method: "edit",
     mutating: true,
     mcpName: "lode_edit",
     description: "Atomically update a node's text, tags, fields, checkbox display, or done state.",
@@ -134,7 +129,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   done: {
-    method: "done",
     mutating: true,
     mcpName: "lode_done",
     description: "Mark a node done, open, or toggle its checkbox state.",
@@ -148,7 +142,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   move: {
-    method: "move",
     mutating: true,
     mcpName: "lode_move",
     description: "Move a node to a new parent.",
@@ -164,7 +157,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   remove: {
-    method: "remove",
     mutating: true,
     mcpName: "lode_remove",
     description: "Move a node to Trash or remove one reference occurrence.",
@@ -179,7 +171,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
   },
   ...APP_SCHEMA_OPERATIONS,
   export: {
-    method: "export",
     mutating: false,
     description: "Export a subtree as structured JSON.",
     paramsSchema: {
@@ -191,7 +182,6 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   import: {
-    method: "import",
     mutating: true,
     description: "Import a JSON node tree under a destination parent.",
     paramsSchema: {
@@ -206,26 +196,31 @@ export const APP_OPERATIONS: Readonly<Record<AppMethod, AppOperationSpec>> = {
     },
   },
   "history.status": {
-    method: "history.status",
     mutating: false,
     description: "Check whether interactive undo or redo steps are available.",
     paramsSchema: { type: "object", properties: {} },
   },
   "history.undo": {
-    method: "history.undo",
     mutating: true,
     requiresInteractive: true,
     description: "Undo the latest interactive user command.",
     paramsSchema: { type: "object", properties: {} },
   },
   "history.redo": {
-    method: "history.redo",
     mutating: true,
     requiresInteractive: true,
     description: "Redo the latest undone interactive user command.",
     paramsSchema: { type: "object", properties: {} },
   },
+} as const satisfies Record<AppMethod, RawAppOperationSpec>;
+
+export type AppOperationMetaMap = {
+  [M in AppMethod]: (typeof RAW_APP_OPERATIONS)[M] & Readonly<{ method: M }>;
 };
+
+export const APP_OPERATIONS = Object.fromEntries(
+  (Object.keys(RAW_APP_OPERATIONS) as AppMethod[]).map((method) => [method, { ...RAW_APP_OPERATIONS[method], method }]),
+) as unknown as AppOperationMetaMap;
 
 export const APP_METHODS: readonly AppMethod[] = Object.keys(APP_OPERATIONS) as readonly AppMethod[];
 

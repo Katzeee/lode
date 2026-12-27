@@ -1,13 +1,12 @@
 // Purpose: Defines plan+commit App API operations for outline reads, export, atomic add, and atomic edit.
 
 import {
-  clearFieldValues,
+  clearFieldOnHost,
   create,
   createWithText,
   removeTag,
   setDone,
   setShowCheckbox,
-  storedNode,
   toggleDone,
   type CommandScope,
   type NodeAddress,
@@ -29,8 +28,10 @@ import {
 } from "./field-write.ts";
 import { readOp, writeOp } from "./op-types.ts";
 import { exportUseCase, plainName, readNodeSummary, searchUseCase, showUseCase } from "./reads.ts";
-import { normalizeFieldValues, resolveHostTagAddress, stripTagPrefix } from "./resolve.ts";
+import { assertEnumValue, normalizeFieldValues, resolveHostTagAddress } from "./resolve.ts";
 import { planWriteParent, resolvePlannedParent, resolveReadTarget, type ParentPlan } from "./target.ts";
+
+const DONE_MODES = ["done", "open", "toggle"] as const;
 
 export type PlannedTagRef = Readonly<{ raw: string; resolved: TagRef | undefined }>;
 
@@ -46,11 +47,12 @@ type EditPlan = Readonly<{
   currentLength: number;
   canEditName: boolean;
   currentShowCheckbox: boolean;
+  doneMode: (typeof DONE_MODES)[number] | undefined;
   addTagPlans: readonly PlannedTagRef[];
   removeTagAddresses: readonly NodeAddress[];
   replacePlans: readonly PlannedFieldWrite[];
   appendPlans: readonly PlannedFieldWrite[];
-  clearTupleAddresses: readonly (NodeAddress | undefined)[];
+  clearFieldIds: readonly NodeId[];
 }>;
 
 export function formatParentPlan(plan: ParentPlan): string {
@@ -68,33 +70,30 @@ export function planNodeCreationTree(
   catalog: PublishedCatalog,
   spec: ImportNode,
   options: Readonly<{ createTag: boolean; createField: boolean }>,
-  createdTags: Map<string, TagRef>,
 ): PlannedNodeCreation {
   const tagIds: NodeId[] = [];
   const tagPlans: PlannedTagRef[] = [];
   for (const raw of spec.tags ?? []) {
-    const resolved = resolveTagInCatalog(workspace, catalog, createdTags, raw, options.createTag);
+    const resolved = resolveTagInCatalog(workspace, catalog, raw, options.createTag);
     if (resolved !== undefined) {
-      if (!resolved.id.startsWith("pending:")) {
-        tagIds.push(resolved.id);
-      }
-      tagPlans.push({ raw, resolved: resolved.id.startsWith("pending:") ? undefined : resolved });
-    } else {
-      const clean = stripTagPrefix(raw);
-      createdTags.set(clean.toLowerCase(), { id: `pending:${clean}` as NodeId, name: clean });
-      tagPlans.push({ raw, resolved: undefined });
+      tagIds.push(resolved.id);
     }
+    tagPlans.push({ raw, resolved });
   }
-  const fieldScope = readHostFieldScope(workspace, catalog, undefined, tagIds);
-  const fieldPlans = Object.entries(spec.fields ?? {}).map(([field, value]) =>
-    planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
-      allowCreate: options.createField,
-      append: false,
-    }),
-  );
-  const children = (spec.children ?? []).map((child) =>
-    planNodeCreationTree(workspace, catalog, child, options, createdTags),
-  );
+  const fieldEntries = Object.entries(spec.fields ?? {});
+  const fieldPlans =
+    fieldEntries.length === 0
+      ? []
+      : (() => {
+          const fieldScope = readHostFieldScope(workspace, catalog, undefined, tagIds);
+          return fieldEntries.map(([field, value]) =>
+            planFieldWrite(workspace, catalog, fieldScope, field, normalizeFieldValues(value), {
+              allowCreate: options.createField,
+              append: false,
+            }),
+          );
+        })();
+  const children = (spec.children ?? []).map((child) => planNodeCreationTree(workspace, catalog, child, options));
   return { spec, tagPlans, fieldPlans, children };
 }
 
@@ -147,15 +146,14 @@ export const OUTLINE_OPS = {
     ({ workspace, now }, params) => {
       validatePosition(params.position);
       const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
-      const catalog = readPublishedCatalog(workspace);
       const spec: ImportNode = { name: params.text, tags: params.tags, todo: params.todo, fields: params.fields };
-      const planned = planNodeCreationTree(
-        workspace,
-        catalog,
-        spec,
-        { createTag: params.createTag === true, createField: params.createField === true },
-        new Map(),
-      );
+      const needsCatalog = (params.tags?.length ?? 0) > 0 || Object.keys(params.fields ?? {}).length > 0;
+      const planned: PlannedNodeCreation = needsCatalog
+        ? planNodeCreationTree(workspace, readPublishedCatalog(workspace), spec, {
+            createTag: params.createTag === true,
+            createField: params.createField === true,
+          })
+        : { spec, tagPlans: [], fieldPlans: [], children: [] };
       const parent = formatParentPlan(parentPlan);
       return {
         preview: {
@@ -190,62 +188,58 @@ export const OUTLINE_OPS = {
       if (params.text !== undefined && !header.canEditName) {
         throw new LodeAppError("FORBIDDEN", "This node name cannot be edited");
       }
+      const doneMode = params.done !== undefined ? assertEnumValue(DONE_MODES, params.done, "done") : undefined;
       const currentDone = workspace.readDoneState(targetId);
-      const catalog = readPublishedCatalog(workspace);
-      const allowCreateTag = params.createTag === true;
-      const allowCreateField = params.createField === true;
-
-      const extraTagIds: NodeId[] = [];
-      const addTagPlans: PlannedTagRef[] = [];
-      const tempCreated = new Map<string, TagRef>();
-      for (const raw of params.addTags ?? []) {
-        const resolved = resolveTagInCatalog(workspace, catalog, tempCreated, raw, allowCreateTag);
-        if (resolved !== undefined) {
-          if (!resolved.id.startsWith("pending:")) {
-            extraTagIds.push(resolved.id);
-          }
-          addTagPlans.push({ raw, resolved: resolved.id.startsWith("pending:") ? undefined : resolved });
-        } else {
-          const clean = stripTagPrefix(raw);
-          tempCreated.set(clean.toLowerCase(), { id: `pending:${clean}` as NodeId, name: clean });
-          addTagPlans.push({ raw, resolved: undefined });
-        }
-      }
       const removeTagAddresses = (params.removeTags ?? []).map((tag) =>
         resolveHostTagAddress(workspace, targetId, tag),
       );
-      const fieldScope = readHostFieldScope(workspace, catalog, targetId, extraTagIds);
-      const replacePlans = Object.entries(params.fields ?? {}).map(([field, value]) =>
-        planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
-          allowCreate: allowCreateField,
-          append: false,
-        }),
-      );
-      const appendPlans = Object.entries(params.appendFields ?? {}).map(([field, value]) =>
-        planFieldWrite(catalog, fieldScope, field, normalizeFieldValues(value), {
-          allowCreate: allowCreateField,
-          append: true,
-        }),
-      );
-      const clearTupleAddresses = (params.clearFields ?? []).map((rawField) => {
-        const fieldEntry = resolveFieldInScope(catalog, fieldScope, rawField, false)!;
-        const tuple = workspace
-          .readChildStructure(targetId)
-          .find(
-            (child) =>
-              child.isTuple && child.definition !== undefined && storedNode(child.definition) === fieldEntry.id,
+      const hasAddTags = (params.addTags?.length ?? 0) > 0;
+      const fieldEntries = Object.entries(params.fields ?? {});
+      const appendEntries = Object.entries(params.appendFields ?? {});
+      const clearFields = params.clearFields ?? [];
+      const needsCatalog = hasAddTags || fieldEntries.length > 0 || appendEntries.length > 0 || clearFields.length > 0;
+
+      const addTagPlans: PlannedTagRef[] = [];
+      let replacePlans: PlannedFieldWrite[] = [];
+      let appendPlans: PlannedFieldWrite[] = [];
+      let clearFieldIds: NodeId[] = [];
+      if (needsCatalog) {
+        const catalog = readPublishedCatalog(workspace);
+        const extraTagIds: NodeId[] = [];
+        for (const raw of params.addTags ?? []) {
+          const resolved = resolveTagInCatalog(workspace, catalog, raw, params.createTag === true);
+          if (resolved !== undefined) {
+            extraTagIds.push(resolved.id);
+          }
+          addTagPlans.push({ raw, resolved });
+        }
+        if (fieldEntries.length > 0 || appendEntries.length > 0 || clearFields.length > 0) {
+          const fieldScope = readHostFieldScope(workspace, catalog, targetId, extraTagIds);
+          const allowCreateField = params.createField === true;
+          replacePlans = fieldEntries.map(([field, value]) =>
+            planFieldWrite(workspace, catalog, fieldScope, field, normalizeFieldValues(value), {
+              allowCreate: allowCreateField,
+              append: false,
+            }),
           );
-        return tuple?.node;
-      });
+          appendPlans = appendEntries.map(([field, value]) =>
+            planFieldWrite(workspace, catalog, fieldScope, field, normalizeFieldValues(value), {
+              allowCreate: allowCreateField,
+              append: true,
+            }),
+          );
+          clearFieldIds = clearFields.map((rawField) => resolveFieldInScope(catalog, fieldScope, rawField, false)!.id);
+        }
+      }
       const wouldApply =
         (params.text !== undefined && params.text !== currentName) ||
         addTagPlans.length > 0 ||
         removeTagAddresses.length > 0 ||
         replacePlans.length > 0 ||
         appendPlans.length > 0 ||
-        clearTupleAddresses.length > 0 ||
+        clearFieldIds.length > 0 ||
         params.showCheckbox !== undefined ||
-        params.done !== undefined;
+        doneMode !== undefined;
       return {
         preview: {
           wouldApply,
@@ -257,11 +251,12 @@ export const OUTLINE_OPS = {
           currentLength: currentName.length,
           canEditName: header.canEditName,
           currentShowCheckbox: currentDone.showCheckbox,
+          doneMode,
           addTagPlans,
           removeTagAddresses,
           replacePlans,
           appendPlans,
-          clearTupleAddresses,
+          clearFieldIds,
         },
       };
     },
@@ -280,10 +275,8 @@ export const OUTLINE_OPS = {
         if (params.showCheckbox !== undefined) {
           setShowCheckbox(scope, plan.targetId, params.showCheckbox);
         }
-        for (const tupleAddr of plan.clearTupleAddresses) {
-          if (tupleAddr !== undefined) {
-            clearFieldValues(scope, tupleAddr);
-          }
+        for (const fieldId of plan.clearFieldIds) {
+          clearFieldOnHost(scope, plan.targetId, fieldId);
         }
         for (const fieldPlan of plan.replacePlans) {
           applyPlannedFieldWrite(scope, plan.targetId, fieldPlan, now);
@@ -291,14 +284,14 @@ export const OUTLINE_OPS = {
         for (const fieldPlan of plan.appendPlans) {
           applyPlannedFieldWrite(scope, plan.targetId, fieldPlan, now);
         }
-        if (params.done !== undefined) {
-          if (params.done === "toggle") {
+        if (plan.doneMode !== undefined) {
+          if (plan.doneMode === "toggle") {
             if (!plan.currentShowCheckbox && params.showCheckbox !== false) {
               setShowCheckbox(scope, plan.targetId, true);
             }
             toggleDone(scope, plan.targetId);
           } else {
-            const wantDone = params.done === "done";
+            const wantDone = plan.doneMode === "done";
             if (wantDone && !plan.currentShowCheckbox && params.showCheckbox !== false) {
               setShowCheckbox(scope, plan.targetId, true);
             }

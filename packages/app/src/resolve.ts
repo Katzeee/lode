@@ -8,7 +8,16 @@ import {
   type NodeId,
   type Workspace,
 } from "@lode/core";
-import { LodeAppError, type AppErrorCandidate, type FieldConfigPatchInput, type FieldValueInput } from "./contract.ts";
+import {
+  APP_FIELD_AUTO_INITS,
+  APP_FIELD_CARDINALITIES,
+  APP_FIELD_DATA_TYPES,
+  APP_FIELD_HIDE_RULES,
+  LodeAppError,
+  type AppErrorCandidate,
+  type FieldConfigPatchInput,
+  type FieldValueInput,
+} from "./contract.ts";
 import { plainName } from "./reads.ts";
 import { readTagTabs } from "./schema-reads.ts";
 import { resolveReadTarget } from "./target.ts";
@@ -241,8 +250,28 @@ export function resolveTagTabId(workspace: Workspace, tagId: NodeId, tabSpec: st
   return matched.id;
 }
 
+export function assertEnumValue<T extends string>(allowed: readonly T[], value: unknown, label: string): T {
+  if (typeof value !== "string" || !(allowed as readonly string[]).includes(value)) {
+    throw new LodeAppError(
+      "INVALID_INPUT",
+      `Invalid ${label} "${String(value)}". Expected one of: ${allowed.join(", ")}.`,
+    );
+  }
+  return value as T;
+}
+
 /** Validates and resolves a FieldConfigPatchInput into a Core FieldConfigPatch before entering a write scope. */
 export function resolveFieldConfigPatch(workspace: Workspace, input: FieldConfigPatchInput): FieldConfigPatch {
+  const dataType =
+    input.dataType !== undefined ? assertEnumValue(APP_FIELD_DATA_TYPES, input.dataType, "dataType") : undefined;
+  const cardinality =
+    input.cardinality !== undefined
+      ? assertEnumValue(APP_FIELD_CARDINALITIES, input.cardinality, "cardinality")
+      : undefined;
+  const hideField =
+    input.hideField !== undefined ? assertEnumValue(APP_FIELD_HIDE_RULES, input.hideField, "hideField") : undefined;
+  const autoInit =
+    input.autoInit !== undefined ? assertEnumValue(APP_FIELD_AUTO_INITS, input.autoInit, "autoInit") : undefined;
   if (input.minValue !== undefined && input.minValue !== null && !Number.isFinite(input.minValue)) {
     throw new LodeAppError("INVALID_INPUT", "minValue must be a finite number");
   }
@@ -254,14 +283,14 @@ export function resolveFieldConfigPatch(workspace: Workspace, input: FieldConfig
       ? input.sourceSupertag
       : resolveSupertagTarget(workspace, input.sourceSupertag);
   return {
-    ...(input.dataType !== undefined ? { dataType: input.dataType } : {}),
-    ...(input.cardinality !== undefined ? { cardinality: input.cardinality } : {}),
+    ...(dataType !== undefined ? { dataType } : {}),
+    ...(cardinality !== undefined ? { cardinality } : {}),
     ...(input.required !== undefined ? { required: input.required } : {}),
-    ...(input.hideField !== undefined ? { hideField: input.hideField } : {}),
+    ...(hideField !== undefined ? { hideField } : {}),
     ...(input.autocollect !== undefined ? { autocollect: input.autocollect } : {}),
     ...(sourceSupertag !== undefined ? { sourceSupertag } : {}),
     ...(input.minValue !== undefined ? { minValue: input.minValue } : {}),
     ...(input.maxValue !== undefined ? { maxValue: input.maxValue } : {}),
-    ...(input.autoInit !== undefined ? { autoInit: input.autoInit } : {}),
+    ...(autoInit !== undefined ? { autoInit } : {}),
   };
 }

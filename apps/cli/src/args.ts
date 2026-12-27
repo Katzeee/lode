@@ -44,6 +44,10 @@ function collectValueFlagNames(commands: readonly CliCommandSpec[]): ReadonlySet
 
 const VALUE_FLAG_NAMES = collectValueFlagNames(CLI_COMMANDS);
 
+function isFlagToken(token: string): boolean {
+  return token === "-h" || token === "--" || token.startsWith("--");
+}
+
 /** Extracts leading command-path tokens while skipping any value-taking flags so flags may appear anywhere. */
 function detectCommandChain(argv: readonly string[]): readonly CliCommandSpec[] {
   const candidateTokens: string[] = [];
@@ -59,7 +63,8 @@ function detectCommandChain(argv: readonly string[]): readonly CliCommandSpec[] 
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       const rawName = eq >= 0 ? arg.slice(2, eq) : arg.slice(2);
-      if (eq < 0 && VALUE_FLAG_NAMES.has(rawName)) {
+      const next = argv[i + 1];
+      if (eq < 0 && VALUE_FLAG_NAMES.has(rawName) && next !== undefined && !isFlagToken(next)) {
         i += 1;
       }
       continue;
@@ -78,7 +83,6 @@ function detectCommandChain(argv: readonly string[]): readonly CliCommandSpec[] 
 }
 
 export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
-  const helpRequested = argv.includes("--help") || argv.includes("-h");
   const chain = detectCommandChain(argv);
   const commandSpec = chain.at(-1);
   const commandPath = chain.map((cmd) => cmd.name);
@@ -103,7 +107,7 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     }
     if (arg === "-h") {
       flags.help = true;
-      continue;
+      return { commandPath, commandSpec, positionals, rest: positionals.slice(commandPath.length), flags };
     }
     if (!arg.startsWith("--")) {
       positionals.push(arg);
@@ -114,9 +118,6 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     const inlineValue = eqIndex >= 0 ? arg.slice(eqIndex + 1) : undefined;
     const spec = allowedFlags.get(rawName);
     if (spec === undefined) {
-      if (helpRequested) {
-        continue;
-      }
       const cmdLabel = commandPath.length > 0 ? `lode ${commandPath.join(" ")}` : "lode";
       throw new LodeAppError("INVALID_INPUT", `Flag --${rawName} is not supported by "${cmdLabel}"`, {
         hint: commandSpec !== undefined ? `Usage: lode ${commandSpec.usage}` : 'Run "lode --help" for usage.',
@@ -127,13 +128,23 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
         throw new LodeAppError("INVALID_INPUT", `Flag --${rawName} does not take a value`);
       }
       flags[rawName] = true;
+      if (rawName === "help") {
+        return { commandPath, commandSpec, positionals, rest: positionals.slice(commandPath.length), flags };
+      }
       continue;
     }
-    const value = inlineValue ?? argv[++i];
-    if (value === undefined) {
-      throw new LodeAppError("INVALID_INPUT", `Missing value for flag --${rawName}`);
+    let value: string;
+    if (inlineValue !== undefined) {
+      value = inlineValue;
+    } else {
+      const next = argv[i + 1];
+      if (next === undefined || isFlagToken(next)) {
+        throw new LodeAppError("INVALID_INPUT", `Missing value for flag --${rawName}`);
+      }
+      value = next;
+      i += 1;
     }
-    if (!helpRequested && spec.choices !== undefined && !spec.choices.includes(value)) {
+    if (spec.choices !== undefined && !spec.choices.includes(value)) {
       throw new LodeAppError(
         "INVALID_INPUT",
         `Invalid --${rawName} "${value}". Expected one of: ${spec.choices.join(", ")}.`,

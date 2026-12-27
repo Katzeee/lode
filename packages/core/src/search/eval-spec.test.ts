@@ -6,12 +6,14 @@ import {
   Workspace,
   addFieldOption,
   addTag,
+  convertToSearch,
   createFieldDefinition,
   createSupertag,
   createTuple,
   createWithText,
   ensureFieldTuple,
   replaceFieldValue,
+  replaceTextFieldValue,
   setDone,
   setShowCheckbox,
 } from "../index.ts";
@@ -69,6 +71,27 @@ test("evaluateSearchClauses matches inherited supertags, fields, done states, an
 
     // Pure read: CRDT version must not advance.
     deepStrictEqual(w.version(), versionBefore);
+
+    // Date literal field text predicate matches identically in both evaluateSearchClauses and saved LiveSearch.
+    const dayField = w.execute(createFieldDefinition, "Day", { dataType: "date" })!;
+    const dayTuple = w.execute(ensureFieldTuple, a, { id: dayField })!;
+    ok(w.execute(replaceTextFieldValue, dayTuple, "2026-12-27", "date"));
+    const dateClauses = [
+      { type: "supertag" as const, tag: work },
+      { type: "field" as const, field: dayField, match: { kind: "text" as const, value: "2026-12-27" } },
+    ];
+    const adhocDate = w.evaluateSearchClauses(dateClauses);
+    deepStrictEqual(
+      adhocDate.map((m) => m.node),
+      [a],
+    );
+    const savedSearch = w.execute(createWithText, w.system.home, [{ insert: "ByDay" }])!;
+    ok(w.execute(convertToSearch, { parent: w.system.home, node: savedSearch }, dateClauses));
+    const savedDate = w.readLiveSearch(savedSearch)!;
+    deepStrictEqual(
+      savedDate.matches.map((m) => m.node),
+      [a],
+    );
   } finally {
     w.close();
   }

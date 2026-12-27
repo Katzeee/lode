@@ -1,19 +1,19 @@
 // Purpose: Evaluates declarative SearchClauseSpec lists read-only against a committed graph reusing shared search predicates.
 
 import { isDoneRead, readDoneState } from "../done/reads.ts";
-import { nameOf, nameString } from "../graph/content.ts";
+import { nameString } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
 import { storedNode } from "../projection/address.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { dateMarkContains, inlineDates } from "../store/text.ts";
 import { matchesSupertag } from "./eval.ts";
 import {
   compareFieldValues,
   extractComparableDate,
   fieldTuplesOn,
+  matchesFieldTextLiteral,
   matchesTextQuery,
   nodeLinksTo,
   nonEmptyFieldValues,
@@ -83,20 +83,12 @@ function matchesFieldSpec(
       );
     }
     case "text": {
-      const wanted = match.value.trim().toLowerCase();
-      if (wanted === "") {
-        return tuples.length > 0;
-      }
-      return tuples.some((tuple) =>
-        nonEmptyFieldValues(graph, tuple).some((val) => {
-          const valId = storedNode(val);
-          const dates = inlineDates(nameOf(graph, valId));
-          return (
-            (ISO_DATE_PREFIX.test(wanted) && dates.some((d) => dateMarkContains(wanted, d))) ||
-            nameString(graph, valId).trim().toLowerCase() === wanted
+      const wanted = match.value.trim();
+      return wanted === ""
+        ? tuples.length > 0
+        : tuples.some((tuple) =>
+            nonEmptyFieldValues(graph, tuple).some((val) => matchesFieldTextLiteral(graph, storedNode(val), wanted)),
           );
-        }),
-      );
     }
   }
 }

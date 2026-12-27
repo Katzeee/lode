@@ -18,7 +18,7 @@ import { childrenOf, definitionAt, isTupleAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { creation, personalView, real, sharedView } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { ANCHOR, dateMarkContains, inlineDates } from "../store/text.ts";
+import { ANCHOR, dateMarkContains, inlineDates, parseIsoDateMark } from "../store/text.ts";
 import { activeTags } from "../tags/templates.ts";
 
 const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}/;
@@ -90,27 +90,36 @@ export function matchesBareDateClause(graph: Graph, candidate: NodeId, clauseDat
   if (isPureInlineDateNode(graph, candidate)) {
     return false;
   }
-  const ownDates = inlineDates(nameOf(graph, candidate));
-  if (clauseDates.some((clauseDate) => ownDates.some((ownDate) => dateMarkContains(clauseDate, ownDate)))) {
+  const hasMatch = (dates: readonly string[]) =>
+    clauseDates.some((clauseDate) => dates.some((d) => dateMarkContains(clauseDate, d)));
+  if (hasMatch(inlineDates(nameOf(graph, candidate)))) {
     return true;
   }
-  for (const line of outlineLines(graph, candidate)) {
+  return outlineLines(graph, candidate).some((line) => {
     const entry = resolveAddress(graph, line.node);
-    if (!isTupleAt(graph, entry)) {
-      continue;
-    }
-    for (const val of nonEmptyFieldValues(graph, entry)) {
-      const valId = storedNode(val);
-      if (!isPureInlineDateNode(graph, valId)) {
-        continue;
-      }
-      const firstDate = inlineDates(nameOf(graph, valId))[0];
-      if (firstDate !== undefined && clauseDates.some((clauseDate) => dateMarkContains(clauseDate, firstDate))) {
-        return true;
-      }
+    return (
+      isTupleAt(graph, entry) &&
+      nonEmptyFieldValues(graph, entry).some((val) => {
+        const valId = storedNode(val);
+        return isPureInlineDateNode(graph, valId) && hasMatch(inlineDates(nameOf(graph, valId)).slice(0, 1));
+      })
+    );
+  });
+}
+
+/** Shared text and ISO-date-literal matcher used by both graph-stored search clauses and ad-hoc SearchClauseSpec. */
+export function matchesFieldTextLiteral(graph: Graph, candidateValueId: NodeId, rawLiteral: string): boolean {
+  const trimmed = rawLiteral.trim();
+  if (trimmed === "") {
+    return false;
+  }
+  if (parseIsoDateMark(trimmed) !== undefined) {
+    const candDates = inlineDates(nameOf(graph, candidateValueId));
+    if (candDates.some((d) => dateMarkContains(trimmed, d))) {
+      return true;
     }
   }
-  return false;
+  return nameString(graph, candidateValueId).trim().toLowerCase() === trimmed.toLowerCase();
 }
 
 /** Matches a user field predicate tuple (`DEFINED`, `NOT DEFINED`, `SET`, `NOT SET`, value reference, date, or text). */
@@ -163,7 +172,7 @@ export function matchesFieldTuple(
           return true;
         }
       }
-      return isOwnedLiteral && literalText !== "" && nameString(graph, candId).trim().toLowerCase() === literalText;
+      return isOwnedLiteral && literalText !== "" && matchesFieldTextLiteral(graph, candId, literalText);
     });
   });
 }
@@ -265,14 +274,9 @@ export function nodeLinksTo(graph: Graph, candidate: NodeId, target: NodeId): bo
 }
 
 export function nonEmptyFieldValues(graph: Graph, tuple: NodeAddress): NodeAddress[] {
-  const values: NodeAddress[] = [];
-  for (const child of childrenOf(graph, tuple)) {
-    const resolved = resolveAddress(graph, child.node);
-    if (storedNode(resolved) !== graph.system.emptyValue && !isEmptyByValueAt(graph, resolved)) {
-      values.push(resolved);
-    }
-  }
-  return values;
+  return childrenOf(graph, tuple)
+    .map((child) => resolveAddress(graph, child.node))
+    .filter((resolved) => storedNode(resolved) !== graph.system.emptyValue && !isEmptyByValueAt(graph, resolved));
 }
 
 function hasNonOutlineView(graph: Graph, node: NodeId): boolean {

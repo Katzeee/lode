@@ -1,7 +1,13 @@
 // Purpose: Configures field definitions, manages field option containers, and publishes local field definitions to Schema.
 
 import { readFieldConfig } from "../fields/reads.ts";
-import type { FieldConfigPatch } from "../fields/types.ts";
+import {
+  FIELD_AUTO_INITS,
+  FIELD_CARDINALITIES,
+  FIELD_DATA_TYPES,
+  FIELD_HIDE_RULES,
+  type FieldConfigPatch,
+} from "../fields/types.ts";
 import { writableName } from "../graph/content.ts";
 import {
   fieldOptionsContainerOf,
@@ -53,6 +59,18 @@ function canEditFieldDefinition(graph: Graph, address: NodeAddress): boolean {
 }
 
 function isValidFieldConfigPatch(graph: Graph, patch: FieldConfigPatch): boolean {
+  if (patch.dataType !== undefined && !(FIELD_DATA_TYPES as readonly string[]).includes(patch.dataType)) {
+    return false;
+  }
+  if (patch.cardinality !== undefined && !(FIELD_CARDINALITIES as readonly string[]).includes(patch.cardinality)) {
+    return false;
+  }
+  if (patch.hideField !== undefined && !(FIELD_HIDE_RULES as readonly string[]).includes(patch.hideField)) {
+    return false;
+  }
+  if (patch.autoInit !== undefined && !(FIELD_AUTO_INITS as readonly string[]).includes(patch.autoInit)) {
+    return false;
+  }
   if (patch.sourceSupertag !== undefined && patch.sourceSupertag !== null) {
     if (
       !graph.store.has(patch.sourceSupertag) ||

@@ -1,4 +1,4 @@
-// Purpose: Declares App API operation metadata for Supertag, Extends, template/optional field, done-mapping, and tab methods.
+// Purpose: Declares raw App API operation metadata for Supertag, Extends, field attachment, done-mapping, and tab methods.
 
 import {
   APP_FIELD_AUTO_INITS,
@@ -7,7 +7,7 @@ import {
   APP_FIELD_HIDE_RULES,
   APP_VIEW_TYPES,
 } from "./contract-types.ts";
-import type { AppOperationSpec } from "./registry.ts";
+import type { RawAppOperationSpec } from "./registry.ts";
 
 export const FIELD_CONFIG_SCHEMA = {
   type: "object",
@@ -26,7 +26,6 @@ export const FIELD_CONFIG_SCHEMA = {
 
 export const APP_TAG_OPERATIONS = {
   "tag.list": {
-    method: "tag.list",
     mutating: false,
     streamKey: "tags",
     mcpName: "lode_tag_list",
@@ -34,7 +33,6 @@ export const APP_TAG_OPERATIONS = {
     paramsSchema: { type: "object", properties: {} },
   },
   "tag.show": {
-    method: "tag.show",
     mutating: false,
     mcpName: "lode_tag_show",
     description:
@@ -42,7 +40,6 @@ export const APP_TAG_OPERATIONS = {
     paramsSchema: { type: "object", properties: { tag: { type: "string" } }, required: ["tag"] },
   },
   "tag.create": {
-    method: "tag.create",
     mutating: true,
     mcpName: "lode_tag_create",
     description: "Create a standalone supertag in Schema with optional Extends parents and default checkbox.",
@@ -57,7 +54,6 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.extends.add": {
-    method: "tag.extends.add",
     mutating: true,
     mcpName: "lode_tag_extends_add",
     description: "Add a parent supertag to a supertag's Extends list.",
@@ -68,7 +64,6 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.extends.remove": {
-    method: "tag.extends.remove",
     mutating: true,
     mcpName: "lode_tag_extends_remove",
     description: "Remove a parent supertag from a supertag's Extends list.",
@@ -79,7 +74,6 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.field.add": {
-    method: "tag.field.add",
     mutating: true,
     mcpName: "lode_tag_field_add",
     description: "Attach an existing field or create a new field on a supertag's template or optional fields.",
@@ -98,7 +92,6 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.field.remove": {
-    method: "tag.field.remove",
     mutating: true,
     mcpName: "lode_tag_field_remove",
     description: "Remove a template field or optional field from a supertag.",
@@ -109,7 +102,6 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.field.move": {
-    method: "tag.field.move",
     mutating: true,
     mcpName: "lode_tag_field_move",
     description: "Move an own supertag field between template fields and optional fields.",
@@ -124,7 +116,6 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.doneMapping.set": {
-    method: "tag.doneMapping.set",
     mutating: true,
     mcpName: "lode_tag_done_mapping_set",
     description: "Configure checked and unchecked done-state field mappings on a supertag.",
@@ -139,21 +130,18 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.doneMapping.clear": {
-    method: "tag.doneMapping.clear",
     mutating: true,
     mcpName: "lode_tag_done_mapping_clear",
     description: "Clear done-state field mappings on a supertag.",
     paramsSchema: { type: "object", properties: { tag: { type: "string" } }, required: ["tag"] },
   },
   "tag.tab.list": {
-    method: "tag.tab.list",
     mutating: false,
     mcpName: "lode_tag_tab_list",
     description: "List homepage tabs configured on a supertag.",
     paramsSchema: { type: "object", properties: { tag: { type: "string" } }, required: ["tag"] },
   },
   "tag.tab.add": {
-    method: "tag.tab.add",
     mutating: true,
     mcpName: "lode_tag_tab_add",
     description: "Add a search, note, or reference tab to a supertag's homepage.",
@@ -171,7 +159,6 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.tab.remove": {
-    method: "tag.tab.remove",
     mutating: true,
     mcpName: "lode_tag_tab_remove",
     description: "Remove a tab from a supertag's homepage.",
@@ -182,7 +169,6 @@ export const APP_TAG_OPERATIONS = {
     },
   },
   "tag.tab.reorder": {
-    method: "tag.tab.reorder",
     mutating: true,
     mcpName: "lode_tag_tab_reorder",
     description: "Move a homepage tab to a new zero-based position on a supertag.",
@@ -196,4 +182,4 @@ export const APP_TAG_OPERATIONS = {
       required: ["tag", "tab", "position"],
     },
   },
-} as const satisfies Record<string, AppOperationSpec>;
+} as const satisfies Record<string, RawAppOperationSpec>;

@@ -1,7 +1,14 @@
 // Purpose: Exposes Lode workspace operations over MCP JSON-RPC 2.0 stdio auto-derived from the App operation registry.
 
 import { createInterface } from "node:readline";
-import { APP_OPERATIONS, LodeAppError, LodeClient, type AppMethod, type AppOperationSpec } from "@lode/client";
+import {
+  APP_METHODS,
+  getAppOperation,
+  LodeAppError,
+  LodeClient,
+  type AppMethod,
+  type AppOperationSpec,
+} from "@lode/client";
 
 export type McpServerOptions = Readonly<{
   profile?: string;
@@ -33,7 +40,7 @@ export const MCP_TOOLS: readonly McpToolSpec[] = [
     description: "List mounted Lode workspaces in the active profile.",
     inputSchema: { type: "object", properties: {} },
   },
-  ...Object.values(APP_OPERATIONS)
+  ...APP_METHODS.map((method) => getAppOperation(method))
     .filter((op): op is AppOperationSpec & { mcpName: string } => op.mcpName !== undefined)
     .map((op) => ({
       name: op.mcpName,

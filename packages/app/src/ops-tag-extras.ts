@@ -13,13 +13,22 @@ import {
   type SearchClauseSpec,
   type Workspace,
 } from "@lode/core";
-import { LodeAppError, type DoneMappingRuleInput } from "./contract.ts";
+import { APP_VIEW_TYPES, LodeAppError, type DoneMappingRuleInput } from "./contract.ts";
 import { readOp, writeOp } from "./op-types.ts";
 import { compileQueryClauses } from "./ops-query.ts";
 import { plainName } from "./reads.ts";
-import { resolveFieldOptionRef, resolveFieldTarget, resolveSupertagTarget, resolveTagTabId } from "./resolve.ts";
+import {
+  assertEnumValue,
+  resolveFieldOptionRef,
+  resolveFieldTarget,
+  resolveSupertagTarget,
+  resolveTagTabId,
+} from "./resolve.ts";
 import { listTagTabsUseCase, readTagDetail, readTagTabs } from "./schema-reads.ts";
 import { resolveReadTarget } from "./target.ts";
+
+const TAB_KINDS = ["search", "note", "reference"] as const;
+const DONE_MAPPING_ACTIONS = ["setValues", "clear"] as const;
 
 function resolveDoneMappingRules(
   workspace: Workspace,
@@ -31,11 +40,14 @@ function resolveDoneMappingRules(
   }
   const tagName = plainName(workspace.readNodeHeader(tagId).name);
   return rules.map((rule): DoneMappingRule => {
+    const action = assertEnumValue(DONE_MAPPING_ACTIONS, rule.action, "done mapping action");
     const fieldId = resolveFieldTarget(workspace, rule.field, tagName || tagId);
-    if (rule.action === "clear") {
+    if (action === "clear") {
       return { field: fieldId, action: "clear" };
     }
-    const values = rule.values.map((rawVal) => resolveFieldOptionRef(workspace, fieldId, rawVal, { mode: "strict" })!);
+    const values = (rule as Extract<DoneMappingRuleInput, { action: "setValues" }>).values.map((rawVal) =>
+      resolveFieldOptionRef(workspace, fieldId, rawVal, { mode: "strict" })!,
+    );
     return { field: fieldId, action: "setValues", values };
   });
 }
@@ -80,10 +92,14 @@ export const TAG_EXTRA_OPS = {
 
   "tag.tab.add": writeOp<"tag.tab.add", { tagId: NodeId; targetId?: NodeId; compiledClauses?: SearchClauseSpec[] }>(
     ({ workspace, now }, params) => {
+      const kind = assertEnumValue(TAB_KINDS, params.kind, "tab kind");
+      if (params.viewType !== undefined) {
+        assertEnumValue(APP_VIEW_TYPES, params.viewType, "viewType");
+      }
       const tagId = resolveSupertagTarget(workspace, params.tag);
       let targetId: NodeId | undefined;
       let compiledClauses: SearchClauseSpec[] | undefined;
-      if (params.kind === "reference") {
+      if (kind === "reference") {
         if (params.target === undefined || params.target.trim() === "") {
           throw new LodeAppError("INVALID_INPUT", "Reference tab requires target");
         }
@@ -92,7 +108,7 @@ export const TAG_EXTRA_OPS = {
         compiledClauses = compileQueryClauses(workspace, params.clauses, now);
       }
       return {
-        preview: { wouldApply: true, target: tagId, summary: `Would add ${params.kind} tab to supertag ${tagId}.` },
+        preview: { wouldApply: true, target: tagId, summary: `Would add ${kind} tab to supertag ${tagId}.` },
         plan: { tagId, targetId, compiledClauses },
       };
     },

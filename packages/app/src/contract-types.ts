@@ -25,31 +25,93 @@ export type {
   ViewType,
 };
 
-export const APP_FIELD_DATA_TYPES = [
-  "plain",
-  "options",
-  "instance",
-  "checkbox",
-  "date",
-  "number",
-  "integer",
-  "url",
-  "email",
-] as const;
+const FIELD_DATA_TYPE_TABLE = {
+  plain: true,
+  options: true,
+  instance: true,
+  checkbox: true,
+  date: true,
+  number: true,
+  integer: true,
+  url: true,
+  email: true,
+} as const satisfies Record<FieldDataType, true>;
 
-export const APP_FIELD_CARDINALITIES = ["single", "list"] as const;
-export const APP_FIELD_HIDE_RULES = ["never", "when-empty", "when-not-empty", "when-default", "always"] as const;
-export const APP_FIELD_AUTO_INITS = ["none", "current-date", "ancestor-day-date"] as const;
-export const APP_VIEW_TYPES = ["outline", "table", "cards", "calendar", "tabs"] as const;
+const FIELD_CARDINALITY_TABLE = {
+  single: true,
+  list: true,
+} as const satisfies Record<FieldCardinality, true>;
 
-type ExactUnion<A, B> = [Exclude<A, B>, Exclude<B, A>] extends [never, never] ? true : never;
-export type AppEnumAlignmentCheck = [
-  ExactUnion<FieldDataType, (typeof APP_FIELD_DATA_TYPES)[number]>,
-  ExactUnion<FieldCardinality, (typeof APP_FIELD_CARDINALITIES)[number]>,
-  ExactUnion<FieldHideRule, (typeof APP_FIELD_HIDE_RULES)[number]>,
-  ExactUnion<FieldAutoInit, (typeof APP_FIELD_AUTO_INITS)[number]>,
-  ExactUnion<ViewType, (typeof APP_VIEW_TYPES)[number]>,
+const FIELD_HIDE_RULE_TABLE = {
+  never: true,
+  "when-empty": true,
+  "when-not-empty": true,
+  "when-default": true,
+  always: true,
+} as const satisfies Record<FieldHideRule, true>;
+
+const FIELD_AUTO_INIT_TABLE = {
+  none: true,
+  "current-date": true,
+  "ancestor-day-date": true,
+} as const satisfies Record<FieldAutoInit, true>;
+
+const VIEW_TYPE_TABLE = {
+  outline: true,
+  table: true,
+  cards: true,
+  calendar: true,
+  tabs: true,
+} as const satisfies Record<ViewType, true>;
+
+// Excess-key guards: fail tsc if any table adds a key outside Core's union, while `satisfies` fails on missing keys.
+const _assertExactDataTypes: Record<keyof typeof FIELD_DATA_TYPE_TABLE, FieldDataType> = {
+  plain: "plain",
+  options: "options",
+  instance: "instance",
+  checkbox: "checkbox",
+  date: "date",
+  number: "number",
+  integer: "integer",
+  url: "url",
+  email: "email",
+};
+const _assertExactCardinalities: Record<keyof typeof FIELD_CARDINALITY_TABLE, FieldCardinality> = {
+  single: "single",
+  list: "list",
+};
+const _assertExactHideRules: Record<keyof typeof FIELD_HIDE_RULE_TABLE, FieldHideRule> = {
+  never: "never",
+  "when-empty": "when-empty",
+  "when-not-empty": "when-not-empty",
+  "when-default": "when-default",
+  always: "always",
+};
+const _assertExactAutoInits: Record<keyof typeof FIELD_AUTO_INIT_TABLE, FieldAutoInit> = {
+  none: "none",
+  "current-date": "current-date",
+  "ancestor-day-date": "ancestor-day-date",
+};
+const _assertExactViewTypes: Record<keyof typeof VIEW_TYPE_TABLE, ViewType> = {
+  outline: "outline",
+  table: "table",
+  cards: "cards",
+  calendar: "calendar",
+  tabs: "tabs",
+};
+void [
+  _assertExactDataTypes,
+  _assertExactCardinalities,
+  _assertExactHideRules,
+  _assertExactAutoInits,
+  _assertExactViewTypes,
 ];
+
+export const APP_FIELD_DATA_TYPES = Object.keys(FIELD_DATA_TYPE_TABLE) as readonly FieldDataType[];
+export const APP_FIELD_CARDINALITIES = Object.keys(FIELD_CARDINALITY_TABLE) as readonly FieldCardinality[];
+export const APP_FIELD_HIDE_RULES = Object.keys(FIELD_HIDE_RULE_TABLE) as readonly FieldHideRule[];
+export const APP_FIELD_AUTO_INITS = Object.keys(FIELD_AUTO_INIT_TABLE) as readonly FieldAutoInit[];
+export const APP_VIEW_TYPES = Object.keys(VIEW_TYPE_TABLE) as readonly ViewType[];
 
 export type TagRef = Readonly<{ id: NodeId; name: string }>;
 

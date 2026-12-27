@@ -1,13 +1,21 @@
 // Purpose: Dispatches both real App API execution and read-only dry-run previews from one exhaustive plan+commit map.
 
 import type { CommandOrigin, Workspace } from "@lode/core";
-import { getAppOperation, LodeAppError, type AppMethod, type AppMethodMap, type DryRunResult } from "./contract.ts";
-import type { AppExecContext, AppPlanContext, CompiledAppOp } from "./op-types.ts";
+import {
+  getAppOperation,
+  LodeAppError,
+  type APP_OPERATIONS,
+  type AppMethod,
+  type AppMethodMap,
+  type DryRunResult,
+} from "./contract.ts";
+import type { AppExecContext, AppPlanContext, CompiledAppOp, CompiledReadOp, CompiledWriteOp } from "./op-types.ts";
 import { FIELD_OPS } from "./ops-fields.ts";
 import { JOURNAL_IMPORT_HISTORY_OPS } from "./ops-journal-import.ts";
 import { OUTLINE_OPS } from "./ops-outline.ts";
 import { QUERY_OPS } from "./ops-query.ts";
 import { TAG_EXTRA_OPS } from "./ops-tag-extras.ts";
+import { TAG_FIELD_OPS } from "./ops-tag-fields.ts";
 import { TAG_OPS } from "./ops-tags.ts";
 import type { QueryPort } from "./ports.ts";
 
@@ -18,12 +26,16 @@ export type ExecuteAppOptions = Readonly<{
 
 export type DryRunAppOptions = ExecuteAppOptions;
 
-type AppOpMap = { [M in AppMethod]: CompiledAppOp<M> };
+// Cross-checks every registry entry's `mutating` flag against its readOp/writeOp implementation at compile time.
+type AppOpMap = {
+  [M in AppMethod]: (typeof APP_OPERATIONS)[M]["mutating"] extends true ? CompiledWriteOp<M> : CompiledReadOp<M>;
+};
 
 const APP_OPS: AppOpMap = {
   ...OUTLINE_OPS,
   ...JOURNAL_IMPORT_HISTORY_OPS,
   ...TAG_OPS,
+  ...TAG_FIELD_OPS,
   ...TAG_EXTRA_OPS,
   ...FIELD_OPS,
   ...QUERY_OPS,

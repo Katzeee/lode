@@ -11,6 +11,7 @@ import {
   addTag,
   appendTextFieldValue,
   becomeTuple,
+  clearFieldOnHost,
   clearFieldValues,
   configureField,
   convertToSearch,
@@ -20,6 +21,7 @@ import {
   createOptionalField,
   createSupertag,
   createTuple,
+  createTupleWithField,
   createWithText,
   deleteFromOwner,
   deleteOccurrence,
@@ -34,18 +36,21 @@ import {
   removeFieldOption,
   removeFieldOptionSource,
   removeOptionalField,
+  removeSupertagField,
   removeTag,
   replaceFieldValue,
   replaceTextFieldValue,
   setDateValue,
   setDone,
   setDoneStateMapping,
+  setFieldValues,
   setShowCheckbox,
   setTupleVertical,
   setViewColumns,
   setViewType,
   toggleCheckboxField,
   Workspace,
+  type FieldDataType,
   type NodeId,
 } from "../index.ts";
 import { removeTemplate } from "../operations/tags.ts";
@@ -1345,4 +1350,78 @@ test("createFieldDefinition, removeFieldOption/Source, ensureFieldTuple, and tex
   equal(w.isFieldValueEmpty(noteTuple), true);
   // Zero duplicate tuples on item.
   equal(w.readChildStructure(item).filter((c) => c.isTuple).length, 2);
+
+  // Runtime enum validation rejects invalid field config values with zero writes.
+  const verBeforeBadEnum = w.version();
+  equal(w.execute(createFieldDefinition, "InvalidEnum", { dataType: "bogus" as FieldDataType }), undefined);
+  equal(w.execute(configureField, statusField, { dataType: "bogus" as FieldDataType }), false);
+  deepStrictEqual(w.version(), verBeforeBadEnum);
+
+  // setFieldValues atomically replaces multi-value lists without leaking stale elements.
+  const tagsField = w.execute(createFieldDefinition, "Tags", { dataType: "options", cardinality: "list" })!;
+  const aOpt = w.execute(addFieldOption, tagsField, "A")!;
+  const bOpt = w.execute(addFieldOption, tagsField, "B")!;
+  const cOpt = w.execute(addFieldOption, tagsField, "C")!;
+  const dOpt = w.execute(addFieldOption, tagsField, "D")!;
+  const tagsTuple = w.execute(ensureFieldTuple, item, { id: tagsField })!;
+  ok(
+    w.execute(setFieldValues, tagsTuple, [
+      { kind: "ref", id: aOpt },
+      { kind: "ref", id: bOpt },
+    ]),
+  );
+  deepStrictEqual(
+    w.readChildStructure(tagsTuple).map((c) => c.node),
+    [aOpt, bOpt],
+  );
+  ok(
+    w.execute(setFieldValues, tagsTuple, [
+      { kind: "ref", id: cOpt },
+      { kind: "ref", id: dOpt },
+    ]),
+  );
+  deepStrictEqual(
+    w.readChildStructure(tagsTuple).map((c) => c.node),
+    [cOpt, dOpt],
+  );
+  ok(w.execute(setFieldValues, tagsTuple, [{ kind: "ref", id: aOpt }], { append: true }));
+  deepStrictEqual(
+    w.readChildStructure(tagsTuple).map((c) => c.node),
+    [cOpt, dOpt, aOpt],
+  );
+
+  // Clearing an already-empty projected template tuple returns false without materializing it.
+  const emptyTag = w.execute(createSupertag, "EmptyProj");
+  const emptyField = w.execute(createFieldDefinition, "Blank", { dataType: "plain" })!;
+  ok(w.execute(createTuple, emptyTag, { id: emptyField }));
+  const projHost = named(w, "ProjHost");
+  ok(w.execute(addTag, [projHost], emptyTag));
+  const verBeforeClear = w.version();
+  equal(w.execute(clearFieldOnHost, projHost, emptyField), false);
+  deepStrictEqual(w.version(), verBeforeClear);
+  ok(isProjected(w.readChildStructure(projHost)[0]!.node));
+
+  // removeSupertagField unlists referenced template tuples without trashing originals, and preserves in-use local definitions.
+  const origHost = named(w, "OrigHost");
+  const origTuple = w.execute(createTupleWithField, origHost, { name: "SharedTuple" }, "keep")!;
+  const refTag = w.execute(createSupertag, "RefTag");
+  ok(w.execute(insertReference, { workspace: w.id, node: origTuple.tuple }, { kind: "insert", parent: refTag }));
+  ok(w.execute(removeSupertagField, refTag, origTuple.field));
+  equal(w.canNavigateTo(origTuple.tuple), true);
+  equal(
+    w.readChildStructure(origHost).some((c) => c.node === origTuple.tuple),
+    true,
+  );
+
+  const localTag = w.execute(createSupertag, "LocalTag");
+  const localTuple = w.execute(createTupleWithField, localTag, { name: "LocalOnly" }, "init")!;
+  const localInst = named(w, "LocalInst");
+  ok(w.execute(addTag, [localInst], localTag));
+  const instTuple = w.execute(ensureFieldTuple, localInst, { id: localTuple.field })!;
+  ok(w.execute(replaceTextFieldValue, instTuple, "v1", "plain"));
+  ok(w.execute(removeSupertagField, localTag, localTuple.field));
+  // Definition was rescued to Schema so existing instance remains editable without FORBIDDEN.
+  equal(w.canNavigateTo(localTuple.field), true);
+  ok(w.execute(replaceTextFieldValue, instTuple, "v2", "plain"));
+  equal(w.formatFieldValue(instTuple), "v2");
 });

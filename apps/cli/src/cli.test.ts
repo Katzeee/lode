@@ -10,6 +10,7 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { LodeClient } from "@lode/client";
+import { boolFlag, parseCliArgs, stringFlag } from "./args.ts";
 import { runCli } from "./cli.ts";
 import { runMcpServer } from "./mcp.ts";
 
@@ -110,6 +111,22 @@ test("subcommand-level --help and flag validation render targeted usage at every
 
   const badView = await runHelp(["query", "create", "BadView", "--view", "list", "--json"]);
   strictEqual(badView.code, 2);
+
+  // Value-taking flags must not swallow following flag tokens (--help, --dry-run) or bypass validation.
+  const typeSwallowHelp = await runHelp(["field", "create", "Bad", "--type", "--help", "--json"]);
+  strictEqual(typeSwallowHelp.code, 2);
+  strictEqual((JSON.parse(typeSwallowHelp.stdout) as { error: { code: string } }).error.code, "INVALID_INPUT");
+
+  const textSwallowDryRun = await runHelp(["edit", "some-id", "--text", "--dry-run", "--json"]);
+  strictEqual(textSwallowDryRun.code, 2);
+  strictEqual((JSON.parse(textSwallowDryRun.stdout) as { error: { code: string } }).error.code, "INVALID_INPUT");
+
+  // Inline `=` syntax still allows values beginning with `--`, and negative numbers work normally.
+  const inlineVal = parseCliArgs(["edit", "some-id", "--text=--dry-run", "--dry-run"]);
+  strictEqual(stringFlag(inlineVal, "text"), "--dry-run");
+  strictEqual(boolFlag(inlineVal, "dry-run"), true);
+  const negNum = parseCliArgs(["field", "config", "Score", "--min", "-5"]);
+  strictEqual(stringFlag(negNum, "min"), "-5");
 });
 
 test(

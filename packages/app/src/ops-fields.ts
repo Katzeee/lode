@@ -3,7 +3,7 @@
 import {
   addFieldOption,
   addFieldOptionSource,
-  clearFieldValues,
+  clearFieldOnHost,
   configureField,
   createFieldDefinition,
   makeFieldDiscoverable,
@@ -11,7 +11,6 @@ import {
   removeFieldOptionSource,
   storedNode,
   type FieldConfigPatch,
-  type NodeAddress,
   type NodeId,
 } from "@lode/core";
 import { LodeAppError } from "./contract.ts";
@@ -37,25 +36,35 @@ export const FIELD_OPS = {
     listFieldOptionsUseCase(workspace, params),
   ),
 
-  "field.create": writeOp<"field.create", { name: string; configPatch: FieldConfigPatch | undefined }>(
+  "field.create": writeOp<
+    "field.create",
+    { name: string; configPatch: FieldConfigPatch | undefined; options: readonly string[] }
+  >(
     ({ workspace }, params) => {
       const name = params.name.trim();
       if (name === "") {
         throw new LodeAppError("INVALID_INPUT", "Field name must not be empty");
       }
+      const options = (params.options ?? []).map((opt) => {
+        const trimmed = opt.trim();
+        if (trimmed === "") {
+          throw new LodeAppError("INVALID_INPUT", "Option name must not be empty");
+        }
+        return trimmed;
+      });
       const configPatch = params.config !== undefined ? resolveFieldConfigPatch(workspace, params.config) : undefined;
       return {
         preview: { wouldApply: true, summary: `Would create published field "${name}" in Schema.` },
-        plan: { name, configPatch },
+        plan: { name, configPatch, options },
       };
     },
-    ({ workspace, origin }, { name, configPatch }, params) => {
+    ({ workspace, origin }, { name, configPatch, options }) => {
       const fieldId = workspace.executeWithOrigin(origin, (scope) => {
         const id = createFieldDefinition(scope, name, configPatch);
         if (id === undefined) {
           throw new LodeAppError("FORBIDDEN", `Could not create field "${name}"`);
         }
-        for (const opt of params.options ?? []) {
+        for (const opt of options) {
           addFieldOption(scope, id, opt);
         }
         return id;
@@ -79,27 +88,34 @@ export const FIELD_OPS = {
     },
   ),
 
-  "field.option.add": writeOp<"field.option.add", { fieldId: NodeId }>(
+  "field.option.add": writeOp<"field.option.add", { fieldId: NodeId; names: readonly string[] }>(
     ({ workspace }, params) => {
       if (params.names.length === 0) {
         throw new LodeAppError("INVALID_INPUT", "At least one option name is required");
       }
+      const names = params.names.map((rawName) => {
+        const trimmed = rawName.trim();
+        if (trimmed === "") {
+          throw new LodeAppError("INVALID_INPUT", "Option name must not be empty");
+        }
+        return trimmed;
+      });
       const fieldId = resolveFieldTarget(workspace, params.field, params.on);
       return {
         preview: {
           wouldApply: true,
           target: fieldId,
-          summary: `Would add ${params.names.length} option(s) to field ${fieldId}.`,
+          summary: `Would add ${names.length} option(s) to field ${fieldId}.`,
         },
-        plan: { fieldId },
+        plan: { fieldId, names },
       };
     },
-    ({ workspace, origin }, { fieldId }, params) => {
+    ({ workspace, origin }, { fieldId, names }) => {
       const createdIds = workspace.executeWithOrigin(origin, (scope) =>
-        params.names.map((rawName) => {
-          const id = addFieldOption(scope, fieldId, rawName.trim());
+        names.map((optName) => {
+          const id = addFieldOption(scope, fieldId, optName);
           if (id === undefined) {
-            throw new LodeAppError("FORBIDDEN", `Could not add option "${rawName}" to field ${fieldId}`);
+            throw new LodeAppError("FORBIDDEN", `Could not add option "${optName}" to field ${fieldId}`);
           }
           return id;
         }),
@@ -199,7 +215,7 @@ export const FIELD_OPS = {
       const targetId = resolveReadTarget(workspace, params.target, now);
       const catalog = readPublishedCatalog(workspace);
       const hostScope = readHostFieldScope(workspace, catalog, targetId);
-      const writePlan = planFieldWrite(catalog, hostScope, params.field, params.values, {
+      const writePlan = planFieldWrite(workspace, catalog, hostScope, params.field, params.values, {
         allowCreate: params.create === true,
         append: params.append === true,
       });
@@ -224,7 +240,7 @@ export const FIELD_OPS = {
     },
   ),
 
-  "field.clear": writeOp<"field.clear", { targetId: NodeId; fieldId: NodeId; tupleAddress: NodeAddress | undefined }>(
+  "field.clear": writeOp<"field.clear", { targetId: NodeId; fieldId: NodeId }>(
     ({ workspace, now }, params) => {
       const targetId = resolveReadTarget(workspace, params.target, now);
       const catalog = readPublishedCatalog(workspace);
@@ -235,18 +251,15 @@ export const FIELD_OPS = {
         .find((child) => child.isTuple && child.definition !== undefined && storedNode(child.definition) === entry.id);
       return {
         preview: {
-          wouldApply: tuple !== undefined,
+          wouldApply: tuple !== undefined && !workspace.isFieldValueEmpty(tuple.node),
           target: targetId,
           summary: `Would clear field "${entry.name}" (${entry.id}) on ${targetId}.`,
         },
-        plan: { targetId, fieldId: entry.id, tupleAddress: tuple?.node },
+        plan: { targetId, fieldId: entry.id },
       };
     },
-    ({ workspace, origin }, { targetId, fieldId, tupleAddress }) => {
-      const cleared =
-        tupleAddress !== undefined
-          ? workspace.executeWithOrigin(origin, (scope) => clearFieldValues(scope, tupleAddress))
-          : false;
+    ({ workspace, origin }, { targetId, fieldId }) => {
+      const cleared = workspace.executeWithOrigin(origin, (scope) => clearFieldOnHost(scope, targetId, fieldId));
       return { node: readNodeSummary(workspace, targetId), fieldId, cleared };
     },
   ),

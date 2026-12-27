@@ -12,11 +12,11 @@ import {
   type SearchTargetSpec,
   type Workspace,
 } from "@lode/core";
-import { LodeAppError, type QueryClauseInput } from "./contract.ts";
+import { APP_VIEW_TYPES, LodeAppError, type QueryClauseInput } from "./contract.ts";
 import { readOp, writeOp } from "./op-types.ts";
 import { formatParentPlan, validatePosition } from "./ops-outline.ts";
 import { normalizeLimit, parseOffsetCursor, readNodeSummary } from "./reads.ts";
-import { resolveFieldOptionRef, resolveFieldTarget, resolveSupertagTarget } from "./resolve.ts";
+import { assertEnumValue, resolveFieldOptionRef, resolveFieldTarget, resolveSupertagTarget } from "./resolve.ts";
 import { planWriteParent, resolvePlannedParent, resolveReadTarget, type ParentPlan } from "./target.ts";
 
 function resolveSearchTarget(workspace: Workspace, raw: string, now?: Date): SearchTargetSpec {
@@ -79,6 +79,11 @@ export function compileQueryClauses(
         return { type: "or", clauses: compileQueryClauses(workspace, clause.clauses, now) };
       case "not":
         return { type: "not", clause: compileQueryClauses(workspace, [clause.clause], now)[0]! };
+      default:
+        throw new LodeAppError(
+          "INVALID_INPUT",
+          `Unknown query clause type "${String((clause as { type?: unknown }).type)}"`,
+        );
     }
   });
 }
@@ -128,6 +133,9 @@ export const QUERY_OPS = {
       const name = params.name.trim();
       if (name === "") {
         throw new LodeAppError("INVALID_INPUT", "Live search name must not be empty");
+      }
+      if (params.viewType !== undefined) {
+        assertEnumValue(APP_VIEW_TYPES, params.viewType, "viewType");
       }
       validatePosition(params.position);
       const parentPlan = planWriteParent(workspace, params.to ?? "home", now);

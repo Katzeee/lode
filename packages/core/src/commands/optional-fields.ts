@@ -59,32 +59,16 @@ function supertagForOptionalWrite(writer: Writer, address: NodeAddress): NodeId 
     : undefined;
 }
 
-function findOwnTemplateTuple(graph: Graph, tag: NodeId, fieldOrTuple: NodeId): NodeId | undefined {
-  for (const child of listedNodes(graph, tag)) {
-    if (!isPresent(graph, child) || isInTrash(graph, child) || !isTupleType(graph, child)) {
-      continue;
-    }
-    if (child === fieldOrTuple || tupleDefinitionRead(graph, child) === fieldOrTuple) {
-      return child;
-    }
-  }
-  return undefined;
-}
-
-function findOwnOptionalTuple(graph: Graph, tag: NodeId, fieldOrTuple: NodeId): NodeId | undefined {
-  const container = optionalFieldsContainerOf(graph, tag);
-  if (container === undefined) {
-    return undefined;
-  }
-  for (const child of listedNodes(graph, container)) {
-    if (!isPresent(graph, child) || isInTrash(graph, child) || !isTupleType(graph, child)) {
-      continue;
-    }
-    if (child === fieldOrTuple || tupleDefinitionRead(graph, child) === fieldOrTuple) {
-      return child;
-    }
-  }
-  return undefined;
+function findOwnTupleIn(graph: Graph, container: NodeId | undefined, fieldOrTuple: NodeId): NodeId | undefined {
+  return container === undefined
+    ? undefined
+    : listedNodes(graph, container).find(
+        (child) =>
+          isPresent(graph, child) &&
+          !isInTrash(graph, child) &&
+          isTupleType(graph, child) &&
+          (child === fieldOrTuple || tupleDefinitionRead(graph, child) === fieldOrTuple),
+      );
 }
 
 /** Adds an existing field definition as an optional field on `supertag`, returning the created tuple id. */
@@ -151,6 +135,26 @@ export function createOptionalField(
   return { tuple, field };
 }
 
+function preserveOwnedFieldIfUsed(
+  writer: Writer,
+  field: NodeId | undefined,
+  excludedTuples: ReadonlySet<NodeId>,
+): void {
+  const { graph } = writer;
+  if (field === undefined) {
+    return;
+  }
+  const fieldOwner = ownerOf(graph, field);
+  if (
+    fieldOwner !== undefined &&
+    excludedTuples.has(fieldOwner) &&
+    isFieldUsedElsewhere(graph, field, excludedTuples)
+  ) {
+    setOwner(writer, field, graph.system.schema);
+    listUnder(writer, field, graph.system.schema);
+  }
+}
+
 /**
  * Removes an optional field from `supertag`. If the field definition was owned by the optional
  * tuple and is still referenced elsewhere, preserves it in Schema before trashing the tuple.
@@ -162,7 +166,7 @@ export function removeOptionalField(writer: Writer, supertag: NodeAddress, field
     return false;
   }
   const container = optionalFieldsContainerOf(graph, resolved);
-  const matched = findOwnOptionalTuple(graph, resolved, fieldOrTuple);
+  const matched = findOwnTupleIn(graph, container, fieldOrTuple);
   if (container === undefined || matched === undefined) {
     return false;
   }
@@ -179,21 +183,35 @@ export function removeOptionalField(writer: Writer, supertag: NodeAddress, field
             isTupleType(graph, child) &&
             tupleDefinitionRead(graph, child) === matchedField,
         );
-  const targetSet = new Set(targets);
-  const fieldOwner = matchedField === undefined ? undefined : ownerOf(graph, matchedField);
-  if (
-    matchedField !== undefined &&
-    fieldOwner !== undefined &&
-    targetSet.has(fieldOwner) &&
-    isFieldUsedElsewhere(graph, matchedField, targetSet)
-  ) {
-    setOwner(writer, matchedField, graph.system.schema);
-    listUnder(writer, matchedField, graph.system.schema);
-  }
+  preserveOwnedFieldIfUsed(writer, matchedField, new Set(targets));
   for (const tuple of targets) {
     deleteMe(writer, tuple, container);
   }
   return targets.every((tuple) => !listedNodes(graph, container).includes(tuple));
+}
+
+/**
+ * Removes an optional or template field occurrence from `supertag`. Referenced tuples are only
+ * unlisted from `supertag` without trashing their original; owned tuples preserve any in-use local
+ * field definition in `Schema` before moving the tuple to Trash.
+ */
+export function removeSupertagField(writer: Writer, supertag: NodeAddress, fieldOrTuple: NodeId): boolean {
+  if (removeOptionalField(writer, supertag, fieldOrTuple)) {
+    return true;
+  }
+  const { graph } = writer;
+  const resolved = resolveAddress(graph, supertag);
+  if (isProjected(resolved) || !canEditSupertagOptionalFields(graph, resolved)) {
+    return false;
+  }
+  const tuple = findOwnTupleIn(graph, resolved, fieldOrTuple);
+  if (tuple === undefined) {
+    return false;
+  }
+  const matchedField = tupleDefinitionRead(graph, tuple);
+  preserveOwnedFieldIfUsed(writer, matchedField, new Set([tuple]));
+  deleteMe(writer, tuple, resolved);
+  return !listedNodes(graph, resolved).includes(tuple);
 }
 
 /** Moves an own regular template field tuple from `supertag` into its optional-fields container, preserving defaults. */
@@ -203,7 +221,7 @@ export function moveFieldToOptional(writer: Writer, supertag: NodeAddress, field
   if (isProjected(resolved) || !canEditSupertagOptionalFields(graph, resolved)) {
     return false;
   }
-  const tuple = findOwnTemplateTuple(graph, resolved, fieldOrTuple);
+  const tuple = findOwnTupleIn(graph, resolved, fieldOrTuple);
   const field = tuple === undefined ? undefined : tupleDefinitionRead(graph, tuple);
   if (tuple === undefined || field === undefined) {
     return false;
@@ -223,12 +241,12 @@ export function promoteOptionalFieldToTemplate(writer: Writer, supertag: NodeAdd
     return false;
   }
   const container = optionalFieldsContainerOf(graph, resolved);
-  const tuple = findOwnOptionalTuple(graph, resolved, fieldOrTuple);
+  const tuple = findOwnTupleIn(graph, container, fieldOrTuple);
   const field = tuple === undefined ? undefined : tupleDefinitionRead(graph, tuple);
   if (container === undefined || tuple === undefined || field === undefined) {
     return false;
   }
-  if (findOwnTemplateTuple(graph, resolved, field) !== undefined) {
+  if (findOwnTupleIn(graph, resolved, field) !== undefined) {
     return false;
   }
   const position = fieldZoneIndex(writer, resolved);

@@ -7,6 +7,7 @@ export type {
   InlineMentionResult,
   InlineMentionTarget,
 } from "./commands/inline-mention.ts";
+export type { FieldValueAtom } from "./commands/field-values.ts";
 export type { BecomeTupleField, CreatedTuple } from "./commands/tuples.ts";
 export type { AddSupertagSearchTabOptions } from "./commands/homepage.ts";
 export type { CreatedOptionalField } from "./commands/optional-fields.ts";

@@ -1,18 +1,16 @@
 // Purpose: Plans and applies text edits, tag applications, field config patches, and typed multi-value field writes.
 
 import {
-  addFieldValue,
   addTag,
-  appendTextFieldValue,
   createAndApplyTag,
   editText,
   ensureFieldTuple,
-  replaceFieldValue,
-  replaceTextFieldValue,
+  setFieldValues,
   storedNode,
   type CommandScope,
   type FieldCardinality,
   type FieldDataType,
+  type FieldValueAtom,
   type NodeAddress,
   type NodeId,
   type Workspace,
@@ -35,7 +33,6 @@ export type CatalogFieldEntry = Readonly<{
   name: string;
   dataType: FieldDataType;
   cardinality: FieldCardinality;
-  options: readonly { readonly id: NodeId; readonly name: string }[];
 }>;
 
 export type PublishedCatalog = Readonly<{
@@ -51,15 +48,10 @@ export type HostFieldScope = Readonly<{
   optionalFields: readonly CatalogFieldEntry[];
 }>;
 
-export type PlannedFieldAtom =
-  | Readonly<{ kind: "ref"; id: NodeId }>
-  | Readonly<{ kind: "date"; iso: string }>
-  | Readonly<{ kind: "text"; text: string }>;
-
 export type PlannedFieldWrite = Readonly<{
   target: { readonly id: NodeId } | { readonly name: string };
   fieldName: string;
-  atoms: readonly PlannedFieldAtom[];
+  atoms: readonly FieldValueAtom[];
   append: boolean;
 }>;
 
@@ -70,11 +62,17 @@ function readCatalogFieldEntry(workspace: Workspace, fieldId: NodeId): CatalogFi
     name: plainName(workspace.readNodeHeader(fieldId).name),
     dataType: config.dataType,
     cardinality: config.cardinality,
-    options: workspace.readFieldOptions(fieldId).map((optId) => ({
-      id: optId,
-      name: plainName(workspace.readNodeHeader(optId).name),
-    })),
   };
+}
+
+export function readFieldOptionItems(
+  workspace: Workspace,
+  fieldId: NodeId,
+): { readonly id: NodeId; readonly name: string }[] {
+  return workspace.readFieldOptions(fieldId).map((optId) => ({
+    id: optId,
+    name: plainName(workspace.readNodeHeader(optId).name),
+  }));
 }
 
 export function readPublishedCatalog(workspace: Workspace): PublishedCatalog {
@@ -141,7 +139,6 @@ export function readHostFieldScope(
 export function resolveTagInCatalog(
   workspace: Workspace,
   catalog: PublishedCatalog,
-  createdTags: ReadonlyMap<string, TagRef>,
   rawTag: string,
   allowCreate: boolean,
 ): TagRef | undefined {
@@ -149,7 +146,7 @@ export function resolveTagInCatalog(
   if (spec === "") {
     throw new LodeAppError("INVALID_INPUT", "Tag name or id must not be empty");
   }
-  const existing = resolveUniqueEntity(catalog.tags, spec, "supertag") ?? createdTags.get(spec.toLowerCase());
+  const existing = resolveUniqueEntity(catalog.tags, spec, "supertag");
   if (existing !== undefined) {
     return existing;
   }
@@ -195,8 +192,8 @@ export function planFieldAtoms(
   options: readonly { readonly id: NodeId; readonly name: string }[],
   yesNo: Readonly<{ yes: NodeId; no: NodeId }>,
   rawValues: readonly string[],
-): PlannedFieldAtom[] {
-  return rawValues.map((rawValue): PlannedFieldAtom => {
+): FieldValueAtom[] {
+  return rawValues.map((rawValue): FieldValueAtom => {
     if (dataType === "checkbox") {
       return { kind: "ref", id: parseCheckboxLiteral(rawValue) ? yesNo.yes : yesNo.no };
     }
@@ -210,6 +207,7 @@ export function planFieldAtoms(
 }
 
 export function planFieldWrite(
+  workspace: Workspace,
   catalog: PublishedCatalog,
   scope: HostFieldScope,
   rawField: string,
@@ -221,10 +219,14 @@ export function planFieldWrite(
   }
   const spec = rawField.trim();
   const resolved = resolveFieldInScope(catalog, scope, spec, options.allowCreate);
+  const fieldOptions =
+    resolved !== undefined && resolved.dataType !== "checkbox" && resolved.dataType !== "date"
+      ? readFieldOptionItems(workspace, resolved.id)
+      : [];
   return {
     target: resolved !== undefined ? { id: resolved.id } : { name: spec },
     fieldName: resolved?.name ?? spec,
-    atoms: planFieldAtoms(resolved?.dataType, resolved?.options ?? [], catalog, rawValues),
+    atoms: planFieldAtoms(resolved?.dataType, fieldOptions, catalog, rawValues),
     append: options.append,
   };
 }
@@ -277,35 +279,11 @@ export function applyPlannedTag(
   return ref;
 }
 
-export function applyFieldAtoms(
-  scope: CommandScope,
-  tupleId: NodeId,
-  atoms: readonly PlannedFieldAtom[],
-  appendAll: boolean,
-): void {
-  atoms.forEach((atom, index) => {
-    const append = appendAll || index > 0;
-    const ok =
-      atom.kind === "ref"
-        ? append
-          ? addFieldValue(scope, tupleId, atom.id)
-          : replaceFieldValue(scope, tupleId, atom.id)
-        : atom.kind === "date"
-          ? append
-            ? appendTextFieldValue(scope, tupleId, atom.iso, "date")
-            : replaceTextFieldValue(scope, tupleId, atom.iso, "date")
-          : append
-            ? appendTextFieldValue(scope, tupleId, atom.text, "plain")
-            : replaceTextFieldValue(scope, tupleId, atom.text, "plain");
-    void ok;
-  });
-}
-
 export function applyPlannedFieldWrite(scope: CommandScope, host: NodeId, plan: PlannedFieldWrite, now?: Date): NodeId {
   const tupleId = ensureFieldTuple(scope, host, plan.target, todayIsoDate(now));
   if (tupleId === undefined) {
     throw new LodeAppError("FORBIDDEN", `Cannot set field "${plan.fieldName}" on node ${host}`);
   }
-  applyFieldAtoms(scope, tupleId, plan.atoms, plan.append);
+  setFieldValues(scope, tupleId, plan.atoms, { append: plan.append });
   return tupleId;
 }

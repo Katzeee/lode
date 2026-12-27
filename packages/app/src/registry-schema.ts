@@ -1,13 +1,12 @@
-// Purpose: Declares App API operation metadata for Field Definition and LiveSearch methods and combines schema ops.
+// Purpose: Declares raw App API operation metadata for Field Definition and LiveSearch methods and combines schema ops.
 
 import { APP_VIEW_TYPES } from "./contract-types.ts";
 import { APP_TAG_OPERATIONS, FIELD_CONFIG_SCHEMA } from "./registry-tags.ts";
-import type { AppOperationSpec } from "./registry.ts";
+import type { RawAppOperationSpec } from "./registry.ts";
 
 export const APP_SCHEMA_OPERATIONS = {
   ...APP_TAG_OPERATIONS,
   "field.list": {
-    method: "field.list",
     mutating: false,
     streamKey: "fields",
     mcpName: "lode_field_list",
@@ -21,7 +20,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.show": {
-    method: "field.show",
     mutating: false,
     mcpName: "lode_field_show",
     description: "Inspect a field definition's type, cardinality, options, sources, and supertag usage.",
@@ -32,7 +30,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.create": {
-    method: "field.create",
     mutating: true,
     mcpName: "lode_field_create",
     description: "Create a standalone published field definition in Schema with optional configuration and options.",
@@ -47,7 +44,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.config": {
-    method: "field.config",
     mutating: true,
     mcpName: "lode_field_config",
     description: "Update configuration settings on a field definition.",
@@ -62,7 +58,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.option.list": {
-    method: "field.option.list",
     mutating: false,
     mcpName: "lode_field_option_list",
     description: "List resolved options for a field definition.",
@@ -73,7 +68,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.option.add": {
-    method: "field.option.add",
     mutating: true,
     mcpName: "lode_field_option_add",
     description: "Add one or more pre-determined options to a field definition.",
@@ -88,7 +82,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.option.remove": {
-    method: "field.option.remove",
     mutating: true,
     mcpName: "lode_field_option_remove",
     description: "Remove a pre-determined option from a field definition.",
@@ -99,7 +92,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.source.add": {
-    method: "field.source.add",
     mutating: true,
     mcpName: "lode_field_source_add",
     description: "Add a node or live search as a dynamic option source for an options field.",
@@ -110,7 +102,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.source.remove": {
-    method: "field.source.remove",
     mutating: true,
     mcpName: "lode_field_source_remove",
     description: "Remove a dynamic option source from an options field.",
@@ -121,7 +112,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.publish": {
-    method: "field.publish",
     mutating: true,
     mcpName: "lode_field_publish",
     description: "Publish a local field definition to Schema so it can be reused across supertags.",
@@ -132,7 +122,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.set": {
-    method: "field.set",
     mutating: true,
     mcpName: "lode_field_set",
     description: "Set or append field value(s) on a node, reusing template/optional tuples first.",
@@ -149,7 +138,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "field.clear": {
-    method: "field.clear",
     mutating: true,
     mcpName: "lode_field_clear",
     description: "Clear all stored values from a field on a node.",
@@ -160,7 +148,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "query.run": {
-    method: "query.run",
     mutating: false,
     streamKey: "matches",
     mcpName: "lode_query_run",
@@ -176,7 +163,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "query.eval": {
-    method: "query.eval",
     mutating: false,
     streamKey: "matches",
     mcpName: "lode_query_eval",
@@ -193,7 +179,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "query.create": {
-    method: "query.create",
     mutating: true,
     mcpName: "lode_query_create",
     description: "Create a saved live search node with structured search clauses.",
@@ -210,7 +195,6 @@ export const APP_SCHEMA_OPERATIONS = {
     },
   },
   "query.edit": {
-    method: "query.edit",
     mutating: true,
     mcpName: "lode_query_edit",
     description: "Replace or append structured search clauses on an existing live search node.",
@@ -224,4 +208,4 @@ export const APP_SCHEMA_OPERATIONS = {
       required: ["target", "clauses"],
     },
   },
-} as const satisfies Record<string, AppOperationSpec>;
+} as const satisfies Record<string, RawAppOperationSpec>;

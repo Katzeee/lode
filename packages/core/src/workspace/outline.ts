@@ -45,6 +45,7 @@ export type OutlineChildSummary = Readonly<{
   node: NodeAddress;
   isTuple: boolean;
   definition: NodeAddress | undefined;
+  direct: boolean;
 }>;
 
 export type OutlineRow = OutlineLine &
@@ -167,7 +168,7 @@ function offersChildInput(graph: Graph, node: NodeAddress): boolean {
     : node !== graph.system.trash && isPresent(graph, node) && canList(graph, endOf(node));
 }
 
-/** Lightweight child list (address, tuple flag, field definition) without computing child headers or guards. */
+/** Lightweight child list (address, tuple flag, field definition, direct-listing flag) without computing child headers or guards. */
 export function readChildStructure(graph: Graph, address: NodeAddress): OutlineChildSummary[] {
   const node = resolveAddress(graph, address);
   return outlineLines(graph, node).map((line) => {
@@ -176,6 +177,7 @@ export function readChildStructure(graph: Graph, address: NodeAddress): OutlineC
       node: line.node,
       isTuple: kindAt(graph, target) === "tuple",
       definition: definitionAt(graph, target),
+      direct: !isProjected(node) && !isProjected(line.node) && lists(graph, node, line.node),
     };
   });
 }

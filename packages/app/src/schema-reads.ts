@@ -22,7 +22,9 @@ import type {
   TagTabSummary,
 } from "./contract.ts";
 import { plainName, readFieldSummaries, readNodeSummary } from "./reads.ts";
-import { resolveFieldTarget, resolveSupertagTarget } from "./resolve.ts";
+import { assertEnumValue, resolveFieldTarget, resolveSupertagTarget } from "./resolve.ts";
+
+const FIELD_LIST_SCOPES = ["schema", "published", "all"] as const;
 
 function tagRefOf(workspace: Workspace, id: NodeId): TagRef {
   return { id, name: plainName(workspace.readNodeHeader(id).name) };
@@ -213,7 +215,7 @@ export function listFieldsUseCase(workspace: Workspace, params: FieldListParams)
     return { fields };
   }
 
-  const mode = params.scope ?? "schema";
+  const mode = params.scope !== undefined ? assertEnumValue(FIELD_LIST_SCOPES, params.scope, "scope") : "schema";
   const filtered = all.filter((entry) =>
     mode === "published" ? entry.scope === "published" : mode === "schema" ? entry.scope !== "local" : true,
   );

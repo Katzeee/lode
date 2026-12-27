@@ -24,6 +24,7 @@ import {
   type PlannedNodeCreation,
 } from "./ops-outline.ts";
 import { buildTreeNode, normalizeDepth, readNodeSummary } from "./reads.ts";
+import { assertEnumValue } from "./resolve.ts";
 import {
   normalizeJournalDate,
   planWriteParent,
@@ -32,11 +33,13 @@ import {
   type ParentPlan,
 } from "./target.ts";
 
+const DONE_STATES = ["done", "open", "toggle"] as const;
+
 export const JOURNAL_IMPORT_HISTORY_OPS = {
-  done: writeOp<"done", { targetId: NodeId; mode: "done" | "open" | "toggle"; currentShowCheckbox: boolean }>(
+  done: writeOp<"done", { targetId: NodeId; mode: (typeof DONE_STATES)[number]; currentShowCheckbox: boolean }>(
     ({ workspace, now }, params) => {
       const targetId = resolveReadTarget(workspace, params.target, now);
-      const mode = params.state ?? "done";
+      const mode = params.state !== undefined ? assertEnumValue(DONE_STATES, params.state, "state") : "done";
       const current = workspace.readDoneState(targetId);
       const nextDone = mode === "toggle" ? !current.isDone : mode === "done";
       const wouldApply = nextDone !== current.isDone || (nextDone && !current.showCheckbox);
@@ -200,15 +203,11 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
       const nodes: readonly ImportNode[] = params.nodes;
       const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
       const catalog = readPublishedCatalog(workspace);
-      const createdTags = new Map<string, TagRef>();
       const plannedRoots = nodes.map((item) =>
-        planNodeCreationTree(
-          workspace,
-          catalog,
-          item,
-          { createTag: params.createTag === true, createField: params.createField === true },
-          createdTags,
-        ),
+        planNodeCreationTree(workspace, catalog, item, {
+          createTag: params.createTag === true,
+          createField: params.createField === true,
+        }),
       );
       const count = countPlannedNodes(plannedRoots);
       const parent = formatParentPlan(parentPlan);

@@ -2,7 +2,16 @@
 
 import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
-import { Workspace, createSupertag, type RankedSearchEntry } from "@lode/core";
+import {
+  Workspace,
+  createSupertag,
+  createTupleWithField,
+  insertReference,
+  isProjected,
+  type FieldDataType,
+  type RankedSearchEntry,
+  type ViewType,
+} from "@lode/core";
 import {
   APP_METHODS,
   APP_MUTATION_METHODS,
@@ -520,6 +529,195 @@ test("dryRunAppMethod validates without mutating CRDT state and ambiguous names 
     strictEqual(atomicField.field.scope, "published");
     strictEqual(workspace.undo(), true);
     ok(!workspace.readPublishedFields().some((f) => f.node === atomicField.field.id));
+  } finally {
+    workspace.close();
+  }
+});
+
+test("review regressions: ambiguity, duplicate local fields, multi-value replace, clearField, date parity, enum checks, and lazy catalog", async () => {
+  const workspace = Workspace.create(1n, { name: "ReviewRegressions" });
+  const queryPort = makeMemoryQueryPort(workspace);
+  try {
+    // 1. Runtime enum validation rejects invalid values directly through App/MCP calls with zero CRDT writes.
+    const verBeforeEnum = workspace.version();
+    await rejects(
+      executeAppMethod(workspace, queryPort, "field.create", {
+        name: "BadEnum",
+        config: { dataType: "bogus" as FieldDataType },
+      }),
+      (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+    );
+    await rejects(
+      executeAppMethod(workspace, queryPort, "query.create", {
+        name: "BadView",
+        clauses: [],
+        viewType: "list" as ViewType,
+      }),
+      (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+    );
+    deepStrictEqual(workspace.version(), verBeforeEnum);
+
+    // 2. tag.field.add rejects ambiguous published field names and duplicate local fields on the same supertag.
+    const dupA = await executeAppMethod(workspace, queryPort, "field.create", { name: "SharedName" });
+    const dupB = await executeAppMethod(workspace, queryPort, "field.create", { name: "SharedName" });
+    const movieTag = await executeAppMethod(workspace, queryPort, "tag.create", { name: "Movies" });
+    const verBeforeAmb = workspace.version();
+    await rejects(
+      executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "Movies", field: "SharedName" }),
+      (err: unknown) =>
+        err instanceof LodeAppError &&
+        err.code === "CONFLICT" &&
+        err.candidates?.length === 2 &&
+        err.candidates.some((c) => c.id === dupA.field.id) &&
+        err.candidates.some((c) => c.id === dupB.field.id),
+    );
+    deepStrictEqual(workspace.version(), verBeforeAmb);
+
+    const localScore = await executeAppMethod(workspace, queryPort, "tag.field.add", {
+      tag: "Movies",
+      field: "LocalScore",
+      defaultValue: "5",
+    });
+    await rejects(
+      executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "Movies", field: "LocalScore" }),
+      (err: unknown) => err instanceof LodeAppError && err.code === "CONFLICT",
+    );
+
+    // 3. tag.field.add rejects ambiguous newly added options + defaultValue in BOTH dryRun and execute.
+    let dryErr: unknown;
+    try {
+      dryRunAppMethod(workspace, "tag.field.add", {
+        tag: "Movies",
+        field: "DupOptField",
+        config: { dataType: "options" },
+        options: ["A", "a"],
+        defaultValue: "A",
+      });
+    } catch (err) {
+      dryErr = err;
+    }
+    ok(dryErr instanceof LodeAppError && dryErr.code === "CONFLICT");
+    await rejects(
+      executeAppMethod(workspace, queryPort, "tag.field.add", {
+        tag: "Movies",
+        field: "DupOptField",
+        config: { dataType: "options" },
+        options: ["A", "a"],
+        defaultValue: "A",
+      }),
+      (err: unknown) => err instanceof LodeAppError && err.code === "CONFLICT",
+    );
+
+    // 4. Multi-value field.set replaces the whole list atomically ([A, B] -> [C, D], not [C, B, D]).
+    const labelsField = await executeAppMethod(workspace, queryPort, "field.create", {
+      name: "Labels",
+      config: { dataType: "options", cardinality: "list" },
+      options: ["A", "B", "C", "D"],
+    });
+    await executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "Movies", field: labelsField.field.id });
+    const film = await executeAppMethod(workspace, queryPort, "add", {
+      text: "Arrival",
+      tags: ["Movies"],
+      fields: { Labels: ["A", "B"] },
+    });
+    const replaced = await executeAppMethod(workspace, queryPort, "field.set", {
+      target: film.node.id,
+      field: "Labels",
+      values: ["C", "D"],
+    });
+    deepStrictEqual(replaced.field.values, ["C", "D"]);
+
+    // 5. edit --add-tag + --clear-field clears the newly applied tag's default value; clearing an empty projected tuple does not materialize it.
+    const emptyField = await executeAppMethod(workspace, queryPort, "field.create", { name: "BlankTemplate" });
+    await executeAppMethod(workspace, queryPort, "tag.field.add", { tag: "Movies", field: emptyField.field.id });
+    const bare = await executeAppMethod(workspace, queryPort, "add", { text: "BareFilm" });
+    const taggedAndCleared = await executeAppMethod(workspace, queryPort, "edit", {
+      target: bare.node.id,
+      addTags: ["Movies"],
+      clearFields: ["LocalScore"],
+    });
+    deepStrictEqual(taggedAndCleared.node.fields.find((f) => f.fieldId === localScore.field.id)?.values, []);
+    const emptyBefore = workspace.readChildStructure(bare.node.id).find((c) => c.definition === emptyField.field.id);
+    ok(emptyBefore !== undefined && isProjected(emptyBefore.node));
+    const clearEmpty = await executeAppMethod(workspace, queryPort, "field.clear", {
+      target: bare.node.id,
+      field: "BlankTemplate",
+    });
+    strictEqual(clearEmpty.cleared, false);
+    const emptyAfter = workspace.readChildStructure(bare.node.id).find((c) => c.definition === emptyField.field.id);
+    ok(emptyAfter !== undefined && isProjected(emptyAfter.node));
+
+    // 6. tag.field.remove unlists referenced template tuples without trashing originals, and preserves in-use local definitions.
+    const refOwner = await executeAppMethod(workspace, queryPort, "add", { text: "RefOwner" });
+    const origTuple = workspace.executeAutomation(createTupleWithField, refOwner.node.id, { name: "RefField" }, "v")!;
+    ok(
+      workspace.executeAutomation(
+        insertReference,
+        { workspace: workspace.id, node: origTuple.tuple },
+        { kind: "insert", parent: movieTag.tag.id },
+      ),
+    );
+    const rmRef = await executeAppMethod(workspace, queryPort, "tag.field.remove", {
+      tag: "Movies",
+      field: origTuple.field,
+    });
+    strictEqual(rmRef.removed, true);
+    strictEqual(workspace.canNavigateTo(origTuple.tuple), true);
+
+    const rmLocal = await executeAppMethod(workspace, queryPort, "tag.field.remove", {
+      tag: "Movies",
+      field: localScore.field.id,
+    });
+    strictEqual(rmLocal.removed, true);
+    const updatedInst = await executeAppMethod(workspace, queryPort, "field.set", {
+      target: film.node.id,
+      field: localScore.field.id,
+      values: ["9"],
+    });
+    deepStrictEqual(updatedInst.field.values, ["9"]);
+
+    // 7. Date literal field predicate parity between query.eval and saved query.run.
+    const dayField = await executeAppMethod(workspace, queryPort, "field.create", {
+      name: "WatchDate",
+      config: { dataType: "date" },
+    });
+    await executeAppMethod(workspace, queryPort, "field.set", {
+      target: film.node.id,
+      field: dayField.field.id,
+      values: ["2026-12-27"],
+    });
+    const clauses = [
+      { type: "supertag" as const, tag: "Movies" },
+      { type: "field" as const, field: "WatchDate", match: { kind: "text" as const, value: "2026-12-27" } },
+    ];
+    const evalDate = await executeAppMethod(workspace, queryPort, "query.eval", { clauses });
+    const savedDate = await executeAppMethod(workspace, queryPort, "query.create", {
+      name: "MoviesOnDay",
+      clauses,
+    });
+    const runDate = await executeAppMethod(workspace, queryPort, "query.run", { target: savedDate.searchNode.id });
+    deepStrictEqual(
+      evalDate.matches.map((m) => m.id),
+      [film.node.id],
+    );
+    deepStrictEqual(
+      runDate.matches.map((m) => m.id),
+      [film.node.id],
+    );
+
+    // 8. Plain text rename does not eagerly scan field options across the workspace.
+    let optionReads = 0;
+    const origReadOptions = workspace.readFieldOptions.bind(workspace);
+    workspace.readFieldOptions = (fieldAddr) => {
+      optionReads += 1;
+      return origReadOptions(fieldAddr);
+    };
+    try {
+      await executeAppMethod(workspace, queryPort, "edit", { target: bare.node.id, text: "RenamedBareFilm" });
+      strictEqual(optionReads, 0);
+    } finally {
+      workspace.readFieldOptions = origReadOptions;
+    }
   } finally {
     workspace.close();
   }
