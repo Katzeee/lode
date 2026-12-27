@@ -25,6 +25,14 @@ let quitting = false;
 
 app.setName("Lode");
 
+// Vite serves public/ directly in development and copies it beside the built renderer.
+const rendererUrl = process.env.LODE_RENDERER_URL;
+const rendererDirectory = join(__dirname, "renderer");
+const appIcon = join(
+  rendererUrl === undefined ? rendererDirectory : join(__dirname, "..", "public"),
+  process.platform === "win32" ? "lode.ico" : "lode.png",
+);
+
 function translator(): Translator {
   return createTranslator(resolveLocale([app.getLocale(), ...app.getPreferredSystemLanguages()]));
 }
@@ -41,6 +49,7 @@ function openWindow(workspace: Selection | null, extraWorkspaces: Selection[] = 
   const t = translator();
   const window = new BrowserWindow({
     title: t("app.name"),
+    icon: appIcon,
     width: 1080,
     height: 760,
     minWidth: 520,
@@ -70,10 +79,10 @@ function openWindow(workspace: Selection | null, extraWorkspaces: Selection[] = 
     }
   });
   window.on("closed", () => windows.delete(id));
-  if (process.env.LODE_RENDERER_URL !== undefined) {
-    void window.loadURL(process.env.LODE_RENDERER_URL);
+  if (rendererUrl !== undefined) {
+    void window.loadURL(rendererUrl);
   } else {
-    void window.loadFile(join(__dirname, "renderer", "index.html"));
+    void window.loadFile(join(rendererDirectory, "index.html"));
   }
 }
 
@@ -296,6 +305,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   void app.whenReady().then(() => {
+    app.dock?.setIcon(appIcon);
     registerHandlers();
     launch(pathArgument(process.argv), extraPathArguments(process.argv));
   });
