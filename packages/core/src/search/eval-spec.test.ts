@@ -4,6 +4,7 @@ import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
 import {
   Workspace,
+  appendSearchClause,
   addFieldOption,
   addTag,
   convertToSearch,
@@ -13,9 +14,11 @@ import {
   createWithText,
   ensureFieldTuple,
   replaceFieldValue,
-  replaceTextFieldValue,
+  setFieldValues,
   setDone,
   setShowCheckbox,
+  setSearchExpression,
+  type SearchClauseSpec,
 } from "../index.ts";
 
 test("evaluateSearchClauses matches inherited supertags, fields, done states, and boolean combinators without writing", () => {
@@ -75,7 +78,7 @@ test("evaluateSearchClauses matches inherited supertags, fields, done states, an
     // Date literal field text predicate matches identically in both evaluateSearchClauses and saved LiveSearch.
     const dayField = w.execute(createFieldDefinition, "Day", { dataType: "date" })!;
     const dayTuple = w.execute(ensureFieldTuple, a, { id: dayField })!;
-    ok(w.execute(replaceTextFieldValue, dayTuple, "2026-12-27", "date"));
+    ok(w.execute(setFieldValues, dayTuple, [{ kind: "date", iso: "2026-12-27" }]));
     const dateClauses = [
       { type: "supertag" as const, tag: work },
       { type: "field" as const, field: dayField, match: { kind: "text" as const, value: "2026-12-27" } },
@@ -87,6 +90,14 @@ test("evaluateSearchClauses matches inherited supertags, fields, done states, an
     );
     const savedSearch = w.execute(createWithText, w.system.home, [{ insert: "ByDay" }])!;
     ok(w.execute(convertToSearch, { parent: w.system.home, node: savedSearch }, dateClauses));
+    const version = w.version();
+    const invalid = { type: "field", field: status, match: { kind: "bogus" } } as unknown as SearchClauseSpec;
+    strictEqual(w.execute(appendSearchClause, savedSearch, invalid), undefined);
+    strictEqual(
+      w.execute(setSearchExpression, savedSearch, [{ type: "todo" }, { type: "not", clause: invalid }]),
+      false,
+    );
+    deepStrictEqual(w.version(), version);
     const savedDate = w.readLiveSearch(savedSearch)!;
     deepStrictEqual(
       savedDate.matches.map((m) => m.node),

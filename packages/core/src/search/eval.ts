@@ -8,12 +8,12 @@ import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/pre
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
+import { fieldTuplesOn } from "../projection/outline.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { inlineDates } from "../store/text.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
 import {
-  fieldTuplesOn,
   isDescendantOf,
   liveClausesOf,
   matchesBareDateClause,

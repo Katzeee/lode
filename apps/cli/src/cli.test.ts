@@ -299,6 +299,20 @@ test(
       );
 
       // 4. Live search tab run, ad-hoc query eval, full-text search, and done-state mapping.
+      const malformed = JSON.stringify([{ type: "todo" }, { type: "or", clauses: [] }]);
+      for (const flags of [["--dry-run"], []]) {
+        const invalid = await invoke([
+          "query",
+          "edit",
+          searchTabId,
+          "--append",
+          "--expr-json",
+          malformed,
+          ...flags,
+          "--json",
+        ]);
+        strictEqual(invalid.code, 2, invalid.stderr);
+      }
       const tabRun = await invoke(["query", "run", searchTabId, "--json"]);
       strictEqual(tabRun.code, 0, tabRun.stderr);
       deepStrictEqual(
@@ -331,6 +345,24 @@ test(
       );
 
       // 5. Atomic edit (rename + add-tag + remove-tag), journal, mv, export (--json envelope), import, rm.
+      const combined = await invoke([
+        "edit",
+        node1.id,
+        "--field",
+        "Genre=A",
+        "--add-field",
+        "Genre=B",
+        "--create-field",
+        "--json",
+      ]);
+      strictEqual(combined.code, 0, combined.stderr);
+      const rows = (
+        JSON.parse(combined.stdout) as { data: { node: { fields: { fieldName: string; values: string[] }[] } } }
+      ).data.node.fields;
+      deepStrictEqual(
+        rows.filter((row) => row.fieldName === "Genre").map((row) => row.values),
+        [["A", "B"]],
+      );
       strictEqual((await invoke(["tag", "create", "精选", "--json"])).code, 0);
       const edited = await invoke(["edit", node1.id, "芙莉莲 第一季", "--add-tag", "精选", "--json"]);
       strictEqual(edited.code, 0, edited.stderr);
@@ -447,10 +479,34 @@ test(
         method: "tools/call",
         params: { name: "lode_search", arguments: { query: "Created by MCP" } },
       });
+      send({
+        jsonrpc: "2.0",
+        id: 6,
+        method: "tools/call",
+        params: {
+          name: "lode_field_create",
+          arguments: { name: "BadConfig", config: { required: "false", autocollect: "maybe" } },
+        },
+      });
+      send({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name: "lode_field_create", arguments: { name: "BadPreview", dryRun: "true" } },
+      });
+      send({ jsonrpc: "2.0", id: 8, method: "tools/call", params: { name: "lode_field_list", arguments: {} } });
       input.end();
       await serverPromise;
 
-      strictEqual(responses.length, 5);
+      strictEqual(responses.length, 8);
+      for (const response of responses.slice(5, 7)) {
+        const result = response.result as { isError: boolean; content: { text: string }[] };
+        strictEqual(result.isError, true);
+        strictEqual((JSON.parse(result.content[0]!.text) as { code: string }).code, "INVALID_INPUT");
+      }
+      const list = responses[7]!.result as { isError: boolean; content: { text: string }[] };
+      strictEqual(list.isError, false);
+      deepStrictEqual((JSON.parse(list.content[0]!.text) as { fields: unknown[] }).fields, []);
       const listRes = responses[1]!.result as { tools: { name: string }[] };
       ok(listRes.tools.some((tool) => tool.name === "lode_tag_create"));
       ok(listRes.tools.some((tool) => tool.name === "lode_field_create"));

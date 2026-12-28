@@ -109,6 +109,9 @@ export async function runMcpServer(options: McpServerOptions = {}): Promise<void
           if (tool === undefined) {
             throw new LodeAppError("NOT_FOUND", `Unknown MCP tool: ${toolName}`);
           }
+          if (rawArgs.dryRun !== undefined && typeof rawArgs.dryRun !== "boolean") {
+            throw new LodeAppError("INVALID_INPUT", "dryRun must be a boolean");
+          }
           const sdk = await getClient();
           let data: unknown;
           if (tool.name === "lode_workspace_list") {

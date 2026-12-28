@@ -16,16 +16,15 @@ import {
 import { LodeAppError } from "./contract.ts";
 import {
   applyPlannedFieldWrite,
-  planFieldWrite,
+  planFieldWrites,
   readHostFieldScope,
   readPublishedCatalog,
-  resolveFieldConfigPatch,
   resolveFieldInScope,
   type PlannedFieldWrite,
 } from "./field-write.ts";
 import { readOp, writeOp } from "./op-types.ts";
 import { plainName, readFieldSummaries, readNodeSummary } from "./reads.ts";
-import { resolveFieldTarget, resolveOwnedFieldOption } from "./resolve.ts";
+import { resolveFieldConfigPatch, resolveFieldTarget, resolveOwnedFieldOption } from "./resolve.ts";
 import { listFieldOptionsUseCase, listFieldsUseCase, readFieldDetail, showFieldUseCase } from "./schema-reads.ts";
 import { resolveReadTarget } from "./target.ts";
 
@@ -215,10 +214,11 @@ export const FIELD_OPS = {
       const targetId = resolveReadTarget(workspace, params.target, now);
       const catalog = readPublishedCatalog(workspace);
       const hostScope = readHostFieldScope(workspace, catalog, targetId);
-      const writePlan = planFieldWrite(workspace, catalog, hostScope, params.field, params.values, {
-        allowCreate: params.create === true,
-        append: params.append === true,
-      });
+      const values = { [params.field]: params.values };
+      const writePlan = planFieldWrites(workspace, catalog, hostScope, {
+        ...(params.append ? { appendFields: values } : { fields: values }),
+        createField: params.create,
+      }).writes[0]!;
       return {
         preview: {
           wouldApply: true,
@@ -229,9 +229,10 @@ export const FIELD_OPS = {
       };
     },
     ({ workspace, origin, now }, { targetId, writePlan }, params) => {
-      const tupleId = workspace.executeWithOrigin(origin, (scope) =>
+      const tuple = workspace.executeWithOrigin(origin, (scope) =>
         applyPlannedFieldWrite(scope, targetId, writePlan, now),
       );
+      const tupleId = workspace.readStableId(tuple);
       const field = readFieldSummaries(workspace, targetId).find((item) => item.tupleId === tupleId);
       if (field === undefined) {
         throw new LodeAppError("INTERNAL", `Field "${params.field}" was updated but could not be read back`);

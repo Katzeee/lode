@@ -13,10 +13,10 @@ import {
   type NodeId,
 } from "@lode/core";
 import { LodeAppError, type ImportNode, type TagRef } from "./contract.ts";
+import type { PlannedInstance } from "./field-atoms.ts";
 import { readPublishedCatalog } from "./field-write.ts";
 import { readOp, writeOp } from "./op-types.ts";
 import {
-  countPlannedNodes,
   executeNodeCreationTree,
   formatParentPlan,
   planNodeCreationTree,
@@ -203,13 +203,20 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
       const nodes: readonly ImportNode[] = params.nodes;
       const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
       const catalog = readPublishedCatalog(workspace);
+      const earlier: PlannedInstance[] = [];
       const plannedRoots = nodes.map((item) =>
-        planNodeCreationTree(workspace, catalog, item, {
-          createTag: params.createTag === true,
-          createField: params.createField === true,
-        }),
+        planNodeCreationTree(
+          workspace,
+          catalog,
+          item,
+          {
+            createTag: params.createTag === true,
+            createField: params.createField === true,
+          },
+          earlier,
+        ),
       );
-      const count = countPlannedNodes(plannedRoots);
+      const count = earlier.length;
       const parent = formatParentPlan(parentPlan);
       return {
         preview: {

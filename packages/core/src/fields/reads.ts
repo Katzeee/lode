@@ -104,21 +104,21 @@ export function isTupleVertical(graph: Graph, address: NodeAddress): boolean {
  */
 export function readFieldOptions(
   graph: Graph,
-  fieldAddress: NodeAddress,
-  visitedSearches: ReadonlySet<NodeId> = new Set(),
+  fieldAddress: NodeAddress | undefined,
+  effectiveConfig?: FieldConfig,
 ): NodeId[] {
-  const field = storedNode(resolveAddress(graph, fieldAddress));
-  if (!isPresent(graph, field) || isInTrash(graph, field)) {
+  const field = fieldAddress === undefined ? undefined : storedNode(resolveAddress(graph, fieldAddress));
+  if (field !== undefined && (!isPresent(graph, field) || isInTrash(graph, field))) {
     return [];
   }
-  const config = readFieldConfig(graph, field);
+  const config = effectiveConfig ?? (field === undefined ? DEFAULT_FIELD_CONFIG : readFieldConfig(graph, field));
   if (config.dataType === "checkbox") {
     return [graph.system.no, graph.system.yes];
   }
   if (config.dataType === "instance") {
     return readInstanceFieldOptions(graph, config.sourceSupertag);
   }
-  if (config.dataType !== "options") {
+  if (config.dataType !== "options" || field === undefined) {
     return [];
   }
 
@@ -155,10 +155,7 @@ export function readFieldOptions(
         continue;
       }
       if (isSearchNode(graph, source)) {
-        if (visitedSearches.has(source)) {
-          continue;
-        }
-        const searchResult = readLiveSearch(graph, source, { visitedSearches });
+        const searchResult = readLiveSearch(graph, source);
         for (const match of searchResult?.matches ?? []) {
           pushOption(match.node);
         }

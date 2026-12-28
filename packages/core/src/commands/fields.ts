@@ -6,6 +6,7 @@ import {
   FIELD_CARDINALITIES,
   FIELD_DATA_TYPES,
   FIELD_HIDE_RULES,
+  withFieldConfigPatch,
   type FieldConfigPatch,
 } from "../fields/types.ts";
 import { writableName } from "../graph/content.ts";
@@ -58,7 +59,16 @@ function canEditFieldDefinition(graph: Graph, address: NodeAddress): boolean {
   );
 }
 
-function isValidFieldConfigPatch(graph: Graph, patch: FieldConfigPatch): boolean {
+export function isValidFieldConfigPatch(graph: Graph, patch: FieldConfigPatch): boolean {
+  if (
+    typeof patch !== "object" ||
+    patch === null ||
+    Array.isArray(patch) ||
+    (patch.required !== undefined && typeof patch.required !== "boolean") ||
+    (patch.autocollect !== undefined && typeof patch.autocollect !== "boolean")
+  ) {
+    return false;
+  }
   if (patch.dataType !== undefined && !(FIELD_DATA_TYPES as readonly string[]).includes(patch.dataType)) {
     return false;
   }
@@ -141,19 +151,16 @@ export function configureField(writer: Writer, fieldAddress: NodeAddress, patch:
   }
 
   const current = readFieldConfig(graph, resolved);
-  const nextSource = patch.sourceSupertag === null ? undefined : (patch.sourceSupertag ?? current.sourceSupertag);
-  const nextMin = patch.minValue === null ? undefined : (patch.minValue ?? current.minValue);
-  const nextMax = patch.maxValue === null ? undefined : (patch.maxValue ?? current.maxValue);
-
-  const changesDataType = patch.dataType !== undefined && patch.dataType !== current.dataType;
-  const changesCardinality = patch.cardinality !== undefined && patch.cardinality !== current.cardinality;
-  const changesRequired = patch.required !== undefined && patch.required !== current.required;
-  const changesHide = patch.hideField !== undefined && patch.hideField !== current.hideField;
-  const changesAutocollect = patch.autocollect !== undefined && patch.autocollect !== current.autocollect;
-  const changesSource = patch.sourceSupertag !== undefined && nextSource !== current.sourceSupertag;
-  const changesMin = patch.minValue !== undefined && nextMin !== current.minValue;
-  const changesMax = patch.maxValue !== undefined && nextMax !== current.maxValue;
-  const changesAutoInit = patch.autoInit !== undefined && patch.autoInit !== current.autoInit;
+  const next = withFieldConfigPatch(current, patch);
+  const changesDataType = next.dataType !== current.dataType;
+  const changesCardinality = next.cardinality !== current.cardinality;
+  const changesRequired = next.required !== current.required;
+  const changesHide = next.hideField !== current.hideField;
+  const changesAutocollect = next.autocollect !== current.autocollect;
+  const changesSource = next.sourceSupertag !== current.sourceSupertag;
+  const changesMin = next.minValue !== current.minValue;
+  const changesMax = next.maxValue !== current.maxValue;
+  const changesAutoInit = next.autoInit !== current.autoInit;
 
   if (
     !changesDataType &&
@@ -176,32 +183,32 @@ export function configureField(writer: Writer, fieldAddress: NodeAddress, patch:
   const { store } = graph;
   const { command } = writer;
   writer.touch(field);
-  if (changesDataType && patch.dataType !== undefined) {
-    fieldDataType.write(store, field, command, patch.dataType);
+  if (changesDataType) {
+    fieldDataType.write(store, field, command, next.dataType);
   }
-  if (changesCardinality && patch.cardinality !== undefined) {
-    fieldCardinality.write(store, field, command, patch.cardinality);
+  if (changesCardinality) {
+    fieldCardinality.write(store, field, command, next.cardinality);
   }
-  if (changesRequired && patch.required !== undefined) {
-    fieldRequired.write(store, field, command, patch.required);
+  if (changesRequired) {
+    fieldRequired.write(store, field, command, next.required);
   }
-  if (changesHide && patch.hideField !== undefined) {
-    fieldHide.write(store, field, command, patch.hideField);
+  if (changesHide) {
+    fieldHide.write(store, field, command, next.hideField);
   }
-  if (changesAutocollect && patch.autocollect !== undefined) {
-    fieldAutocollect.write(store, field, command, patch.autocollect);
+  if (changesAutocollect) {
+    fieldAutocollect.write(store, field, command, next.autocollect);
   }
   if (changesSource) {
-    fieldSourceSupertag.write(store, field, command, patch.sourceSupertag ?? null);
+    fieldSourceSupertag.write(store, field, command, next.sourceSupertag ?? null);
   }
   if (changesMin) {
-    fieldMinValue.write(store, field, command, patch.minValue ?? null);
+    fieldMinValue.write(store, field, command, next.minValue ?? null);
   }
   if (changesMax) {
-    fieldMaxValue.write(store, field, command, patch.maxValue ?? null);
+    fieldMaxValue.write(store, field, command, next.maxValue ?? null);
   }
-  if (changesAutoInit && patch.autoInit !== undefined) {
-    fieldAutoInit.write(store, field, command, patch.autoInit);
+  if (changesAutoInit) {
+    fieldAutoInit.write(store, field, command, next.autoInit);
   }
   return true;
 }

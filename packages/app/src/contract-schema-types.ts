@@ -1,5 +1,6 @@
 // Purpose: Defines transport-agnostic Supertag, Field Definition, Homepage Tab, and LiveSearch contract types.
 
+import type { SearchClauseSpec, SearchFieldMatchSpec } from "@lode/core";
 import type {
   FieldAutoInit,
   FieldCardinality,
@@ -144,26 +145,8 @@ export type TagDoneMappingSetParams = Readonly<{
 export type TagDoneMappingClearParams = Readonly<{ tag: string }>;
 export type TagDoneMappingResult = Readonly<{ tag: TagDetail; changed: boolean }>;
 
-export type QueryFieldMatchInput =
-  | Readonly<{ kind: "defined" | "notDefined" | "set" | "notSet" }>
-  | Readonly<{ kind: "equals"; value: string }>
-  | Readonly<{ kind: "text"; value: string }>;
-
-export type QueryClauseInput =
-  | Readonly<{ type: "supertag"; tag: string }>
-  | Readonly<{ type: "hasField"; field: string }>
-  | Readonly<{ type: "field"; field: string; match: QueryFieldMatchInput }>
-  | Readonly<{ type: "childOf"; parent: string }>
-  | Readonly<{ type: "ownedBy"; owner: string }>
-  | Readonly<{ type: "linksTo"; target: string }>
-  | Readonly<{ type: "done"; done: boolean }>
-  | Readonly<{ type: "todo" }>
-  | Readonly<{ type: "text"; text: string }>
-  | Readonly<{ type: "lt"; field: string; value: string }>
-  | Readonly<{ type: "gt"; field: string; value: string }>
-  | Readonly<{ type: "and"; clauses: readonly QueryClauseInput[] }>
-  | Readonly<{ type: "or"; clauses: readonly QueryClauseInput[] }>
-  | Readonly<{ type: "not"; clause: QueryClauseInput }>;
+export type QueryFieldMatchInput = SearchFieldMatchSpec<string>;
+export type QueryClauseInput = SearchClauseSpec<string>;
 
 export type TagTabListParams = Readonly<{ tag: string }>;
 export type TagTabListResult = Readonly<{ tag: TagRef; tabs: readonly TagTabSummary[] }>;

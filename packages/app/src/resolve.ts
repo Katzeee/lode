@@ -31,11 +31,20 @@ export function stripTagPrefix(raw: string): string {
 }
 
 export function normalizeFieldValues(input: FieldValueInput): readonly string[] {
+  if (typeof input !== "string" && (!Array.isArray(input) || !input.every((value) => typeof value === "string"))) {
+    throw new LodeAppError("INVALID_INPUT", "Field values must be strings");
+  }
   return typeof input === "string" ? [input] : input;
 }
 
+export function assertBooleanOption(value: unknown, name: string): void {
+  if (value !== undefined && typeof value !== "boolean") {
+    throw new LodeAppError("INVALID_INPUT", `${name} must be a boolean`);
+  }
+}
+
 /** Matches an item by exact id or unique case-insensitive name, throwing CONFLICT with candidates on ambiguity. */
-export function resolveUniqueEntity<T extends { readonly id: NodeId; readonly name: string }>(
+export function resolveUniqueEntity<T extends { readonly id?: NodeId; readonly name: string }>(
   items: readonly T[],
   spec: string,
   kindLabel: string,
@@ -48,9 +57,13 @@ export function resolveUniqueEntity<T extends { readonly id: NodeId; readonly na
   const lowered = spec.toLowerCase();
   const matches = items.filter((entry) => entry.name.toLowerCase() === lowered);
   if (matches.length > 1) {
-    const candidates: AppErrorCandidate[] = matches.map((entry) => ({ id: entry.id, name: entry.name }));
+    const candidates: AppErrorCandidate[] = matches.flatMap(({ id, name }) => (id === undefined ? [] : [{ id, name }]));
     throw new LodeAppError("CONFLICT", `Ambiguous ${kindLabel} "${spec}" matches ${matches.length} items`, {
-      hint: hint ?? `Specify the exact NodeId for this ${kindLabel} instead of its name.`,
+      hint:
+        hint ??
+        (candidates.length < matches.length
+          ? "Use distinct names for items in this operation."
+          : `Specify the exact NodeId for this ${kindLabel} instead of its name.`),
       candidates,
     });
   }
@@ -262,6 +275,14 @@ export function assertEnumValue<T extends string>(allowed: readonly T[], value: 
 
 /** Validates and resolves a FieldConfigPatchInput into a Core FieldConfigPatch before entering a write scope. */
 export function resolveFieldConfigPatch(workspace: Workspace, input: FieldConfigPatchInput): FieldConfigPatch {
+  if (typeof input !== "object" || input === null || Array.isArray(input)) {
+    throw new LodeAppError("INVALID_INPUT", "Field configuration must be an object");
+  }
+  assertBooleanOption(input.required, "required");
+  assertBooleanOption(input.autocollect, "autocollect");
+  if (input.sourceSupertag != null && typeof input.sourceSupertag !== "string") {
+    throw new LodeAppError("INVALID_INPUT", "sourceSupertag must be a string or null");
+  }
   const dataType =
     input.dataType !== undefined ? assertEnumValue(APP_FIELD_DATA_TYPES, input.dataType, "dataType") : undefined;
   const cardinality =

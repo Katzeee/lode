@@ -39,6 +39,7 @@ import { contextOf, project } from "../projection/proxy.ts";
 import { resolveAddress, stableNodeId } from "../projection/resolve.ts";
 import {
   describeSearchExpression,
+  matchesSupertag,
   readLiveSearch,
   searchExpressionAt,
   type LiveSearch,
@@ -171,56 +172,44 @@ export abstract class WorkspaceReads {
     return readFieldConfig(this.committedGraph(), address);
   }
 
-  readFieldOptions(fieldAddress: NodeAddress): NodeId[] {
-    return readFieldOptions(this.committedGraph(), fieldAddress);
+  readFieldOptions(fieldAddress: NodeAddress | undefined, effectiveConfig?: FieldConfig): NodeId[] {
+    return readFieldOptions(this.committedGraph(), fieldAddress, effectiveConfig);
+  }
+
+  matchesSupertag(node: NodeId, tag: NodeId): boolean {
+    return matchesSupertag(this.committedGraph(), node, tag);
   }
 
   readAutoCollectedFieldValues(fieldAddress: NodeAddress): NodeId[] {
     return readAutoCollectedFieldValues(this.committedGraph(), fieldAddress);
   }
 
-  readFieldOptionsContainer(field: NodeAddress): NodeAddress | undefined {
+  #readContainer(
+    address: NodeAddress,
+    lookup: (graph: Graph, id: NodeId) => NodeId | undefined,
+  ): NodeAddress | undefined {
     const graph = this.committedGraph();
-    const resolved = resolveAddress(graph, field);
-    const container = fieldOptionsContainerOf(graph, storedNode(resolved));
-    return container === undefined
-      ? undefined
-      : isProjected(resolved)
-        ? project(graph, contextOf(resolved), container)
-        : container;
+    const resolved = resolveAddress(graph, address);
+    const container = lookup(graph, storedNode(resolved));
+    return container !== undefined && isProjected(resolved)
+      ? project(graph, contextOf(resolved), container)
+      : container;
+  }
+
+  readFieldOptionsContainer(field: NodeAddress): NodeAddress | undefined {
+    return this.#readContainer(field, fieldOptionsContainerOf);
   }
 
   readFieldOptionSourcesContainer(field: NodeAddress): NodeAddress | undefined {
-    const graph = this.committedGraph();
-    const resolved = resolveAddress(graph, field);
-    const container = fieldOptionSourcesContainerOf(graph, storedNode(resolved));
-    return container === undefined
-      ? undefined
-      : isProjected(resolved)
-        ? project(graph, contextOf(resolved), container)
-        : container;
+    return this.#readContainer(field, fieldOptionSourcesContainerOf);
   }
 
   readSupertagOptionalFieldsContainer(supertag: NodeAddress): NodeAddress | undefined {
-    const graph = this.committedGraph();
-    const resolved = resolveAddress(graph, supertag);
-    const container = optionalFieldsContainerOf(graph, storedNode(resolved));
-    return container === undefined
-      ? undefined
-      : isProjected(resolved)
-        ? project(graph, contextOf(resolved), container)
-        : container;
+    return this.#readContainer(supertag, optionalFieldsContainerOf);
   }
 
   readSupertagHomepageContainer(supertag: NodeAddress): NodeAddress | undefined {
-    const graph = this.committedGraph();
-    const resolved = resolveAddress(graph, supertag);
-    const container = homepageContainerOf(graph, storedNode(resolved));
-    return container === undefined
-      ? undefined
-      : isProjected(resolved)
-        ? project(graph, contextOf(resolved), container)
-        : container;
+    return this.#readContainer(supertag, homepageContainerOf);
   }
 
   validateFieldValue(tupleAddress: NodeAddress): FieldValidationResult | undefined {

@@ -1,284 +1,195 @@
-// Purpose: Implements whole-list field value replacement, text/date value writes, and no-op-safe field clearing.
+// Purpose: Reconciles typed field values against the current ordered occurrences and synchronizes completion once.
 
 import { syncDoneState } from "../done/sync.ts";
-import { hasName, writableName } from "../graph/content.ts";
-import { listedNodes, lists } from "../graph/occurrences.ts";
-import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
-import { liveAssocRecords } from "../graph/relations.ts";
-import { isInsideSearchExpression } from "../graph/search-expression.ts";
-import { isSearchValueSentinel, isSelectableSystemValue, isSystemNode } from "../graph/system-nodes.ts";
+import { isFieldValueEmpty } from "../fields/validate.ts";
+import { nameOf, writableName } from "../graph/content.ts";
+import type { Graph } from "../graph/graph.ts";
+import { listedNodes } from "../graph/occurrences.ts";
+import { ownerOf } from "../graph/presence.ts";
 import { endOf } from "../operations/command-guards.ts";
-import { canChangeOwner, canEditName, canList } from "../operations/guards.ts";
+import { canEditName, canList } from "../operations/guards.ts";
 import { addChild, unlistFrom } from "../operations/listing.ts";
-import { isSimpleTextLine } from "../operations/mention-lines.ts";
-import { moveToTrash, setOwner } from "../operations/owner.ts";
-import { replaceValue } from "../operations/tags.ts";
+import { moveChildTo, moveToTrash } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
-import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
-import { isEmptyByValueAt } from "../projection/emptiness.ts";
-import { outlineLines } from "../projection/outline.ts";
-import { childrenOf, definitionAt, isTupleAt, kindAt } from "../projection/readers.ts";
-import { resolveAddress } from "../projection/resolve.ts";
+import { storedNode, type NodeAddress } from "../projection/address.ts";
+import { fieldTuplesOn } from "../projection/outline.ts";
+import { childrenOf, kindAt, type Line } from "../projection/readers.ts";
+import { resolveAddress, stableNodeId } from "../projection/resolve.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
-import { dateInsert, parseIsoDateMark } from "../store/text.ts";
+import { dateInsert, inlineDates, inlineMentions, nameLength, parseIsoDateMark } from "../store/text.ts";
 import { nodeForWrite } from "./address.ts";
-import { deleteText, setDateValue } from "./inline.ts";
-import { addFieldValue } from "./values.ts";
+import { canWriteFieldTarget, isBlankPlaceholderNode, restoreFromTrash } from "./values.ts";
 
-export type FieldValueAtom =
-  | Readonly<{ kind: "ref"; id: NodeId }>
-  | Readonly<{ kind: "date"; iso: string }>
-  | Readonly<{ kind: "text"; text: string }>;
+type Literal = Readonly<{ kind: "date"; iso: string }> | Readonly<{ kind: "text"; text: string }>;
+export type FieldValueAtom = Readonly<{ kind: "ref"; id: NodeId }> | Literal;
 
-function isBlankPlaceholderNode(graph: Writer["graph"], node: NodeId): boolean {
-  return isSimpleTextLine(graph, node) && !hasName(graph, node) && liveAssocRecords(graph, node).length === 0;
+function literalKey(atom: Literal): string {
+  return atom.kind === "date" && atom.iso !== "" ? `date:${atom.iso}` : `text:${atom.kind === "text" ? atom.text : ""}`;
 }
 
-function isTupleEmptyAt(graph: Writer["graph"], resolvedTuple: NodeAddress): boolean {
-  const children = childrenOf(graph, resolvedTuple);
-  return children.every((child) => {
-    const resolved = resolveAddress(graph, child.node);
-    const id = storedNode(resolved);
-    return id === graph.system.emptyValue || isEmptyByValueAt(graph, resolved);
-  });
+function ownedLiteralKey(graph: Graph, child: Line): string | undefined {
+  if (child.link !== "original") {
+    return undefined;
+  }
+  const node = storedNode(child.node);
+  if (node === graph.system.emptyValue) {
+    return "text:";
+  }
+  if (kindAt(graph, child.node) !== undefined) {
+    return undefined;
+  }
+  const name = nameOf(graph, node);
+  const dates = inlineDates(name);
+  if (dates.length > 0) {
+    return nameLength(name) === 1 ? `date:${dates[0]}` : undefined;
+  }
+  return inlineMentions(name).length === 0 ? `text:${name.map((delta) => delta.insert).join("")}` : undefined;
 }
 
-function createOwnedValueNode(
-  writer: Writer,
-  tuple: NodeId,
-  text: string,
-  mode: "plain" | "date",
-  listed: boolean,
-): NodeId {
-  const id = newNodeId();
-  writer.create([{ id, parent: tuple, listed }]);
-  if (text !== "") {
-    if (mode === "date") {
-      writableName(writer.graph, id).applyDelta([dateInsert(text)]);
-    } else {
-      writableName(writer.graph, id).insert(0, text);
+// The reference system's list setter keeps requested node identities. Literal callers have no IDs:
+// match owned values in occurrence order, reserving explicit targets even when their titles coincide.
+function planValues(
+  graph: Graph,
+  current: readonly Line[],
+  atoms: readonly FieldValueAtom[],
+  append: boolean,
+): (NodeId | Literal)[] {
+  const refs = new Set(atoms.filter((atom) => atom.kind === "ref").map((atom) => atom.id));
+  const planned: (NodeId | Literal)[] = [];
+  const literals = new Map<string, NodeId[]>();
+  if (append) {
+    for (const { node } of current) {
+      const id = stableNodeId(graph, node);
+      planned.push(id);
+      refs.delete(id);
     }
-  }
-  return id;
-}
-
-function canRefValue(graph: Writer["graph"], field: NodeAddress, target: NodeId): boolean {
-  const targetAllowed =
-    !isSystemNode(graph.system, target) ||
-    isSelectableSystemValue(graph.system, target) ||
-    (!isProjected(field) && isInsideSearchExpression(graph, field) && isSearchValueSentinel(graph.system, target));
-  return graph.store.has(target) && isPresent(graph, target) && targetAllowed && !sameAddress(target, field);
-}
-
-function restoreFromTrash(writer: Writer, target: NodeId, tuple: NodeId): void {
-  const { graph } = writer;
-  if (!isInTrash(graph, target) || !canChangeOwner(graph, target, tuple)) {
-    return;
-  }
-  unlistFrom(writer, target, graph.system.trash);
-  if (ownerOf(graph, target) !== tuple) {
-    setOwner(writer, target, tuple);
-  }
-}
-
-/**
- * Replaces the primary value of `tupleAddress` with plain text or an inline date mark (`YYYY-MM-DD`),
- * preserving sibling values and cleaning up inline mentions on overwritten text.
- */
-export function replaceTextFieldValue(
-  writer: Writer,
-  tupleAddress: NodeAddress,
-  text: string,
-  mode: "plain" | "date" = "plain",
-): boolean {
-  const { graph } = writer;
-  const field = resolveAddress(graph, tupleAddress);
-  if (
-    kindAt(graph, field) !== "tuple" ||
-    !canList(graph, endOf(field)) ||
-    (mode === "date" && text !== "" && parseIsoDateMark(text) === undefined)
-  ) {
-    return false;
-  }
-  const tuple = nodeForWrite(writer, field);
-  if (tuple === undefined) {
-    return false;
-  }
-  const first = listedNodes(graph, tuple)[0];
-  if (first !== undefined && ownerOf(graph, first) === tuple && canEditName(graph, first)) {
-    if (mode === "date") {
-      setDateValue(writer, first, text);
-    } else {
-      const writable = writableName(graph, first);
-      if (writable.length > 0) {
-        deleteText(writer, { host: first, start: 0, end: writable.length });
-      }
-      if (text !== "") {
-        writer.touch(first);
-        writableName(graph, first).insert(0, text);
-      }
-    }
-    syncDoneState(writer, tuple);
-    return true;
-  }
-  if (first === undefined) {
-    createOwnedValueNode(writer, tuple, text, mode, true);
   } else {
-    const fresh = createOwnedValueNode(writer, tuple, text, mode, false);
-    replaceValue(writer, tuple, first, fresh);
+    for (let i = current.length - 1; i >= 0; i--) {
+      const child = current[i]!;
+      const key = ownedLiteralKey(graph, child);
+      if (key !== undefined) {
+        const id = stableNodeId(graph, child.node);
+        if (!refs.has(id)) {
+          const ids = literals.get(key) ?? [];
+          ids.push(id);
+          literals.set(key, ids);
+        }
+      }
+    }
   }
-  syncDoneState(writer, tuple);
-  return true;
+  for (const atom of atoms) {
+    if (atom.kind === "ref") {
+      if (refs.delete(atom.id)) {
+        planned.push(atom.id);
+      }
+    } else {
+      planned.push(literals.get(literalKey(atom))?.pop() ?? atom);
+    }
+  }
+  return planned;
 }
 
-/** Appends a plain-text or inline-date value node to `tupleAddress`, filling a lone empty slot first. */
-export function appendTextFieldValue(
-  writer: Writer,
-  tupleAddress: NodeAddress,
-  text: string,
-  mode: "plain" | "date" = "plain",
-): boolean {
-  const { graph } = writer;
-  const field = resolveAddress(graph, tupleAddress);
-  if (
-    kindAt(graph, field) !== "tuple" ||
-    !canList(graph, endOf(field)) ||
-    (mode === "date" && text !== "" && parseIsoDateMark(text) === undefined)
-  ) {
-    return false;
+function writeLiteral(writer: Writer, id: NodeId, atom: Literal): void {
+  if (atom.kind === "date" && atom.iso !== "") {
+    writableName(writer.graph, id).applyDelta([dateInsert(atom.iso)]);
+  } else if (atom.kind === "text" && atom.text !== "") {
+    writableName(writer.graph, id).insert(0, atom.text);
   }
-  const tuple = nodeForWrite(writer, field);
-  if (tuple === undefined) {
-    return false;
-  }
-  const listed = listedNodes(graph, tuple);
-  const only = listed.length === 1 ? listed[0]! : undefined;
-  const replaceEmptySlot =
-    only !== undefined &&
-    (only === graph.system.emptyValue || (ownerOf(graph, only) === tuple && isBlankPlaceholderNode(graph, only)));
-  if (replaceEmptySlot) {
-    return replaceTextFieldValue(writer, tuple, text, mode);
-  }
-  createOwnedValueNode(writer, tuple, text, mode, true);
-  syncDoneState(writer, tuple);
-  return true;
 }
 
-/**
- * Replaces the entire value list of `tupleAddress` (or appends when `append: true`) in one atomic
- * command, trashing replaced owned value nodes, unlisting old references, and syncing Done state once.
- */
+/** Returns undefined for refusal and false for an unchanged list, before materializing any projection. */
 export function setFieldValues(
   writer: Writer,
   tupleAddress: NodeAddress,
   atoms: readonly FieldValueAtom[],
   options: Readonly<{ append?: boolean }> = {},
-): boolean {
+): boolean | undefined {
   const { graph } = writer;
   const field = resolveAddress(graph, tupleAddress);
   if (kindAt(graph, field) !== "tuple" || !canList(graph, endOf(field))) {
-    return false;
+    return undefined;
   }
   for (const atom of atoms) {
     if (atom.kind === "date" && atom.iso !== "" && parseIsoDateMark(atom.iso) === undefined) {
-      return false;
+      return undefined;
     }
-    if (atom.kind === "ref" && !canRefValue(graph, field, atom.id)) {
-      return false;
+    if (atom.kind === "ref" && !canWriteFieldTarget(graph, field, atom.id)) {
+      return undefined;
     }
   }
-  if (options.append) {
-    let any = false;
-    for (const atom of atoms) {
-      const ok =
-        atom.kind === "ref"
-          ? addFieldValue(writer, field, atom.id)
-          : appendTextFieldValue(
-              writer,
-              field,
-              atom.kind === "date" ? atom.iso : atom.text,
-              atom.kind === "date" ? "date" : "plain",
-            );
-      any ||= ok;
-    }
-    return any;
+  if (atoms.length === 0 && (options.append || isFieldValueEmpty(graph, field))) {
+    return false;
   }
-  if (atoms.length === 0) {
-    return clearFieldValues(writer, field);
+  const current = childrenOf(graph, field);
+  const only = current.length === 1 ? current[0] : undefined;
+  const blank =
+    only !== undefined &&
+    (storedNode(only.node) === graph.system.emptyValue ||
+      (only.link === "original" && isBlankPlaceholderNode(graph, storedNode(only.node))));
+  // An explicit clear has no retained occurrences. An untitled value can still own notes.
+  const desired = atoms.length === 0 ? [] : planValues(graph, current, atoms, options.append === true && !blank);
+  if (desired.length === current.length && current.every(({ node }, i) => stableNodeId(graph, node) === desired[i])) {
+    return false;
   }
   const tuple = nodeForWrite(writer, field);
   if (tuple === undefined) {
-    return false;
+    return undefined;
   }
-  const existing = [...listedNodes(graph, tuple)];
-  const keptRefs = new Set(atoms.filter((a) => a.kind === "ref").map((a) => a.id));
-  writer.touch(tuple);
+  const existing = listedNodes(graph, tuple);
+  const slot = blank ? existing[0] : undefined;
+  const first = desired[0];
+  if (
+    slot !== undefined &&
+    typeof first === "object" &&
+    !desired.includes(slot) &&
+    ownerOf(graph, slot) === tuple &&
+    canEditName(graph, slot)
+  ) {
+    writer.touch(slot);
+    writeLiteral(writer, slot, first);
+    desired[0] = slot;
+  }
+  const kept = new Set(desired);
+  const remaining = new Set<NodeId>();
   for (const old of existing) {
-    if (ownerOf(graph, old) === tuple && !keptRefs.has(old)) {
-      moveToTrash(writer, old);
-    }
-    unlistFrom(writer, old, tuple);
-  }
-  for (const atom of atoms) {
-    if (atom.kind === "ref") {
-      if (!lists(graph, tuple, atom.id)) {
-        addChild(writer, tuple, atom.id);
-        restoreFromTrash(writer, atom.id, tuple);
-      }
+    if (kept.has(old)) {
+      remaining.add(old);
     } else {
-      createOwnedValueNode(
-        writer,
-        tuple,
-        atom.kind === "date" ? atom.iso : atom.text,
-        atom.kind === "date" ? "date" : "plain",
-        true,
-      );
+      if (ownerOf(graph, old) === tuple) {
+        moveToTrash(writer, old);
+      }
+      unlistFrom(writer, old, tuple);
+    }
+  }
+  if (desired.length === 0) {
+    writer.create([{ id: newNodeId(), parent: tuple, listed: true }]);
+  }
+  for (const [index, value] of desired.entries()) {
+    if (typeof value !== "string") {
+      const id = newNodeId();
+      writer.create([{ id, parent: tuple, listed: false }]);
+      writeLiteral(writer, id, value);
+      addChild(writer, tuple, id, index);
+    } else if (remaining.has(value)) {
+      if (remaining.values().next().value !== value) {
+        moveChildTo(writer, value, tuple, tuple, index);
+      }
+      remaining.delete(value);
+    } else {
+      addChild(writer, tuple, value, index);
+      restoreFromTrash(writer, value, tuple);
     }
   }
   syncDoneState(writer, tuple);
   return true;
 }
 
-/**
- * Clears all stored values of `tupleAddress`, trashing owned value nodes and unlisting references.
- * Checks emptiness at the address first so an already-empty projected tuple is never materialized.
- */
 export function clearFieldValues(writer: Writer, tupleAddress: NodeAddress): boolean {
-  const { graph } = writer;
-  const field = resolveAddress(graph, tupleAddress);
-  if (kindAt(graph, field) !== "tuple" || !canList(graph, endOf(field)) || isTupleEmptyAt(graph, field)) {
-    return false;
-  }
-  const tuple = nodeForWrite(writer, field);
-  if (tuple === undefined) {
-    return false;
-  }
-  const listed = [...listedNodes(graph, tuple)];
-  writer.touch(tuple);
-  for (const child of listed) {
-    if (ownerOf(graph, child) === tuple) {
-      moveToTrash(writer, child);
-    }
-    unlistFrom(writer, child, tuple);
-  }
-  writer.create([{ id: newNodeId(), parent: tuple, listed: true }]);
-  syncDoneState(writer, tuple);
-  return true;
+  return setFieldValues(writer, tupleAddress, []) === true;
 }
 
-/** Clears `fieldId` on `hostAddress` using live outline resolution (including newly applied tag templates). */
+/** Looks up the field after any template changes in the same command. */
 export function clearFieldOnHost(writer: Writer, hostAddress: NodeAddress, fieldId: NodeId): boolean {
-  const { graph } = writer;
-  const host = resolveAddress(graph, hostAddress);
-  for (const line of outlineLines(graph, host)) {
-    const entry = resolveAddress(graph, line.node);
-    if (!isTupleAt(graph, entry)) {
-      continue;
-    }
-    const def = definitionAt(graph, entry);
-    if (def !== undefined && storedNode(def) === fieldId) {
-      return clearFieldValues(writer, entry);
-    }
-  }
-  return false;
+  const tuple = fieldTuplesOn(writer.graph, hostAddress, fieldId)[0];
+  return tuple !== undefined && clearFieldValues(writer, tuple);
 }

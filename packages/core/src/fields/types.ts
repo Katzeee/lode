@@ -61,6 +61,21 @@ export const DEFAULT_FIELD_CONFIG: FieldConfig = {
   autoInit: "none",
 };
 
+/** Effective settings for both option planning and the eventual configuration write. */
+export function withFieldConfigPatch(current: FieldConfig, patch: FieldConfigPatch): FieldConfig {
+  return {
+    dataType: patch.dataType ?? current.dataType,
+    cardinality: patch.cardinality ?? current.cardinality,
+    required: patch.required ?? current.required,
+    hideField: patch.hideField ?? current.hideField,
+    autocollect: patch.autocollect ?? current.autocollect,
+    sourceSupertag: patch.sourceSupertag === null ? undefined : (patch.sourceSupertag ?? current.sourceSupertag),
+    minValue: patch.minValue === null ? undefined : (patch.minValue ?? current.minValue),
+    maxValue: patch.maxValue === null ? undefined : (patch.maxValue ?? current.maxValue),
+    autoInit: patch.autoInit ?? current.autoInit,
+  };
+}
+
 export type FieldValidationSeverity = "warning" | "error";
 
 export type FieldValidationCode =

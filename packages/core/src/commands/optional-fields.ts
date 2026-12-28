@@ -138,18 +138,16 @@ export function createOptionalField(
 function preserveOwnedFieldIfUsed(
   writer: Writer,
   field: NodeId | undefined,
-  excludedTuples: ReadonlySet<NodeId>,
+  parent: NodeId,
+  targets: readonly NodeId[],
 ): void {
   const { graph } = writer;
   if (field === undefined) {
     return;
   }
   const fieldOwner = ownerOf(graph, field);
-  if (
-    fieldOwner !== undefined &&
-    excludedTuples.has(fieldOwner) &&
-    isFieldUsedElsewhere(graph, field, excludedTuples)
-  ) {
+  const removed = new Set(targets.filter((id) => ownerOf(graph, id) === parent));
+  if (fieldOwner !== undefined && removed.has(fieldOwner) && isFieldUsedElsewhere(graph, field, removed)) {
     setOwner(writer, field, graph.system.schema);
     listUnder(writer, field, graph.system.schema);
   }
@@ -183,7 +181,7 @@ export function removeOptionalField(writer: Writer, supertag: NodeAddress, field
             isTupleType(graph, child) &&
             tupleDefinitionRead(graph, child) === matchedField,
         );
-  preserveOwnedFieldIfUsed(writer, matchedField, new Set(targets));
+  preserveOwnedFieldIfUsed(writer, matchedField, container, targets);
   for (const tuple of targets) {
     deleteMe(writer, tuple, container);
   }
@@ -209,7 +207,7 @@ export function removeSupertagField(writer: Writer, supertag: NodeAddress, field
     return false;
   }
   const matchedField = tupleDefinitionRead(graph, tuple);
-  preserveOwnedFieldIfUsed(writer, matchedField, new Set([tuple]));
+  preserveOwnedFieldIfUsed(writer, matchedField, resolved, [tuple]);
   deleteMe(writer, tuple, resolved);
   return !listedNodes(graph, resolved).includes(tuple);
 }

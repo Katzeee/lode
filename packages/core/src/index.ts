@@ -29,6 +29,7 @@ export {
   FIELD_CARDINALITIES,
   FIELD_DATA_TYPES,
   FIELD_HIDE_RULES,
+  withFieldConfigPatch,
   type FieldAutoInit,
   type FieldCardinality,
   type FieldConfig,
@@ -52,7 +53,12 @@ export {
   type Projected,
 } from "./projection/address.ts";
 export type { OutlineNameRun } from "./projection/line-text.ts";
-export type { SearchClauseSpec, SearchFieldMatchSpec, SearchTargetSpec } from "./search/query.ts";
+export {
+  isSearchClauseList,
+  type SearchClauseSpec,
+  type SearchFieldMatchSpec,
+  type SearchTargetSpec,
+} from "./search/query.ts";
 export type { LiveSearch, SearchMatch, SearchOptions } from "./search/reads.ts";
 export { dateInsert, inlineDates, parseIsoDateMark } from "./store/text.ts";
 export type { ChangeChannel, NodeChanges } from "./store/dependencies.ts";

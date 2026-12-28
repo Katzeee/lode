@@ -7,7 +7,7 @@ import { listedNodes } from "../graph/occurrences.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isSearchValueSentinel, isSystemNode } from "../graph/system-nodes.ts";
 import { resolveSearchTargetSpec } from "../search/match-spec.ts";
-import type { SearchClauseSpec, SearchTargetSpec } from "../search/query.ts";
+import { isSearchClauseList, type SearchClauseSpec, type SearchTargetSpec } from "../search/query.ts";
 import { searchExpressionId } from "../store/derived-id.ts";
 import type { SearchGeneration } from "../store/kinds.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
@@ -19,7 +19,7 @@ import type { Writer } from "./writer.ts";
 
 /** Validates that every workspace node target referenced by `clauses` exists live in this workspace. */
 export function acceptsSearchClauses(graph: Graph, clauses: readonly SearchClauseSpec[]): boolean {
-  return clauses.every((clause) => acceptsClause(graph, clause));
+  return isSearchClauseList(clauses) && clauses.every((clause) => acceptsClause(graph, clause));
 }
 
 function acceptsTarget(graph: Graph, target: SearchTargetSpec): boolean {
@@ -45,13 +45,12 @@ function acceptsClause(graph: Graph, clause: SearchClauseSpec): boolean {
     case "hasField":
       return acceptsFieldDef(graph, clause.field);
     case "field":
-      return acceptsFieldDef(graph, clause.field)
-        ? clause.match.kind === "equals"
-          ? acceptsTarget(graph, clause.match.value) ||
-            (typeof clause.match.value === "string" &&
-              isSearchValueSentinel(graph.system, clause.match.value as NodeId))
-          : true
-        : false;
+      return (
+        acceptsFieldDef(graph, clause.field) &&
+        (clause.match.kind !== "equals" ||
+          acceptsTarget(graph, clause.match.value) ||
+          isSearchValueSentinel(graph.system, clause.match.value as NodeId))
+      );
     case "childOf":
       return acceptsTarget(graph, clause.parent);
     case "ownedBy":
@@ -64,13 +63,10 @@ function acceptsClause(graph: Graph, clause: SearchClauseSpec): boolean {
       return true;
     case "lt":
     case "gt":
-      return (
-        acceptsFieldDef(graph, clause.field) &&
-        (typeof clause.value === "string" ? true : acceptsTarget(graph, clause.value))
-      );
+      return acceptsFieldDef(graph, clause.field);
     case "and":
     case "or":
-      return clause.clauses.length > 0 && clause.clauses.every((sub) => acceptsClause(graph, sub));
+      return clause.clauses.every((sub) => acceptsClause(graph, sub));
     case "not":
       return acceptsClause(graph, clause.clause);
   }

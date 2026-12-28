@@ -13,8 +13,8 @@ import { isInsideSearchExpression, isSearchExpressionContainer } from "../graph/
 import { isTupleType } from "../graph/tuples.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { isEmptyByValueAt } from "../projection/emptiness.ts";
-import { outlineLines } from "../projection/outline.ts";
-import { childrenOf, definitionAt, isTupleAt } from "../projection/readers.ts";
+import { fieldTuplesOn, outlineLines } from "../projection/outline.ts";
+import { childrenOf, isTupleAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { creation, personalView, real, sharedView } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
@@ -39,22 +39,6 @@ export function resolveTarget(graph: Graph, target: NodeId, context: NodeId | un
     return context === undefined ? undefined : ownerOf(graph, context);
   }
   return target;
-}
-
-/** Collects all tuples (own or projected) on `candidate` whose definition endpoint is `fieldDef`. */
-export function fieldTuplesOn(graph: Graph, candidate: NodeId, fieldDef: NodeId): NodeAddress[] {
-  const result: NodeAddress[] = [];
-  for (const line of outlineLines(graph, candidate)) {
-    const entry = resolveAddress(graph, line.node);
-    if (!isTupleAt(graph, entry)) {
-      continue;
-    }
-    const def = definitionAt(graph, entry);
-    if (def !== undefined && storedNode(def) === fieldDef) {
-      result.push(entry);
-    }
-  }
-  return result;
 }
 
 /** True when `candidate` is a strict ownership descendant of `ancestor`, excluding derived containers. */

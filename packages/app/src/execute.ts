@@ -18,6 +18,7 @@ import { TAG_EXTRA_OPS } from "./ops-tag-extras.ts";
 import { TAG_FIELD_OPS } from "./ops-tag-fields.ts";
 import { TAG_OPS } from "./ops-tags.ts";
 import type { QueryPort } from "./ports.ts";
+import { assertBooleanOption } from "./resolve.ts";
 
 export type ExecuteAppOptions = Readonly<{
   origin?: CommandOrigin;
@@ -41,14 +42,26 @@ const APP_OPS: AppOpMap = {
   ...QUERY_OPS,
 };
 
-function requireInteractiveIfNeeded(method: AppMethod, origin: CommandOrigin): void {
+function validateAppCall(method: AppMethod, origin: CommandOrigin, params: Readonly<Record<string, unknown>>): void {
   if (!Object.hasOwn(APP_OPS, method)) {
     throw new LodeAppError("UNSUPPORTED", `Unsupported App API method: ${String(method)}`);
   }
-  if (getAppOperation(method).requiresInteractive && origin !== "user") {
+  const spec = getAppOperation(method);
+  if (spec.requiresInteractive && origin !== "user") {
     throw new LodeAppError("FORBIDDEN", `Method "${method}" requires an interactive user session`, {
       hint: "Automation clients (CLI/MCP) cannot modify interactive device Undo history.",
     });
+  }
+  if (typeof params !== "object" || params === null || Array.isArray(params)) {
+    throw new LodeAppError("INVALID_INPUT", "Operation parameters must be an object");
+  }
+  for (const [name, { type }] of Object.entries(spec.paramsSchema.properties)) {
+    if (
+      type === "boolean" ||
+      (Array.isArray(type) && type.includes("boolean") && !(type.includes("null") && params[name] === null))
+    ) {
+      assertBooleanOption(params[name], name);
+    }
   }
 }
 
@@ -60,7 +73,7 @@ export function dryRunAppMethod<M extends AppMethod>(
   options: DryRunAppOptions = {},
 ): DryRunResult {
   const origin: CommandOrigin = options.origin ?? "automation";
-  requireInteractiveIfNeeded(method, origin);
+  validateAppCall(method, origin, params);
   const spec = getAppOperation(method);
   const op: CompiledAppOp<M> = APP_OPS[method];
   if (op.kind === "read") {
@@ -85,7 +98,7 @@ export async function executeAppMethod<M extends AppMethod>(
   options: ExecuteAppOptions = {},
 ): Promise<AppMethodMap[M]["result"]> {
   const origin: CommandOrigin = options.origin ?? "automation";
-  requireInteractiveIfNeeded(method, origin);
+  validateAppCall(method, origin, params);
   const ctx: AppExecContext = { workspace, queryPort, origin, now: options.now };
   const op: CompiledAppOp<M> = APP_OPS[method];
   return op.run(ctx, params);

@@ -38,10 +38,9 @@ function resolveDoneMappingRules(
   if (rules === undefined || rules.length === 0) {
     return [];
   }
-  const tagName = plainName(workspace.readNodeHeader(tagId).name);
   return rules.map((rule): DoneMappingRule => {
     const action = assertEnumValue(DONE_MAPPING_ACTIONS, rule.action, "done mapping action");
-    const fieldId = resolveFieldTarget(workspace, rule.field, tagName || tagId);
+    const fieldId = resolveFieldTarget(workspace, rule.field, tagId);
     if (action === "clear") {
       return { field: fieldId, action: "clear" };
     }

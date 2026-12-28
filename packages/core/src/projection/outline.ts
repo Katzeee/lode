@@ -6,7 +6,8 @@ import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress, typ
 import { isPresent } from "../graph/presence.ts";
 import { mergedList, type MergedEntry } from "./merged.ts";
 import { contextOf } from "./proxy.ts";
-import { childrenOf, hasChildrenOf, ownerAt, throughBoundary, type Line } from "./readers.ts";
+import type { NodeId } from "../store/node-id.ts";
+import { childrenOf, definitionAt, hasChildrenOf, isTupleAt, ownerAt, throughBoundary, type Line } from "./readers.ts";
 import { hasValidTemplateAt, isSupertagAt, templateSourcesAt } from "./tag-reads.ts";
 import { isRetiredProjection, resolveAddress } from "./resolve.ts";
 
@@ -33,6 +34,22 @@ export function outlineLines(graph: Graph, node: NodeAddress): OutlineLine[] {
     ...merged.map((entry) => mergedLine(graph, node, own, entry)),
     ...own.filter((line) => !shown.has(addressKey(line.node))),
   ];
+}
+
+/** Collects all tuples (own or projected) on `candidate` whose definition endpoint is `fieldDef`. */
+export function fieldTuplesOn(graph: Graph, candidate: NodeAddress, fieldDef: NodeId): NodeAddress[] {
+  const result: NodeAddress[] = [];
+  for (const line of outlineLines(graph, candidate)) {
+    const entry = resolveAddress(graph, line.node);
+    if (!isTupleAt(graph, entry)) {
+      continue;
+    }
+    const def = definitionAt(graph, entry);
+    if (def !== undefined && storedNode(def) === fieldDef) {
+      result.push(entry);
+    }
+  }
+  return result;
 }
 
 /** Short-circuiting check for whether an outline under `node` has at least one line. */

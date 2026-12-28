@@ -1,6 +1,6 @@
 // Purpose: Verifies transport-agnostic @lode/app use cases, schema authoring, template field reuse, queries, dry-run, and origins.
 
-import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { test } from "node:test";
 import {
   Workspace,
@@ -19,6 +19,8 @@ import {
   LodeAppError,
   dryRunAppMethod,
   executeAppMethod,
+  type FieldConfigPatchInput,
+  type QueryClauseInput,
   type QueryPort,
 } from "./index.ts";
 
@@ -721,4 +723,338 @@ test("review regressions: ambiguity, duplicate local fields, multi-value replace
   } finally {
     workspace.close();
   }
+});
+
+test("combined field writes resolve one identity against the final tag scope, retaining stored rows", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+  const { node } = await executeAppMethod(w, port, "add", { text: "Film" });
+  const edit = {
+    target: node.id,
+    fields: { Genre: "A" },
+    appendFields: { " genre ": "B" },
+    createField: true,
+  };
+  const before = w.version();
+  dryRunAppMethod(w, "edit", edit);
+  deepStrictEqual(w.version(), before);
+  const result = await executeAppMethod(w, port, "edit", edit);
+  strictEqual(result.node.fields.length, 1);
+  const genre = result.node.fields[0]!;
+  deepStrictEqual(genre.values, ["A", "B"]);
+  const next = await executeAppMethod(w, port, "field.set", { target: node.id, field: "Genre", values: ["A", "B"] });
+  strictEqual(next.field.fieldId, genre.fieldId);
+  const added = await executeAppMethod(w, port, "add", {
+    text: "Other",
+    fields: { Genre: "A", genre: "B" },
+    createField: true,
+  });
+  strictEqual(added.node.fields.length, 1);
+  deepStrictEqual(added.node.fields[0]!.values, ["A", "B"]);
+
+  for (const name of ["Old", "New"]) {
+    await executeAppMethod(w, port, "tag.create", { name });
+    await executeAppMethod(w, port, "tag.field.add", { tag: name, field: "S" });
+    await executeAppMethod(w, port, "tag.field.add", { tag: name, field: "Extra", optional: true });
+  }
+  const old = await executeAppMethod(w, port, "add", { text: "Old film", tags: ["Old"] });
+  const swapped = await executeAppMethod(w, port, "edit", {
+    target: old.node.id,
+    removeTags: ["Old"],
+    addTags: ["New"],
+    fields: { S: "v", Extra: "e" },
+  });
+  strictEqual(swapped.node.fields.length, 2);
+  const owners = w
+    .readAllFieldDefinitions()
+    .filter((field) => swapped.node.fields.some((row) => row.fieldId === field.node));
+  deepStrictEqual(
+    owners.map((entry) => entry.ownerTagName),
+    ["New", "New"],
+  );
+  const retained = await executeAppMethod(w, port, "edit", {
+    target: old.node.id,
+    removeTags: ["New"],
+    appendFields: { S: "still here" },
+  });
+  deepStrictEqual(retained.node.fields.find((item) => item.fieldName === "S")?.values, ["v", "still here"]);
+});
+
+test("instance defaults and imported fields bind real targets using the effective source and earlier tagged nodes", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+  for (const name of ["People", "Movies", "Other"]) {
+    await executeAppMethod(w, port, "tag.create", { name });
+  }
+  await executeAppMethod(w, port, "tag.create", { name: "Directors", extends: ["People"] });
+  const alice = await executeAppMethod(w, port, "add", { text: "Alice", tags: ["People"] });
+  const config = { dataType: "instance", sourceSupertag: "People" } as const;
+  const director = await executeAppMethod(w, port, "tag.field.add", {
+    tag: "Movies",
+    field: "Director",
+    config,
+    defaultValue: "Alice",
+  });
+  strictEqual(w.readChildStructure(director.tupleId)[0]?.node, alice.node.id);
+  strictEqual(w.validateFieldValue(director.tupleId), undefined);
+  const film = await executeAppMethod(w, port, "add", { text: "Film", tags: ["Movies"] });
+  const query = await executeAppMethod(w, port, "query.eval", {
+    clauses: [
+      { type: "supertag", tag: "Movies" },
+      { type: "field", field: "Director", match: { kind: "text", value: "Alice" } },
+    ],
+  });
+  deepStrictEqual(
+    query.matches.map((match) => match.id),
+    [film.node.id],
+  );
+  await executeAppMethod(w, port, "field.create", { name: "Producer", config: { ...config, sourceSupertag: "Other" } });
+  const producer = await executeAppMethod(w, port, "tag.field.add", {
+    tag: "Movies",
+    field: "Producer",
+    optional: true,
+    config: { sourceSupertag: "People" },
+    defaultValue: "Alice",
+  });
+  strictEqual(w.readChildStructure(producer.tupleId)[0]?.node, alice.node.id);
+
+  const imported = await executeAppMethod(w, port, "import", {
+    nodes: [
+      { name: "Group", children: [{ name: "Bob", tags: ["Directors"] }] },
+      { name: "Bob", tags: ["Other"] },
+      { name: "Second", tags: ["Movies"], fields: { Director: "Bob" } },
+    ],
+  });
+  const tuple = w.readChildStructure(imported.created[3]!).find((row) => row.definition === director.field.id)!;
+  strictEqual(w.readChildStructure(tuple.node)[0]?.node, imported.created[1]);
+  strictEqual(w.validateFieldValue(tuple.node), undefined);
+  const conflict = {
+    nodes: [
+      { name: "Alice", tags: ["People"] },
+      { name: "Third", tags: ["Movies"], fields: { Director: "Alice" } },
+    ],
+  };
+  const version = w.version();
+  throws(() => dryRunAppMethod(w, "import", conflict), { code: "CONFLICT" });
+  await rejects(executeAppMethod(w, port, "import", conflict), { code: "CONFLICT" });
+  deepStrictEqual(w.version(), version);
+});
+
+test("pending options can match a name but cannot be addressed through a synthetic id", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+  await executeAppMethod(w, port, "tag.create", { name: "Movies" });
+  const added = await executeAppMethod(w, port, "tag.field.add", {
+    tag: "Movies",
+    field: "State",
+    config: { dataType: "options", autocollect: false },
+    options: ["A"],
+    defaultValue: "new:0",
+  });
+  strictEqual(w.formatFieldValue(added.tupleId), "new:0");
+});
+
+test("invalid nested clauses are rejected by queries and search tabs before any part of an edit is written", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+  await executeAppMethod(w, port, "tag.create", { name: "Movies" });
+  await executeAppMethod(w, port, "field.create", { name: "F" });
+  const search = await executeAppMethod(w, port, "query.create", {
+    name: "Movies",
+    clauses: [{ type: "text", text: "Film" }],
+  });
+  const target = search.searchNode.id;
+  const version = w.version();
+  const invalid = { code: "INVALID_INPUT" };
+  for (const clause of [
+    { type: "or", clauses: [] },
+    { type: "not", clause: { type: "and", clauses: [] } },
+    { type: "field", field: "F", match: { kind: "bogus" } },
+    { type: "field", field: "F", match: null },
+    { type: "field", field: "F", match: { kind: "equals", value: 123 } },
+    { type: "field", field: "F", match: { kind: "text", value: false } },
+    { type: "lt", field: "F", value: 123 },
+    { type: "text", text: null },
+    { type: "done", done: "false" },
+    { type: "childOf", parent: 1 },
+    { type: "or", clauses: {} },
+    { type: "not" },
+    { type: "unknown" },
+    null,
+  ]) {
+    const clauses = [{ type: "todo" }, clause] as unknown as QueryClauseInput[];
+    const edit = { target, append: true, clauses };
+    throws(() => dryRunAppMethod(w, "query.edit", edit), invalid);
+    await rejects(executeAppMethod(w, port, "query.edit", edit), invalid);
+    await rejects(executeAppMethod(w, port, "query.create", { name: "Oops", clauses }), invalid);
+    await rejects(executeAppMethod(w, port, "query.eval", { clauses }), invalid);
+    await rejects(executeAppMethod(w, port, "tag.tab.add", { kind: "search", tag: "Movies", clauses }), invalid);
+    deepStrictEqual(w.version(), version);
+  }
+  strictEqual(w.describeSearchExpression(target), search.expression);
+  const empty = { target, append: true, clauses: [] };
+  strictEqual(dryRunAppMethod(w, "query.edit", empty).wouldApply, false);
+  strictEqual((await executeAppMethod(w, port, "query.edit", empty)).changed, false);
+  deepStrictEqual(w.version(), version);
+  const valid = await executeAppMethod(
+    w,
+    port,
+    "query.edit",
+    {
+      target,
+      append: true,
+      clauses: [
+        { type: "todo" },
+        {
+          type: "or",
+          clauses: [
+            { type: "not", clause: { type: "done", done: false } },
+            { type: "hasField", field: "F" },
+          ],
+        },
+      ],
+    },
+    { origin: "user" },
+  );
+  strictEqual(valid.changed, true);
+  ok(w.undo());
+  strictEqual(w.describeSearchExpression(target), search.expression);
+});
+
+test("field config and operation boolean inputs reject strings before preview or execution writes", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+  await executeAppMethod(w, port, "tag.create", { name: "Movies" });
+  await executeAppMethod(w, port, "field.create", { name: "F" });
+  const before = w.version();
+  const invalid = { code: "INVALID_INPUT" };
+  for (const config of [
+    { required: "false" },
+    { autocollect: "maybe" },
+    { required: null },
+    null,
+    [],
+  ] as unknown as FieldConfigPatchInput[]) {
+    throws(() => dryRunAppMethod(w, "field.create", { name: "Bad", config }), invalid);
+    await rejects(executeAppMethod(w, port, "field.create", { name: "Bad", config }), invalid);
+    await rejects(executeAppMethod(w, port, "field.config", { field: "F", patch: config }), invalid);
+    await rejects(executeAppMethod(w, port, "tag.field.add", { tag: "Movies", field: "Bad", config }), invalid);
+  }
+  await rejects(
+    executeAppMethod(w, port, "tag.field.add", { tag: "Movies", field: "Bad", publish: "false" as unknown as boolean }),
+    invalid,
+  );
+  await rejects(executeAppMethod(w, port, "add", { text: "Oops", todo: "false" as unknown as boolean }), invalid);
+  await rejects(
+    executeAppMethod(w, port, "import", { nodes: [{ name: "Oops", done: "false" as unknown as boolean }] }),
+    invalid,
+  );
+  deepStrictEqual(w.version(), before);
+  const patch = { required: false, autocollect: false };
+  const configured = await executeAppMethod(w, port, "field.config", { field: "F", patch });
+  strictEqual(configured.field.autocollect, false);
+});
+
+test("field config applies before initialization for local and published templates, including identically named tags", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+  const first = w.execute(createSupertag, "Movies");
+  const second = w.execute(createSupertag, "Movies");
+  const now = new Date(2026, 11, 27, 12);
+  const states = [];
+  for (const tag of [first, second]) {
+    const publish = tag === second;
+    const added = await executeAppMethod(
+      w,
+      port,
+      "tag.field.add",
+      {
+        tag,
+        field: publish ? "Released" : "Start",
+        publish,
+        config: { dataType: "date", autoInit: "current-date" },
+      },
+      { now },
+    );
+    strictEqual(added.field.scope, publish ? "published" : "template");
+    strictEqual(w.formatFieldValue(added.tupleId), "2026-12-27");
+    const state = await executeAppMethod(w, port, "tag.field.add", {
+      tag,
+      field: "State",
+      config: { dataType: "options" },
+      options: ["In progress", "Done"],
+      defaultValue: "Done",
+    });
+    const value = state.field.options.find((item) => item.name === "Done")!;
+    strictEqual(w.readChildStructure(state.tupleId)[0]?.node, value.id);
+    states.push({ tag, state });
+  }
+  for (const { tag, state } of states) {
+    const mapped = await executeAppMethod(w, port, "tag.doneMapping.set", {
+      tag,
+      checked: [{ field: "State", action: "setValues", values: ["Done"] }],
+    });
+    ok(mapped.changed);
+    const move = await executeAppMethod(w, port, "tag.field.move", { tag, field: "State", mode: "to-optional" });
+    strictEqual(move.fieldId, state.field.id);
+    ok(move.changed);
+    const removed = await executeAppMethod(w, port, "tag.field.remove", { tag, field: "State" });
+    strictEqual(removed.fieldId, state.field.id);
+    ok(removed.removed);
+  }
+  const optional = await executeAppMethod(w, port, "tag.field.add", {
+    tag: first,
+    field: "Credit",
+    optional: true,
+    publish: true,
+  });
+  strictEqual(optional.field.scope, "published");
+  await executeAppMethod(w, port, "tag.field.remove", { tag: first, field: "Credit" });
+  strictEqual(w.canNavigateTo(optional.field.id), true);
+});
+
+test("field aliases, clear plus append, and unchanged values retain notes without new Undo history", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+  const { node } = await executeAppMethod(w, port, "add", {
+    text: "Film",
+    fields: { Caption: "X" },
+    createField: true,
+  });
+  const field = node.fields[0]!;
+  const value = w.readStableId(w.readChildStructure(field.tupleId)[0]!.node);
+  const note = await executeAppMethod(w, port, "add", { text: "Note", to: value });
+  const before = w.version();
+  await executeAppMethod(
+    w,
+    port,
+    "field.set",
+    { target: node.id, field: "Caption", values: ["X"] },
+    { origin: "user" },
+  );
+  await executeAppMethod(
+    w,
+    port,
+    "edit",
+    { target: node.id, clearFields: [field.fieldId], appendFields: { Caption: "X" } },
+    { origin: "user" },
+  );
+  deepStrictEqual(w.version(), before);
+  strictEqual(w.canUndo(), false);
+  ok(w.canNavigateTo(note.node.id));
+  const updated = await executeAppMethod(w, port, "edit", {
+    target: node.id,
+    fields: { [field.fieldId]: "X" },
+    appendFields: { caption: "Y" },
+  });
+  deepStrictEqual(updated.node.fields[0]?.values, ["X", "Y"]);
+  strictEqual(w.readChildStructure(field.tupleId)[0]!.node, value);
+  ok(w.canNavigateTo(note.node.id));
 });

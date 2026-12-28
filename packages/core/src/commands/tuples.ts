@@ -21,7 +21,7 @@ import type { Writer } from "../operations/writer.ts";
 import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { hasNonEmptyChildrenAt } from "../projection/emptiness.ts";
 import { readAvailableOptionalFields } from "../projection/optional-fields.ts";
-import { outlineLines } from "../projection/outline.ts";
+import { fieldTuplesOn, outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt } from "../projection/tag-reads.ts";
@@ -32,7 +32,7 @@ import { nameLength } from "../store/text.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
 import { nodeForWrite, type OccurrenceAddress } from "./address.ts";
-import { configureField } from "./fields.ts";
+import { configureField, isValidFieldConfigPatch } from "./fields.ts";
 import { insertOptionalField } from "./optional-fields.ts";
 import { createAt, visiblePositionAt } from "./outline.ts";
 import { replaceFieldValue } from "./values.ts";
@@ -82,30 +82,24 @@ export function toggleCheckboxField(writer: Writer, tupleAddress: NodeAddress): 
 }
 
 /**
- * Resolves and materializes an existing or projected field tuple (or available optional field) on
- * `hostAddress`, or creates a new tuple when none exists yet, inside one atomic command scope.
+ * Returns an existing field without materializing it. The value write decides if a projection needs
+ * a copy. Only missing fields are inserted here, including available optional fields.
  */
 export function ensureFieldTuple(
   writer: Writer,
   hostAddress: NodeAddress,
   field: BecomeTupleField,
   todayIso?: string,
-): NodeId | undefined {
+): NodeAddress | undefined {
   const { graph } = writer;
   const resolvedHost = resolveAddress(graph, hostAddress);
   if ("id" in field) {
     if (!isValidBecomeTupleField(graph, field)) {
       return undefined;
     }
-    for (const line of outlineLines(graph, resolvedHost)) {
-      const entry = resolveAddress(graph, line.node);
-      if (!isTupleAt(graph, entry)) {
-        continue;
-      }
-      const def = definitionAt(graph, entry);
-      if (def !== undefined && storedNode(def) === field.id) {
-        return nodeForWrite(writer, entry);
-      }
+    const existing = fieldTuplesOn(graph, resolvedHost, field.id)[0];
+    if (existing !== undefined) {
+      return existing;
     }
     if (readAvailableOptionalFields(graph, resolvedHost).some((entry) => entry.field === field.id)) {
       return insertOptionalField(writer, resolvedHost, field.id);
@@ -138,6 +132,7 @@ export function createTupleWithField(
     storedParent === graph.system.trash ||
     isInTrash(graph, storedParent) ||
     isSearchAt(graph, parent) ||
+    (configPatch !== undefined && !isValidFieldConfigPatch(graph, configPatch)) ||
     !isValidBecomeTupleField(graph, field)
   ) {
     return undefined;
@@ -147,15 +142,9 @@ export function createTupleWithField(
     return undefined;
   }
   const tuple = createAt(writer, owner, () => visiblePositionAt(graph, owner, position));
-  const populated = populateTuple(writer, tuple, field, initialValue, todayIso);
+  const populated = populateTuple(writer, tuple, field, initialValue, todayIso, configPatch);
   const def = tupleDefinitionRead(graph, populated);
-  if (def === undefined) {
-    return undefined;
-  }
-  if (configPatch !== undefined) {
-    configureField(writer, def, configPatch);
-  }
-  return { tuple: populated, field: def };
+  return def === undefined ? undefined : { tuple: populated, field: def };
 }
 
 /**
@@ -274,6 +263,7 @@ function populateTuple(
   field: BecomeTupleField,
   initialValue: string,
   todayIso?: string,
+  configPatch?: FieldConfigPatch,
 ): NodeId {
   const { graph } = writer;
   let fieldDefId: NodeId;
@@ -305,6 +295,9 @@ function populateTuple(
   kindEdits.write(graph.store, tuple, writer.command, { type: "kind", kind: "tuple" });
   tupleDefinitionEdits.write(graph.store, tuple, writer.command, fieldDefId);
 
+  if (configPatch !== undefined) {
+    configureField(writer, fieldDefId, configPatch);
+  }
   if (initialValue === "") {
     applyFieldAutoInit(writer, tuple, fieldDefId, todayIso);
   }

@@ -7,12 +7,12 @@ import { lists } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
 import { storedNode } from "../projection/address.ts";
+import { fieldTuplesOn } from "../projection/outline.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { matchesSupertag } from "./eval.ts";
 import {
   compareFieldValues,
   extractComparableDate,
-  fieldTuplesOn,
   matchesFieldTextLiteral,
   matchesTextQuery,
   nodeLinksTo,

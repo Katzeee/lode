@@ -65,11 +65,11 @@ export function enterReference(writer: Writer, at: OccurrenceAddress, target: No
   return lists(graph, tuple, inserted) && !lists(graph, tuple, value);
 }
 
-function canWriteFieldTarget(
+export function canWriteFieldTarget(
   graph: Writer["graph"],
   field: NodeAddress,
   target: NodeId,
-  copiesField: boolean,
+  copiesField = false,
 ): boolean {
   const targetAllowed =
     !isSystemNode(graph.system, target) ||
@@ -191,11 +191,11 @@ function appendValue(writer: Writer, tuple: NodeId, target: NodeId): boolean {
   return lists(graph, tuple, target);
 }
 
-function isBlankPlaceholderNode(graph: Writer["graph"], node: NodeId): boolean {
+export function isBlankPlaceholderNode(graph: Writer["graph"], node: NodeId): boolean {
   return isSimpleTextLine(graph, node) && !hasName(graph, node) && liveAssocRecords(graph, node).length === 0;
 }
 
-function restoreFromTrash(writer: Writer, target: NodeId, tuple: NodeId): void {
+export function restoreFromTrash(writer: Writer, target: NodeId, tuple: NodeId): void {
   const { graph } = writer;
   if (!isInTrash(graph, target) || !canChangeOwner(graph, target, tuple)) {
     return;

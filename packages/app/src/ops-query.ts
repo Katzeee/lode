@@ -4,6 +4,7 @@ import {
   appendSearchClause,
   convertToSearch,
   createWithText,
+  isSearchClauseList,
   setSearchExpression,
   setViewType,
   type NodeId,
@@ -30,7 +31,13 @@ export function compileQueryClauses(
   inputs: readonly QueryClauseInput[],
   now?: Date,
 ): SearchClauseSpec[] {
-  return inputs.map((clause): SearchClauseSpec => {
+  if (!isSearchClauseList(inputs)) {
+    throw new LodeAppError(
+      "INVALID_INPUT",
+      "Invalid query expression. Check clause types, field matches, and non-empty logical groups.",
+    );
+  }
+  function compile(clause: QueryClauseInput): SearchClauseSpec {
     switch (clause.type) {
       case "supertag":
         return { type: "supertag", tag: resolveSupertagTarget(workspace, clause.tag) };
@@ -74,18 +81,14 @@ export function compileQueryClauses(
       case "gt":
         return { type: "gt", field: resolveFieldTarget(workspace, clause.field), value: clause.value };
       case "and":
-        return { type: "and", clauses: compileQueryClauses(workspace, clause.clauses, now) };
+        return { type: "and", clauses: clause.clauses.map(compile) };
       case "or":
-        return { type: "or", clauses: compileQueryClauses(workspace, clause.clauses, now) };
+        return { type: "or", clauses: clause.clauses.map(compile) };
       case "not":
-        return { type: "not", clause: compileQueryClauses(workspace, [clause.clause], now)[0]! };
-      default:
-        throw new LodeAppError(
-          "INVALID_INPUT",
-          `Unknown query clause type "${String((clause as { type?: unknown }).type)}"`,
-        );
+        return { type: "not", clause: compile(clause.clause) };
     }
-  });
+  }
+  return inputs.map(compile);
 }
 
 export const QUERY_OPS = {
@@ -110,10 +113,10 @@ export const QUERY_OPS = {
   }),
 
   "query.eval": readOp<"query.eval">(({ workspace, now }, params) => {
-    if (params.clauses.length === 0) {
+    const compiled = compileQueryClauses(workspace, params.clauses, now);
+    if (compiled.length === 0) {
       throw new LodeAppError("INVALID_INPUT", "Query evaluation requires at least one clause");
     }
-    const compiled = compileQueryClauses(workspace, params.clauses, now);
     const context = params.context !== undefined ? resolveReadTarget(workspace, params.context, now) : undefined;
     const allMatches = workspace.evaluateSearchClauses(compiled, context !== undefined ? { context } : undefined);
     const offset = parseOffsetCursor(params.cursor);
@@ -179,7 +182,7 @@ export const QUERY_OPS = {
       const compiled = compileQueryClauses(workspace, params.clauses, now);
       return {
         preview: {
-          wouldApply: true,
+          wouldApply: !params.append || compiled.length > 0,
           target: targetId,
           summary: `Would ${params.append ? "append clauses to" : "replace clauses on"} live search ${targetId}.`,
         },
@@ -189,13 +192,12 @@ export const QUERY_OPS = {
     ({ workspace, origin }, { targetId, compiled }, params) => {
       const changed = workspace.executeWithOrigin(origin, (scope) => {
         if (params.append) {
-          let any = false;
           for (const clause of compiled) {
-            if (appendSearchClause(scope, targetId, clause) !== undefined) {
-              any = true;
+            if (appendSearchClause(scope, targetId, clause) === undefined) {
+              throw new LodeAppError("FORBIDDEN", `Could not append search clauses to ${targetId}`);
             }
           }
-          return any;
+          return compiled.length > 0;
         }
         return setSearchExpression(scope, targetId, compiled);
       });
