@@ -56,10 +56,8 @@ function validateAppCall(method: AppMethod, origin: CommandOrigin, params: Reado
     throw new LodeAppError("INVALID_INPUT", "Operation parameters must be an object");
   }
   for (const [name, { type }] of Object.entries(spec.paramsSchema.properties)) {
-    if (
-      type === "boolean" ||
-      (Array.isArray(type) && type.includes("boolean") && !(type.includes("null") && params[name] === null))
-    ) {
+    const types = Array.isArray(type) ? type : [type];
+    if (types.includes("boolean") && !(types.includes("null") && params[name] === null)) {
       assertBooleanOption(params[name], name);
     }
   }

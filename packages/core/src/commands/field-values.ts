@@ -28,17 +28,10 @@ function literalKey(atom: Literal): string {
 }
 
 function ownedLiteralKey(graph: Graph, child: Line): string | undefined {
-  if (child.link !== "original") {
+  if (child.link !== "original" || kindAt(graph, child.node) !== undefined) {
     return undefined;
   }
-  const node = storedNode(child.node);
-  if (node === graph.system.emptyValue) {
-    return "text:";
-  }
-  if (kindAt(graph, child.node) !== undefined) {
-    return undefined;
-  }
-  const name = nameOf(graph, node);
+  const name = nameOf(graph, storedNode(child.node));
   const dates = inlineDates(name);
   if (dates.length > 0) {
     return nameLength(name) === 1 ? `date:${dates[0]}` : undefined;
@@ -46,8 +39,7 @@ function ownedLiteralKey(graph: Graph, child: Line): string | undefined {
   return inlineMentions(name).length === 0 ? `text:${name.map((delta) => delta.insert).join("")}` : undefined;
 }
 
-// The reference system's list setter keeps requested node identities. Literal callers have no IDs:
-// match owned values in occurrence order, reserving explicit targets even when their titles coincide.
+// Keep explicit ref IDs first; reuse owned literal nodes in occurrence order.
 function planValues(
   graph: Graph,
   current: readonly Line[],
@@ -126,7 +118,6 @@ export function setFieldValues(
     only !== undefined &&
     (storedNode(only.node) === graph.system.emptyValue ||
       (only.link === "original" && isBlankPlaceholderNode(graph, storedNode(only.node))));
-  // An explicit clear has no retained occurrences. An untitled value can still own notes.
   const desired = atoms.length === 0 ? [] : planValues(graph, current, atoms, options.append === true && !blank);
   if (desired.length === current.length && current.every(({ node }, i) => stableNodeId(graph, node) === desired[i])) {
     return false;
@@ -140,7 +131,8 @@ export function setFieldValues(
   const first = desired[0];
   if (
     slot !== undefined &&
-    typeof first === "object" &&
+    first !== undefined &&
+    typeof first !== "string" &&
     !desired.includes(slot) &&
     ownerOf(graph, slot) === tuple &&
     canEditName(graph, slot)

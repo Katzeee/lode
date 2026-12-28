@@ -54,7 +54,7 @@ export function readPublishedCatalog(workspace: Workspace): PublishedCatalog {
   return { tags, fields, fieldById };
 }
 
-/** A removed tag loses its projections. Stored rows, including materialized copies, stay on the host. */
+/** Collects template and optional fields visible on `host` after applying `extraTagIds` and `removedTags`. */
 export function readHostFieldScope(
   workspace: Workspace,
   catalog: PublishedCatalog,

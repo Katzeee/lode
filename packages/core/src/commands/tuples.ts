@@ -81,10 +81,7 @@ export function toggleCheckboxField(writer: Writer, tupleAddress: NodeAddress): 
   return replaceFieldValue(writer, resolved, nextValue);
 }
 
-/**
- * Returns an existing field without materializing it. The value write decides if a projection needs
- * a copy. Only missing fields are inserted here, including available optional fields.
- */
+/** Returns an existing or projected field tuple without materializing it, or inserts a missing/optional one. */
 export function ensureFieldTuple(
   writer: Writer,
   hostAddress: NodeAddress,

@@ -61,7 +61,7 @@ export const DEFAULT_FIELD_CONFIG: FieldConfig = {
   autoInit: "none",
 };
 
-/** Effective settings for both option planning and the eventual configuration write. */
+/** Merges a partial config patch onto a base FieldConfig. */
 export function withFieldConfigPatch(current: FieldConfig, patch: FieldConfigPatch): FieldConfig {
   return {
     dataType: patch.dataType ?? current.dataType,

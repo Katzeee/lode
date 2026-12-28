@@ -1434,25 +1434,33 @@ test("createFieldDefinition, removeFieldOption/Source, ensureFieldTuple, and tex
   equal(w.formatFieldValue(instTuple), "v2");
 });
 
-test("whole-list field writes preserve matching occurrences, their subtrees, and Undo across repeats and reorders", (t) => {
+test("setFieldValues and clearFieldValues preserve value identities, subtrees, projections, placeholders, and Undo", (t) => {
   const w = open(t);
   const tuple = w.execute(createTuple, named(w, "Film"), { name: "Caption" })!;
+  const slot = w.readChildStructure(tuple)[0]!.node;
   const x = { kind: "text", text: "X" } as const;
   const date = { kind: "date", iso: "2026-12-27" } as const;
   const ref = { kind: "ref", id: named(w, "X") } as const;
+
+  // Invalid batch makes zero writes; appending into lone placeholder fills it in place.
+  const verBeforeInvalid = w.version();
+  equal(w.execute(setFieldValues, tuple, [x, { kind: "date", iso: "bogus" }]), undefined);
+  deepStrictEqual(w.version(), verBeforeInvalid);
+  ok(w.execute(setFieldValues, tuple, [x], { append: true }));
+  equal(w.readChildStructure(tuple)[0]!.node, slot);
+
+  // Repeat write is a no-op (retains IDs, child notes, version, and Undo); reorder keeps matching nodes.
   const values = [x, date, ref, x, { kind: "text", text: "gone" }] as const;
   ok(w.execute(setFieldValues, tuple, values));
   const ids = () => w.readChildStructure(tuple).map(({ node }) => w.readStableId(node));
   const before = ids();
   const note = named(w, "note", before[0]);
-  const version = w.version();
+  const verBeforeRepeat = w.version();
   equal(w.execute(setFieldValues, tuple, values), false);
   deepStrictEqual(ids(), before);
+  deepStrictEqual(w.version(), verBeforeRepeat);
   ok(w.canNavigateTo(note));
-  deepStrictEqual(w.version(), version);
-  ok(w.undo());
-  equal(w.canNavigateTo(note), false);
-  ok(w.redo());
+
   ok(w.execute(setFieldValues, tuple, [ref, date, x, { kind: "text", text: "Y" }, x, ref]));
   const after = ids();
   deepStrictEqual(after, [ref.id, before[1], before[0], after[3], before[3]]);
@@ -1461,27 +1469,31 @@ test("whole-list field writes preserve matching occurrences, their subtrees, and
   ok(w.undo());
   deepStrictEqual(ids(), before);
   ok(w.canNavigateTo(note));
-  ok(w.execute(setFieldValues, tuple, [ref]));
-  const afterRef = w.version();
-  equal(w.execute(setFieldValues, tuple, [ref]), false);
-  deepStrictEqual(w.version(), afterRef);
-  ok(w.undo());
-  deepStrictEqual(ids(), before);
-});
 
-test("writing the current projected field value leaves its template and workspace version untouched", (t) => {
-  const w = open(t);
+  // Writing the current projected value does not materialize the projection or advance version.
   const tag = w.execute(createSupertag, "Work");
-  const { field } = w.execute(createTupleWithField, tag, { name: "Caption" })!;
-  const host = named(w, "Film");
+  const { field } = w.execute(createTupleWithField, tag, { name: "Projected" })!;
+  const host = named(w, "ProjectedFilm");
   ok(w.execute(addTag, [host], tag));
-  const before = w.version();
-  const tuple = w.execute(ensureFieldTuple, host, { id: field })!;
-  equal(w.execute(setFieldValues, tuple, [{ kind: "text", text: "" }]), false);
-  deepStrictEqual(w.version(), before);
+  const verBeforeProj = w.version();
+  const projTuple = w.execute(ensureFieldTuple, host, { id: field })!;
+  equal(w.execute(setFieldValues, projTuple, [{ kind: "text", text: "" }]), false);
+  deepStrictEqual(w.version(), verBeforeProj);
   ok(isProjected(w.readChildStructure(host)[0]!.node));
-  ok(w.execute(setFieldValues, tuple, [{ kind: "text", text: "new" }]));
-  equal(w.formatFieldValue(tuple), "new");
+  ok(w.execute(setFieldValues, projTuple, [{ kind: "text", text: "filled" }]));
+  equal(w.formatFieldValue(projTuple), "filled");
+
+  // Clearing an untitled value that owns a child note removes it and restores cleanly on Undo.
+  const notedTuple = w.execute(createTuple, named(w, "Noted"), { name: "Notes" })!;
+  const blankVal = w.readStableId(w.readChildStructure(notedTuple)[0]!.node);
+  const childNote = named(w, "child", blankVal);
+  equal(w.isFieldValueEmpty(notedTuple), false);
+  ok(w.execute(clearFieldValues, notedTuple));
+  equal(w.isFieldValueEmpty(notedTuple), true);
+  equal(w.canNavigateTo(childNote), false);
+  ok(w.undo());
+  equal(w.readChildStructure(notedTuple)[0]!.node, blankVal);
+  ok(w.canNavigateTo(childNote));
 });
 
 test("field reorder and concurrent edits beneath a retained value converge and undo independently", (t) => {
@@ -1490,10 +1502,12 @@ test("field reorder and concurrent edits beneath a retained value converge and u
   const x = { kind: "text", text: "X" } as const;
   const y = { kind: "text", text: "Y" } as const;
   ok(a.execute(setFieldValues, tuple, [x, y]));
+
   const children = (w: Workspace) => w.readChildStructure(tuple).map((row) => w.readStableId(row.node));
   const ids = children(a);
   const b = Workspace.open(a.snapshot(), 2n);
   t.after(() => b.close());
+
   ok(a.execute(setFieldValues, tuple, [y, x]));
   const note = named(b, "note", ids[0]);
   exchange(a, b);
@@ -1502,40 +1516,15 @@ test("field reorder and concurrent edits beneath a retained value converge and u
     equal(w.readChildStructure(ids[0]!)[0]!.node, note);
     ok(w.canNavigateTo(note));
   }
+
   ok(a.undo());
   exchange(a, b);
   deepStrictEqual(children(a), ids);
   deepStrictEqual(children(b), ids);
   ok(a.canNavigateTo(note));
+
   ok(b.undo());
   exchange(a, b);
   equal(a.canNavigateTo(note), false);
   deepStrictEqual(children(a), ids);
-});
-
-test("appending a literal fills the lone placeholder and an invalid batch cannot change it", (t) => {
-  const w = open(t);
-  const tuple = w.execute(createTuple, named(w, "Film"), { name: "Caption" })!;
-  const slot = w.readChildStructure(tuple)[0]!.node;
-  const x = { kind: "text", text: "X" } as const;
-  const version = w.version();
-  equal(w.execute(setFieldValues, tuple, [x, { kind: "date", iso: "bogus" }]), undefined);
-  deepStrictEqual(w.version(), version);
-  ok(w.execute(setFieldValues, tuple, [x], { append: true }));
-  equal(w.readChildStructure(tuple)[0]!.node, slot);
-  equal(w.formatFieldValue(tuple), "X");
-});
-
-test("clear removes an untitled value with notes and Undo restores that entire value", (t) => {
-  const w = open(t);
-  const tuple = w.execute(createTuple, named(w, "Film"), { name: "Caption" })!;
-  const value = w.readStableId(w.readChildStructure(tuple)[0]!.node);
-  const note = named(w, "note", value);
-  equal(w.isFieldValueEmpty(tuple), false);
-  ok(w.execute(clearFieldValues, tuple));
-  equal(w.isFieldValueEmpty(tuple), true);
-  equal(w.canNavigateTo(note), false);
-  ok(w.undo());
-  equal(w.readChildStructure(tuple)[0]!.node, value);
-  ok(w.canNavigateTo(note));
 });

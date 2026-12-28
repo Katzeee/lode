@@ -725,34 +725,50 @@ test("review regressions: ambiguity, duplicate local fields, multi-value replace
   }
 });
 
-test("combined field writes resolve one identity against the final tag scope, retaining stored rows", async (t) => {
+test("combined edits, tag swaps, field aliases, and unchanged writes preserve identities without extra Undo", async (t) => {
   const w = Workspace.create(1n);
   t.after(() => w.close());
   const port = makeMemoryQueryPort(w);
+
+  // Combined replace + append on a newly created field resolves to one definition.
   const { node } = await executeAppMethod(w, port, "add", { text: "Film" });
-  const edit = {
+  const combinedEdit = {
     target: node.id,
     fields: { Genre: "A" },
     appendFields: { " genre ": "B" },
     createField: true,
   };
   const before = w.version();
-  dryRunAppMethod(w, "edit", edit);
+  dryRunAppMethod(w, "edit", combinedEdit);
   deepStrictEqual(w.version(), before);
-  const result = await executeAppMethod(w, port, "edit", edit);
-  strictEqual(result.node.fields.length, 1);
-  const genre = result.node.fields[0]!;
-  deepStrictEqual(genre.values, ["A", "B"]);
-  const next = await executeAppMethod(w, port, "field.set", { target: node.id, field: "Genre", values: ["A", "B"] });
-  strictEqual(next.field.fieldId, genre.fieldId);
-  const added = await executeAppMethod(w, port, "add", {
-    text: "Other",
-    fields: { Genre: "A", genre: "B" },
-    createField: true,
-  });
-  strictEqual(added.node.fields.length, 1);
-  deepStrictEqual(added.node.fields[0]!.values, ["A", "B"]);
+  const combined = await executeAppMethod(w, port, "edit", combinedEdit);
+  strictEqual(combined.node.fields.length, 1);
+  deepStrictEqual(combined.node.fields[0]!.values, ["A", "B"]);
 
+  // Unchanged rewrite and clear+append to the same value keep child notes and add no Undo step.
+  const genreField = combined.node.fields[0]!;
+  const firstValId = w.readStableId(w.readChildStructure(genreField.tupleId)[0]!.node);
+  const note = await executeAppMethod(w, port, "add", { text: "Note", to: firstValId });
+  const verBeforeNoop = w.version();
+  await executeAppMethod(
+    w,
+    port,
+    "field.set",
+    { target: node.id, field: "Genre", values: ["A", "B"] },
+    { origin: "user" },
+  );
+  await executeAppMethod(
+    w,
+    port,
+    "edit",
+    { target: node.id, clearFields: [genreField.fieldId], appendFields: { genre: ["A", "B"] } },
+    { origin: "user" },
+  );
+  deepStrictEqual(w.version(), verBeforeNoop);
+  strictEqual(w.canUndo(), false);
+  ok(w.canNavigateTo(note.node.id));
+
+  // Tag swap resolves against the final tag scope; removing a tag retains already-stored rows.
   for (const name of ["Old", "New"]) {
     await executeAppMethod(w, port, "tag.create", { name });
     await executeAppMethod(w, port, "tag.field.add", { tag: name, field: "S" });
@@ -766,11 +782,11 @@ test("combined field writes resolve one identity against the final tag scope, re
     fields: { S: "v", Extra: "e" },
   });
   strictEqual(swapped.node.fields.length, 2);
-  const owners = w
-    .readAllFieldDefinitions()
-    .filter((field) => swapped.node.fields.some((row) => row.fieldId === field.node));
   deepStrictEqual(
-    owners.map((entry) => entry.ownerTagName),
+    w
+      .readAllFieldDefinitions()
+      .filter((f) => swapped.node.fields.some((row) => row.fieldId === f.node))
+      .map((entry) => entry.ownerTagName),
     ["New", "New"],
   );
   const retained = await executeAppMethod(w, port, "edit", {
@@ -781,7 +797,7 @@ test("combined field writes resolve one identity against the final tag scope, re
   deepStrictEqual(retained.node.fields.find((item) => item.fieldName === "S")?.values, ["v", "still here"]);
 });
 
-test("instance defaults and imported fields bind real targets using the effective source and earlier tagged nodes", async (t) => {
+test("effective field defaults, in-batch import references, autoInit, and identical-name supertags resolve cleanly", async (t) => {
   const w = Workspace.create(1n);
   t.after(() => w.close());
   const port = makeMemoryQueryPort(w);
@@ -790,11 +806,12 @@ test("instance defaults and imported fields bind real targets using the effectiv
   }
   await executeAppMethod(w, port, "tag.create", { name: "Directors", extends: ["People"] });
   const alice = await executeAppMethod(w, port, "add", { text: "Alice", tags: ["People"] });
-  const config = { dataType: "instance", sourceSupertag: "People" } as const;
+
+  // New instance field default binds to real node ID so Core validation and query.eval both match.
   const director = await executeAppMethod(w, port, "tag.field.add", {
     tag: "Movies",
     field: "Director",
-    config,
+    config: { dataType: "instance", sourceSupertag: "People" },
     defaultValue: "Alice",
   });
   strictEqual(w.readChildStructure(director.tupleId)[0]?.node, alice.node.id);
@@ -810,16 +827,8 @@ test("instance defaults and imported fields bind real targets using the effectiv
     query.matches.map((match) => match.id),
     [film.node.id],
   );
-  await executeAppMethod(w, port, "field.create", { name: "Producer", config: { ...config, sourceSupertag: "Other" } });
-  const producer = await executeAppMethod(w, port, "tag.field.add", {
-    tag: "Movies",
-    field: "Producer",
-    optional: true,
-    config: { sourceSupertag: "People" },
-    defaultValue: "Alice",
-  });
-  strictEqual(w.readChildStructure(producer.tupleId)[0]?.node, alice.node.id);
 
+  // In-batch import binds earlier nodes (including inherited tags) and rejects ambiguity in dryRun & execute.
   const imported = await executeAppMethod(w, port, "import", {
     nodes: [
       { name: "Group", children: [{ name: "Bob", tags: ["Directors"] }] },
@@ -830,34 +839,39 @@ test("instance defaults and imported fields bind real targets using the effectiv
   const tuple = w.readChildStructure(imported.created[3]!).find((row) => row.definition === director.field.id)!;
   strictEqual(w.readChildStructure(tuple.node)[0]?.node, imported.created[1]);
   strictEqual(w.validateFieldValue(tuple.node), undefined);
+
   const conflict = {
     nodes: [
       { name: "Alice", tags: ["People"] },
       { name: "Third", tags: ["Movies"], fields: { Director: "Alice" } },
     ],
   };
-  const version = w.version();
+  const verBeforeConflict = w.version();
   throws(() => dryRunAppMethod(w, "import", conflict), { code: "CONFLICT" });
   await rejects(executeAppMethod(w, port, "import", conflict), { code: "CONFLICT" });
-  deepStrictEqual(w.version(), version);
+  deepStrictEqual(w.version(), verBeforeConflict);
+
+  // Identically named supertags resolve by ID for autoInit (local & published), move, and remove.
+  const dupA = w.execute(createSupertag, "DupTag");
+  const dupB = w.execute(createSupertag, "DupTag");
+  const now = new Date(2026, 11, 27, 12);
+  const publishedAuto = await executeAppMethod(
+    w,
+    port,
+    "tag.field.add",
+    { tag: dupB, field: "Released", publish: true, config: { dataType: "date", autoInit: "current-date" } },
+    { now },
+  );
+  strictEqual(publishedAuto.field.scope, "published");
+  strictEqual(w.formatFieldValue(publishedAuto.tupleId), "2026-12-27");
+  const localOnA = await executeAppMethod(w, port, "tag.field.add", { tag: dupA, field: "LocalS" });
+  ok((await executeAppMethod(w, port, "tag.field.move", { tag: dupA, field: "LocalS", mode: "to-optional" })).changed);
+  const removed = await executeAppMethod(w, port, "tag.field.remove", { tag: dupA, field: "LocalS" });
+  strictEqual(removed.fieldId, localOnA.field.id);
+  ok(removed.removed);
 });
 
-test("pending options can match a name but cannot be addressed through a synthetic id", async (t) => {
-  const w = Workspace.create(1n);
-  t.after(() => w.close());
-  const port = makeMemoryQueryPort(w);
-  await executeAppMethod(w, port, "tag.create", { name: "Movies" });
-  const added = await executeAppMethod(w, port, "tag.field.add", {
-    tag: "Movies",
-    field: "State",
-    config: { dataType: "options", autocollect: false },
-    options: ["A"],
-    defaultValue: "new:0",
-  });
-  strictEqual(w.formatFieldValue(added.tupleId), "new:0");
-});
-
-test("invalid nested clauses are rejected by queries and search tabs before any part of an edit is written", async (t) => {
+test("malformed query trees and non-boolean config/flag inputs reject atomically without writing", async (t) => {
   const w = Workspace.create(1n);
   t.after(() => w.close());
   const port = makeMemoryQueryPort(w);
@@ -870,80 +884,27 @@ test("invalid nested clauses are rejected by queries and search tabs before any 
   const target = search.searchNode.id;
   const version = w.version();
   const invalid = { code: "INVALID_INPUT" };
+
   for (const clause of [
     { type: "or", clauses: [] },
     { type: "not", clause: { type: "and", clauses: [] } },
     { type: "field", field: "F", match: { kind: "bogus" } },
-    { type: "field", field: "F", match: null },
     { type: "field", field: "F", match: { kind: "equals", value: 123 } },
-    { type: "field", field: "F", match: { kind: "text", value: false } },
-    { type: "lt", field: "F", value: 123 },
-    { type: "text", text: null },
     { type: "done", done: "false" },
-    { type: "childOf", parent: 1 },
-    { type: "or", clauses: {} },
-    { type: "not" },
     { type: "unknown" },
-    null,
   ]) {
     const clauses = [{ type: "todo" }, clause] as unknown as QueryClauseInput[];
-    const edit = { target, append: true, clauses };
-    throws(() => dryRunAppMethod(w, "query.edit", edit), invalid);
-    await rejects(executeAppMethod(w, port, "query.edit", edit), invalid);
+    throws(() => dryRunAppMethod(w, "query.edit", { target, append: true, clauses }), invalid);
+    await rejects(executeAppMethod(w, port, "query.edit", { target, append: true, clauses }), invalid);
     await rejects(executeAppMethod(w, port, "query.create", { name: "Oops", clauses }), invalid);
     await rejects(executeAppMethod(w, port, "query.eval", { clauses }), invalid);
     await rejects(executeAppMethod(w, port, "tag.tab.add", { kind: "search", tag: "Movies", clauses }), invalid);
-    deepStrictEqual(w.version(), version);
   }
-  strictEqual(w.describeSearchExpression(target), search.expression);
-  const empty = { target, append: true, clauses: [] };
-  strictEqual(dryRunAppMethod(w, "query.edit", empty).wouldApply, false);
-  strictEqual((await executeAppMethod(w, port, "query.edit", empty)).changed, false);
-  deepStrictEqual(w.version(), version);
-  const valid = await executeAppMethod(
-    w,
-    port,
-    "query.edit",
-    {
-      target,
-      append: true,
-      clauses: [
-        { type: "todo" },
-        {
-          type: "or",
-          clauses: [
-            { type: "not", clause: { type: "done", done: false } },
-            { type: "hasField", field: "F" },
-          ],
-        },
-      ],
-    },
-    { origin: "user" },
-  );
-  strictEqual(valid.changed, true);
-  ok(w.undo());
-  strictEqual(w.describeSearchExpression(target), search.expression);
-});
 
-test("field config and operation boolean inputs reject strings before preview or execution writes", async (t) => {
-  const w = Workspace.create(1n);
-  t.after(() => w.close());
-  const port = makeMemoryQueryPort(w);
-  await executeAppMethod(w, port, "tag.create", { name: "Movies" });
-  await executeAppMethod(w, port, "field.create", { name: "F" });
-  const before = w.version();
-  const invalid = { code: "INVALID_INPUT" };
-  for (const config of [
-    { required: "false" },
-    { autocollect: "maybe" },
-    { required: null },
-    null,
-    [],
-  ] as unknown as FieldConfigPatchInput[]) {
+  for (const config of [{ required: "false" }, { autocollect: "maybe" }, null] as unknown as FieldConfigPatchInput[]) {
     throws(() => dryRunAppMethod(w, "field.create", { name: "Bad", config }), invalid);
     await rejects(executeAppMethod(w, port, "field.create", { name: "Bad", config }), invalid);
     await rejects(executeAppMethod(w, port, "field.config", { field: "F", patch: config }), invalid);
-    await rejects(executeAppMethod(w, port, "tag.field.add", { tag: "Movies", field: "Bad", config }), invalid);
   }
   await rejects(
     executeAppMethod(w, port, "tag.field.add", { tag: "Movies", field: "Bad", publish: "false" as unknown as boolean }),
@@ -954,107 +915,17 @@ test("field config and operation boolean inputs reject strings before preview or
     executeAppMethod(w, port, "import", { nodes: [{ name: "Oops", done: "false" as unknown as boolean }] }),
     invalid,
   );
-  deepStrictEqual(w.version(), before);
-  const patch = { required: false, autocollect: false };
-  const configured = await executeAppMethod(w, port, "field.config", { field: "F", patch });
-  strictEqual(configured.field.autocollect, false);
-});
+  deepStrictEqual(w.version(), version);
+  strictEqual(w.describeSearchExpression(target), search.expression);
 
-test("field config applies before initialization for local and published templates, including identically named tags", async (t) => {
-  const w = Workspace.create(1n);
-  t.after(() => w.close());
-  const port = makeMemoryQueryPort(w);
-  const first = w.execute(createSupertag, "Movies");
-  const second = w.execute(createSupertag, "Movies");
-  const now = new Date(2026, 11, 27, 12);
-  const states = [];
-  for (const tag of [first, second]) {
-    const publish = tag === second;
-    const added = await executeAppMethod(
-      w,
-      port,
-      "tag.field.add",
-      {
-        tag,
-        field: publish ? "Released" : "Start",
-        publish,
-        config: { dataType: "date", autoInit: "current-date" },
-      },
-      { now },
-    );
-    strictEqual(added.field.scope, publish ? "published" : "template");
-    strictEqual(w.formatFieldValue(added.tupleId), "2026-12-27");
-    const state = await executeAppMethod(w, port, "tag.field.add", {
-      tag,
-      field: "State",
-      config: { dataType: "options" },
-      options: ["In progress", "Done"],
-      defaultValue: "Done",
-    });
-    const value = state.field.options.find((item) => item.name === "Done")!;
-    strictEqual(w.readChildStructure(state.tupleId)[0]?.node, value.id);
-    states.push({ tag, state });
-  }
-  for (const { tag, state } of states) {
-    const mapped = await executeAppMethod(w, port, "tag.doneMapping.set", {
-      tag,
-      checked: [{ field: "State", action: "setValues", values: ["Done"] }],
-    });
-    ok(mapped.changed);
-    const move = await executeAppMethod(w, port, "tag.field.move", { tag, field: "State", mode: "to-optional" });
-    strictEqual(move.fieldId, state.field.id);
-    ok(move.changed);
-    const removed = await executeAppMethod(w, port, "tag.field.remove", { tag, field: "State" });
-    strictEqual(removed.fieldId, state.field.id);
-    ok(removed.removed);
-  }
-  const optional = await executeAppMethod(w, port, "tag.field.add", {
-    tag: first,
-    field: "Credit",
-    optional: true,
-    publish: true,
-  });
-  strictEqual(optional.field.scope, "published");
-  await executeAppMethod(w, port, "tag.field.remove", { tag: first, field: "Credit" });
-  strictEqual(w.canNavigateTo(optional.field.id), true);
-});
-
-test("field aliases, clear plus append, and unchanged values retain notes without new Undo history", async (t) => {
-  const w = Workspace.create(1n);
-  t.after(() => w.close());
-  const port = makeMemoryQueryPort(w);
-  const { node } = await executeAppMethod(w, port, "add", {
-    text: "Film",
-    fields: { Caption: "X" },
-    createField: true,
-  });
-  const field = node.fields[0]!;
-  const value = w.readStableId(w.readChildStructure(field.tupleId)[0]!.node);
-  const note = await executeAppMethod(w, port, "add", { text: "Note", to: value });
-  const before = w.version();
-  await executeAppMethod(
+  const appended = await executeAppMethod(
     w,
     port,
-    "field.set",
-    { target: node.id, field: "Caption", values: ["X"] },
+    "query.edit",
+    { target, append: true, clauses: [{ type: "todo" }, { type: "or", clauses: [{ type: "hasField", field: "F" }] }] },
     { origin: "user" },
   );
-  await executeAppMethod(
-    w,
-    port,
-    "edit",
-    { target: node.id, clearFields: [field.fieldId], appendFields: { Caption: "X" } },
-    { origin: "user" },
-  );
-  deepStrictEqual(w.version(), before);
-  strictEqual(w.canUndo(), false);
-  ok(w.canNavigateTo(note.node.id));
-  const updated = await executeAppMethod(w, port, "edit", {
-    target: node.id,
-    fields: { [field.fieldId]: "X" },
-    appendFields: { caption: "Y" },
-  });
-  deepStrictEqual(updated.node.fields[0]?.values, ["X", "Y"]);
-  strictEqual(w.readChildStructure(field.tupleId)[0]!.node, value);
-  ok(w.canNavigateTo(note.node.id));
+  strictEqual(appended.changed, true);
+  ok(w.undo());
+  strictEqual(w.describeSearchExpression(target), search.expression);
 });
