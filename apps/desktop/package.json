@@ -1,5 +1,6 @@
 {
   "name": "@lode/desktop",
+  "version": "0.1.0",
   "productName": "Lode",
   "private": true,
   "type": "module",

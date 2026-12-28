@@ -66,6 +66,19 @@ test("subcommand-level --help and flag validation render targeted usage at every
   ok(globalHelp.stdout.includes("Schema & Views:"));
   ok(globalHelp.stdout.includes("tag <list|show|create|extends|field|done-map|tab>"));
 
+  const versionHuman = await runHelp(["--version"]);
+  strictEqual(versionHuman.code, 0);
+  ok(versionHuman.stdout.startsWith("lode "));
+
+  const versionJson = await runHelp(["-v", "--json"]);
+  strictEqual(versionJson.code, 0);
+  const versionPayload = JSON.parse(versionJson.stdout) as {
+    ok: boolean;
+    data: { version: string; daemonBuild: string; protocol: number };
+  };
+  strictEqual(versionPayload.ok, true);
+  ok(versionPayload.data.daemonBuild.startsWith(`${versionPayload.data.version}-p`));
+
   const tagHelp = await runHelp(["tag", "--help"]);
   strictEqual(tagHelp.code, 0);
   ok(tagHelp.stdout.includes("Usage: lode tag <list|show|create|extends|field|done-map|tab>"));

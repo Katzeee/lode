@@ -11,16 +11,29 @@ import {
 } from "@lode/daemon/runtime";
 import type { List, Mount, Response } from "@lode/protocol";
 
+export function resolveDesktopDaemonEntry(isPackaged: boolean, currentDir: string, resourcesPath: string): string {
+  return isPackaged ? join(resourcesPath, "daemon", "daemon.cjs") : join(currentDir, "daemon.cjs");
+}
+
+export function resolveDesktopKuromojiDictDir(isPackaged: boolean, currentDir: string, resourcesPath: string): string {
+  return isPackaged ? join(resourcesPath, "daemon", "kuromoji-dict") : join(currentDir, "kuromoji-dict");
+}
+
 function desktopDaemonOptions(): EnsureDaemonOptions {
   return {
     profile: app.getPath("userData"),
     idleMs: DEFAULT_DESKTOP_IDLE_MS,
     expectedBuild: DAEMON_BUILD,
-    restartOnMismatch: false,
+    restartOnMismatch: true,
     clientRole: "interactive",
     spawn: (resolvedProfile, idleMs) => ({
       command: process.execPath,
-      args: [join(__dirname, "daemon.cjs"), resolvedProfile, "--idle-ms", String(idleMs)],
+      args: [
+        resolveDesktopDaemonEntry(app.isPackaged, __dirname, process.resourcesPath),
+        resolvedProfile,
+        "--idle-ms",
+        String(idleMs),
+      ],
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
     }),
   };

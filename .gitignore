@@ -1,6 +1,7 @@
 node_modules/
 .pnpm-store/
 dist/
+/release/
 *.tsbuildinfo
 *.log
 .eslintcache
@@ -8,4 +9,3 @@ dist/
 .env.*
 !.env.example
 _local/
-.pnpm-store/

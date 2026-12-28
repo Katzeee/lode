@@ -1,6 +1,6 @@
-// Purpose: Builds the browser-only thin renderer with shared Cairn React dependencies and offline Kuromoji IPADIC dictionary assets.
+// Purpose: Builds the browser-only thin renderer with shared Cairn React dependencies and dev-server Kuromoji dict middleware.
 
-import { cpSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,13 +34,6 @@ function kuromojiDictPlugin(): Plugin {
         res.setHeader("Content-Type", "application/octet-stream");
         res.end(readFileSync(fullPath));
       });
-    },
-    closeBundle() {
-      const dictTarget = join(desktopDir, "dist/renderer/kuromoji-dict");
-      if (existsSync(dictSource)) {
-        mkdirSync(dictTarget, { recursive: true });
-        cpSync(dictSource, dictTarget, { recursive: true });
-      }
     },
   };
 }

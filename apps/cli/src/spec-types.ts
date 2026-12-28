@@ -33,6 +33,7 @@ export const GLOBAL_FLAGS: readonly CliFlagSpec[] = [
   { name: "profile", kind: "string", argLabel: "<dir>", description: "Override profile directory (or LODE_PROFILE)" },
   { name: "workspace", kind: "string", argLabel: "<id|dir>", description: "Override target workspace" },
   { name: "request-id", kind: "string", argLabel: "<id>", description: "Idempotency key for mutating requests" },
+  { name: "version", kind: "boolean", description: "Show Lode CLI and daemon protocol version" },
   { name: "help", kind: "boolean", description: "Show help for the command" },
 ];
 
@@ -81,6 +82,9 @@ export const POS_FLAG: CliFlagSpec = {
 function formatFlagLabel(flag: CliFlagSpec): string {
   if (flag.name === "help") {
     return "-h, --help";
+  }
+  if (flag.name === "version") {
+    return "-v, --version";
   }
   const suffix =
     flag.kind === "boolean" ? "" : ` ${flag.argLabel ?? "<val>"}${flag.kind === "repeatable" ? "..." : ""}`;

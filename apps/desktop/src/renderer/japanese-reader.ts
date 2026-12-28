@@ -44,7 +44,7 @@ async function decompressIfGzip(bytes: Uint8Array): Promise<ArrayBuffer> {
   return bytes.slice().buffer;
 }
 
-/** Loads the offline IPADIC dictionary from `./kuromoji-dict/` on demand for local UI command/option search. */
+/** Loads the offline IPADIC dictionary via the desktop bridge (sharing the daemon dictionary) or Vite dev server. */
 export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
   if (hasJapaneseKanjiReader()) {
     return true;
@@ -55,7 +55,9 @@ export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
     notifyReaderListeners();
     return true;
   }
-  if (typeof window === "undefined" || typeof fetch !== "function") {
+  const bridge = typeof window !== "undefined" ? window.lode : undefined;
+  const hasBridgeReader = bridge !== undefined && typeof bridge.readKuromojiDict === "function";
+  if (typeof window === "undefined" || (!hasBridgeReader && typeof fetch !== "function")) {
     return false;
   }
   if (pendingBrowserLoad !== undefined) {
@@ -64,6 +66,10 @@ export async function ensureBrowserJapaneseKanjiReader(): Promise<boolean> {
   const load = (async () => {
     const reader = await loadKuromojiKanjiReader({
       async loadArrayBuffer(file: string): Promise<ArrayBuffer> {
+        if (hasBridgeReader) {
+          const bytes = await bridge.readKuromojiDict(file);
+          return decompressIfGzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+        }
         const url = new URL(`./kuromoji-dict/${file}`, window.location.href);
         const res = await fetch(url);
         if (!res.ok) {

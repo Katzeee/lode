@@ -1,6 +1,7 @@
 // Purpose: Opens workspace windows, authorizes profile daemon access, and handles recovery and close IPC.
 
 import { existsSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { BrowserWindow, app, dialog, ipcMain, nativeTheme, shell, type WebContents } from "electron";
 import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
@@ -8,7 +9,7 @@ import { defaultWorkspaceDirectory, readLastWorkspace, resolveProfile, writeLast
 import type { MountedWorkspace, Mount } from "@lode/protocol";
 import type { ExportSnapshotResult, WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { createTranslator, resolveLocale, type Translator } from "../i18n/index.ts";
-import { catalogRequest, ensureDaemon } from "./daemon-process.ts";
+import { catalogRequest, ensureDaemon, resolveDesktopKuromojiDictDir } from "./daemon-process.ts";
 
 const databasePath = (directory: string): string => join(directory, "store.sqlite");
 
@@ -248,6 +249,14 @@ function registerHandlers(): void {
     if (error !== "") {
       throw new Error(error);
     }
+  });
+
+  ipcMain.handle("assets:kuromoji-dict", async ({ sender }, file: string): Promise<Uint8Array> => {
+    entry(sender);
+    if (!/^[a-z_]+\.dat\.gz$/u.test(file)) {
+      throw new Error("Invalid Kuromoji dictionary file");
+    }
+    return readFile(join(resolveDesktopKuromojiDictDir(app.isPackaged, __dirname, process.resourcesPath), file));
   });
 
   ipcMain.on("workspace:title", ({ sender }, name: string) => {

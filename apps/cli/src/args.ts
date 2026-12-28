@@ -45,7 +45,7 @@ function collectValueFlagNames(commands: readonly CliCommandSpec[]): ReadonlySet
 const VALUE_FLAG_NAMES = collectValueFlagNames(CLI_COMMANDS);
 
 function isFlagToken(token: string): boolean {
-  return token === "-h" || token === "--" || token.startsWith("--");
+  return token === "-h" || token === "-v" || token === "--" || token.startsWith("--");
 }
 
 /** Extracts leading command-path tokens while skipping any value-taking flags so flags may appear anywhere. */
@@ -57,7 +57,7 @@ function detectCommandChain(argv: readonly string[]): readonly CliCommandSpec[] 
     if (arg === "--") {
       break;
     }
-    if (arg === "-h" || arg === "--help") {
+    if (arg === "-h" || arg === "--help" || arg === "-v" || arg === "--version") {
       continue;
     }
     if (arg.startsWith("--")) {
@@ -108,6 +108,10 @@ export function parseCliArgs(argv: readonly string[]): ParsedCliArgs {
     if (arg === "-h") {
       flags.help = true;
       return { commandPath, commandSpec, positionals, rest: positionals.slice(commandPath.length), flags };
+    }
+    if (arg === "-v") {
+      flags.version = true;
+      continue;
     }
     if (!arg.startsWith("--")) {
       positionals.push(arg);

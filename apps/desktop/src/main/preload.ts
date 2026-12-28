@@ -192,6 +192,9 @@ const desktop: Desktop = {
   readClipboardHtml() {
     return clipboard.readHTML();
   },
+  async readKuromojiDict(file) {
+    return (await ipcRenderer.invoke("assets:kuromoji-dict", file)) as Uint8Array;
+  },
 };
 
 contextBridge.exposeInMainWorld("lode", desktop);

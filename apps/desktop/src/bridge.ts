@@ -43,6 +43,7 @@ export type Desktop = {
   openWorkspaceFolder(directory: string): Promise<void>;
   writeClipboard(data: Readonly<{ text: string; html?: string }>): void;
   readClipboardHtml(): string;
+  readKuromojiDict(file: string): Promise<Uint8Array>;
 };
 
 declare global {

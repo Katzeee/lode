@@ -1,9 +1,10 @@
 // Purpose: Executes one thin CLI invocation with multi-level help, structured stdout/stderr formatting, and exit codes.
 
-import { LodeAppError } from "@lode/client";
+import { DAEMON_BUILD, LodeAppError, protocolVersion } from "@lode/client";
+import cliPackage from "../package.json" with { type: "json" };
 import { boolFlag, parseCliArgs, stringFlag } from "./args.ts";
 import { dispatchCommand } from "./commands.ts";
-import { exitCodeForError, formatJsonError } from "./format.ts";
+import { exitCodeForError, formatJsonError, formatJsonOk } from "./format.ts";
 import { runMcpServer } from "./mcp.ts";
 import { renderHelpText } from "./spec.ts";
 
@@ -37,6 +38,11 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
     json = boolFlag(parsed, "json");
     if (parsed.positionals[0] === "help") {
       io.stdout(renderHelpText(parsed.positionals.slice(1)));
+      return 0;
+    }
+    if (boolFlag(parsed, "version")) {
+      const info = { version: cliPackage.version, daemonBuild: DAEMON_BUILD, protocol: protocolVersion };
+      io.stdout(json ? formatJsonOk(info) : `lode ${info.version} (${info.daemonBuild})\n`);
       return 0;
     }
     if (boolFlag(parsed, "help") || parsed.positionals.length === 0) {
