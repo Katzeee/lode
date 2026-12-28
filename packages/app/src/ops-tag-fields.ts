@@ -6,7 +6,6 @@ import {
   configureField,
   createOptionalField,
   createTupleWithField,
-  localIsoDate,
   makeFieldDiscoverable,
   moveFieldToOptional,
   promoteOptionalFieldToTemplate,
@@ -109,7 +108,7 @@ export const TAG_FIELD_OPS = {
         plan: { tagId, fieldSpec, optional, existing, configPatch, newOptions, defaultAtoms },
       };
     },
-    ({ workspace, origin, now }, plan, params) => {
+    ({ workspace, origin }, plan, params) => {
       const { tagId, fieldSpec, optional, existing, configPatch, newOptions, defaultAtoms } = plan;
       const { tupleId, fieldId } = workspace.executeWithOrigin(origin, (scope) => {
         let createdTuple: NodeId | undefined;
@@ -127,7 +126,7 @@ export const TAG_FIELD_OPS = {
           }
         } else {
           const defSpec = existing !== undefined ? { id: existing.id } : { name: fieldSpec };
-          const result = createTupleWithField(scope, tagId, defSpec, "", localIsoDate(now), undefined, configPatch);
+          const result = createTupleWithField(scope, tagId, defSpec, "", undefined, undefined, configPatch);
           createdTuple = result?.tuple;
           resolvedFieldId = result?.field;
         }

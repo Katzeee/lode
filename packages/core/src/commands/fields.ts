@@ -7,6 +7,7 @@ import {
   FIELD_CARDINALITIES,
   FIELD_DATA_TYPES,
   FIELD_HIDE_RULES,
+  fieldConfigPatchCompatibilityError,
   withFieldConfigPatch,
   type FieldConfigPatch,
   type FieldDataType,
@@ -87,8 +88,7 @@ export function isValidFieldConfigPatch(
   if (patch.autoInit !== undefined && !(FIELD_AUTO_INITS as readonly string[]).includes(patch.autoInit)) {
     return false;
   }
-  const nextDataType = patch.dataType ?? currentDataType;
-  if (patch.autoInit !== undefined && patch.autoInit !== "none" && nextDataType !== "date") {
+  if (fieldConfigPatchCompatibilityError(patch, currentDataType) !== undefined) {
     return false;
   }
   if (patch.sourceSupertag !== undefined && patch.sourceSupertag !== null) {

@@ -61,6 +61,20 @@ export const DEFAULT_FIELD_CONFIG: FieldConfig = {
   autoInit: "none",
 };
 
+/**
+ * Returns a human-readable incompatibility message if `patch` violates cross-field config
+ * constraints against `currentDataType`, or `undefined` when compatible.
+ */
+export function fieldConfigPatchCompatibilityError(
+  patch: Pick<FieldConfigPatch, "dataType" | "autoInit">,
+  currentDataType: FieldDataType = DEFAULT_FIELD_CONFIG.dataType,
+): string | undefined {
+  const nextDataType = patch.dataType ?? currentDataType;
+  return patch.autoInit !== undefined && patch.autoInit !== "none" && nextDataType !== "date"
+    ? `autoInit "${patch.autoInit}" is only supported on date fields`
+    : undefined;
+}
+
 /** Merges a partial config patch onto a base FieldConfig, clearing date-only autoInit on non-date types. */
 export function withFieldConfigPatch(current: FieldConfig, patch: FieldConfigPatch): FieldConfig {
   const dataType = patch.dataType ?? current.dataType;

@@ -1,7 +1,7 @@
 // Purpose: Provides modular row-level controls (optional field insert menu, search query toggle button, and tuple/field keyboard interception) over EditorWorkspace.
 
 import type { ReactNode } from "react";
-import { localIsoDate, type NodeAddress, type OptionalFieldEntry, type OutlineRow } from "@lode/core/client";
+import type { NodeAddress, OptionalFieldEntry, OutlineRow } from "@lode/core/client";
 import { Box, Button, DropdownMenu, Icon, IconButton, Tooltip } from "@cairn/ui";
 import { Plus, SlidersHorizontal } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -64,7 +64,6 @@ export function interceptDraftTextInput(
       parent,
       field: { name: "" },
       initialValue: "",
-      todayIso: localIsoDate(),
     })
     .then((created) => {
       if (created === undefined) {

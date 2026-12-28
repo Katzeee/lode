@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { NodeId, Projected } from "@lode/core";
-import { resolveRowBulletHue, resolveRowBulletHues, supertagHue, supertagHueByName } from "./supertag-hue.ts";
+import { resolveRowBulletHues, supertagHue, supertagHueByName } from "./supertag-hue.ts";
 
 describe("supertag hue assignment", () => {
   it("keeps built-in journal tags neutral and assigns stable hues to user supertags", () => {
@@ -56,13 +56,13 @@ describe("supertag hue assignment", () => {
       ],
     );
 
-    assert.equal(
-      resolveRowBulletHue(host, {
+    assert.deepEqual(
+      resolveRowBulletHues(host, {
         isSupertag: false,
         name: [{ text: "Today" }],
         tags: [{ node: dayTag, name: [{ text: "day" }] }],
       }),
-      undefined,
+      [],
     );
 
     assert.deepEqual(

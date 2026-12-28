@@ -29,6 +29,7 @@ export {
   FIELD_CARDINALITIES,
   FIELD_DATA_TYPES,
   FIELD_HIDE_RULES,
+  fieldConfigPatchCompatibilityError,
   withFieldConfigPatch,
   type FieldAutoInit,
   type FieldCardinality,

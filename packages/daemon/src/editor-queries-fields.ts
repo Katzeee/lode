@@ -199,10 +199,6 @@ export function evaluateSupertagConfigureQuery(
   const hasNonTupleOptionalChildren = workspace.hasNonTupleOptionalChildren(query.node);
   const homepage = workspace.readSupertagHomepage(query.node);
   const homepageContainer = workspace.readSupertagHomepageContainer(query.node);
-  const fieldHeaders: Record<string, NodeHeader> = {};
-  for (const entry of optionalFields) {
-    fieldHeaders[entry.field] = workspace.readNodeHeader(entry.field);
-  }
   return {
     header,
     supertagKey,
@@ -229,6 +225,5 @@ export function evaluateSupertagConfigureQuery(
           homepageContainerKey: workspace.readStableId(homepageContainer),
         }
       : {}),
-    fieldHeaders,
   };
 }

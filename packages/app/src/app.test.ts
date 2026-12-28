@@ -864,7 +864,12 @@ test("effective field defaults, in-batch import references, autoInit, and identi
     { now },
   );
   strictEqual(publishedAuto.field.scope, "published");
-  strictEqual(w.formatFieldValue(publishedAuto.tupleId), "2026-12-27");
+  // Supertag template tuple itself stays empty; autoInit runs when tagging an instance.
+  strictEqual(w.isFieldValueEmpty(publishedAuto.tupleId), true);
+  const dupInstance = await executeAppMethod(w, port, "add", { text: "Release 1", tags: [dupB] }, { now });
+  const releasedRow = w.readOutline(dupInstance.node.id).rows.find((row) => row.definition === publishedAuto.field.id);
+  ok(releasedRow !== undefined);
+  strictEqual(w.formatFieldValue(releasedRow.node), "2026-12-27");
   const localOnA = await executeAppMethod(w, port, "tag.field.add", { tag: dupA, field: "LocalS" });
   ok((await executeAppMethod(w, port, "tag.field.move", { tag: dupA, field: "LocalS", mode: "to-optional" })).changed);
   const removed = await executeAppMethod(w, port, "tag.field.remove", { tag: dupA, field: "LocalS" });

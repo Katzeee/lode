@@ -1577,4 +1577,18 @@ test("incompatible date-only autoInit configPatch is rejected atomically before 
   ok(w.execute(configureField, dateField, { dataType: "number" }));
   equal(w.readFieldConfig(dateField).dataType, "number");
   equal(w.readFieldConfig(dateField).autoInit, "none");
+
+  // Adding a template date field with autoInit onto a supertag never freezes a date on the template itself.
+  const tplDate = w.execute(createTupleWithField, tag, { name: "Logged" }, "", "2026-12-27", undefined, {
+    dataType: "date",
+    autoInit: "current-date",
+  });
+  ok(tplDate);
+  equal(w.isFieldValueEmpty(tplDate.tuple), true);
+
+  const inst = named(w, "Sample");
+  ok(w.execute(addTag, [inst], tag, "2026-12-28"));
+  const instTuple = w.readOutline(inst).rows.find((row) => row.definition === tplDate.field)?.node;
+  ok(instTuple);
+  equal(w.formatFieldValue(instTuple), "2026-12-28");
 });

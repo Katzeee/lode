@@ -128,7 +128,6 @@ export type EditorSupertagConfigureData = Readonly<{
   homepage?: SupertagHomepage;
   homepageContainer?: NodeAddress;
   homepageContainerKey?: string;
-  fieldHeaders: Readonly<Record<string, NodeHeader>>;
 }>;
 
 export type EditorNodeDebugData = Readonly<{

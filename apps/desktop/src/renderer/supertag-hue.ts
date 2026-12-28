@@ -68,7 +68,3 @@ export function resolveRowBulletHues(node: NodeAddress, header: RowHueInput): re
   }
   return [];
 }
-
-export function resolveRowBulletHue(node: NodeAddress, header: RowHueInput): Hue | undefined {
-  return resolveRowBulletHues(node, header)[0];
-}

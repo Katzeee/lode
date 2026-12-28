@@ -298,10 +298,10 @@ function populateTuple(
   if (configPatch !== undefined) {
     configureField(writer, fieldDefId, configPatch);
   }
-  if (initialValue === "") {
+  const tupleHost = ownerOf(graph, tuple);
+  if (initialValue === "" && (tupleHost === undefined || !isSupertag(graph, tupleHost))) {
     applyFieldAutoInit(writer, tuple, fieldDefId, todayIso);
   }
-  const tupleHost = ownerOf(graph, tuple);
   if (tupleHost !== undefined && !isSupertag(graph, tupleHost)) {
     for (const tag of templates(graph, tupleHost) ?? []) {
       if (

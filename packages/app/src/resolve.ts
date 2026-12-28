@@ -2,6 +2,7 @@
 
 import {
   DEFAULT_FIELD_CONFIG,
+  fieldConfigPatchCompatibilityError,
   parseIsoDateMark,
   storedNode,
   type FieldConfigPatch,
@@ -299,9 +300,9 @@ export function resolveFieldConfigPatch(
     input.hideField !== undefined ? assertEnumValue(APP_FIELD_HIDE_RULES, input.hideField, "hideField") : undefined;
   const autoInit =
     input.autoInit !== undefined ? assertEnumValue(APP_FIELD_AUTO_INITS, input.autoInit, "autoInit") : undefined;
-  const nextDataType = dataType ?? currentDataType;
-  if (autoInit !== undefined && autoInit !== "none" && nextDataType !== "date") {
-    throw new LodeAppError("INVALID_INPUT", `autoInit "${autoInit}" is only supported on date fields`);
+  const compatibilityError = fieldConfigPatchCompatibilityError({ dataType, autoInit }, currentDataType);
+  if (compatibilityError !== undefined) {
+    throw new LodeAppError("INVALID_INPUT", compatibilityError);
   }
   if (input.minValue !== undefined && input.minValue !== null && !Number.isFinite(input.minValue)) {
     throw new LodeAppError("INVALID_INPUT", "minValue must be a finite number");
