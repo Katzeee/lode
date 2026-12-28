@@ -83,7 +83,7 @@ export function dryRunAppMethod<M extends AppMethod>(
       summary: `Read-only operation "${method}" makes no workspace changes.`,
     };
   }
-  const planCtx: AppPlanContext = { workspace, now: options.now };
+  const planCtx: AppPlanContext = { workspace, now: options.now ?? new Date() };
   return { dryRun: true, method, mutating: spec.mutating, ...op.preview(planCtx, params) };
 }
 
@@ -97,7 +97,7 @@ export async function executeAppMethod<M extends AppMethod>(
 ): Promise<AppMethodMap[M]["result"]> {
   const origin: CommandOrigin = options.origin ?? "automation";
   validateAppCall(method, origin, params);
-  const ctx: AppExecContext = { workspace, queryPort, origin, now: options.now };
+  const ctx: AppExecContext = { workspace, queryPort, origin, now: options.now ?? new Date() };
   const op: CompiledAppOp<M> = APP_OPS[method];
   return op.run(ctx, params);
 }

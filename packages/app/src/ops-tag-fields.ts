@@ -78,7 +78,14 @@ export const TAG_FIELD_OPS = {
           },
         );
       }
-      const configPatch = params.config !== undefined ? resolveFieldConfigPatch(workspace, params.config) : undefined;
+      const configPatch =
+        params.config !== undefined
+          ? resolveFieldConfigPatch(
+              workspace,
+              params.config,
+              existing !== undefined ? workspace.readFieldConfig(existing.id).dataType : undefined,
+            )
+          : undefined;
       const newOptions = (params.options ?? []).map((opt) => {
         const trimmed = opt.trim();
         if (trimmed === "") {
@@ -110,13 +117,13 @@ export const TAG_FIELD_OPS = {
         if (optional) {
           if (resolvedFieldId !== undefined) {
             createdTuple = addOptionalField(scope, tagId, resolvedFieldId);
+            if (createdTuple !== undefined && configPatch !== undefined) {
+              configureField(scope, resolvedFieldId, configPatch);
+            }
           } else {
-            const result = createOptionalField(scope, tagId, fieldSpec);
+            const result = createOptionalField(scope, tagId, fieldSpec, configPatch);
             createdTuple = result?.tuple;
             resolvedFieldId = result?.field;
-          }
-          if (resolvedFieldId !== undefined && configPatch !== undefined) {
-            configureField(scope, resolvedFieldId, configPatch);
           }
         } else {
           const defSpec = existing !== undefined ? { id: existing.id } : { name: fieldSpec };

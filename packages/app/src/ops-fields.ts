@@ -75,7 +75,7 @@ export const FIELD_OPS = {
   "field.config": writeOp<"field.config", { fieldId: NodeId; patch: FieldConfigPatch }>(
     ({ workspace }, params) => {
       const fieldId = resolveFieldTarget(workspace, params.field, params.on);
-      const patch = resolveFieldConfigPatch(workspace, params.patch);
+      const patch = resolveFieldConfigPatch(workspace, params.patch, workspace.readFieldConfig(fieldId).dataType);
       return {
         preview: { wouldApply: true, target: fieldId, summary: `Would update configuration on field ${fieldId}.` },
         plan: { fieldId, patch },

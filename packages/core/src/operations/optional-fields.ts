@@ -15,7 +15,6 @@ import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { allPersonalViewsRead, sharedViewRead, tableFieldDefaultsRead } from "../views/reads.ts";
 import type { NodeViewConfig } from "../views/view.ts";
 import { ensureDerivedContainer } from "./derived.ts";
-import { applyFieldAutoInit } from "./fields.ts";
 import { Copier } from "./materialize/copier.ts";
 import { moveChildTo } from "./owner.ts";
 import type { Writer } from "./writer.ts";
@@ -36,15 +35,10 @@ export function fieldZoneIndex(writer: Writer, host: NodeId): number {
 }
 
 /**
- * Materializes an optional field tuple onto `host` in its field zone, copying any defaults,
- * ensuring at least one value slot, and applying any configured `autoInit` rule.
+ * Materializes an optional field tuple onto `host` in its field zone, copying any defaults
+ * and ensuring at least one value slot.
  */
-export function materializeOptionalField(
-  writer: Writer,
-  host: NodeId,
-  entry: OptionalFieldEntry,
-  todayIso?: string,
-): NodeId | undefined {
+export function materializeOptionalField(writer: Writer, host: NodeId, entry: OptionalFieldEntry): NodeId | undefined {
   const { graph } = writer;
   const projected = project(graph, { instance: host, root: entry.tuple, mode: "template" }, entry.tuple);
   if (!isProjected(projected)) {
@@ -65,7 +59,6 @@ export function materializeOptionalField(
   if (listedNodes(graph, copy).length === 0) {
     writer.create([{ id: newNodeId(), parent: copy, listed: true }]);
   }
-  applyFieldAutoInit(writer, copy, entry.field, todayIso);
   return copy;
 }
 

@@ -605,12 +605,19 @@ test("toggleCheckboxField syncs bidirectional Done state via system yes/no nodes
   ok(w.execute(replaceFieldValue, checkTuple, w.system.no));
   equal(w.readDoneState(task).isDone, false);
 
-  // Auto-init with ancestor-day-date populates 2026-04-18 on insertOptionalField.
+  // Auto-init with ancestor-day-date populates 2026-04-18 on tag initialization, while manual
+  // insertOptionalField on an already-tagged node only copies the optional tuple without re-running autoInit.
   ok(w.execute(configureField, createdOnField.field, { dataType: "date", autoInit: "ancestor-day-date" }));
-  const dateTuple = w.execute(insertOptionalField, task, createdOnField.field);
-  ok(dateTuple);
-  equal(w.formatFieldValue(dateTuple), "2026-04-18");
-  equal(w.validateFieldValue(dateTuple), undefined);
+  const task2 = named(w, "Follow up", day);
+  ok(w.execute(addTag, [task2], taskTag));
+  const autoDateTuple = w.readOutline(task2).rows.find((row) => row.definition === createdOnField.field)?.node;
+  ok(autoDateTuple);
+  equal(w.formatFieldValue(autoDateTuple), "2026-04-18");
+  equal(w.validateFieldValue(autoDateTuple), undefined);
+
+  const manualDateTuple = w.execute(insertOptionalField, task, createdOnField.field);
+  ok(manualDateTuple);
+  equal(w.isFieldValueEmpty(manualDateTuple), true);
 
   // Auto-init with current-date on becomeTuple.
   const todayField = w.execute(createOptionalField, taskTag, "TodayField");
@@ -1527,4 +1534,47 @@ test("field reorder and concurrent edits beneath a retained value converge and u
   exchange(a, b);
   equal(a.canNavigateTo(note), false);
   deepStrictEqual(children(a), ids);
+});
+
+test("incompatible date-only autoInit configPatch is rejected atomically before node allocation", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Metric");
+  const plainField = w.execute(createFieldDefinition, "Plain", { dataType: "plain" });
+  const dateField = w.execute(createFieldDefinition, "Logged", { dataType: "date", autoInit: "current-date" });
+  ok(plainField && dateField);
+
+  const invalid = { dataType: "number", required: true, autoInit: "current-date" } as const;
+  const before = w.version();
+  const beforeFieldCount = w.readAllFieldDefinitions().length;
+
+  equal(w.execute(createFieldDefinition, "BadField", invalid), undefined);
+  equal(w.execute(createOptionalField, tag, "BadOpt", invalid), undefined);
+  equal(w.execute(createTupleWithField, tag, { name: "BadTuple" }, "", undefined, undefined, invalid), undefined);
+  equal(
+    w.execute(createTupleWithField, tag, { id: plainField }, "", undefined, undefined, { autoInit: "current-date" }),
+    undefined,
+  );
+  equal(w.execute(configureField, plainField, invalid), false);
+  equal(w.execute(configureField, plainField, { autoInit: "current-date" }), false);
+
+  deepStrictEqual(w.version(), before);
+  equal(w.readAllFieldDefinitions().length, beforeFieldCount);
+
+  // Valid transitions remain allowed: changing a date field to number clears autoInit,
+  // and updating autoInit on an existing date field without repeating dataType succeeds.
+  const okOpt = w.execute(createOptionalField, tag, "GoodOpt", {
+    dataType: "date",
+    required: true,
+    autoInit: "ancestor-day-date",
+  });
+  ok(okOpt);
+  equal(w.readFieldConfig(okOpt.field).autoInit, "ancestor-day-date");
+  equal(w.readFieldConfig(okOpt.field).required, true);
+
+  ok(w.execute(configureField, dateField, { autoInit: "ancestor-day-date" }));
+  equal(w.readFieldConfig(dateField).autoInit, "ancestor-day-date");
+
+  ok(w.execute(configureField, dateField, { dataType: "number" }));
+  equal(w.readFieldConfig(dateField).dataType, "number");
+  equal(w.readFieldConfig(dateField).autoInit, "none");
 });

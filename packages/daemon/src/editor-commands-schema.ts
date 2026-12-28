@@ -182,16 +182,7 @@ export const schemaCommandHandlers = defineCommandHandlers({
     return exec(addOptionalField, command.supertag, command.field);
   },
   createOptionalField(workspace, command, exec) {
-    const created =
-      command.configPatch !== undefined
-        ? exec((scope) => {
-            const result = createOptionalField(scope, command.supertag, command.name);
-            if (result !== undefined) {
-              configureField(scope, result.field, command.configPatch!);
-            }
-            return result;
-          })
-        : exec(createOptionalField, command.supertag, command.name);
+    const created = exec(createOptionalField, command.supertag, command.name, command.configPatch);
     if (created === undefined) {
       return undefined;
     }
@@ -213,6 +204,6 @@ export const schemaCommandHandlers = defineCommandHandlers({
     return exec(promoteOptionalFieldToTemplate, command.supertag, command.tuple);
   },
   insertOptionalField(_workspace, command, exec) {
-    return exec(insertOptionalField, command.host, command.field, command.todayIso);
+    return exec(insertOptionalField, command.host, command.field);
   },
 });

@@ -1,9 +1,11 @@
 // Purpose: Single-owner entity, tag, field, checkbox, date, option, and tab resolver for @lode/app.
 
 import {
+  DEFAULT_FIELD_CONFIG,
   parseIsoDateMark,
   storedNode,
   type FieldConfigPatch,
+  type FieldDataType,
   type NodeAddress,
   type NodeId,
   type Workspace,
@@ -274,7 +276,11 @@ export function assertEnumValue<T extends string>(allowed: readonly T[], value: 
 }
 
 /** Validates and resolves a FieldConfigPatchInput into a Core FieldConfigPatch before entering a write scope. */
-export function resolveFieldConfigPatch(workspace: Workspace, input: FieldConfigPatchInput): FieldConfigPatch {
+export function resolveFieldConfigPatch(
+  workspace: Workspace,
+  input: FieldConfigPatchInput,
+  currentDataType: FieldDataType = DEFAULT_FIELD_CONFIG.dataType,
+): FieldConfigPatch {
   if (typeof input !== "object" || input === null || Array.isArray(input)) {
     throw new LodeAppError("INVALID_INPUT", "Field configuration must be an object");
   }
@@ -293,6 +299,10 @@ export function resolveFieldConfigPatch(workspace: Workspace, input: FieldConfig
     input.hideField !== undefined ? assertEnumValue(APP_FIELD_HIDE_RULES, input.hideField, "hideField") : undefined;
   const autoInit =
     input.autoInit !== undefined ? assertEnumValue(APP_FIELD_AUTO_INITS, input.autoInit, "autoInit") : undefined;
+  const nextDataType = dataType ?? currentDataType;
+  if (autoInit !== undefined && autoInit !== "none" && nextDataType !== "date") {
+    throw new LodeAppError("INVALID_INPUT", `autoInit "${autoInit}" is only supported on date fields`);
+  }
   if (input.minValue !== undefined && input.minValue !== null && !Number.isFinite(input.minValue)) {
     throw new LodeAppError("INVALID_INPUT", "minValue must be a finite number");
   }

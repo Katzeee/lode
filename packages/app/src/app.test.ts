@@ -991,4 +991,105 @@ test("App add/edit propagate injected now to tag autoInit and preserve explicit-
     w.readOutline(statusRow.node).rows.map((r) => r.name[0]?.text),
     ["P", "X"],
   );
+
+  // Appending to an unmaterialized optional date-list field with default + autoInit preserves default
+  // and appends only the requested date (no extra autoInit date injected by manual materialization).
+  const lateDate = await executeAppMethod(w, port, "tag.field.add", {
+    tag: parentTag.tag.id,
+    field: "LogDates",
+    optional: true,
+    config: { dataType: "date", cardinality: "list", autoInit: "current-date" },
+    defaultValue: "2029-02-03",
+  });
+  await executeAppMethod(
+    w,
+    port,
+    "edit",
+    {
+      target: added.node.id,
+      appendFields: { [lateDate.field.id]: "2030-07-02" },
+    },
+    { now },
+  );
+  const lateDateRow = w.readOutline(added.node.id).rows.find((row) => row.definition === lateDate.field.id);
+  ok(lateDateRow !== undefined);
+  deepStrictEqual(
+    w.readOutline(lateDateRow.node).rows.map((r) => r.name.find((run) => run.date !== undefined)?.date),
+    ["2029-02-03", "2030-07-02"],
+  );
+});
+
+test("App field.create, field.config, and tag.field.add reject incompatible autoInit in dry-run and commit without mutating", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+
+  const tag = await executeAppMethod(w, port, "tag.create", { name: "Task" });
+  const plain = await executeAppMethod(w, port, "field.create", { name: "Plain", config: { dataType: "plain" } });
+  const dateField = await executeAppMethod(w, port, "field.create", {
+    name: "Due",
+    config: { dataType: "date", autoInit: "current-date" },
+  });
+
+  const invalid = { dataType: "number", required: true, autoInit: "current-date" } as const;
+  const verBefore = w.version();
+
+  throws(
+    () => dryRunAppMethod(w, "field.create", { name: "Bad", config: invalid }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+  );
+  await rejects(
+    () => executeAppMethod(w, port, "field.create", { name: "Bad", config: invalid }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+  );
+  throws(
+    () => dryRunAppMethod(w, "field.config", { field: plain.field.id, patch: { autoInit: "current-date" } }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+  );
+  await rejects(
+    () => executeAppMethod(w, port, "field.config", { field: plain.field.id, patch: invalid }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+  );
+  await rejects(
+    () => executeAppMethod(w, port, "tag.field.add", { tag: tag.tag.id, field: "BadTpl", config: invalid }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+  );
+  await rejects(
+    () =>
+      executeAppMethod(w, port, "tag.field.add", {
+        tag: tag.tag.id,
+        field: "BadOpt",
+        optional: true,
+        config: invalid,
+      }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+  );
+  await rejects(
+    () =>
+      executeAppMethod(w, port, "tag.field.add", {
+        tag: tag.tag.id,
+        field: plain.field.id,
+        optional: true,
+        config: { autoInit: "current-date" },
+      }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "INVALID_INPUT",
+  );
+
+  deepStrictEqual(w.version(), verBefore);
+
+  // Valid transitions remain accepted: date -> number clears autoInit; date -> ancestor-day-date without dataType succeeds.
+  const updatedDate = await executeAppMethod(w, port, "field.config", {
+    field: dateField.field.id,
+    patch: { autoInit: "ancestor-day-date" },
+  });
+  strictEqual(updatedDate.changed, true);
+  strictEqual(updatedDate.field.autoInit, "ancestor-day-date");
+
+  const cleared = await executeAppMethod(w, port, "field.config", {
+    field: dateField.field.id,
+    patch: { dataType: "number" },
+  });
+  strictEqual(cleared.changed, true);
+  strictEqual(cleared.field.dataType, "number");
+  strictEqual(cleared.field.autoInit, "none");
 });

@@ -113,7 +113,10 @@ function initializeAutoInitFields(writer: Writer, instance: NodeId, todayIso?: s
       continue;
     }
     presentFields.add(optional.field);
-    materializeOptionalField(writer, instance, optional, todayIso);
+    const copy = materializeOptionalField(writer, instance, optional);
+    if (copy !== undefined) {
+      applyFieldAutoInit(writer, copy, optional.field, todayIso);
+    }
   }
 }
 

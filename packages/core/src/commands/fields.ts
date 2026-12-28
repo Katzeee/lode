@@ -2,12 +2,14 @@
 
 import { readFieldConfig } from "../fields/reads.ts";
 import {
+  DEFAULT_FIELD_CONFIG,
   FIELD_AUTO_INITS,
   FIELD_CARDINALITIES,
   FIELD_DATA_TYPES,
   FIELD_HIDE_RULES,
   withFieldConfigPatch,
   type FieldConfigPatch,
+  type FieldDataType,
 } from "../fields/types.ts";
 import { writableName } from "../graph/content.ts";
 import {
@@ -59,7 +61,11 @@ function canEditFieldDefinition(graph: Graph, address: NodeAddress): boolean {
   );
 }
 
-export function isValidFieldConfigPatch(graph: Graph, patch: FieldConfigPatch): boolean {
+export function isValidFieldConfigPatch(
+  graph: Graph,
+  patch: FieldConfigPatch,
+  currentDataType: FieldDataType = DEFAULT_FIELD_CONFIG.dataType,
+): boolean {
   if (
     typeof patch !== "object" ||
     patch === null ||
@@ -79,6 +85,10 @@ export function isValidFieldConfigPatch(graph: Graph, patch: FieldConfigPatch): 
     return false;
   }
   if (patch.autoInit !== undefined && !(FIELD_AUTO_INITS as readonly string[]).includes(patch.autoInit)) {
+    return false;
+  }
+  const nextDataType = patch.dataType ?? currentDataType;
+  if (patch.autoInit !== undefined && patch.autoInit !== "none" && nextDataType !== "date") {
     return false;
   }
   if (patch.sourceSupertag !== undefined && patch.sourceSupertag !== null) {
@@ -146,13 +156,12 @@ export function createFieldDefinition(
 export function configureField(writer: Writer, fieldAddress: NodeAddress, patch: FieldConfigPatch): boolean {
   const { graph } = writer;
   const resolved = resolveAddress(graph, fieldAddress);
-  if (!canEditFieldDefinition(graph, resolved) || !isValidFieldConfigPatch(graph, patch)) {
+  if (!canEditFieldDefinition(graph, resolved)) {
     return false;
   }
 
   const current = readFieldConfig(graph, resolved);
-  const nextDataType = patch.dataType ?? current.dataType;
-  if (patch.autoInit !== undefined && patch.autoInit !== "none" && nextDataType !== "date") {
+  if (!isValidFieldConfigPatch(graph, patch, current.dataType)) {
     return false;
   }
   const next = withFieldConfigPatch(current, patch);

@@ -9,6 +9,7 @@ import {
   create,
   createOptionalField,
   createSupertag,
+  createTuple,
   deleteOccurrence,
   editText,
   ensureFieldTuple,
@@ -18,6 +19,7 @@ import {
   promoteOptionalFieldToTemplate,
   removeOptionalField,
   removeTag,
+  setDateValue,
   setDone,
   setDoneStateMapping,
   setShowCheckbox,
@@ -805,7 +807,48 @@ test("originTag preserves stored source provenance when a later supertag declare
   w.execute(addTag, [inst], tagB);
   equal(w.readOutline(inst).rows.find((r) => r.node === inserted)?.originTag?.node, tagA);
 
-  // Removing TagA falls back cleanly to TagB.
+  // Removing TagA keeps stored sourceId pointing to TagA, so originTag becomes neutral (matching reference Gje !sourceId guard).
   ok(w.execute(removeTag, [inst], tagA));
-  equal(w.readOutline(inst).rows.find((r) => r.node === inserted)?.originTag?.node, tagB);
+  equal(w.readOutline(inst).rows.find((r) => r.node === inserted)?.originTag, undefined);
+
+  // A manually added sourceless tuple still falls back by field definition to TagB when TagB declares it as an optional field.
+  const tagC = w.execute(createSupertag, "TagC");
+  ok(w.execute(addOptionalField, tagC, shared));
+  const inst2 = named(w, "Node2");
+  w.execute(addTag, [inst2], tagC);
+  const manual = w.execute(createTuple, inst2, { id: shared });
+  ok(manual !== undefined);
+  equal(w.readOutline(inst2).rows.find((r) => r.node === manual)?.originTag?.node, tagC);
+});
+
+test("manual insertOptionalField copies defaults without re-running autoInit, while addTag initializes and appends", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Log");
+  const opt = w.execute(createOptionalField, tag, "Dates", {
+    dataType: "date",
+    cardinality: "list",
+    autoInit: "current-date",
+  });
+  ok(opt);
+  const defaultSlot = w.readOutline(opt.tuple).rows[0]!.node;
+  ok(w.execute(setDateValue, defaultSlot, "2029-02-03"));
+
+  // Tagging a new instance runs autoInit and appends today's date after the non-empty default.
+  const fresh = named(w, "Fresh");
+  ok(w.execute(addTag, [fresh], tag, "2030-05-02"));
+  const freshTuple = w.readOutline(fresh).rows.find((r) => r.definition === opt.field)?.node;
+  ok(freshTuple);
+  deepStrictEqual(
+    w.readOutline(freshTuple).rows.map((r) => r.name.find((run) => run.date !== undefined)?.date),
+    ["2029-02-03", "2030-05-02"],
+  );
+
+  // Deleting and manually re-inserting via insertOptionalField copies only the default without appending today.
+  ok(w.execute(deleteOccurrence, { parent: fresh, node: freshTuple }));
+  const manual = w.execute(insertOptionalField, fresh, opt.field);
+  ok(manual);
+  deepStrictEqual(
+    w.readOutline(manual).rows.map((r) => r.name.find((run) => run.date !== undefined)?.date),
+    ["2029-02-03"],
+  );
 });

@@ -3,7 +3,7 @@
 import type { Graph } from "../graph/graph.ts";
 import { homepageEntries } from "../graph/homepage.ts";
 import { isOptionalFieldsContainer, ownOptionalFieldEntries } from "../graph/optional-fields.ts";
-import { isPresent, ownerOf } from "../graph/presence.ts";
+import { isPresent, ownerOf, sourceRead } from "../graph/presence.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { allTemplates, overrideSupertags } from "../tags/sources.ts";
@@ -17,7 +17,6 @@ import {
   isTupleAt,
   nameKey,
   ownerAt,
-  sourceAt,
   throughBoundary,
   type Line,
 } from "./readers.ts";
@@ -104,7 +103,9 @@ export function originatingSupertag(
   target: NodeAddress,
   definition: NodeAddress | undefined,
 ): NodeAddress | undefined {
-  const src = sourceAt(graph, target) ?? line.template;
+  const resolvedTarget = resolveAddress(graph, target);
+  const storedSource = isProjected(resolvedTarget) ? undefined : sourceRead(graph, resolvedTarget);
+  const src = storedSource ?? (isProjected(resolvedTarget) ? resolvedTarget.source : undefined) ?? line.template;
   if (src !== undefined && parentDirectTemplates.length > 0) {
     const srcOwner = ownerOf(graph, storedNode(src));
     let srcTag = srcOwner !== undefined && isSupertag(graph, srcOwner) ? srcOwner : undefined;
@@ -124,7 +125,7 @@ export function originatingSupertag(
       }
     }
   }
-  if (definition !== undefined && parentDirectTemplates.length > 0) {
+  if (storedSource === undefined && definition !== undefined && parentDirectTemplates.length > 0) {
     const defId = storedNode(definition);
     for (let i = parentDirectTemplates.length - 1; i >= 0; i -= 1) {
       const direct = parentDirectTemplates[i]!;

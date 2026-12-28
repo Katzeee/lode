@@ -2,7 +2,7 @@
 
 import { syncDoneState } from "../done/sync.ts";
 import { isTupleVertical, readFieldConfig } from "../fields/reads.ts";
-import type { FieldConfigPatch } from "../fields/types.ts";
+import { DEFAULT_FIELD_CONFIG, type FieldConfigPatch } from "../fields/types.ts";
 import { nameOf, writableName } from "../graph/content.ts";
 import { isEmptyByValue } from "../graph/emptiness.ts";
 import { isFieldConfigContainer } from "../graph/field-containers.ts";
@@ -99,7 +99,7 @@ export function ensureFieldTuple(
       return existing;
     }
     if (findInsertableOptionalField(graph, resolvedHost, field.id) !== undefined) {
-      return insertOptionalField(writer, resolvedHost, field.id, todayIso);
+      return insertOptionalField(writer, resolvedHost, field.id);
     }
   }
   return createTuple(writer, resolvedHost, field, "", todayIso);
@@ -129,9 +129,12 @@ export function createTupleWithField(
     storedParent === graph.system.trash ||
     isInTrash(graph, storedParent) ||
     isSearchAt(graph, parent) ||
-    (configPatch !== undefined && !isValidFieldConfigPatch(graph, configPatch)) ||
     !isValidBecomeTupleField(graph, field)
   ) {
+    return undefined;
+  }
+  const currentDataType = "id" in field ? readFieldConfig(graph, field.id).dataType : DEFAULT_FIELD_CONFIG.dataType;
+  if (configPatch !== undefined && !isValidFieldConfigPatch(graph, configPatch, currentDataType)) {
     return undefined;
   }
   const owner = nodeForWrite(writer, parent);

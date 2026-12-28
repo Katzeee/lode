@@ -94,7 +94,7 @@ export type EditorDomainCommandSpecs = {
   removeOptionalField: OperationSpec<boolean, { supertag: NodeAddress; field: NodeId }>;
   moveFieldToOptional: OperationSpec<boolean, { supertag: NodeAddress; tuple: NodeId }>;
   promoteOptionalFieldToTemplate: OperationSpec<boolean, { supertag: NodeAddress; tuple: NodeId }>;
-  insertOptionalField: OperationSpec<NodeId | undefined, { host: NodeAddress; field: NodeId; todayIso?: string }>;
+  insertOptionalField: OperationSpec<NodeId | undefined, { host: NodeAddress; field: NodeId }>;
   // Views & tables
   setNodeView: OperationSpec<boolean, { address: NodeAddress; config: NodeViewConfig; accountId?: string }>;
   setViewType: OperationSpec<boolean, { address: NodeAddress; viewType: ViewType; accountId?: string }>;

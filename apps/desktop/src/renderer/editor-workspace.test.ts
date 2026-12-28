@@ -376,6 +376,24 @@ test("atomic daemon commands revert completely in one workspace undo step", asyn
     ok(untitledStray);
     await editor.dispatch({ kind: "createWithText", parent: untitledStray.node, delta: [{ insert: "Nested" }] });
     strictEqual((await editor.query({ kind: "supertagConfigure", node: childTag })).hasNonTupleOptionalChildren, true);
+
+    // Incompatible date-only autoInit configPatch fails atomically before allocating in Editor commands.
+    const verBeforeBad = workspace.version();
+    const badPatch = { dataType: "number", required: true, autoInit: "current-date" } as const;
+    strictEqual(
+      await editor.dispatch({ kind: "createOptionalField", supertag: childTag, name: "BadOpt", configPatch: badPatch }),
+      undefined,
+    );
+    strictEqual(
+      await editor.dispatch({
+        kind: "createTuple",
+        parent: childTag,
+        field: { name: "BadTpl" },
+        configPatch: badPatch,
+      }),
+      undefined,
+    );
+    deepStrictEqual(workspace.version(), verBeforeBad);
   } finally {
     harness.close();
   }

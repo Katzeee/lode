@@ -1,6 +1,7 @@
 // Purpose: Configures Supertag optional fields, moves fields between template content and optional fields, and inserts optional fields onto instances.
 
 import { syncDoneState } from "../done/sync.ts";
+import type { FieldConfigPatch } from "../fields/types.ts";
 import { writableName } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
@@ -33,6 +34,7 @@ import { isSupertagAt } from "../projection/tag-reads.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { isUsableNewLocalField } from "../views/validate.ts";
 import { nodeForWrite } from "./address.ts";
+import { configureField, isValidFieldConfigPatch } from "./fields.ts";
 
 export type CreatedOptionalField = {
   readonly tuple: NodeId;
@@ -100,13 +102,21 @@ export function addOptionalField(writer: Writer, supertag: NodeAddress, field: N
   return tuple;
 }
 
-/** Creates a brand-new field definition and registers it as an optional field on `supertag`. */
+/**
+ * Creates a brand-new field definition and registers it as an optional field on `supertag`,
+ * optionally applying `configPatch` in the same Undo step. Refuses before allocating if
+ * `configPatch` is invalid.
+ */
 export function createOptionalField(
   writer: Writer,
   supertag: NodeAddress,
   name: string,
+  configPatch?: FieldConfigPatch,
 ): CreatedOptionalField | undefined {
   const { graph } = writer;
+  if (configPatch !== undefined && !isValidFieldConfigPatch(graph, configPatch)) {
+    return undefined;
+  }
   const tag = supertagForOptionalWrite(writer, supertag);
   if (tag === undefined) {
     return undefined;
@@ -133,6 +143,9 @@ export function createOptionalField(
   ]);
   if (name !== "") {
     writableName(graph, field).insert(0, name);
+  }
+  if (configPatch !== undefined) {
+    configureField(writer, field, configPatch);
   }
   return { tuple, field };
 }
@@ -271,12 +284,7 @@ export function promoteOptionalFieldToTemplate(writer: Writer, supertag: NodeAdd
  * Inserts (materializes) an available optional field onto `instance` in its field zone, copying
  * any default values from the optional field tuple and syncing done state if mapped.
  */
-export function insertOptionalField(
-  writer: Writer,
-  instance: NodeAddress,
-  field: NodeId,
-  todayIso?: string,
-): NodeId | undefined {
+export function insertOptionalField(writer: Writer, instance: NodeAddress, field: NodeId): NodeId | undefined {
   const { graph } = writer;
   const resolved = resolveAddress(graph, instance);
   const hostId = storedNode(resolved);
@@ -300,7 +308,7 @@ export function insertOptionalField(
   if (host === undefined || !canList(graph, host)) {
     return undefined;
   }
-  const copy = materializeOptionalField(writer, host, entry, todayIso);
+  const copy = materializeOptionalField(writer, host, entry);
   if (copy === undefined) {
     return undefined;
   }
