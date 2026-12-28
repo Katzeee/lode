@@ -4,6 +4,7 @@ import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/s
 import { test } from "node:test";
 import {
   Workspace,
+  createOptionalField,
   createSupertag,
   createTupleWithField,
   insertReference,
@@ -928,4 +929,66 @@ test("malformed query trees and non-boolean config/flag inputs reject atomically
   strictEqual(appended.changed, true);
   ok(w.undo());
   strictEqual(w.describeSearchExpression(target), search.expression);
+});
+
+test("App add/edit propagate injected now to tag autoInit and preserve explicit-ID parent optional defaults on appendFields", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+
+  const parentTag = await executeAppMethod(w, port, "tag.create", { name: "Parent" });
+  const childTag = await executeAppMethod(w, port, "tag.create", { name: "Child", extends: [parentTag.tag.id] });
+  const parentDate = await executeAppMethod(w, port, "tag.field.add", {
+    tag: parentTag.tag.id,
+    field: "AutoDay",
+    optional: true,
+    config: { dataType: "date", autoInit: "current-date" },
+  });
+  const parentStatus = await executeAppMethod(w, port, "tag.field.add", {
+    tag: parentTag.tag.id,
+    field: "Status",
+    optional: true,
+    config: { cardinality: "list" },
+    defaultValue: "P",
+  });
+  const childStatus = w.execute(createOptionalField, childTag.tag.id, "status");
+  ok(childStatus !== undefined && childStatus.field !== parentStatus.field.id);
+
+  const now = new Date(2030, 4, 2, 12);
+  const added = await executeAppMethod(
+    w,
+    port,
+    "add",
+    {
+      text: "Check clock",
+      to: "today",
+      tags: [childTag.tag.id],
+    },
+    { now },
+  );
+  await executeAppMethod(
+    w,
+    port,
+    "edit",
+    {
+      target: added.node.id,
+      appendFields: { [parentStatus.field.id]: "X" },
+    },
+    { now },
+  );
+
+  // Parent journal day and auto-initialized optional date field both use the injected `now` clock.
+  strictEqual(w.readJournalDate(added.parent)?.date, "2030-05-02");
+  const rows = w.readOutline(added.node.id).rows;
+  const dateRow = rows.find((row) => row.definition === parentDate.field.id);
+  ok(dateRow !== undefined);
+  strictEqual(w.formatFieldValue(dateRow.node), "2030-05-02");
+
+  // Explicit parentStatus ID preserved default "P" and appended "X" -> ["P", "X"].
+  const statusRow = rows.find((row) => row.definition === parentStatus.field.id);
+  ok(statusRow !== undefined);
+  deepStrictEqual(
+    w.readOutline(statusRow.node).rows.map((r) => r.name[0]?.text),
+    ["P", "X"],
+  );
 });

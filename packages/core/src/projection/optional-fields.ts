@@ -60,6 +60,23 @@ export function readSupertagOptionalFields(graph: Graph, address: NodeAddress): 
 }
 
 /**
+ * Looks up a specific optional field declaration by `field` id when `address` does not already hold
+ * that field id, without applying UI suggestion name deduplication (used by explicit-ID callers
+ * such as `insertOptionalField`, `ensureFieldTuple`, and `readTableCellTuple`).
+ */
+export function findInsertableOptionalField(
+  graph: Graph,
+  address: NodeAddress,
+  field: NodeId,
+): OptionalFieldEntry | undefined {
+  const resolved = resolveAddress(graph, address);
+  const host = storedNode(resolved);
+  return !isPresent(graph, host) || isInTrash(graph, host) || presentFieldDefinitions(graph, resolved).ids.has(field)
+    ? undefined
+    : readSupertagOptionalFields(graph, resolved).find((entry) => entry.field === field);
+}
+
+/**
  * Optional fields available to insert onto `address`: named own/inherited optional fields excluding
  * fields already present on `address` (own tuples or projected templates), deduplicated by lowercased
  * field name (matching the reference system's `getSuggestionsOfKind` and `a_` filter).

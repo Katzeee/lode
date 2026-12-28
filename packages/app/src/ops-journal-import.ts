@@ -6,6 +6,7 @@ import {
   deleteFromOwner,
   deleteOccurrence,
   findOrCreateJournalPart,
+  localIsoDate,
   move,
   setDone,
   setShowCheckbox,
@@ -96,9 +97,9 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
         plan: { targetId, fromId, destinationPlan },
       };
     },
-    ({ workspace, origin }, { targetId, fromId, destinationPlan }, params) => {
+    ({ workspace, origin, now }, { targetId, fromId, destinationPlan }, params) => {
       const toId = workspace.executeWithOrigin(origin, (scope) => {
-        const destination = resolvePlannedParent(scope, destinationPlan);
+        const destination = resolvePlannedParent(scope, destinationPlan, now);
         if (!move(scope, { parent: fromId, node: targetId }, destination, params.position)) {
           throw new LodeAppError("FORBIDDEN", `Cannot move node ${targetId} from ${fromId} to ${destination}`);
         }
@@ -171,9 +172,9 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
         plan: { date, depth },
       };
     },
-    ({ workspace, origin }, { date, depth }, params) => {
+    ({ workspace, origin, now }, { date, depth }, params) => {
       const { journalId, addedId } = workspace.executeWithOrigin(origin, (scope) => {
-        const dayId = findOrCreateJournalPart(scope, date, "day");
+        const dayId = findOrCreateJournalPart(scope, date, "day", localIsoDate(now));
         if (params.text === undefined) {
           return { journalId: dayId, addedId: undefined };
         }
@@ -230,7 +231,7 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
     },
     ({ workspace, origin, now }, { parentPlan, plannedRoots }) =>
       workspace.executeWithOrigin(origin, (scope) => {
-        const parent = resolvePlannedParent(scope, parentPlan);
+        const parent = resolvePlannedParent(scope, parentPlan, now);
         const created: NodeId[] = [];
         const createdTags = new Map<string, TagRef>();
         for (const root of plannedRoots) {

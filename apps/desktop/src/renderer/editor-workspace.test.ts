@@ -365,6 +365,17 @@ test("atomic daemon commands revert completely in one workspace undo step", asyn
     });
     const parentCfgWithNote = await editor.query({ kind: "supertagConfigure", node: parentTag });
     strictEqual(parentCfgWithNote.hasNonTupleOptionalChildren, true);
+
+    // Titleless non-tuple node with a child also triggers the non-tuple warning (full isEmpty semantics).
+    const childCfgBefore = await editor.query({ kind: "supertagConfigure", node: childTag });
+    strictEqual(childCfgBefore.hasNonTupleOptionalChildren, false);
+    const childOpt = await editor.dispatch({ kind: "createOptionalField", supertag: childTag, name: "Temp" });
+    ok(childOpt);
+    const childContainer = (await editor.query({ kind: "supertagConfigure", node: childTag })).optionalFieldsContainer!;
+    const untitledStray = await editor.dispatch({ kind: "create", parent: childContainer });
+    ok(untitledStray);
+    await editor.dispatch({ kind: "createWithText", parent: untitledStray.node, delta: [{ insert: "Nested" }] });
+    strictEqual((await editor.query({ kind: "supertagConfigure", node: childTag })).hasNonTupleOptionalChildren, true);
   } finally {
     harness.close();
   }

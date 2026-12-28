@@ -104,7 +104,7 @@ export function originatingSupertag(
   target: NodeAddress,
   definition: NodeAddress | undefined,
 ): NodeAddress | undefined {
-  const src = line.template ?? sourceAt(graph, target);
+  const src = sourceAt(graph, target) ?? line.template;
   if (src !== undefined && parentDirectTemplates.length > 0) {
     const srcOwner = ownerOf(graph, storedNode(src));
     let srcTag = srcOwner !== undefined && isSupertag(graph, srcOwner) ? srcOwner : undefined;

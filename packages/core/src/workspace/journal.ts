@@ -63,7 +63,12 @@ export function findJournalPart(
   return parent;
 }
 
-export function findOrCreateJournalPart(writer: Writer, date: string, granularity: JournalGranularity = "day"): NodeId {
+export function findOrCreateJournalPart(
+  writer: Writer,
+  date: string,
+  granularity: JournalGranularity = "day",
+  todayIso?: string,
+): NodeId {
   const { graph } = writer;
   let parent = graph.system.home;
   for (const part of journalPath(date, granularity)) {
@@ -81,7 +86,7 @@ export function findOrCreateJournalPart(writer: Writer, date: string, granularit
         },
       ]);
       if (part.journalDate !== undefined) {
-        applyJournalDefaults(writer, next, part.journalDate.granularity);
+        applyJournalDefaults(writer, next, part.journalDate.granularity, todayIso);
       }
     }
     parent = current ?? next;

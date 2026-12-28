@@ -61,10 +61,11 @@ export const DEFAULT_FIELD_CONFIG: FieldConfig = {
   autoInit: "none",
 };
 
-/** Merges a partial config patch onto a base FieldConfig. */
+/** Merges a partial config patch onto a base FieldConfig, clearing date-only autoInit on non-date types. */
 export function withFieldConfigPatch(current: FieldConfig, patch: FieldConfigPatch): FieldConfig {
+  const dataType = patch.dataType ?? current.dataType;
   return {
-    dataType: patch.dataType ?? current.dataType,
+    dataType,
     cardinality: patch.cardinality ?? current.cardinality,
     required: patch.required ?? current.required,
     hideField: patch.hideField ?? current.hideField,
@@ -72,7 +73,7 @@ export function withFieldConfigPatch(current: FieldConfig, patch: FieldConfigPat
     sourceSupertag: patch.sourceSupertag === null ? undefined : (patch.sourceSupertag ?? current.sourceSupertag),
     minValue: patch.minValue === null ? undefined : (patch.minValue ?? current.minValue),
     maxValue: patch.maxValue === null ? undefined : (patch.maxValue ?? current.maxValue),
-    autoInit: patch.autoInit ?? current.autoInit,
+    autoInit: dataType !== "date" ? "none" : (patch.autoInit ?? current.autoInit),
   };
 }
 

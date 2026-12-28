@@ -26,7 +26,7 @@ import {
 import { moveChildTo, setOwner } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
-import { readAvailableOptionalFields } from "../projection/optional-fields.ts";
+import { findInsertableOptionalField } from "../projection/optional-fields.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isSupertagAt } from "../projection/tag-reads.ts";
@@ -292,7 +292,7 @@ export function insertOptionalField(
   ) {
     return undefined;
   }
-  const entry = readAvailableOptionalFields(graph, resolved).find((candidate) => candidate.field === field);
+  const entry = findInsertableOptionalField(graph, resolved, field);
   if (entry === undefined) {
     return undefined;
   }

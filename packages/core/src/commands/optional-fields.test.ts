@@ -11,11 +11,13 @@ import {
   createSupertag,
   deleteOccurrence,
   editText,
+  ensureFieldTuple,
   findOrCreateJournalPart,
   insertOptionalField,
   moveFieldToOptional,
   promoteOptionalFieldToTemplate,
   removeOptionalField,
+  removeTag,
   setDone,
   setDoneStateMapping,
   setShowCheckbox,
@@ -694,4 +696,116 @@ test("outline rows carry originTag matching reference Gje across Default content
   equal(optRow?.originTag?.node, childTag);
   equal(parentFieldRow?.originTag?.node, childTag);
   equal(otherFieldRow?.originTag?.node, otherTag);
+});
+
+test("autoInit never mutates referenced default nodes, appends on non-empty date lists, and clears/skips on non-date types", (t) => {
+  const w = open(t);
+  const tag = w.execute(createSupertag, "Meeting");
+
+  // 1. Optional field whose default value references an untitled node with children.
+  const sharedUntitled = w.execute(create, w.system.home)!;
+  named(w, "Nested detail", sharedUntitled);
+  const refOpt = w.execute(createOptionalField, tag, "RefDate");
+  ok(refOpt);
+  w.execute(setTupleDefaultOption, refOpt.tuple, sharedUntitled);
+  ok(w.execute(configureField, refOpt.field, { dataType: "date", autoInit: "current-date" }));
+
+  // 2. Optional date-list field with an existing owned default value.
+  const listOpt = w.execute(createOptionalField, tag, "Dates");
+  ok(listOpt);
+  const existingDefault = w.readOutline(listOpt.tuple).rows[0]!.node;
+  w.execute(editText, existingDefault, [{ insert: "2026-01-01" }]);
+  ok(w.execute(configureField, listOpt.field, { dataType: "date", cardinality: "list", autoInit: "current-date" }));
+
+  const inst = named(w, "Sync");
+  ok(w.execute(addTag, [inst], tag, "2030-05-02"));
+
+  // Referenced node stayed untitled; instance received a fresh owned date node appended after the reference.
+  equal(w.readNodeHeader(sharedUntitled).name.length, 0);
+  const refTuple = w.readOutline(inst).rows.find((r) => r.definition === refOpt.field)!;
+  const refVals = w.readOutline(refTuple.node).rows;
+  equal(refVals.length, 2);
+  equal(refVals[0]!.node, sharedUntitled);
+  equal(refVals[1]!.name.find((r) => r.date !== undefined)?.date, "2030-05-02");
+
+  // Date-list optional field preserved its default value and appended the autoInit date.
+  const listTuple = w.readOutline(inst).rows.find((r) => r.definition === listOpt.field)!;
+  const listVals = w.readOutline(listTuple.node).rows;
+  equal(listVals.length, 2);
+  equal(listVals[0]!.name[0]?.text, "2026-01-01");
+  equal(listVals[1]!.name.find((r) => r.date !== undefined)?.date, "2030-05-02");
+
+  // 3. Switching a date field to number clears autoInit atomically and refuses non-date autoInit patches.
+  const numOpt = w.execute(createOptionalField, tag, "Score");
+  ok(numOpt);
+  ok(w.execute(configureField, numOpt.field, { dataType: "date", autoInit: "current-date" }));
+  ok(w.execute(configureField, numOpt.field, { dataType: "number" }));
+  equal(w.readFieldConfig(numOpt.field).autoInit, "none");
+  equal(w.execute(configureField, numOpt.field, { autoInit: "current-date" }), false);
+
+  const inst2 = named(w, "AfterTypeChange");
+  ok(w.execute(addTag, [inst2], tag, "2030-05-02"));
+  equal(
+    w.readOutline(inst2).rows.some((r) => r.definition === numOpt.field),
+    false,
+  );
+});
+
+test("explicit field-id lookup in Table cells and ensureFieldTuple preserves parent defaults despite child same-name optional field", (t) => {
+  const w = open(t);
+  const parentTag = w.execute(createSupertag, "Parent");
+  const childTag = w.execute(createSupertag, "Child");
+  w.execute(addTag, [childTag], parentTag);
+
+  const parentStatus = w.execute(createOptionalField, parentTag, "Status");
+  ok(parentStatus);
+  const defaultVal = w.readOutline(parentStatus.tuple).rows[0]!.node;
+  w.execute(editText, defaultVal, [{ insert: "P" }]);
+  ok(w.execute(configureField, parentStatus.field, { cardinality: "list" }));
+
+  const childStatus = w.execute(createOptionalField, childTag, "status");
+  ok(childStatus);
+
+  const item = named(w, "Work");
+  w.execute(addTag, [item], childTag);
+
+  // Menu suggestion deduplicates by lowercased name (child's `status` wins).
+  deepStrictEqual(
+    w.readAvailableOptionalFields(item).map((e) => e.field),
+    [childStatus.field],
+  );
+
+  // Table cell bound explicitly to parentStatus.field still projects its default value "P".
+  const cell = w.readTableCellTuple(item, parentStatus.field);
+  ok(cell !== undefined);
+  equal(w.readOutline(cell.tuple).rows[0]?.name[0]?.text, "P");
+
+  // ensureFieldTuple by explicit parentStatus.field materializes with default "P".
+  const ensured = w.execute(ensureFieldTuple, item, { id: parentStatus.field });
+  ok(ensured !== undefined);
+  equal(w.readOutline(ensured).rows[0]?.name[0]?.text, "P");
+});
+
+test("originTag preserves stored source provenance when a later supertag declares the same field in its template", (t) => {
+  const w = open(t);
+  const tagA = w.execute(createSupertag, "TagA");
+  const tagB = w.execute(createSupertag, "TagB");
+  const shared = createSchemaField(w, "Owner");
+  ok(w.execute(addOptionalField, tagA, shared));
+  // Add shared field to TagB's regular template.
+  w.execute(ensureFieldTuple, tagB, { id: shared });
+
+  const inst = named(w, "Node");
+  w.execute(addTag, [inst], tagA);
+  const inserted = w.execute(insertOptionalField, inst, shared);
+  ok(inserted !== undefined);
+  equal(w.readOutline(inst).rows.find((r) => r.node === inserted)?.originTag?.node, tagA);
+
+  // Adding TagB later keeps the materialized tuple's originTag on TagA (stored sourceId wins).
+  w.execute(addTag, [inst], tagB);
+  equal(w.readOutline(inst).rows.find((r) => r.node === inserted)?.originTag?.node, tagA);
+
+  // Removing TagA falls back cleanly to TagB.
+  ok(w.execute(removeTag, [inst], tagA));
+  equal(w.readOutline(inst).rows.find((r) => r.node === inserted)?.originTag?.node, tagB);
 });

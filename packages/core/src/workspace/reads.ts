@@ -23,7 +23,11 @@ import { homepageContainerOf } from "../graph/homepage.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import type { Graph } from "../graph/graph.ts";
 import { canNavigateTo } from "../graph/navigation.ts";
-import { optionalFieldsContainerOf, type OptionalFieldEntry } from "../graph/optional-fields.ts";
+import {
+  hasNonTupleOptionalChildren,
+  optionalFieldsContainerOf,
+  type OptionalFieldEntry,
+} from "../graph/optional-fields.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
 import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { canEditTableColumnName } from "../operations/command-guards.ts";
@@ -271,6 +275,11 @@ export abstract class WorkspaceReads {
 
   readSupertagHomepage(address: NodeAddress, accountId?: string): SupertagHomepage | undefined {
     return readSupertagHomepage(this.committedGraph(), address, accountId);
+  }
+
+  hasNonTupleOptionalChildren(supertag: NodeAddress): boolean {
+    const graph = this.committedGraph();
+    return hasNonTupleOptionalChildren(graph, storedNode(resolveAddress(graph, supertag)));
   }
 
   readOwnSupertagOptionalFields(address: NodeAddress): OptionalFieldEntry[] {

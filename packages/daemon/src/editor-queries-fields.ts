@@ -194,12 +194,9 @@ export function evaluateSupertagConfigureQuery(
   }
   const optionalFields = workspace.readOwnSupertagOptionalFields(query.node);
   const optionalFieldsContainer = workspace.readSupertagOptionalFieldsContainer(query.node);
-  const optionalContainerRows =
-    optionalFieldsContainer !== undefined ? workspace.readOutline(optionalFieldsContainer).rows : [];
-  const optionalFieldsContainerHasRows = optionalContainerRows.length > 0;
-  const hasNonTupleOptionalChildren = optionalContainerRows.some(
-    (row) => row.kind !== "tuple" && plainText(row.name).trim() !== "",
-  );
+  const optionalFieldsContainerHasRows =
+    optionalFieldsContainer !== undefined && workspace.readOutline(optionalFieldsContainer).rows.length > 0;
+  const hasNonTupleOptionalChildren = workspace.hasNonTupleOptionalChildren(query.node);
   const homepage = workspace.readSupertagHomepage(query.node);
   const homepageContainer = workspace.readSupertagHomepageContainer(query.node);
   const fieldHeaders: Record<string, NodeHeader> = {};

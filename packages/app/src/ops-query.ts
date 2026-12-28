@@ -149,9 +149,9 @@ export const QUERY_OPS = {
         plan: { name, parentPlan, compiled },
       };
     },
-    ({ workspace, origin }, { name, parentPlan, compiled }, params) => {
+    ({ workspace, origin, now }, { name, parentPlan, compiled }, params) => {
       const { parent, searchId } = workspace.executeWithOrigin(origin, (scope) => {
-        const parentId = resolvePlannedParent(scope, parentPlan);
+        const parentId = resolvePlannedParent(scope, parentPlan, now);
         const created = createWithText(scope, parentId, [{ insert: name }], params.position);
         if (created === undefined) {
           throw new LodeAppError("FORBIDDEN", `Cannot create live search under ${parentId}`);

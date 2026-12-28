@@ -61,7 +61,7 @@ export function createDefaultJournalTag(
   addJournalDefaultTag(writer, granularity, tag);
 
   const today = options?.todayIso ?? localIsoDate();
-  const currentPeriod = findOrCreateJournalPart(writer, today, granularity);
+  const currentPeriod = findOrCreateJournalPart(writer, today, granularity, today);
   const targetId = storedNode(resolveAddress(graph, target));
   const recipients = currentPeriod === targetId ? [currentPeriod] : [currentPeriod, targetId];
   for (const recipient of recipients) {
@@ -100,7 +100,12 @@ export function removeDefaultJournalTag(writer: Writer, target: NodeAddress): bo
   return true;
 }
 
-export function applyJournalDefaults(writer: Writer, node: NodeId, granularity: JournalGranularity): void {
+export function applyJournalDefaults(
+  writer: Writer,
+  node: NodeId,
+  granularity: JournalGranularity,
+  todayIso?: string,
+): void {
   const tags = readJournalDefaultTags(writer.graph, granularity).filter((tag) => eligible(writer.graph, tag));
   if (tags.length === 0) {
     return;
@@ -110,7 +115,7 @@ export function applyJournalDefaults(writer: Writer, node: NodeId, granularity: 
   for (const tag of tags) {
     addTemplate(writer, node, tag);
   }
-  initialize(writer, node);
+  initialize(writer, node, todayIso);
 }
 
 function eligible(graph: Graph, tag: NodeId): boolean {

@@ -10,7 +10,7 @@ import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { canList } from "../operations/guards.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
-import { readAvailableOptionalFields } from "../projection/optional-fields.ts";
+import { findInsertableOptionalField } from "../projection/optional-fields.ts";
 import { outlineLines, showsProjectedRow } from "../projection/outline.ts";
 import { project } from "../projection/proxy.ts";
 import { definitionAt, kindAt } from "../projection/readers.ts";
@@ -61,7 +61,7 @@ export function readTableCellTuple(graph: Graph, row: NodeAddress, fieldId: Node
   ) {
     return undefined;
   }
-  const optional = readAvailableOptionalFields(graph, resolved).find((entry) => entry.field === fieldId);
+  const optional = findInsertableOptionalField(graph, resolved, fieldId);
   if (optional !== undefined) {
     return {
       tuple: project(graph, { instance: resolved, root: optional.tuple, mode: "template" }, optional.tuple),

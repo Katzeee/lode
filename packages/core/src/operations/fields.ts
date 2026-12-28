@@ -1,6 +1,7 @@
 // Purpose: Allocates field occurrences, maintains their option containers, and applies field auto-initialization.
 
 import { writableName } from "../graph/content.ts";
+import { isEmpty } from "../graph/emptiness.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { journalDateRead, ownerOf } from "../graph/presence.ts";
@@ -9,6 +10,7 @@ import { readFieldConfig } from "../fields/reads.ts";
 import { fieldOptionsId, fieldOptionSourcesId } from "../store/derived-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { dateInsert } from "../store/text.ts";
+import { templates } from "../tags/templates.ts";
 import { ensureDerivedContainer } from "./derived.ts";
 import { addChild } from "./listing.ts";
 import { addTemplate } from "./tags.ts";
@@ -68,6 +70,9 @@ export function resolveFieldAutoInitDate(
   todayIso?: string,
 ): string | undefined {
   const config = readFieldConfig(graph, fieldDef);
+  if (config.dataType !== "date") {
+    return undefined;
+  }
   if (config.autoInit === "current-date") {
     return todayIso ?? localIsoDate();
   }
@@ -78,25 +83,32 @@ export function resolveFieldAutoInitDate(
 }
 
 /**
- * Applies `fieldDef`'s `autoInit` rule to an empty value node of `tuple` (e.g. setting an inline
- * date mark to the current civil date or the date of an ancestor journal day node).
+ * Applies `fieldDef`'s `autoInit` rule to `tuple`: reuses the primary value node only when it is
+ * owned by `tuple`, empty, and untagged; otherwise appends a new owned value node so referenced
+ * nodes and existing default values are never overwritten (matching reference `runInitialisations`).
  */
 export function applyFieldAutoInit(writer: Writer, tuple: NodeId, fieldDef: NodeId, todayIso?: string): boolean {
   const { graph } = writer;
-  const valueNode = listedNodes(graph, tuple)[0];
-  if (valueNode === undefined || valueNode === graph.system.emptyValue) {
-    return false;
-  }
   const dateIso = resolveFieldAutoInitDate(graph, ownerOf(graph, tuple), fieldDef, todayIso);
   if (dateIso === undefined) {
     return false;
   }
-  const text = writableName(graph, valueNode);
-  if (text.length > 0) {
-    return false;
+  const first = listedNodes(graph, tuple)[0];
+  const reusable =
+    first !== undefined &&
+    first !== graph.system.emptyValue &&
+    ownerOf(graph, first) === tuple &&
+    isEmpty(graph, first) &&
+    (templates(graph, first)?.length ?? 0) === 0;
+  let target: NodeId;
+  if (reusable) {
+    target = first;
+    writer.touch(target);
+  } else {
+    target = newNodeId();
+    writer.create([{ id: target, parent: tuple, listed: true }]);
   }
-  writer.touch(valueNode);
-  text.applyDelta([dateInsert(dateIso)]);
+  writableName(graph, target).applyDelta([dateInsert(dateIso)]);
   return true;
 }
 

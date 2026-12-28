@@ -151,6 +151,10 @@ export function configureField(writer: Writer, fieldAddress: NodeAddress, patch:
   }
 
   const current = readFieldConfig(graph, resolved);
+  const nextDataType = patch.dataType ?? current.dataType;
+  if (patch.autoInit !== undefined && patch.autoInit !== "none" && nextDataType !== "date") {
+    return false;
+  }
   const next = withFieldConfigPatch(current, patch);
   const changesDataType = next.dataType !== current.dataType;
   const changesCardinality = next.cardinality !== current.cardinality;

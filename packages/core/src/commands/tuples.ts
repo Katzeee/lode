@@ -20,7 +20,7 @@ import { removeChild } from "../operations/listing.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { hasNonEmptyChildrenAt } from "../projection/emptiness.ts";
-import { readAvailableOptionalFields } from "../projection/optional-fields.ts";
+import { findInsertableOptionalField } from "../projection/optional-fields.ts";
 import { fieldTuplesOn, outlineLines } from "../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
@@ -98,7 +98,7 @@ export function ensureFieldTuple(
     if (existing !== undefined) {
       return existing;
     }
-    if (readAvailableOptionalFields(graph, resolvedHost).some((entry) => entry.field === field.id)) {
+    if (findInsertableOptionalField(graph, resolvedHost, field.id) !== undefined) {
       return insertOptionalField(writer, resolvedHost, field.id, todayIso);
     }
   }

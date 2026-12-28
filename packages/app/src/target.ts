@@ -85,6 +85,6 @@ export function planWriteParent(workspace: Workspace, rawTarget: string, now?: D
 }
 
 /** Materializes a previously planned write parent inside a command scope. */
-export function resolvePlannedParent(scope: CommandScope, plan: ParentPlan): NodeId {
-  return plan.kind === "date" ? findOrCreateJournalPart(scope, plan.date, "day") : plan.id;
+export function resolvePlannedParent(scope: CommandScope, plan: ParentPlan, now?: Date): NodeId {
+  return plan.kind === "date" ? findOrCreateJournalPart(scope, plan.date, "day", localIsoDate(now)) : plan.id;
 }

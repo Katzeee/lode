@@ -1,5 +1,6 @@
 // Purpose: Identifies a supertag definition's optional-fields container and reads its own stored optional field entries.
 
+import { isEmpty } from "./emptiness.ts";
 import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "./presence.ts";
 import { isSystemNode } from "./system-nodes.ts";
 import { isTupleType } from "./tuples.ts";
@@ -42,6 +43,18 @@ export function optionalFieldsContainerOf(graph: Graph, tag: NodeId): NodeId | u
   return isPresent(graph, tag) && isPresent(graph, container) && ownerOf(graph, container) === tag
     ? container
     : undefined;
+}
+
+/** True when `tag`'s optional-fields container holds any live non-empty non-tuple child (matches reference warning). */
+export function hasNonTupleOptionalChildren(graph: Graph, tag: NodeId): boolean {
+  const container = optionalFieldsContainerOf(graph, tag);
+  return (
+    container !== undefined &&
+    listedNodes(graph, container).some(
+      (child) =>
+        isPresent(graph, child) && !isInTrash(graph, child) && !isTupleType(graph, child) && !isEmpty(graph, child),
+    )
+  );
 }
 
 /** True when `field` is a live, non-trashed, non-system node eligible as a candidate field definition. */

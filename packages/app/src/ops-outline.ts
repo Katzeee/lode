@@ -121,7 +121,7 @@ export function executeNodeCreationTree(
   }
   createdIds.push(created);
   for (const tagPlan of planned.tagPlans) {
-    applyPlannedTag(scope, created, tagPlan.raw, tagPlan.resolved, createdTags);
+    applyPlannedTag(scope, created, tagPlan.raw, tagPlan.resolved, createdTags, now);
   }
   if (spec.todo || spec.done) {
     setShowCheckbox(scope, created, true);
@@ -173,7 +173,7 @@ export const OUTLINE_OPS = {
     },
     ({ workspace, origin, now }, { parentPlan, planned }, params) => {
       const { parent, created } = workspace.executeWithOrigin(origin, (scope) => {
-        const parentId = resolvePlannedParent(scope, parentPlan);
+        const parentId = resolvePlannedParent(scope, parentPlan, now);
         const nodeId = executeNodeCreationTree(new Map(), scope, parentId, planned, params.position, [], now);
         return { parent: parentId, created: nodeId };
       });
@@ -248,7 +248,7 @@ export const OUTLINE_OPS = {
         }
         const createdTags = new Map<string, TagRef>();
         for (const tagPlan of plan.addTagPlans) {
-          applyPlannedTag(scope, plan.targetId, tagPlan.raw, tagPlan.resolved, createdTags);
+          applyPlannedTag(scope, plan.targetId, tagPlan.raw, tagPlan.resolved, createdTags, now);
         }
         for (const tagAddr of plan.removeTagAddresses) {
           removeTag(scope, [plan.targetId], tagAddr);

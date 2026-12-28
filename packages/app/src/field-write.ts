@@ -220,16 +220,18 @@ export function applyPlannedTag(
   rawTag: string,
   resolved: TagRef | undefined,
   createdTags: Map<string, TagRef>,
+  now?: Date,
 ): TagRef {
   const spec = stripTagPrefix(rawTag);
+  const todayIso = localIsoDate(now);
   const existing = resolved ?? createdTags.get(spec.toLowerCase());
   if (existing !== undefined) {
-    if (!addTag(scope, [host], existing.id)) {
+    if (!addTag(scope, [host], existing.id, todayIso)) {
       throw new LodeAppError("FORBIDDEN", `Cannot apply tag "${spec}" to node ${host}`);
     }
     return existing;
   }
-  const created = createAndApplyTag(scope, [host], spec);
+  const created = createAndApplyTag(scope, [host], spec, todayIso);
   if (created === undefined) {
     throw new LodeAppError("FORBIDDEN", `Cannot create and apply tag "${spec}" on node ${host}`);
   }

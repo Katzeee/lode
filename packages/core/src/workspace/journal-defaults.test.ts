@@ -2,6 +2,8 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import { test } from "node:test";
+import { configureField } from "../commands/fields.ts";
+import { createOptionalField } from "../commands/optional-fields.ts";
 import { nameString } from "../graph/content.ts";
 import { id } from "../graph/graph.test-support.ts";
 import { journalDateRead } from "../graph/presence.ts";
@@ -136,4 +138,27 @@ test("createDefaultJournalTag and removeDefaultJournalTag tag current and origin
   ok(history(r!).undo());
   deepStrictEqual(readJournalDefaultTags(r!, "day"), [created]);
   deepStrictEqual(tagBadgesAt(r!, pastDay), [created]);
+});
+
+test("createDefaultJournalTag propagates explicit todayIso when creating and initializing a brand-new current period", () => {
+  const [r] = workspace([], [1n]);
+  template(r!, "Daily");
+  const opt = run(r!, (writer) => createOptionalField(writer, id("Daily"), "Logged"));
+  ok(opt !== undefined);
+  ok(run(r!, (writer) => configureField(writer, opt.field, { dataType: "date", autoInit: "current-date" })));
+
+  const pastDay = run(r!, (writer) => findOrCreateJournalPart(writer, "2026-12-01", "day"));
+  const applied = run(r!, (writer) =>
+    createDefaultJournalTag(writer, pastDay, { todayIso: "2030-05-02", tag: id("Daily") }),
+  );
+  strictEqual(applied, id("Daily"));
+
+  const newCurrentDay = findJournalPart(r!, "2030-05-02", "day");
+  ok(newCurrentDay !== undefined);
+  const loggedRow = readOutline(r!, newCurrentDay).rows.find((row) => row.definition === opt.field);
+  ok(loggedRow !== undefined);
+  strictEqual(
+    readOutline(r!, loggedRow.node).rows[0]?.name.find((runItem) => runItem.date !== undefined)?.date,
+    "2030-05-02",
+  );
 });
