@@ -40,7 +40,16 @@ export {
 } from "./fields/types.ts";
 export type { OptionalFieldEntry } from "./graph/optional-fields.ts";
 export type { SystemNodes } from "./graph/system-nodes.ts";
-export { shiftJournalDate, type JournalDate, type JournalGranularity } from "./journal/date.ts";
+export {
+  canonicalJournalName,
+  isCustomJournalName,
+  isoWeek,
+  localIsoDate,
+  parseJournalDate,
+  shiftJournalDate,
+  type JournalDate,
+  type JournalGranularity,
+} from "./journal/date.ts";
 export {
   addressKey,
   copyId,

@@ -466,10 +466,10 @@ test("removeTag re-syncs done state against remaining supertag mappings and refu
     }),
   );
 
-  // Node has both #Bug (first) and #Task (second); checking off sets Status = Closed and done = true.
+  // Node has both #Task (first) and #Bug (later override); checking off sets Status = Closed and done = true.
   const item = named(w, "Fix flaky test");
-  w.execute(addTag, [item], bugTag);
   w.execute(addTag, [item], taskTag);
+  w.execute(addTag, [item], bugTag);
   ok(w.execute(setDone, item, true));
   equal(w.readDoneState(item).isDone, true);
 

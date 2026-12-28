@@ -4,6 +4,7 @@ import { writableName } from "../graph/content.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { journalDateRead, ownerOf } from "../graph/presence.ts";
+import { localIsoDate } from "../journal/date.ts";
 import { readFieldConfig } from "../fields/reads.ts";
 import { fieldOptionsId, fieldOptionSourcesId } from "../store/derived-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
@@ -68,7 +69,7 @@ export function resolveFieldAutoInitDate(
 ): string | undefined {
   const config = readFieldConfig(graph, fieldDef);
   if (config.autoInit === "current-date") {
-    return todayIso ?? currentLocalIsoDate();
+    return todayIso ?? localIsoDate();
   }
   if (config.autoInit === "ancestor-day-date") {
     return host === undefined ? undefined : findAncestorDayIso(graph, host);
@@ -113,12 +114,4 @@ function findAncestorDayIso(graph: Graph, start: NodeId): string | undefined {
     }
   }
   return undefined;
-}
-
-function currentLocalIsoDate(): string {
-  const now = new Date();
-  const year = String(now.getFullYear()).padStart(4, "0");
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }

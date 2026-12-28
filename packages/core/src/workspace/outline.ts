@@ -15,14 +15,11 @@ import { canTag, offersConvertToSupertag, offersTagging } from "../operations/ta
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { namedAssociationAt } from "../projection/holders.ts";
 import { lineTextTarget, outlineName, type OutlineNameRun } from "../projection/line-text.ts";
-import { readSupertagOptionalFields } from "../projection/optional-fields.ts";
-import { hasOutlineLines, outlineLines, type OutlineLine } from "../projection/outline.ts";
-import { childrenOf, definitionAt, inlineAt, isTupleAt, kindAt, ownerAt, sourceAt } from "../projection/readers.ts";
+import { hasOutlineLines, originatingSupertag, outlineLines, type OutlineLine } from "../projection/outline.ts";
+import { childrenOf, definitionAt, inlineAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { isRetiredProjection, resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt, isSupertagAt, tagBadgesAt } from "../projection/tag-reads.ts";
 import type { Kind } from "../store/kinds.ts";
-import { isSupertag } from "../tags/roles.ts";
-import { allTemplates } from "../tags/sources.ts";
 
 export type ContainerRole = "options" | "optionSources" | "optionalFields" | "homepage";
 
@@ -149,7 +146,7 @@ export function readOutline(graph: Graph, address: NodeAddress): Outline {
     const origin =
       header.isSupertag || header.tags.length > 0
         ? undefined
-        : resolveRowOriginTag(graph, node, parentIsSupertag, parentDirectTemplates, line, target, definition);
+        : originatingSupertag(graph, node, parentIsSupertag, parentDirectTemplates, line, target, definition);
     return {
       ...line,
       ...header,
@@ -199,59 +196,6 @@ export function readSidebarRows(graph: Graph, address: NodeAddress): OutlineRow[
   return kindAt(graph, address) === "journal"
     ? []
     : readOutline(graph, address).rows.map((row) => (row.kind === "journal" ? { ...row, hasChildren: false } : row));
-}
-
-function resolveRowOriginTag(
-  graph: Graph,
-  parent: NodeAddress,
-  parentIsSupertag: boolean,
-  parentDirectTemplates: readonly NodeAddress[],
-  line: OutlineLine,
-  target: NodeAddress,
-  definition: NodeAddress | undefined,
-): NodeAddress | undefined {
-  const src = line.template ?? sourceAt(graph, target);
-  if (src !== undefined && parentDirectTemplates.length > 0) {
-    const srcOwner = ownerOf(graph, storedNode(src));
-    let srcTag = srcOwner !== undefined && isSupertag(graph, srcOwner) ? srcOwner : undefined;
-    if (srcTag === undefined && srcOwner !== undefined && isOptionalFieldsContainer(graph, srcOwner)) {
-      const containerOwner = ownerOf(graph, srcOwner);
-      if (containerOwner !== undefined && isSupertag(graph, containerOwner)) {
-        srcTag = containerOwner;
-      }
-    }
-    if (srcTag !== undefined) {
-      for (let i = parentDirectTemplates.length - 1; i >= 0; i -= 1) {
-        const direct = parentDirectTemplates[i]!;
-        const directId = storedNode(direct);
-        if (directId === srcTag || allTemplates(graph, directId).includes(srcTag)) {
-          return direct;
-        }
-      }
-    }
-  }
-  if (definition !== undefined && parentDirectTemplates.length > 0) {
-    const defId = storedNode(definition);
-    for (let i = parentDirectTemplates.length - 1; i >= 0; i -= 1) {
-      const direct = parentDirectTemplates[i]!;
-      if (
-        line.template !== undefined &&
-        outlineLines(graph, direct).some((row) => {
-          if (!isTupleAt(graph, row.node)) {
-            return false;
-          }
-          const rowDef = definitionAt(graph, row.node);
-          return rowDef !== undefined && storedNode(rowDef) === defId;
-        })
-      ) {
-        return direct;
-      }
-      if (readSupertagOptionalFields(graph, direct).some((entry) => entry.field === defId)) {
-        return direct;
-      }
-    }
-  }
-  return parentIsSupertag ? parent : undefined;
 }
 
 function hasValueInput(graph: Graph, node: NodeAddress): boolean {

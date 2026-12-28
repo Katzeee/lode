@@ -4,7 +4,7 @@ import { createSupertag } from "../commands/tags.ts";
 import { syncDoneState } from "../done/sync.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isSystemNode, JOURNAL_DEFAULT_ROLES } from "../graph/system-nodes.ts";
-import type { JournalGranularity } from "../journal/date.ts";
+import { localIsoDate, type JournalGranularity } from "../journal/date.ts";
 import { initialize } from "../operations/materialize/initialize.ts";
 import { addTemplate, removeTemplate } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
@@ -60,7 +60,7 @@ export function createDefaultJournalTag(
   const tag = options?.tag ?? createSupertag(writer, granularity);
   addJournalDefaultTag(writer, granularity, tag);
 
-  const today = options?.todayIso ?? currentLocalIsoDate();
+  const today = options?.todayIso ?? localIsoDate();
   const currentPeriod = findOrCreateJournalPart(writer, today, granularity);
   const targetId = storedNode(resolveAddress(graph, target));
   const recipients = currentPeriod === targetId ? [currentPeriod] : [currentPeriod, targetId];
@@ -115,12 +115,4 @@ export function applyJournalDefaults(writer: Writer, node: NodeId, granularity: 
 
 function eligible(graph: Graph, tag: NodeId): boolean {
   return !isSystemNode(graph.system, tag) && isSupertag(graph, tag);
-}
-
-function currentLocalIsoDate(): string {
-  const now = new Date();
-  const year = String(now.getFullYear()).padStart(4, "0");
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }

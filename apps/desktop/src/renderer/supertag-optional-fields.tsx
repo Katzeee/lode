@@ -2,12 +2,12 @@
 
 import type { FieldDataType, NodeAddress, NodeId } from "@lode/core/client";
 import type { EditorSupertagConfigureData } from "@lode/protocol";
-import { Callout, Flex, Icon, List, Outline } from "@cairn/ui";
+import { Callout, Flex, Icon, List } from "@cairn/ui";
 import { AlertTriangle } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { DerivedContainerOutline } from "./derived-container-outline.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { NodeView } from "./node-view-registry.tsx";
 import { TemplateFieldActions } from "./template-field-actions.tsx";
 import { extendPath, pathKeyOf } from "./workspace-helpers.ts";
 
@@ -69,24 +69,17 @@ export function SupertagOptionalFieldsSection({ replica, supertag, data, closing
             </Callout.Root>
           )}
 
-          {container !== undefined && containerKey !== undefined && optionalFieldsContainerHasRows ? (
-            <NodeView
-              forceViewType="outline"
-              isTemplateOrConfig
-              node={container}
-              nodePath={[supertagKey, containerKey]}
-              showPlaceholder={false}
-              title={t("configure.optionalTitle")}
-            />
-          ) : (
-            <Outline.Root label={t("configure.optionalTitle")}>
-              <Outline.Placeholder
-                disabled={closing}
-                label={t("configure.newField")}
-                onActivate={() => handleCreateField("plain")}
-              />
-            </Outline.Root>
-          )}
+          <DerivedContainerOutline
+            closing={closing}
+            container={container}
+            containerKey={containerKey}
+            emptyPlaceholderLabel={t("configure.newField")}
+            hasRows={optionalFieldsContainerHasRows}
+            onActivateEmpty={() => handleCreateField("plain")}
+            parentPath={[supertagKey]}
+            showTrailingPlaceholder={false}
+            title={t("configure.optionalTitle")}
+          />
 
           <TemplateFieldActions
             closing={closing}

@@ -3,13 +3,12 @@
 import type { Graph } from "../graph/graph.ts";
 import { ownOptionalFieldEntries, type OptionalFieldEntry } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
 import { fieldNursery } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isLiveFieldDefinition, isSupertag } from "../tags/roles.ts";
-import { allTemplates } from "../tags/sources.ts";
+import { isLiveFieldDefinition } from "../tags/roles.ts";
+import { overrideSupertags } from "../tags/sources.ts";
 import { storedNode, type NodeAddress } from "./address.ts";
-import { outlineLines } from "./outline.ts";
+import { outlineLines, presentFieldDefinitions } from "./outline.ts";
 import { definitionAt, isTupleAt, nameKey } from "./readers.ts";
 import { resolveAddress } from "./resolve.ts";
 
@@ -29,13 +28,13 @@ export function readOwnSupertagOptionalFields(graph: Graph, address: NodeAddress
 
 /**
  * Own optional fields of `address` followed by inherited optional fields from its supertag
- * inheritance chain in reverse `allTemplates` order, deduplicated by field definition id.
+ * inheritance chain in `overrideSupertags` order, deduplicated by field definition id.
  *
  * Intentional difference from the reference system (defect fix): the reference `getSuggestionsOfKind`
  * iterates `allTemplates` forward (ancestors before child/later supertags), contradicting template
  * override order (`allTemplateNodes`) and field attribution (`Vf` / `Gje`) and causing a child
  * supertag's optional-field override to be silently shadowed by its parent on instances. Lode walks
- * `allTemplates` in reverse so child and later supertags override parent and earlier ones consistently.
+ * `overrideSupertags` so child and later supertags override parent and earlier ones consistently.
  */
 export function readSupertagOptionalFields(graph: Graph, address: NodeAddress): OptionalFieldEntry[] {
   const host = storedNode(resolveAddress(graph, address));
@@ -54,10 +53,8 @@ export function readSupertagOptionalFields(graph: Graph, address: NodeAddress): 
     }
   };
   collect(host, false);
-  for (const templateTag of [...allTemplates(graph, host)].reverse()) {
-    if (!isSystemNode(graph.system, templateTag) && isSupertag(graph, templateTag) && !isInTrash(graph, templateTag)) {
-      collect(templateTag, true);
-    }
+  for (const templateTag of overrideSupertags(graph, host)) {
+    collect(templateTag, true);
   }
   return result;
 }
@@ -77,23 +74,7 @@ export function readAvailableOptionalFields(graph: Graph, address: NodeAddress):
   if (candidates.length === 0) {
     return [];
   }
-  const existingIds = new Set<NodeId>();
-  const seenNames = new Set<string>();
-  for (const line of outlineLines(graph, resolved)) {
-    const entry = resolveAddress(graph, line.node);
-    if (!isTupleAt(graph, entry)) {
-      continue;
-    }
-    const def = definitionAt(graph, entry);
-    if (def !== undefined) {
-      const defId = storedNode(def);
-      existingIds.add(defId);
-      const lower = nameKey(graph, def).toLowerCase();
-      if (lower !== "") {
-        seenNames.add(lower);
-      }
-    }
-  }
+  const { ids: existingIds, lowerNames: seenNames } = presentFieldDefinitions(graph, resolved);
   const available: OptionalFieldEntry[] = [];
   for (const entry of candidates) {
     if (existingIds.has(entry.field)) {
@@ -156,10 +137,8 @@ export function readCandidateFields(graph: Graph, address: NodeAddress): NodeId[
     }
   };
   collectNursery(host);
-  for (const templateTag of [...allTemplates(graph, host)].reverse()) {
-    if (!isSystemNode(graph.system, templateTag) && isSupertag(graph, templateTag) && !isInTrash(graph, templateTag)) {
-      collectNursery(templateTag);
-    }
+  for (const templateTag of overrideSupertags(graph, host)) {
+    collectNursery(templateTag);
   }
   return fields;
 }

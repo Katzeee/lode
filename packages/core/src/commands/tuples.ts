@@ -99,7 +99,7 @@ export function ensureFieldTuple(
       return existing;
     }
     if (readAvailableOptionalFields(graph, resolvedHost).some((entry) => entry.field === field.id)) {
-      return insertOptionalField(writer, resolvedHost, field.id);
+      return insertOptionalField(writer, resolvedHost, field.id, todayIso);
     }
   }
   return createTuple(writer, resolvedHost, field, "", todayIso);

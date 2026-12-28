@@ -1,12 +1,11 @@
 // Purpose: Renders the interactive date-picker popover used by date-typed field value controls.
 
 import { useState } from "react";
-import type { NodeAddress } from "@lode/core/client";
+import { localIsoDate, type NodeAddress } from "@lode/core/client";
 import { Button, Flex, Icon, IconButton, Popover, Text, TextField } from "@cairn/ui";
 import { Calendar } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
-import { todayIsoDate } from "./journal-format.ts";
 
 type FieldDatePopoverProps = Readonly<{
   replica: EditorWorkspace;
@@ -80,7 +79,7 @@ export function FieldDatePopover({
             value={currentIso}
           />
           <Flex gap="1" justify="between">
-            <Button onClick={() => applyDate(todayIsoDate())} size="sm" variant="secondary">
+            <Button onClick={() => applyDate(localIsoDate())} size="sm" variant="secondary">
               {t("journal.today")}
             </Button>
             {currentIso !== "" && (

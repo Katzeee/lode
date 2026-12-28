@@ -1,6 +1,13 @@
 // Purpose: Resolves symbolic, calendar-date, #Supertag, and NodeId read/write targets against a Workspace.
 
-import { findOrCreateJournalPart, parseIsoDateMark, type CommandScope, type NodeId, type Workspace } from "@lode/core";
+import {
+  findOrCreateJournalPart,
+  localIsoDate,
+  parseIsoDateMark,
+  type CommandScope,
+  type NodeId,
+  type Workspace,
+} from "@lode/core";
 import { LodeAppError } from "./contract.ts";
 import { resolveSupertagTarget } from "./resolve.ts";
 
@@ -8,17 +15,10 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
 export type ParentPlan = { kind: "node"; id: NodeId } | { kind: "date"; date: string };
 
-export function todayIsoDate(now: Date = new Date()): string {
-  const year = String(now.getFullYear()).padStart(4, "0");
-  const month = String(now.getMonth() + 1).padStart(2, "0");
-  const day = String(now.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
-}
-
 export function normalizeJournalDate(input: string | undefined, now?: Date): string {
   const trimmed = input?.trim() ?? "";
   if (trimmed === "" || trimmed === "today") {
-    return todayIsoDate(now);
+    return localIsoDate(now);
   }
   if (!ISO_DATE.test(trimmed) || parseIsoDateMark(trimmed) === undefined) {
     throw new LodeAppError("INVALID_INPUT", `Invalid date "${trimmed}". Expected "today" or valid YYYY-MM-DD.`, {

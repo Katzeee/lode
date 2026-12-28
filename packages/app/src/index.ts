@@ -8,6 +8,5 @@ export {
   planWriteParent,
   resolvePlannedParent,
   resolveReadTarget,
-  todayIsoDate,
   type ParentPlan,
 } from "./target.ts";

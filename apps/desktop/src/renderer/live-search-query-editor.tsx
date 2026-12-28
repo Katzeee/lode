@@ -2,12 +2,12 @@
 
 import { useMemo } from "react";
 import { addressKey, type NodeAddress, type NodeId, type SearchClauseSpec } from "@lode/core/client";
-import { Badge, Box, Button, Card, DropdownMenu, Flex, Icon, Outline, Separator, Text } from "@cairn/ui";
+import { Badge, Box, Button, Card, DropdownMenu, Flex, Icon, Separator, Text } from "@cairn/ui";
 import { Hash, Plus, SlidersHorizontal, Sparkles } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { DerivedContainerOutline } from "./derived-container-outline.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { NodeView } from "./node-view-registry.tsx";
 import { useEditorQuery } from "./use-editor-query.ts";
 import { extendPath, pathKeyOf, plainText, type NodePath } from "./workspace-helpers.ts";
 
@@ -52,11 +52,6 @@ export function LiveSearchQueryEditor({
     }
   }
   const availableFields = [...fieldMap.entries()];
-
-  const expressionPath =
-    expressionContainer !== undefined && expressionContainerKey !== undefined
-      ? extendPath(searchPath, expressionContainerKey)
-      : undefined;
 
   const appendClause = (clause: SearchClauseSpec) => {
     void replica.dispatch({ kind: "appendSearchClause", node: searchNode, clause }).then((created) => {
@@ -113,26 +108,19 @@ export function LiveSearchQueryEditor({
               </Box>
             </Flex>
             <Box flexGrow="1" minWidth="0">
-              {expressionContainer !== undefined && expressionPath !== undefined ? (
-                <NodeView
-                  forceViewType="outline"
-                  inSearchExpression
-                  inset="inline"
-                  isTemplateOrConfig
-                  node={expressionContainer}
-                  nodePath={expressionPath}
-                  showPlaceholder
-                  title={t("liveSearch.queryBuilder")}
-                />
-              ) : (
-                <Outline.Root inset="inline">
-                  <Outline.Placeholder
-                    disabled={closing}
-                    label={t("outline.addNode")}
-                    onActivate={handleStartEmptyExpression}
-                  />
-                </Outline.Root>
-              )}
+              <DerivedContainerOutline
+                closing={closing}
+                container={expressionContainer}
+                containerKey={expressionContainerKey}
+                emptyPlaceholderLabel={t("outline.addNode")}
+                hasRows={expressionContainer !== undefined}
+                inSearchExpression
+                inset="inline"
+                onActivateEmpty={handleStartEmptyExpression}
+                parentPath={searchPath}
+                showTrailingPlaceholder
+                title={t("liveSearch.queryBuilder")}
+              />
             </Box>
           </Flex>
 

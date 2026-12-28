@@ -2,6 +2,9 @@
 
 import type { NodeId } from "../store/node-id.ts";
 import type { Graph } from "../graph/graph.ts";
+import { isInTrash } from "../graph/presence.ts";
+import { isSystemNode } from "../graph/system-nodes.ts";
+import { isSupertag } from "./roles.ts";
 import { templates } from "./templates.ts";
 
 /*
@@ -35,24 +38,19 @@ export function allTemplatesForInitialization(graph: Graph, node: NodeId): NodeI
 }
 
 /**
- * Child-before-parent template order: each direct tag precedes its own ancestors while preserving
- * direct tag order, so a more specific supertag (e.g. `#Bug` extending `#Task`) takes precedence
- * over its parent when resolving overrides such as done-state mappings or inherited optional fields.
+ * Live non-system supertags in override precedence order (reverse `allTemplates`): more specific
+ * child supertags precede their ancestors and later direct tags precede earlier ones, matching
+ * template-field override order (`allTemplateNodes`) and attribution (`Vf` / `Gje`).
  */
-export function allTemplatesChildFirst(graph: Graph, node: NodeId): NodeId[] {
-  const visited = new Set<NodeId>();
+export function overrideSupertags(graph: Graph, node: NodeId): NodeId[] {
+  const seen = new Set<NodeId>();
   const ordered: NodeId[] = [];
-  const visit = (current: NodeId): void => {
-    for (const tag of templates(graph, current) ?? []) {
-      if (tag === graph.system.supertag || visited.has(tag)) {
-        continue;
-      }
-      visited.add(tag);
+  for (const tag of [...allTemplates(graph, node)].reverse()) {
+    if (!seen.has(tag) && !isSystemNode(graph.system, tag) && isSupertag(graph, tag) && !isInTrash(graph, tag)) {
+      seen.add(tag);
       ordered.push(tag);
-      visit(tag);
     }
-  };
-  visit(node);
+  }
   return ordered;
 }
 

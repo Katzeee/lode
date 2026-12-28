@@ -1,7 +1,13 @@
 // Purpose: Renders the outline page bar with editable non-journal title, Schema actions, and unified registry header context menu over EditorWorkspace.
 
 import { useMemo, type ReactNode } from "react";
-import { addressKey, type JournalDate, type NodeAddress, type NodeHeader } from "@lode/core/client";
+import {
+  addressKey,
+  isCustomJournalName,
+  type JournalDate,
+  type NodeAddress,
+  type NodeHeader,
+} from "@lode/core/client";
 import { Box, Breadcrumbs, Flex, Icon, PageBar, type BreadcrumbItem } from "@cairn/ui";
 import { Hash, Plus, Upload } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -10,7 +16,7 @@ import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { CommandTarget, CommandViewContext } from "./commands/types.ts";
 import { EditablePageTitle } from "./editable-page-title.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
-import { isCustomJournalName, isUntitledNode } from "./journal-format.ts";
+import { isUntitledNode } from "./journal-format.ts";
 import { TagChips } from "./tag-chips.tsx";
 import { useEditorQuery } from "./use-editor-query.ts";
 import { useHeaderCommandSurface } from "./use-page-command-context.ts";

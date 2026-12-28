@@ -1,9 +1,8 @@
 // Purpose: Declares field configuration, tuple layout, discoverability, field conversion, and LiveSearch conversion/query-builder commands.
 
-import { addressKey, type NodeAddress } from "@lode/core/client";
+import { addressKey, localIsoDate, type NodeAddress } from "@lode/core/client";
 import { Columns2, FileText, Rows2, Search, SlidersHorizontal, Upload } from "lucide-react";
 import { canTriggerBecomeTuple } from "../field-helpers.ts";
-import { todayIsoDate } from "../journal-format.ts";
 import { singleOutlineRow, singleTargetNode, type CommandContext, type CommandDefinition } from "./types.ts";
 
 function fieldDefinitionForContext(ctx: CommandContext): NodeAddress | undefined {
@@ -147,7 +146,7 @@ export const FIELD_AND_SEARCH_COMMANDS: readonly CommandDefinition[] = [
           line: { parent: row.line.parent, node: row.line.node },
           field: { name: "" },
           initialValue: "",
-          todayIso: todayIsoDate(),
+          todayIso: localIsoDate(),
         })
         .then((converted) => {
           if (converted !== undefined) {

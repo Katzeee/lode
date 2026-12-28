@@ -14,8 +14,7 @@ import { resolveAddress } from "../projection/resolve.ts";
 import { materializeAsSelf } from "../projection/sharing.ts";
 import { clearDoneStateMapping, creation, doneState, doneStateMapping, real, showCheckbox } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { isSupertag } from "../tags/roles.ts";
-import { allTemplates, allTemplatesChildFirst } from "../tags/sources.ts";
+import { allTemplates, overrideSupertags } from "../tags/sources.ts";
 import { isUsableNewLocalField } from "../views/validate.ts";
 import {
   normalizeDoneMappingRules,
@@ -158,22 +157,13 @@ export function ownClearDoneStateMapping(graph: Graph, node: NodeId): DoneMappin
 }
 
 /**
- * Walks `node`'s live supertag inheritance chain with each child supertag before its own ancestors
- * while preserving direct tag order.
+ * Resolves effective checked-state mapping rules and the node/supertag that supplied them.
  *
- * Intentional difference from the reference system: the reference system resolves inherited done
- * mappings via `allTemplates.find(...)`, which visits ancestors before descendants and causes a
- * parent supertag's mapping to shadow a child supertag's override. Lode visits each tag before its
- * ancestors so a more specific supertag (e.g. `#Bug` extending `#Task`) overrides its parent's
- * mapping while preserving direct tag priority.
+ * Intentional difference from the reference system (defect fix): the reference system resolves
+ * inherited done mappings via `allTemplates.find(...)`, which visits ancestors before descendants
+ * and causes a parent supertag's mapping to shadow a child supertag's override. Lode walks
+ * `overrideSupertags` so child and later supertags override parent and earlier ones consistently.
  */
-function childFirstSupertags(graph: Graph, node: NodeId): NodeId[] {
-  return allTemplatesChildFirst(graph, node).filter(
-    (tag) => !isSystemNode(graph.system, tag) && isSupertag(graph, tag) && !isInTrash(graph, tag),
-  );
-}
-
-/** Resolves effective checked-state mapping rules and the node/supertag that supplied them. */
 export function effectiveDoneStateMapping(
   graph: Graph,
   node: NodeId,
@@ -187,7 +177,7 @@ export function effectiveDoneStateMapping(
       return { rules: own, source: node };
     }
   }
-  for (const tag of childFirstSupertags(graph, node)) {
+  for (const tag of overrideSupertags(graph, node)) {
     if (effectiveShowCheckbox(graph, tag)) {
       const rules = ownDoneStateMapping(graph, tag);
       if (rules !== undefined) {
@@ -212,7 +202,7 @@ export function effectiveClearDoneStateMapping(
       return { rules: own, source: node };
     }
   }
-  for (const tag of childFirstSupertags(graph, node)) {
+  for (const tag of overrideSupertags(graph, node)) {
     if (effectiveShowCheckbox(graph, tag)) {
       const rules = ownClearDoneStateMapping(graph, tag);
       if (rules !== undefined) {

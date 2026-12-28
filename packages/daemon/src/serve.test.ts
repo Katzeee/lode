@@ -164,10 +164,18 @@ test("one profile hosts isolated workspaces and recovers both workspaces and the
       await editorCmd(conn, b.id, { kind: "createAndApplyTag", nodes: [seed.node], name: "Daily" }, "s-b")
     ).data;
     ok(defaultTag !== undefined);
-    ok(
-      (await editorCmd(conn, b.id, { kind: "addJournalDefaultTag", granularity: "day", tag: defaultTag }, "s-b")).data,
-    );
     const journal = (await editorCmd(conn, b.id, { kind: "findOrCreateJournalPart", date }, "s-b")).data;
+    strictEqual(
+      (
+        await editorCmd(
+          conn,
+          b.id,
+          { kind: "createDefaultJournalTag", node: journal, todayIso: date, tag: defaultTag },
+          "s-b",
+        )
+      ).data,
+      defaultTag,
+    );
     const target = { workspace: b.id, node: journal };
     await editorCmd(conn, a.id, { kind: "pin", reference: target }, "s-a");
 

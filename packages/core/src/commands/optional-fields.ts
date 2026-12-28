@@ -271,7 +271,12 @@ export function promoteOptionalFieldToTemplate(writer: Writer, supertag: NodeAdd
  * Inserts (materializes) an available optional field onto `instance` in its field zone, copying
  * any default values from the optional field tuple and syncing done state if mapped.
  */
-export function insertOptionalField(writer: Writer, instance: NodeAddress, field: NodeId): NodeId | undefined {
+export function insertOptionalField(
+  writer: Writer,
+  instance: NodeAddress,
+  field: NodeId,
+  todayIso?: string,
+): NodeId | undefined {
   const { graph } = writer;
   const resolved = resolveAddress(graph, instance);
   const hostId = storedNode(resolved);
@@ -295,7 +300,7 @@ export function insertOptionalField(writer: Writer, instance: NodeAddress, field
   if (host === undefined || !canList(graph, host)) {
     return undefined;
   }
-  const copy = materializeOptionalField(writer, host, entry);
+  const copy = materializeOptionalField(writer, host, entry, todayIso);
   if (copy === undefined) {
     return undefined;
   }

@@ -8,6 +8,14 @@ export type JournalDate = Readonly<{ date: string; granularity: JournalGranulari
 const DAYS_PER_WEEK = 7;
 const MS_PER_DAY = 86_400_000;
 
+/** Returns the local civil calendar date (`YYYY-MM-DD`) for `now` (defaults to current wall clock). */
+export function localIsoDate(now: Date = new Date()): string {
+  const year = String(now.getFullYear()).padStart(4, "0");
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 export function parseJournalDate(date: string): Date {
   const day = new Date(`${date}T00:00:00Z`);
   if (

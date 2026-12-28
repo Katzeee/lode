@@ -2,7 +2,6 @@
 
 import {
   addBlankTableColumn,
-  addJournalDefaultTag,
   addSupertagNoteTab,
   addSupertagReferenceTab,
   addSupertagSearchTab,
@@ -19,7 +18,6 @@ import {
   pin,
   removeAlias,
   removeDefaultJournalTag,
-  removeJournalDefaultTag,
   removeSupertagTab,
   removeWorkspaceArea,
   reorderNavigation,
@@ -153,12 +151,6 @@ export const viewsCommandHandlers = defineCommandHandlers({
   },
   findOrCreateAdjacentJournalPart(_workspace, command, exec) {
     return exec(findOrCreateAdjacentJournalPart, command.address, command.offset);
-  },
-  addJournalDefaultTag(_workspace, command, exec) {
-    return exec(addJournalDefaultTag, command.granularity, command.tag);
-  },
-  removeJournalDefaultTag(_workspace, command, exec) {
-    return exec(removeJournalDefaultTag, command.granularity, command.tag);
   },
   createDefaultJournalTag(_workspace, command, exec) {
     return exec(

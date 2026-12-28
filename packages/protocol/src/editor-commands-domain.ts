@@ -22,9 +22,12 @@ import type { OperationSpec } from "./spec.ts";
 
 export type EditorDomainCommandSpecs = {
   // Tags & roles
-  addTag: OperationSpec<boolean, { nodes: readonly NodeAddress[]; tag: NodeId }>;
+  addTag: OperationSpec<boolean, { nodes: readonly NodeAddress[]; tag: NodeId; todayIso?: string }>;
   removeTag: OperationSpec<boolean, { nodes: readonly NodeAddress[]; tag: NodeId }>;
-  createAndApplyTag: OperationSpec<NodeId | undefined, { nodes: readonly NodeAddress[]; name: string }>;
+  createAndApplyTag: OperationSpec<
+    NodeId | undefined,
+    { nodes: readonly NodeAddress[]; name: string; todayIso?: string }
+  >;
   createSupertag: OperationSpec<NodeId | undefined, { name: string }>;
   convertToSupertag: OperationSpec<boolean, { nodes: readonly NodeAddress[]; owner?: NodeAddress }>;
   tagFromText: OperationSpec<
@@ -36,6 +39,7 @@ export type EditorDomainCommandSpecs = {
       tag: NodeId | { readonly create: string };
       parent?: NodeAddress;
       hostKey?: string;
+      todayIso?: string;
     }
   >;
   // Done
@@ -90,7 +94,7 @@ export type EditorDomainCommandSpecs = {
   removeOptionalField: OperationSpec<boolean, { supertag: NodeAddress; field: NodeId }>;
   moveFieldToOptional: OperationSpec<boolean, { supertag: NodeAddress; tuple: NodeId }>;
   promoteOptionalFieldToTemplate: OperationSpec<boolean, { supertag: NodeAddress; tuple: NodeId }>;
-  insertOptionalField: OperationSpec<NodeId | undefined, { host: NodeAddress; field: NodeId }>;
+  insertOptionalField: OperationSpec<NodeId | undefined, { host: NodeAddress; field: NodeId; todayIso?: string }>;
   // Views & tables
   setNodeView: OperationSpec<boolean, { address: NodeAddress; config: NodeViewConfig; accountId?: string }>;
   setViewType: OperationSpec<boolean, { address: NodeAddress; viewType: ViewType; accountId?: string }>;
@@ -143,8 +147,6 @@ export type EditorDomainCommandSpecs = {
   reorderNavigation: OperationSpec<boolean, { list: NavigationList; reference: NodeReference; position: number }>;
   findOrCreateJournalPart: OperationSpec<NodeId, { date: string; granularity?: JournalGranularity }>;
   findOrCreateAdjacentJournalPart: OperationSpec<NodeId | undefined, { address: NodeAddress; offset: -1 | 1 }>;
-  addJournalDefaultTag: OperationSpec<boolean, { granularity: JournalGranularity; tag: NodeId }>;
-  removeJournalDefaultTag: OperationSpec<boolean, { granularity: JournalGranularity; tag: NodeId }>;
   createDefaultJournalTag: OperationSpec<NodeId | undefined, { node: NodeAddress; todayIso?: string; tag?: NodeId }>;
   removeDefaultJournalTag: OperationSpec<boolean, { node: NodeAddress }>;
 };

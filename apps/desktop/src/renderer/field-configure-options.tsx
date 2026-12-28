@@ -6,11 +6,11 @@ import type { EditorFieldConfigureData } from "@lode/protocol";
 import { Button, Flex, Icon, List, Outline, PickerPopover, Switch, Text } from "@cairn/ui";
 import { Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
+import { DerivedContainerOutline } from "./derived-container-outline.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { nodeIconFor } from "./node-line.tsx";
 import { buildNodePickerItem, renderNodePickerItem, type NodePickerSuggestionItem } from "./node-picker-item.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
-import { NodeView } from "./node-view-registry.tsx";
 import { resolveRowBulletHues } from "./supertag-hue.ts";
 import { TagChips } from "./tag-chips.tsx";
 import { extendPath, pathKeyOf, plainText } from "./workspace-helpers.ts";
@@ -70,19 +70,16 @@ export function FieldConfigureOptionsSection({
       <List.Section title={t("field.predeterminedOptions")}>
         <List.Content>
           <Flex direction="column" gap="2">
-            {optionsContainer !== undefined && optionsContainerKey !== undefined ? (
-              <NodeView
-                forceViewType="outline"
-                isTemplateOrConfig
-                node={optionsContainer}
-                nodePath={[fieldKey, optionsContainerKey]}
-                title={t("field.predeterminedOptions")}
-              />
-            ) : (
-              <Outline.Root label={t("field.predeterminedOptions")}>
-                <Outline.Placeholder disabled={closing} label={t("field.addOption")} onActivate={handleAddOption} />
-              </Outline.Root>
-            )}
+            <DerivedContainerOutline
+              closing={closing}
+              container={optionsContainer}
+              containerKey={optionsContainerKey}
+              emptyPlaceholderLabel={t("field.addOption")}
+              hasRows={(data.optionsOutline?.rows.length ?? 0) > 0}
+              onActivateEmpty={handleAddOption}
+              parentPath={[fieldKey]}
+              title={t("field.predeterminedOptions")}
+            />
             <Flex align="center" gap="1" wrap="wrap">
               <Button disabled={closing} onClick={handleAddOption} size="sm" variant="ghost">
                 <Icon glyph={Plus} size="xs" />
@@ -96,23 +93,16 @@ export function FieldConfigureOptionsSection({
       <List.Section title={t("field.optionSources")}>
         <List.Content>
           <Flex direction="column" gap="2">
-            {optionSourcesContainer !== undefined && optionSourcesContainerKey !== undefined ? (
-              <NodeView
-                forceViewType="outline"
-                isTemplateOrConfig
-                node={optionSourcesContainer}
-                nodePath={[fieldKey, optionSourcesContainerKey]}
-                title={t("field.optionSources")}
-              />
-            ) : (
-              <Outline.Root label={t("field.optionSources")}>
-                <Outline.Placeholder
-                  disabled={closing}
-                  label={t("field.addOptionSource")}
-                  onActivate={() => setSourcePickerOpen(true)}
-                />
-              </Outline.Root>
-            )}
+            <DerivedContainerOutline
+              closing={closing}
+              container={optionSourcesContainer}
+              containerKey={optionSourcesContainerKey}
+              emptyPlaceholderLabel={t("field.addOptionSource")}
+              hasRows={(data.optionSourcesOutline?.rows.length ?? 0) > 0}
+              onActivateEmpty={() => setSourcePickerOpen(true)}
+              parentPath={[fieldKey]}
+              title={t("field.optionSources")}
+            />
             <Flex align="center" gap="1" wrap="wrap">
               <PickerPopover
                 align="start"

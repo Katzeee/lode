@@ -5,6 +5,7 @@ import {
   createAndApplyTag,
   editText,
   ensureFieldTuple,
+  localIsoDate,
   storedNode,
   type CommandScope,
   type NodeAddress,
@@ -15,7 +16,6 @@ import { LodeAppError, type EditParams, type FieldValueInput, type TagRef } from
 import { applyFieldAtoms, planFieldAtoms, type PlannedAtom, type PlannedInstance } from "./field-atoms.ts";
 import { plainName } from "./reads.ts";
 import { normalizeFieldValues, resolveUniqueEntity, stripTagPrefix } from "./resolve.ts";
-import { todayIsoDate } from "./target.ts";
 
 export type CatalogFieldEntry = Readonly<{
   id: NodeId;
@@ -245,7 +245,7 @@ export function applyPlannedFieldWrite(
   now?: Date,
   created: readonly NodeId[] = [],
 ): NodeAddress {
-  const tuple = ensureFieldTuple(scope, host, plan.target, todayIsoDate(now));
+  const tuple = ensureFieldTuple(scope, host, plan.target, localIsoDate(now));
   if (tuple === undefined) {
     throw new LodeAppError("FORBIDDEN", `Cannot set field "${plan.fieldName}" on node ${host}`);
   }

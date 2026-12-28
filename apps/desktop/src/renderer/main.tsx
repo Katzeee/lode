@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import type { DocId } from "@lode/core/client";
+import { localIsoDate, type DocId } from "@lode/core/client";
 import { electronDragRegion } from "@cairn/host-electron";
 import { AppShell, Box, CairnTheme, Text, ToastProvider } from "@cairn/ui";
 import "@cairn/ui/styles.css";
@@ -14,7 +14,6 @@ import { CommandHostProvider } from "./command-host-context.tsx";
 import { createPinFor } from "./commands/pin.ts";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { exportWorkspaceEmergencySnapshot } from "./emergency-snapshot.ts";
-import { todayIsoDate } from "./journal-format.ts";
 import { OutlinePage } from "./outline.tsx";
 import {
   CloseTimeoutDialog,
@@ -148,7 +147,7 @@ function DesktopShell() {
   const openToday = useCallback(
     (target?: EditorWorkspace) => {
       const ws = target ?? view?.workspace ?? root;
-      void ws?.dispatch({ kind: "findOrCreateJournalPart", date: todayIsoDate() }).then((node) => {
+      void ws?.dispatch({ kind: "findOrCreateJournalPart", date: localIsoDate() }).then((node) => {
         if (node !== undefined) {
           selectNode(ws, node);
         }

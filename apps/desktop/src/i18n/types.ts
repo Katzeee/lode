@@ -204,14 +204,10 @@ export type MessageCatalog = Readonly<{
       "configure.templateDescription": string;
       "configure.defaultContent": string;
       "configure.optionalTitle": string;
-      "configure.optionalDescription": string;
-      "configure.newOptionalPlaceholder": string;
-      "configure.createOptional": string;
-      "configure.addExistingField": string;
+      "configure.optionalNonTupleWarning": string;
+      "configure.newField": string;
+      "configure.insertExistingField": string;
       "configure.noExistingFields": string;
-      "configure.inheritedBadge": string;
-      "configure.promoteToTemplate": string;
-      "configure.removeOptional": string;
       "configure.doneTitle": string;
       "configure.doneDescription": string;
       "configure.showCheckbox": string;

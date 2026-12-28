@@ -6,6 +6,7 @@ import {
   configureField,
   createOptionalField,
   createTupleWithField,
+  localIsoDate,
   makeFieldDiscoverable,
   moveFieldToOptional,
   promoteOptionalFieldToTemplate,
@@ -33,7 +34,6 @@ import {
   resolveSupertagTarget,
 } from "./resolve.ts";
 import { readFieldDetail } from "./schema-reads.ts";
-import { todayIsoDate } from "./target.ts";
 
 const FIELD_MOVE_MODES = ["to-optional", "to-template"] as const;
 
@@ -120,7 +120,7 @@ export const TAG_FIELD_OPS = {
           }
         } else {
           const defSpec = existing !== undefined ? { id: existing.id } : { name: fieldSpec };
-          const result = createTupleWithField(scope, tagId, defSpec, "", todayIsoDate(now), undefined, configPatch);
+          const result = createTupleWithField(scope, tagId, defSpec, "", localIsoDate(now), undefined, configPatch);
           createdTuple = result?.tuple;
           resolvedFieldId = result?.field;
         }

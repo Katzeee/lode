@@ -13,7 +13,7 @@ import {
   searchExpressionContainerOf,
 } from "../graph/search-expression.ts";
 import { isLiveFieldDefinition } from "../tags/roles.ts";
-import { allTemplatesChildFirst } from "../tags/sources.ts";
+import { allTemplates } from "../tags/sources.ts";
 import {
   allocatedGenerations,
   fieldOptionsId,
@@ -217,7 +217,7 @@ function isRetiredFieldProjection(graph: Graph, address: Projected): boolean {
         const optionalTag = ownerOf(graph, rootOwner);
         if (
           optionalTag === undefined ||
-          (optionalTag !== address.instance && !allTemplatesChildFirst(graph, address.instance).includes(optionalTag))
+          (optionalTag !== address.instance && !allTemplates(graph, address.instance).includes(optionalTag))
         ) {
           return true;
         }

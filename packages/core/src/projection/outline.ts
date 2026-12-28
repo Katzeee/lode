@@ -2,14 +2,27 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { homepageEntries } from "../graph/homepage.ts";
+import { isOptionalFieldsContainer, ownOptionalFieldEntries } from "../graph/optional-fields.ts";
+import { isPresent, ownerOf } from "../graph/presence.ts";
+import type { NodeId } from "../store/node-id.ts";
+import { isSupertag } from "../tags/roles.ts";
+import { allTemplates, overrideSupertags } from "../tags/sources.ts";
 import { addressKey, isProjected, sameAddress, storedNode, type NodeAddress, type Projected } from "./address.ts";
-import { isPresent } from "../graph/presence.ts";
 import { mergedList, type MergedEntry } from "./merged.ts";
 import { contextOf } from "./proxy.ts";
-import type { NodeId } from "../store/node-id.ts";
-import { childrenOf, definitionAt, hasChildrenOf, isTupleAt, ownerAt, throughBoundary, type Line } from "./readers.ts";
-import { hasValidTemplateAt, isSupertagAt, templateSourcesAt } from "./tag-reads.ts";
+import {
+  childrenOf,
+  definitionAt,
+  hasChildrenOf,
+  isTupleAt,
+  nameKey,
+  ownerAt,
+  sourceAt,
+  throughBoundary,
+  type Line,
+} from "./readers.ts";
 import { isRetiredProjection, resolveAddress } from "./resolve.ts";
+import { hasValidTemplateAt, isSupertagAt, templateSourcesAt } from "./tag-reads.ts";
 
 /** An outline line, with the template child it stands for when it comes from the merged list. */
 export type OutlineLine = Line & { template?: NodeAddress };
@@ -50,6 +63,85 @@ export function fieldTuplesOn(graph: Graph, candidate: NodeAddress, fieldDef: No
     }
   }
   return result;
+}
+
+/** Collects every field definition already present on `address` (own or projected) by id and lowercased name. */
+export function presentFieldDefinitions(
+  graph: Graph,
+  address: NodeAddress,
+): { readonly ids: Set<NodeId>; readonly lowerNames: Set<string> } {
+  const ids = new Set<NodeId>();
+  const lowerNames = new Set<string>();
+  for (const line of outlineLines(graph, address)) {
+    const entry = resolveAddress(graph, line.node);
+    if (!isTupleAt(graph, entry)) {
+      continue;
+    }
+    const def = definitionAt(graph, entry);
+    if (def !== undefined) {
+      ids.add(storedNode(def));
+      const lower = nameKey(graph, def).toLowerCase();
+      if (lower !== "") {
+        lowerNames.add(lower);
+      }
+    }
+  }
+  return { ids, lowerNames };
+}
+
+/**
+ * Resolves the originating supertag that tints an untagged outline row's bullet or field icon
+ * (matching reference `Gje`): source template/optional supertag mapped to the parent's matching
+ * direct tag, fallback by field definition on the parent's direct tags, or the parent itself when
+ * viewing a supertag's Default content.
+ */
+export function originatingSupertag(
+  graph: Graph,
+  parent: NodeAddress,
+  parentIsSupertag: boolean,
+  parentDirectTemplates: readonly NodeAddress[],
+  line: OutlineLine,
+  target: NodeAddress,
+  definition: NodeAddress | undefined,
+): NodeAddress | undefined {
+  const src = line.template ?? sourceAt(graph, target);
+  if (src !== undefined && parentDirectTemplates.length > 0) {
+    const srcOwner = ownerOf(graph, storedNode(src));
+    let srcTag = srcOwner !== undefined && isSupertag(graph, srcOwner) ? srcOwner : undefined;
+    if (srcTag === undefined && srcOwner !== undefined && isOptionalFieldsContainer(graph, srcOwner)) {
+      const containerOwner = ownerOf(graph, srcOwner);
+      if (containerOwner !== undefined && isSupertag(graph, containerOwner)) {
+        srcTag = containerOwner;
+      }
+    }
+    if (srcTag !== undefined) {
+      for (let i = parentDirectTemplates.length - 1; i >= 0; i -= 1) {
+        const direct = parentDirectTemplates[i]!;
+        const directId = storedNode(direct);
+        if (directId === srcTag || allTemplates(graph, directId).includes(srcTag)) {
+          return direct;
+        }
+      }
+    }
+  }
+  if (definition !== undefined && parentDirectTemplates.length > 0) {
+    const defId = storedNode(definition);
+    for (let i = parentDirectTemplates.length - 1; i >= 0; i -= 1) {
+      const direct = parentDirectTemplates[i]!;
+      const directId = storedNode(direct);
+      if (line.template !== undefined && fieldTuplesOn(graph, direct, defId).length > 0) {
+        return direct;
+      }
+      if (
+        [directId, ...overrideSupertags(graph, directId)].some((tag) =>
+          ownOptionalFieldEntries(graph, tag).some((entry) => entry.field === defId),
+        )
+      ) {
+        return direct;
+      }
+    }
+  }
+  return parentIsSupertag ? parent : undefined;
 }
 
 /** Short-circuiting check for whether an outline under `node` has at least one line. */

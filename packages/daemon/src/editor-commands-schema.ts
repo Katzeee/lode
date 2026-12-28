@@ -38,13 +38,13 @@ import { defineCommandHandlers, resolvePostMaterializeHost } from "./editor-comm
 
 export const schemaCommandHandlers = defineCommandHandlers({
   addTag(_workspace, command, exec) {
-    return exec(addTag, command.nodes, command.tag);
+    return exec(addTag, command.nodes, command.tag, command.todayIso);
   },
   removeTag(_workspace, command, exec) {
     return exec(removeTag, command.nodes, command.tag);
   },
   createAndApplyTag(_workspace, command, exec) {
-    return exec(createAndApplyTag, command.nodes, command.name);
+    return exec(createAndApplyTag, command.nodes, command.name, command.todayIso);
   },
   createSupertag(_workspace, command, exec) {
     return exec(createSupertag, command.name);
@@ -66,6 +66,7 @@ export const schemaCommandHandlers = defineCommandHandlers({
       tagFromText,
       { host: command.host, start: command.range.start, end: command.range.end },
       command.tag,
+      command.todayIso,
     );
     const resolvedHost = resolvePostMaterializeHost(workspace, command.host, command.parent, command.hostKey);
     return { tag, ...(resolvedHost !== undefined ? { resolvedHost } : {}) };
@@ -212,6 +213,6 @@ export const schemaCommandHandlers = defineCommandHandlers({
     return exec(promoteOptionalFieldToTemplate, command.supertag, command.tuple);
   },
   insertOptionalField(_workspace, command, exec) {
-    return exec(insertOptionalField, command.host, command.field);
+    return exec(insertOptionalField, command.host, command.field, command.todayIso);
   },
 });

@@ -32,16 +32,16 @@ import { editText } from "./text.ts";
  * projected node materializes first, as every mutating call does in the reference system. Returns
  * whether the command was offered.
  */
-export function addTag(writer: Writer, nodes: readonly NodeAddress[], tag: NodeId): boolean {
+export function addTag(writer: Writer, nodes: readonly NodeAddress[], tag: NodeId, todayIso?: string): boolean {
   const focused = nodes[0];
   if (focused === undefined || !offersAddTag(writer.graph, focused, tag)) {
     return false;
   }
-  tagEach(writer, nodes, tag);
+  tagEach(writer, nodes, tag, todayIso);
   return true;
 }
 
-function tagEach(writer: Writer, nodes: readonly NodeAddress[], tag: NodeId): void {
+function tagEach(writer: Writer, nodes: readonly NodeAddress[], tag: NodeId, todayIso?: string): void {
   for (const each of distinctAddresses(writer, nodes)) {
     const address = addressForWrite(writer, each);
     if (!canTag(writer.graph, endOf(address))) {
@@ -50,7 +50,7 @@ function tagEach(writer: Writer, nodes: readonly NodeAddress[], tag: NodeId): vo
     const node = nodeForWrite(writer, address);
     if (node !== undefined) {
       addTemplate(writer, node, tag);
-      initialize(writer, node);
+      initialize(writer, node, todayIso);
     }
   }
 }
@@ -59,13 +59,18 @@ function tagEach(writer: Writer, nodes: readonly NodeAddress[], tag: NodeId): vo
  * Creates a supertag named `name`, owned and listed last by Schema, then adds it to every selected node,
  * in one command. Offered where tagging is offered on the focused node. Returns the new supertag.
  */
-export function createAndApplyTag(writer: Writer, nodes: readonly NodeAddress[], name: string): NodeId | undefined {
+export function createAndApplyTag(
+  writer: Writer,
+  nodes: readonly NodeAddress[],
+  name: string,
+  todayIso?: string,
+): NodeId | undefined {
   const focused = nodes[0];
   if (focused === undefined || !offersTagging(writer.graph, focused)) {
     return undefined;
   }
   const tag = createSupertag(writer, name);
-  tagEach(writer, nodes, tag);
+  tagEach(writer, nodes, tag, todayIso);
   return tag;
 }
 
@@ -96,6 +101,7 @@ export function tagFromText(
   writer: Writer,
   range: InlineRange,
   tag: NodeId | { readonly create: string },
+  todayIso?: string,
 ): NodeId | undefined {
   const { graph } = writer;
   const offered =
@@ -109,7 +115,7 @@ export function tagFromText(
     return undefined;
   }
   const applied = typeof tag === "string" ? tag : createSupertag(writer, tag.create);
-  tagEach(writer, [host], applied);
+  tagEach(writer, [host], applied, todayIso);
   return applied;
 }
 

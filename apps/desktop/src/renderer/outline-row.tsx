@@ -1,7 +1,7 @@
 // Purpose: Renders an editable outline row using daemon-bundled rowState (zero per-row subscriptions), optimistic LineEditor edits, and NodeTreeContext.
 
 import { memo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
-import type { NodeAddress, PasteOutlineOptions } from "@lode/core/client";
+import { isCustomJournalName, type NodeAddress, type PasteOutlineOptions } from "@lode/core/client";
 import { Checkbox, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
@@ -12,7 +12,7 @@ import { FieldValidationBadge } from "./field-validation-badge.tsx";
 import { FieldValueControl } from "./field-value-control.tsx";
 import { PaneViewParentProvider } from "./focus-scope.tsx";
 import type { InlineTrigger } from "./inline-trigger.ts";
-import { formatJournalDate, isCustomJournalName } from "./journal-format.ts";
+import { formatJournalDate } from "./journal-format.ts";
 import { openInlineDate, openInlineMention, type AnchorEdit } from "./line-document.ts";
 import { LineEditor } from "./line-editor.tsx";
 import { nodeIconFor } from "./node-line.tsx";

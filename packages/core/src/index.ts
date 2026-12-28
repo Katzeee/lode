@@ -84,7 +84,16 @@ export type { FieldDefinitionCatalogEntry, FieldDefinitionScope } from "./worksp
 export type { NodeDebugChild, NodeDebugContainers, NodeDebugProjection, NodeDebugSnapshot } from "./workspace/debug.ts";
 export type { SupertagHomepage, SupertagHomepageEntry } from "./workspace/homepage.ts";
 export type { TableCellTuple } from "./workspace/table-cells.ts";
-export { shiftJournalDate, type JournalDate, type JournalGranularity } from "./journal/date.ts";
+export {
+  canonicalJournalName,
+  isCustomJournalName,
+  isoWeek,
+  localIsoDate,
+  parseJournalDate,
+  shiftJournalDate,
+  type JournalDate,
+  type JournalGranularity,
+} from "./journal/date.ts";
 export type { NavigationList } from "./workspace/navigation.ts";
 export { NodeSpace } from "./workspace/node-space.ts";
 export type { PeerHistories, PeerHistory } from "./workspace/peer-history.ts";

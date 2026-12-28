@@ -2,10 +2,7 @@
 
 import { syncDoneState } from "../../done/sync.ts";
 import type { Graph } from "../../graph/graph.ts";
-import { listedNodes } from "../../graph/occurrences.ts";
-import { isInTrash, isPresent, tupleDefinitionRead } from "../../graph/presence.ts";
 import { isSystemNode } from "../../graph/system-nodes.ts";
-import { isTupleType } from "../../graph/tuples.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { entity } from "../../store/facts.ts";
 import { isSupertag } from "../../tags/roles.ts";
@@ -14,6 +11,7 @@ import { addressKey, isProjected, storedNode, type Projected } from "../../proje
 import { isEmptyByValueAt } from "../../projection/emptiness.ts";
 import { mergedList } from "../../projection/merged.ts";
 import { readSupertagOptionalFields } from "../../projection/optional-fields.ts";
+import { presentFieldDefinitions } from "../../projection/outline.ts";
 import { childrenOf, definitionAt, isTupleAt } from "../../projection/readers.ts";
 import { applyFieldAutoInit, resolveFieldAutoInitDate } from "../fields.ts";
 import { materializeOptionalField } from "../optional-fields.ts";
@@ -106,25 +104,7 @@ function initializeAutoInitFields(writer: Writer, instance: NodeId, todayIso?: s
 
   // Matches reference `runInitialisations`: optional fields with an auto-init rule are materialized
   // on tagging when not already present via own or template tuples.
-  const presentFields = new Set<NodeId>();
-  for (const child of listedNodes(writer.graph, instance)) {
-    if (!isPresent(writer.graph, child) || isInTrash(writer.graph, child) || !isTupleType(writer.graph, child)) {
-      continue;
-    }
-    const def = tupleDefinitionRead(writer.graph, child);
-    if (def !== undefined) {
-      presentFields.add(def);
-    }
-  }
-  for (const entry of mergedList(writer.graph, instance, { kind: "initialization", materializeDefaults: true })) {
-    if (!isTupleAt(writer.graph, entry.node)) {
-      continue;
-    }
-    const def = definitionAt(writer.graph, entry.node);
-    if (def !== undefined) {
-      presentFields.add(storedNode(def));
-    }
-  }
+  const presentFields = presentFieldDefinitions(writer.graph, instance).ids;
   for (const optional of readSupertagOptionalFields(writer.graph, instance)) {
     if (presentFields.has(optional.field)) {
       continue;
