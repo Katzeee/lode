@@ -33,6 +33,7 @@ import { isProjected, storedNode, type NodeAddress } from "../projection/address
 import {
   readAvailableOptionalFields,
   readCandidateFields,
+  readOwnSupertagOptionalFields,
   readSupertagOptionalFields,
 } from "../projection/optional-fields.ts";
 import { contextOf, project } from "../projection/proxy.ts";
@@ -270,6 +271,10 @@ export abstract class WorkspaceReads {
 
   readSupertagHomepage(address: NodeAddress, accountId?: string): SupertagHomepage | undefined {
     return readSupertagHomepage(this.committedGraph(), address, accountId);
+  }
+
+  readOwnSupertagOptionalFields(address: NodeAddress): OptionalFieldEntry[] {
+    return readOwnSupertagOptionalFields(this.committedGraph(), address);
   }
 
   readSupertagOptionalFields(address: NodeAddress): OptionalFieldEntry[] {

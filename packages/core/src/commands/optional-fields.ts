@@ -15,17 +15,19 @@ import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { deleteMe } from "../operations/delete.ts";
-import { applyFieldAutoInit } from "../operations/fields.ts";
 import { canList } from "../operations/guards.ts";
 import { listUnder } from "../operations/listing.ts";
-import { Copier } from "../operations/materialize/copier.ts";
-import { ensureOptionalFieldsContainer, fieldZoneIndex, isFieldUsedElsewhere } from "../operations/optional-fields.ts";
+import {
+  ensureOptionalFieldsContainer,
+  fieldZoneIndex,
+  isFieldUsedElsewhere,
+  materializeOptionalField,
+} from "../operations/optional-fields.ts";
 import { moveChildTo, setOwner } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { readAvailableOptionalFields } from "../projection/optional-fields.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
-import { project } from "../projection/proxy.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isSupertagAt } from "../projection/tag-reads.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
@@ -293,26 +295,10 @@ export function insertOptionalField(writer: Writer, instance: NodeAddress, field
   if (host === undefined || !canList(graph, host)) {
     return undefined;
   }
-  const projected = project(graph, { instance: host, root: entry.tuple, mode: "template" }, entry.tuple);
-  if (!isProjected(projected)) {
+  const copy = materializeOptionalField(writer, host, entry);
+  if (copy === undefined) {
     return undefined;
   }
-  const position = fieldZoneIndex(writer, host);
-  const copier = new Copier(writer);
-  copier.copyRoot(projected, host);
-  const copy = copier.resolve(projected);
-  if (isProjected(copy)) {
-    return undefined;
-  }
-  const listed = listedNodes(graph, host);
-  const currentIndex = listed.indexOf(copy);
-  if (currentIndex >= 0 && currentIndex !== position) {
-    moveChildTo(writer, copy, host, host, position);
-  }
-  if (listedNodes(graph, copy).length === 0) {
-    writer.create([{ id: newNodeId(), parent: copy, listed: true }]);
-  }
-  applyFieldAutoInit(writer, copy, field);
   syncDoneState(writer, host);
   return copy;
 }

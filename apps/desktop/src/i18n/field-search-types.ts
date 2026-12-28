@@ -40,6 +40,7 @@ export type FieldAndSearchMessages = Readonly<{
   "field.searchSupertagsPlaceholder": string;
   "configure.newField": string;
   "configure.insertExistingField": string;
+  "configure.optionalNonTupleWarning": string;
   "debug.inspectNode": string;
   "debug.inspectField": string;
   "debug.inspectSupertag": string;

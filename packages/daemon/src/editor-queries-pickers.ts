@@ -252,6 +252,11 @@ export function evaluateCommandTargetMetaQuery(
       : [];
   const isTupleVertical =
     query.singleRowNode !== undefined ? workspace.isTupleVertical(query.singleRowNode) : undefined;
+  const targetJournalDate = query.nodes.length === 1 ? workspace.readJournalDate(query.nodes[0]!) : undefined;
+  const hasJournalDefaultTag =
+    targetJournalDate !== undefined
+      ? workspace.readJournalDefaultTags(targetJournalDate.granularity).length > 0
+      : undefined;
   const viewItems =
     query.viewAddress !== undefined ? workspace.readViewItems(query.viewAddress, query.viewAccountId) : undefined;
   const viewCandidateFields =
@@ -273,6 +278,7 @@ export function evaluateCommandTargetMetaQuery(
     ...(parentAncestors !== undefined ? { parentAncestors } : {}),
     availableOptionalFields,
     ...(isTupleVertical !== undefined ? { isTupleVertical } : {}),
+    ...(targetJournalDate !== undefined ? { targetJournalDate, hasJournalDefaultTag } : {}),
     ...(viewItems !== undefined ? { viewItems, viewCandidateFields } : {}),
     fieldNames,
     usesPersonalViews: workspace.usesPersonalViews(),

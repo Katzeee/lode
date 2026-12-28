@@ -11,13 +11,14 @@ import {
   convertToPlainNode,
   convertToSearch,
   create,
-  createSupertag,
+  createDefaultJournalTag,
   discardPersonalView,
   ensureSearchExpression,
   findOrCreateAdjacentJournalPart,
   findOrCreateJournalPart,
   pin,
   removeAlias,
+  removeDefaultJournalTag,
   removeJournalDefaultTag,
   removeSupertagTab,
   removeWorkspaceArea,
@@ -159,31 +160,19 @@ export const viewsCommandHandlers = defineCommandHandlers({
   removeJournalDefaultTag(_workspace, command, exec) {
     return exec(removeJournalDefaultTag, command.granularity, command.tag);
   },
-  setupJournalDefaultTags(workspace, command, exec) {
-    const byName = new Map(
-      workspace.readPublishedSupertags().map((entry) => [entry.name.trim().toLowerCase(), entry.node]),
-    );
-    const missing = command.defaults.filter(
-      ({ granularity }) => workspace.readJournalDefaultTags(granularity).length === 0,
-    );
-    if (missing.length === 0) {
-      return false;
-    }
-    return exec((scope) => {
-      let changed = false;
-      for (const { granularity, tagName } of missing) {
-        const key = tagName.trim().toLowerCase();
-        let tag = byName.get(key);
-        if (tag === undefined) {
-          tag = createSupertag(scope, tagName);
-          if (tag === undefined) {
-            continue;
+  createDefaultJournalTag(_workspace, command, exec) {
+    return exec(
+      createDefaultJournalTag,
+      command.node,
+      command.todayIso !== undefined || command.tag !== undefined
+        ? {
+            ...(command.todayIso !== undefined ? { todayIso: command.todayIso } : {}),
+            ...(command.tag !== undefined ? { tag: command.tag } : {}),
           }
-          byName.set(key, tag);
-        }
-        changed = addJournalDefaultTag(scope, granularity, tag) || changed;
-      }
-      return changed;
-    });
+        : undefined,
+    );
+  },
+  removeDefaultJournalTag(_workspace, command, exec) {
+    return exec(removeDefaultJournalTag, command.node);
   },
 });

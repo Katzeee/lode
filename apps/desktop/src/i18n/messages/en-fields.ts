@@ -42,6 +42,8 @@ export const enFieldAndSearchMessages: FieldAndSearchMessages = {
   "field.searchSupertagsPlaceholder": "Filter supertags…",
   "configure.newField": "New field",
   "configure.insertExistingField": "Insert existing field",
+  "configure.optionalNonTupleWarning":
+    "This section is for optional fields; other kinds of nodes will not be available to use.",
   "field.sourceSupertag": "Source supertag",
   "field.sourceSupertagNone": "Any supertag",
   "field.minValue": "Min",

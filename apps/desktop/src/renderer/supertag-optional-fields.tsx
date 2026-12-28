@@ -1,14 +1,13 @@
-// Purpose: Renders the Optional fields section as a true Outliner over optionalFieldsContainer plus inherited optional field references and symmetric field creation actions.
+// Purpose: Renders the Optional fields section as an own-only Outliner over optionalFieldsContainer with symmetric field creation actions.
 
 import type { FieldDataType, NodeAddress, NodeId } from "@lode/core/client";
 import type { EditorSupertagConfigureData } from "@lode/protocol";
-import { Chip, Flex, List, Outline } from "@cairn/ui";
+import { Callout, Flex, Icon, List, Outline } from "@cairn/ui";
+import { AlertTriangle } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
-import { fieldDataTypeIcon } from "./field-helpers.ts";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
-import { supertagHue } from "./supertag-hue.ts";
 import { TemplateFieldActions } from "./template-field-actions.tsx";
 import { extendPath, pathKeyOf } from "./workspace-helpers.ts";
 
@@ -23,12 +22,17 @@ export function SupertagOptionalFieldsSection({ replica, supertag, data, closing
   const { t } = useI18n();
   const pane = useNodeTreePane();
 
-  const { supertagKey, optionalFieldsContainer: container, optionalFieldsContainerKey: containerKey } = data;
-  const optionalFieldIds = new Set(data.optionalFields.map((entry) => entry.field));
+  const {
+    supertagKey,
+    optionalFieldsContainer: container,
+    optionalFieldsContainerKey: containerKey,
+    optionalFieldsContainerHasRows,
+    hasNonTupleOptionalChildren,
+  } = data;
+  const ownOptionalFieldIds = new Set(data.optionalFields.map((entry) => entry.field));
   const existingFieldItems = data.discoverableFieldItems.filter(
-    (entry) => typeof entry.node === "string" && !optionalFieldIds.has(entry.node),
+    (entry) => typeof entry.node === "string" && !ownOptionalFieldIds.has(entry.node),
   );
-  const inheritedFields = data.inheritedOptionalFields;
 
   const handleCreateField = (dataType: FieldDataType) => {
     void replica
@@ -54,12 +58,24 @@ export function SupertagOptionalFieldsSection({ replica, supertag, data, closing
     <List.Section title={t("configure.optionalTitle")}>
       <List.Content>
         <Flex direction="column" gap="2">
-          {container !== undefined && containerKey !== undefined ? (
+          {hasNonTupleOptionalChildren && (
+            <Callout.Root role="status" tone="warning">
+              <Callout.Icon>
+                <Icon glyph={AlertTriangle} size="sm" />
+              </Callout.Icon>
+              <Callout.Body>
+                <Callout.Text>{t("configure.optionalNonTupleWarning")}</Callout.Text>
+              </Callout.Body>
+            </Callout.Root>
+          )}
+
+          {container !== undefined && containerKey !== undefined && optionalFieldsContainerHasRows ? (
             <NodeView
               forceViewType="outline"
               isTemplateOrConfig
               node={container}
               nodePath={[supertagKey, containerKey]}
+              showPlaceholder={false}
               title={t("configure.optionalTitle")}
             />
           ) : (
@@ -69,30 +85,6 @@ export function SupertagOptionalFieldsSection({ replica, supertag, data, closing
                 label={t("configure.newField")}
                 onActivate={() => handleCreateField("plain")}
               />
-            </Outline.Root>
-          )}
-
-          {inheritedFields.length > 0 && (
-            <Outline.Root label={t("configure.optionalTitle")}>
-              {inheritedFields.map((entry) => {
-                const fieldName = entry.fieldName || t("nav.untitled");
-                const sourceTagName = entry.sourceTagName || t("nav.untitled");
-                return (
-                  <Outline.Item
-                    bulletLabel={t("field.configure")}
-                    content={fieldName}
-                    icon={fieldDataTypeIcon(entry.dataType)}
-                    key={entry.field}
-                    onBulletClick={() => pane.onOpenConfigure(entry.field)}
-                    reference
-                    tags={
-                      <Chip disabled={closing} hue={supertagHue(entry.sourceTag, sourceTagName)} inline prefix="#">
-                        {sourceTagName}
-                      </Chip>
-                    }
-                  />
-                );
-              })}
             </Outline.Root>
           )}
 

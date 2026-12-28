@@ -145,8 +145,6 @@ export type EditorDomainCommandSpecs = {
   findOrCreateAdjacentJournalPart: OperationSpec<NodeId | undefined, { address: NodeAddress; offset: -1 | 1 }>;
   addJournalDefaultTag: OperationSpec<boolean, { granularity: JournalGranularity; tag: NodeId }>;
   removeJournalDefaultTag: OperationSpec<boolean, { granularity: JournalGranularity; tag: NodeId }>;
-  setupJournalDefaultTags: OperationSpec<
-    boolean,
-    { defaults: readonly Readonly<{ granularity: JournalGranularity; tagName: string }>[] }
-  >;
+  createDefaultJournalTag: OperationSpec<NodeId | undefined, { node: NodeAddress; todayIso?: string; tag?: NodeId }>;
+  removeDefaultJournalTag: OperationSpec<boolean, { node: NodeAddress }>;
 };

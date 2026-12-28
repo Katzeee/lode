@@ -8,6 +8,7 @@ import {
   create,
   createSupertag,
   editText,
+  findOrCreateJournalPart,
   insertReference,
   setViewType,
   type NodeAddress,
@@ -599,6 +600,68 @@ test("Command Line indexes all locales automatically, highlights matches, render
     strictEqual(after[0]!.id, second.id);
   } finally {
     resetCommandFrecency();
+    close();
+  }
+});
+
+test("journal default tag commands appear on journal period nodes, toggle create/remove, and stay hidden on plain nodes", async () => {
+  const { workspace: replica, editor, flush, close } = createTestEditorWorkspace("JournalCommandRegistryTest");
+  try {
+    const plain = replica.execute(create, replica.system.home)!;
+    const dayNode = replica.execute(findOrCreateJournalPart, "2026-12-28", "day");
+
+    // Plain node never exposes journal default tag commands.
+    const plainCtx = makeContext(replica, editor, {
+      target: buildPageHeaderTarget({ node: plain, title: "Plain" }),
+    });
+    const plainIds = resolveMenuGroups("header-menu", plainCtx)
+      .flat()
+      .map((item) => item.id);
+    strictEqual(plainIds.includes("journal.createDefaultTag"), false);
+    strictEqual(plainIds.includes("journal.removeDefaultTag"), false);
+
+    // Day node without default tag exposes Create default day tag.
+    const dayCreateCtx = makeContext(replica, editor, {
+      target: buildPageHeaderTarget({ node: dayNode, title: "2026-12-28" }),
+    });
+    const createItem = resolveMenuGroups("header-menu", dayCreateCtx)
+      .flat()
+      .find((item) => item.id === "journal.createDefaultTag");
+    ok(createItem !== undefined && createItem.kind === "item");
+    strictEqual(createItem.label, "Create default day tag");
+    strictEqual(
+      resolveMenuGroups("header-menu", dayCreateCtx)
+        .flat()
+        .some((item) => item.id === "journal.removeDefaultTag"),
+      false,
+    );
+
+    createItem.run();
+    await flush();
+    strictEqual(replica.readJournalDefaultTags("day").length, 1);
+    strictEqual(replica.readNodeHeader(dayNode).tags.length, 1);
+
+    // Once configured, flips to Remove default day tag and hides Create.
+    const dayRemoveCtx = makeContext(replica, editor, {
+      target: buildPageHeaderTarget({ node: dayNode, title: "2026-12-28" }),
+    });
+    const removeItem = resolveMenuGroups("header-menu", dayRemoveCtx)
+      .flat()
+      .find((item) => item.id === "journal.removeDefaultTag");
+    ok(removeItem !== undefined && removeItem.kind === "item");
+    strictEqual(removeItem.label, "Remove default day tag");
+    strictEqual(
+      resolveMenuGroups("header-menu", dayRemoveCtx)
+        .flat()
+        .some((item) => item.id === "journal.createDefaultTag"),
+      false,
+    );
+
+    removeItem.run();
+    await flush();
+    strictEqual(replica.readJournalDefaultTags("day").length, 0);
+    strictEqual(replica.readNodeHeader(dayNode).tags.length, 0);
+  } finally {
     close();
   }
 });

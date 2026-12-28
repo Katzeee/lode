@@ -1,23 +1,11 @@
-// Purpose: Provides Schema page controls for creating supertags and configuring journal default supertags.
+// Purpose: Provides the Schema dialog for creating a new supertag.
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import type { JournalGranularity, NodeAddress, NodeId } from "@lode/core/client";
-import { Button, Chip, Dialog, Flex, Icon, List, PickerPopover, TextField } from "@cairn/ui";
-import { Hash, Plus, Sparkles } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { NodeId } from "@lode/core/client";
+import { Button, Dialog, Icon, TextField } from "@cairn/ui";
+import { Hash } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { MessageKey } from "../i18n/types.ts";
 import type { EditorWorkspace } from "./editor-workspace.ts";
-import { buildNodePickerItem, renderNodePickerItem } from "./node-picker-item.tsx";
-import { supertagHue } from "./supertag-hue.ts";
-import { useEditorQuery } from "./use-editor-query.ts";
-import { plainText } from "./workspace-helpers.ts";
-
-const GRANULARITIES: readonly Readonly<{ key: JournalGranularity; labelKey: MessageKey; defaultTagName: string }>[] = [
-  { key: "day", labelKey: "schema.journalDay", defaultTagName: "day" },
-  { key: "week", labelKey: "schema.journalWeek", defaultTagName: "week" },
-  { key: "month", labelKey: "schema.journalMonth", defaultTagName: "month" },
-  { key: "year", labelKey: "schema.journalYear", defaultTagName: "year" },
-];
 
 type CreateSupertagDialogProps = Readonly<{
   open: boolean;
@@ -84,101 +72,5 @@ export function CreateSupertagDialog({ open, onOpenChange, replica, onCreated }:
         </Dialog.Actions>
       </Dialog.Content>
     </Dialog.Root>
-  );
-}
-
-type JournalDefaultsSectionProps = Readonly<{
-  replica: EditorWorkspace;
-  closing: boolean;
-  onOpenNode: (node: NodeAddress) => void;
-}>;
-
-export function JournalDefaultsSection({ replica, closing, onOpenNode }: JournalDefaultsSectionProps) {
-  const { t } = useI18n();
-  const schemaQuery = useMemo(() => ({ kind: "schemaPanel" }) as const, []);
-  const data = useEditorQuery(replica, schemaQuery);
-
-  const publishedItems = data?.publishedSupertagItems ?? [];
-  const rows = GRANULARITIES.map(({ key, labelKey }) => {
-    const configured = (data?.journalDefaultTags[key] ?? []).map((entry) => ({
-      tagId: entry.id,
-      tagName: plainText(entry.header.name).trim() || t("nav.untitled"),
-    }));
-    const configuredSet = new Set(configured.map((entry) => entry.tagId));
-    return {
-      key,
-      labelKey,
-      configured,
-      available: publishedItems.filter((entry) => typeof entry.node === "string" && !configuredSet.has(entry.node)),
-    };
-  });
-  const needsPreset = data !== undefined && rows.some((row) => row.configured.length === 0);
-
-  const setupDefaults = () => {
-    void replica.dispatch({
-      kind: "setupJournalDefaultTags",
-      defaults: GRANULARITIES.map(({ key, defaultTagName }) => ({ granularity: key, tagName: defaultTagName })),
-    });
-  };
-
-  return (
-    <Flex direction="column" gap="2">
-      <List.Section description={t("schema.journalDefaultsDescription")} title={t("schema.journalDefaultsTitle")}>
-        {rows.map(({ key, labelKey, configured, available }) => (
-          <List.Item
-            key={key}
-            trailing={
-              <Flex align="center" gap="1" wrap="wrap">
-                {configured.map(({ tagId, tagName }) => (
-                  <Chip
-                    disabled={closing}
-                    hue={supertagHue(tagId, tagName)}
-                    inline
-                    key={tagId}
-                    onRemove={
-                      closing
-                        ? undefined
-                        : () => void replica.dispatch({ kind: "removeJournalDefaultTag", granularity: key, tag: tagId })
-                    }
-                    onSelect={() => onOpenNode(tagId)}
-                    prefix="#"
-                    removeLabel={t("tag.remove", tagName)}
-                  >
-                    {tagName}
-                  </Chip>
-                ))}
-                <PickerPopover
-                  align="end"
-                  emptyLabel={t("schema.noAvailableTags")}
-                  items={available.map((entry) => buildNodePickerItem(entry, t))}
-                  label={t("schema.addDefaultTag")}
-                  onSelect={(item) =>
-                    void replica.dispatch({ kind: "addJournalDefaultTag", granularity: key, tag: item.id as NodeId })
-                  }
-                  placeholder={t("field.searchSupertagsPlaceholder")}
-                  renderItem={renderNodePickerItem}
-                  trigger={
-                    <Button disabled={closing} size="sm" variant="ghost">
-                      <Icon glyph={Plus} size="xs" />
-                      {t("schema.addDefaultTag")}
-                    </Button>
-                  }
-                />
-              </Flex>
-            }
-          >
-            {t(labelKey as "schema.journalDay")}
-          </List.Item>
-        ))}
-      </List.Section>
-      {needsPreset && (
-        <Flex justify="start">
-          <Button disabled={closing} onClick={setupDefaults} size="sm" variant="secondary">
-            <Icon glyph={Sparkles} size="sm" />
-            {t("schema.setupJournalTags")}
-          </Button>
-        </Flex>
-      )}
-    </Flex>
   );
 }

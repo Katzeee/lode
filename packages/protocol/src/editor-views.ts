@@ -4,11 +4,9 @@ import type {
   EffectiveDoneMapping,
   EffectiveDoneState,
   FieldConfig,
-  FieldDataType,
   FieldUsage,
   FieldValidationResult,
   JournalDate,
-  JournalGranularity,
   LiveSearch,
   NodeAddress,
   NodeDebugSnapshot,
@@ -99,12 +97,6 @@ export type EditorLiveSearchQueryData = Readonly<{
   publishedFields: readonly SearchEntry[];
 }>;
 
-export type EditorSchemaPanelData = Readonly<{
-  publishedSupertags: readonly SearchEntry[];
-  publishedSupertagItems: readonly EditorPickerNodeData[];
-  journalDefaultTags: Readonly<Record<JournalGranularity, readonly Readonly<{ id: NodeId; header: NodeHeader }>[]>>;
-}>;
-
 export type EditorSupertagPageData = Readonly<{
   header: NodeHeader;
   rootKey: string;
@@ -118,14 +110,6 @@ export type EditorSupertagPageData = Readonly<{
   tabHeaders: Readonly<Record<string, NodeHeader>>;
 }>;
 
-export type EditorInheritedOptionalField = Readonly<{
-  field: NodeId;
-  sourceTag: NodeId;
-  fieldName: string;
-  sourceTagName: string;
-  dataType: FieldDataType;
-}>;
-
 export type EditorSupertagConfigureData = Readonly<{
   header: NodeHeader;
   supertagKey: string;
@@ -137,9 +121,10 @@ export type EditorSupertagConfigureData = Readonly<{
   discoverableFieldItems: readonly EditorPickerNodeData[];
   fieldOptionItemsByField: Readonly<Record<string, readonly EditorPickerNodeData[]>>;
   optionalFields: readonly OptionalFieldEntry[];
-  inheritedOptionalFields: readonly EditorInheritedOptionalField[];
   optionalFieldsContainer?: NodeAddress;
   optionalFieldsContainerKey?: string;
+  optionalFieldsContainerHasRows: boolean;
+  hasNonTupleOptionalChildren: boolean;
   homepage?: SupertagHomepage;
   homepageContainer?: NodeAddress;
   homepageContainerKey?: string;
@@ -187,6 +172,8 @@ export type EditorCommandTargetMetaData = Readonly<{
   parentAncestors?: readonly NodeId[];
   availableOptionalFields: readonly Readonly<{ field: NodeId; header: NodeHeader }>[];
   isTupleVertical?: boolean;
+  targetJournalDate?: JournalDate;
+  hasJournalDefaultTag?: boolean;
   viewItems?: NodeViewItems;
   viewCandidateFields?: readonly NodeId[];
   fieldNames: Readonly<Record<string, string>>;

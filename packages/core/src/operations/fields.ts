@@ -57,25 +57,36 @@ export function ensureFieldOptionSourcesContainer(writer: Writer, field: NodeId)
 }
 
 /**
+ * Resolves the ISO date `fieldDef`'s `autoInit` rule produces for a field hosted on `host`, or
+ * `undefined` when no auto-init value applies (e.g. `autoInit: "none"` or no ancestor journal day).
+ */
+export function resolveFieldAutoInitDate(
+  graph: Graph,
+  host: NodeId | undefined,
+  fieldDef: NodeId,
+  todayIso?: string,
+): string | undefined {
+  const config = readFieldConfig(graph, fieldDef);
+  if (config.autoInit === "current-date") {
+    return todayIso ?? currentLocalIsoDate();
+  }
+  if (config.autoInit === "ancestor-day-date") {
+    return host === undefined ? undefined : findAncestorDayIso(graph, host);
+  }
+  return undefined;
+}
+
+/**
  * Applies `fieldDef`'s `autoInit` rule to an empty value node of `tuple` (e.g. setting an inline
  * date mark to the current civil date or the date of an ancestor journal day node).
  */
 export function applyFieldAutoInit(writer: Writer, tuple: NodeId, fieldDef: NodeId, todayIso?: string): boolean {
   const { graph } = writer;
-  const config = readFieldConfig(graph, fieldDef);
-  if (config.autoInit === "none") {
-    return false;
-  }
   const valueNode = listedNodes(graph, tuple)[0];
   if (valueNode === undefined || valueNode === graph.system.emptyValue) {
     return false;
   }
-  let dateIso: string | undefined;
-  if (config.autoInit === "current-date") {
-    dateIso = todayIso ?? currentLocalIsoDate();
-  } else if (config.autoInit === "ancestor-day-date") {
-    dateIso = findAncestorDayIso(graph, tuple);
-  }
+  const dateIso = resolveFieldAutoInitDate(graph, ownerOf(graph, tuple), fieldDef, todayIso);
   if (dateIso === undefined) {
     return false;
   }
@@ -91,7 +102,7 @@ export function applyFieldAutoInit(writer: Writer, tuple: NodeId, fieldDef: Node
 function findAncestorDayIso(graph: Graph, start: NodeId): string | undefined {
   const visited = new Set<NodeId>();
   for (
-    let current = ownerOf(graph, start);
+    let current: NodeId | undefined = start;
     current !== undefined && !visited.has(current);
     current = ownerOf(graph, current)
   ) {

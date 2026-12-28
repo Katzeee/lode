@@ -27,7 +27,6 @@ import type {
   EditorNavigationResolveEntry,
   EditorNodeDebugData,
   EditorPickerNodeData,
-  EditorSchemaPanelData,
   EditorSupertagConfigureData,
   EditorSupertagPageData,
   EditorTableViewData,
@@ -89,7 +88,6 @@ export type EditorQuerySpecs = {
   fieldOptions: OperationSpec<EditorFieldOptionsData, { fieldAddress: NodeAddress }>;
   fieldConfigure: OperationSpec<EditorFieldConfigureData, { fieldAddress: NodeAddress }>;
   liveSearchQuery: OperationSpec<EditorLiveSearchQueryData, { node: NodeAddress }>;
-  schemaPanel: OperationSpec<EditorSchemaPanelData>;
   supertagPage: OperationSpec<
     EditorSupertagPageData,
     { node: NodeAddress; accountId?: string; activeTab?: NodeAddress }

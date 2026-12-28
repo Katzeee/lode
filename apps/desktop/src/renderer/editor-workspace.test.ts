@@ -317,18 +317,54 @@ test("atomic daemon commands revert completely in one workspace undo step", asyn
     await flush();
     strictEqual(workspace.readOutline(tag).rows.length, 0);
 
-    // 3. setupJournalDefaultTags in one Undo step.
-    const journalResult = await editor.dispatch({
-      kind: "setupJournalDefaultTags",
-      defaults: [{ granularity: "day", tagName: "Day" }],
+    // 3. createDefaultJournalTag and removeDefaultJournalTag in one Undo step each.
+    const dayNode = await editor.dispatch({ kind: "findOrCreateJournalPart", date: "2026-12-28", granularity: "day" });
+    ok(dayNode !== undefined);
+    const metaBefore = await editor.query({ kind: "commandTargetMeta", nodes: [dayNode] });
+    strictEqual(metaBefore.targetJournalDate?.granularity, "day");
+    strictEqual(metaBefore.hasJournalDefaultTag, false);
+
+    const defaultDayTag = await editor.dispatch({
+      kind: "createDefaultJournalTag",
+      node: dayNode,
+      todayIso: "2026-12-28",
     });
-    ok(journalResult !== undefined);
-    const panelBefore = await editor.query({ kind: "schemaPanel" });
-    strictEqual(panelBefore.journalDefaultTags.day.length, 1);
+    ok(defaultDayTag !== undefined);
+    const metaAfter = await editor.query({ kind: "commandTargetMeta", nodes: [dayNode] });
+    strictEqual(metaAfter.hasJournalDefaultTag, true);
+    strictEqual(workspace.readNodeHeader(dayNode).tags.length, 1);
+
     strictEqual(await editor.undo(), true);
     await flush();
-    const panelAfter = await editor.query({ kind: "schemaPanel" });
-    strictEqual(panelAfter.journalDefaultTags.day.length, 0);
+    const metaUndone = await editor.query({ kind: "commandTargetMeta", nodes: [dayNode] });
+    strictEqual(metaUndone.hasJournalDefaultTag, false);
+    strictEqual(workspace.readNodeHeader(dayNode).tags.length, 0);
+
+    // 4. supertagConfigure reports own-only optionalFields, container row state, and non-tuple warning.
+    const parentTag = await editor.dispatch({ kind: "createSupertag", name: "Parent" });
+    const childTag = await editor.dispatch({ kind: "createSupertag", name: "Child" });
+    ok(parentTag && childTag);
+    await editor.dispatch({ kind: "addTag", nodes: [childTag], tag: parentTag });
+    const parentOpt = await editor.dispatch({ kind: "createOptionalField", supertag: parentTag, name: "Option1" });
+    ok(parentOpt);
+
+    const childCfg = await editor.query({ kind: "supertagConfigure", node: childTag });
+    strictEqual(childCfg.optionalFields.length, 0);
+    strictEqual(childCfg.optionalFieldsContainerHasRows, false);
+    strictEqual(childCfg.hasNonTupleOptionalChildren, false);
+
+    const parentCfg = await editor.query({ kind: "supertagConfigure", node: parentTag });
+    strictEqual(parentCfg.optionalFields.length, 1);
+    strictEqual(parentCfg.optionalFieldsContainerHasRows, true);
+    strictEqual(parentCfg.hasNonTupleOptionalChildren, false);
+    ok(parentCfg.optionalFieldsContainer !== undefined);
+    await editor.dispatch({
+      kind: "createWithText",
+      parent: parentCfg.optionalFieldsContainer,
+      delta: [{ insert: "Stray note" }],
+    });
+    const parentCfgWithNote = await editor.query({ kind: "supertagConfigure", node: parentTag });
+    strictEqual(parentCfgWithNote.hasNonTupleOptionalChildren, true);
   } finally {
     harness.close();
   }

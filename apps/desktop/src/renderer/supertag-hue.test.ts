@@ -74,4 +74,42 @@ describe("supertag hue assignment", () => {
       [supertagHue(articleTag, "Article")],
     );
   });
+
+  it("falls back to originTag hue for untagged template/inherited rows while letting own tags take precedence", () => {
+    const parentTag = "tag-parent" as NodeId;
+    const childTag = "tag-child" as NodeId;
+    const dayTag = "tag-day" as NodeId;
+    const row = "row-1" as NodeId;
+
+    assert.deepEqual(
+      resolveRowBulletHues(row, {
+        isSupertag: false,
+        name: [{ text: "Inherited item" }],
+        tags: [],
+        originTag: { node: parentTag, name: [{ text: "Parent" }] },
+      }),
+      [supertagHue(parentTag, "Parent")],
+    );
+
+    assert.deepEqual(
+      resolveRowBulletHues(row, {
+        isSupertag: false,
+        name: [{ text: "Tagged item" }],
+        tags: [{ node: childTag, name: [{ text: "Child" }] }],
+        originTag: { node: parentTag, name: [{ text: "Parent" }] },
+      }),
+      [supertagHue(childTag, "Child")],
+    );
+
+    // Neutral own tag (#day) still overrides originTag, matching reference `Gje`.
+    assert.deepEqual(
+      resolveRowBulletHues(row, {
+        isSupertag: false,
+        name: [{ text: "Neutral tagged" }],
+        tags: [{ node: dayTag, name: [{ text: "day" }] }],
+        originTag: { node: parentTag, name: [{ text: "Parent" }] },
+      }),
+      [],
+    );
+  });
 });

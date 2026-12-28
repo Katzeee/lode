@@ -13,7 +13,13 @@ import { isProjected } from "../projection/address.ts";
 import { send, sync } from "../store/replicas.test-support.ts";
 import { tagBadgesAt } from "../projection/tag-reads.ts";
 import { findJournalPart, findOrCreateJournalPart } from "./journal.ts";
-import { addJournalDefaultTag, readJournalDefaultTags, removeJournalDefaultTag } from "./journal-defaults.ts";
+import {
+  addJournalDefaultTag,
+  createDefaultJournalTag,
+  readJournalDefaultTags,
+  removeDefaultJournalTag,
+  removeJournalDefaultTag,
+} from "./journal-defaults.ts";
 import { readOutline } from "./outline.ts";
 
 test("a new journal period applies every configured tag before initializing, in one undo step", () => {
@@ -94,4 +100,40 @@ test("concurrent default bindings and creations converge; a local undo keeps the
     deepStrictEqual(tagBadgesAt(r, day), [id("Evening")]);
     deepStrictEqual(journalDateRead(r, day), { date, granularity: "day" });
   }
+});
+
+test("createDefaultJournalTag and removeDefaultJournalTag tag current and originating period atomically and refuse duplicates", () => {
+  const [r] = workspace([], [1n]);
+  const pastDay = run(r!, (writer) => findOrCreateJournalPart(writer, "2026-12-01", "day"));
+  const today = run(r!, (writer) => findOrCreateJournalPart(writer, "2026-12-28", "day"));
+
+  const created = run(r!, (writer) => createDefaultJournalTag(writer, pastDay, { todayIso: "2026-12-28" }));
+  ok(created !== undefined);
+  strictEqual(nameString(r!, created), "day");
+  deepStrictEqual(readJournalDefaultTags(r!, "day"), [created]);
+  deepStrictEqual(tagBadgesAt(r!, pastDay), [created]);
+  deepStrictEqual(tagBadgesAt(r!, today), [created]);
+
+  // Refuses when the granularity already has a default tag.
+  strictEqual(
+    run(r!, (writer) => createDefaultJournalTag(writer, pastDay, { todayIso: "2026-12-28" })),
+    undefined,
+  );
+
+  // Single Undo reverts default registration, tag creation, and both immediate tag applications.
+  ok(history(r!).undo());
+  deepStrictEqual(readJournalDefaultTags(r!, "day"), []);
+  deepStrictEqual(tagBadgesAt(r!, pastDay), []);
+  deepStrictEqual(tagBadgesAt(r!, today), []);
+  ok(history(r!).redo());
+
+  // Removing clears the granularity default and removes the tag from the originating node (leaving other days intact).
+  ok(run(r!, (writer) => removeDefaultJournalTag(writer, pastDay)));
+  deepStrictEqual(readJournalDefaultTags(r!, "day"), []);
+  deepStrictEqual(tagBadgesAt(r!, pastDay), []);
+  deepStrictEqual(tagBadgesAt(r!, today), [created]);
+
+  ok(history(r!).undo());
+  deepStrictEqual(readJournalDefaultTags(r!, "day"), [created]);
+  deepStrictEqual(tagBadgesAt(r!, pastDay), [created]);
 });

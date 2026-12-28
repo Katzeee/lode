@@ -22,7 +22,6 @@ import { OutlinePageTitleActions } from "./outline-page-actions.tsx";
 import { buildPageBanner, JournalNavigator } from "./outline-strips.tsx";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { EmptyTrashView } from "./recovery-views.tsx";
-import { JournalDefaultsSection } from "./schema-panel.tsx";
 import { seedExpandedOverrides } from "./seed-outline.ts";
 import { SupertagConfigurePage } from "./supertag-configure.tsx";
 import { SupertagPage } from "./supertag-page.tsx";
@@ -304,11 +303,6 @@ function OutlinePageBody({
             title={title}
             viewItems={viewItems}
           />
-        )}
-        {isSchemaRoot && (
-          <Box pt="5">
-            <JournalDefaultsSection closing={closing} onOpenNode={onOpenNode} replica={replica} />
-          </Box>
         )}
       </Page.Content>
     </Page.Root>

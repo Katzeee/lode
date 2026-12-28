@@ -1,6 +1,6 @@
 // Purpose: Dispatches all typed Kernel Editor/Workspace API queries via one exhaustive handler registry.
 
-import { addressKey, type JournalGranularity, type Workspace } from "@lode/core";
+import { addressKey, type Workspace } from "@lode/core";
 import type { EditorQuery, EditorQueryKind, EditorQueryResultMap } from "@lode/protocol";
 import { evaluateOutlineTreeQuery } from "./editor-outline.ts";
 import {
@@ -91,21 +91,6 @@ const EDITOR_QUERY_HANDLERS: EditorQueryHandlers = {
   fieldOptions: evaluateFieldOptionsQuery,
   fieldConfigure: evaluateFieldConfigureQuery,
   liveSearchQuery: evaluateLiveSearchQuery,
-  schemaPanel(workspace) {
-    const readDefaults = (g: JournalGranularity) =>
-      workspace.readJournalDefaultTags(g).map((id) => ({ id, header: workspace.readNodeHeader(id) }));
-    const publishedSupertags = workspace.readPublishedSupertags();
-    return {
-      publishedSupertags,
-      publishedSupertagItems: publishedSupertags.map((entry) => buildPickerNodeData(workspace, entry.node)),
-      journalDefaultTags: {
-        day: readDefaults("day"),
-        week: readDefaults("week"),
-        month: readDefaults("month"),
-        year: readDefaults("year"),
-      },
-    };
-  },
   supertagPage: evaluateSupertagPageQuery,
   supertagConfigure: evaluateSupertagConfigureQuery,
   nodeDebug: evaluateNodeDebugQuery,

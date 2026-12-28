@@ -5,11 +5,13 @@ import { test, type TestContext } from "node:test";
 import {
   addOptionalField,
   addTag,
+  configureField,
   create,
   createOptionalField,
   createSupertag,
   deleteOccurrence,
   editText,
+  findOrCreateJournalPart,
   insertOptionalField,
   moveFieldToOptional,
   promoteOptionalFieldToTemplate,
@@ -519,4 +521,177 @@ test("removeOptionalField preserves a field definition referenced only by a pers
   deepStrictEqual(reopened.readNodeView(boardB, "bob").config.sort, [
     { field: { type: "field", field: rank.field }, direction: "asc" },
   ]);
+});
+
+test("intentional difference (defect fix): optional field inheritance prioritizes child and later supertags, while readOwnSupertagOptionalFields reads own only", (t) => {
+  const w = open(t);
+  const parentTag = w.execute(createSupertag, "Parent");
+  const childTag = w.execute(createSupertag, "Child");
+  const laterTag = w.execute(createSupertag, "Later");
+  w.execute(addTag, [childTag], parentTag);
+
+  const shared = createSchemaField(w, "Priority");
+  const parentTuple = w.execute(addOptionalField, parentTag, shared);
+  const childTuple = w.execute(addOptionalField, childTag, shared);
+  const laterTuple = w.execute(addOptionalField, laterTag, shared);
+  ok(parentTuple && childTuple && laterTuple);
+
+  const parentOnly = w.execute(createOptionalField, parentTag, "ParentOnly");
+  ok(parentOnly);
+
+  // readOwnSupertagOptionalFields excludes parent-inherited optional fields.
+  deepStrictEqual(
+    w.readOwnSupertagOptionalFields(childTag).map((e) => e.field),
+    [shared],
+  );
+  // Single inheritance chain: Child overrides Parent.
+  const single = named(w, "Single");
+  w.execute(addTag, [single], childTag);
+  deepStrictEqual(
+    w.readAvailableOptionalFields(single).map((e) => ({ field: e.field, sourceTag: e.sourceTag })),
+    [
+      { field: shared, sourceTag: childTag },
+      { field: parentOnly.field, sourceTag: parentTag },
+    ],
+  );
+  // Multiple direct tags: Later tag overrides earlier Child/Parent chain.
+  const multi = named(w, "Multi");
+  w.execute(addTag, [multi], childTag);
+  w.execute(addTag, [multi], laterTag);
+  deepStrictEqual(
+    w.readAvailableOptionalFields(multi).map((e) => ({ field: e.field, sourceTag: e.sourceTag })),
+    [
+      { field: shared, sourceTag: laterTag },
+      { field: parentOnly.field, sourceTag: parentTag },
+    ],
+  );
+});
+
+test("readAvailableOptionalFields deduplicates by lowercased field name, excludes unnamed fields, and suppresses names already on the instance", (t) => {
+  const w = open(t);
+  const parentTag = w.execute(createSupertag, "Parent");
+  const childTag = w.execute(createSupertag, "Child");
+  w.execute(addTag, [childTag], parentTag);
+
+  const parentStatus = w.execute(createOptionalField, parentTag, "status");
+  const childStatus = w.execute(createOptionalField, childTag, "Status");
+  const unnamed = w.execute(createOptionalField, childTag, "");
+  const notes = w.execute(createOptionalField, parentTag, "Notes");
+  ok(parentStatus && childStatus && unnamed && notes);
+
+  const item = named(w, "Item");
+  w.execute(addTag, [item], childTag);
+  // Child's "Status" wins over Parent's distinct "status" field; unnamed field is omitted.
+  deepStrictEqual(
+    w.readAvailableOptionalFields(item).map((e) => e.field),
+    [childStatus.field, notes.field],
+  );
+
+  // Adding a local field named "notes" (different id, different casing) suppresses Parent's "Notes" optional field.
+  w.execute(createFieldTuple, item, "notes", "hello");
+  deepStrictEqual(
+    w.readAvailableOptionalFields(item).map((e) => e.field),
+    [childStatus.field],
+  );
+});
+
+test("tagging an instance auto-initializes template and optional fields with autoInit rules and reverts atomically on Undo", (t) => {
+  const w = open(t);
+  const parentTag = w.execute(createSupertag, "Parent");
+  const childTag = w.execute(createSupertag, "Child");
+  w.execute(addTag, [childTag], parentTag);
+
+  const templateDate = w.execute(createFieldTuple, parentTag, "LoggedAt");
+  const optCurrentDate = w.execute(createOptionalField, parentTag, "CreatedDate");
+  const optAncestorDate = w.execute(createOptionalField, childTag, "JournalDay");
+  const optPlain = w.execute(createOptionalField, childTag, "PlainNote");
+  ok(optCurrentDate && optAncestorDate && optPlain);
+
+  ok(w.execute(configureField, templateDate.field, { dataType: "date", autoInit: "current-date" }));
+  ok(w.execute(configureField, optCurrentDate.field, { dataType: "date", autoInit: "current-date" }));
+  ok(w.execute(configureField, optAncestorDate.field, { dataType: "date", autoInit: "ancestor-day-date" }));
+
+  // Outside a journal day: LoggedAt and CreatedDate materialize with today's date; JournalDay stays unmaterialized.
+  const standalone = named(w, "Standalone");
+  ok(w.execute(addTag, [standalone], childTag));
+  const standaloneRows = w.readOutline(standalone).rows;
+  deepStrictEqual(
+    standaloneRows.map((row) => row.definition),
+    [templateDate.field, optCurrentDate.field],
+  );
+  ok(w.readOutline(standaloneRows[0]!.node).rows[0]!.name.some((run) => run.date !== undefined));
+  ok(w.readOutline(standaloneRows[1]!.node).rows[0]!.name.some((run) => run.date !== undefined));
+  // PlainNote and unmaterialized JournalDay remain available optional fields.
+  deepStrictEqual(
+    w.readAvailableOptionalFields(standalone).map((e) => e.field),
+    [optAncestorDate.field, optPlain.field],
+  );
+
+  // Single Undo removes both the tag and all auto-initialized optional tuples.
+  ok(w.undo());
+  equal(w.readNodeHeader(standalone).tags.length, 0);
+  equal(w.readOutline(standalone).rows.length, 0);
+
+  // Inside a journal day node: ancestor-day-date optional field also auto-initializes to the day's ISO date.
+  const dayNode = w.execute(findOrCreateJournalPart, "2026-12-28", "day");
+  const inDay = named(w, "Daily item", dayNode);
+  ok(w.execute(addTag, [inDay], childTag));
+  const inDayRows = w.readOutline(inDay).rows;
+  deepStrictEqual(
+    inDayRows.map((row) => row.definition),
+    [templateDate.field, optAncestorDate.field, optCurrentDate.field],
+  );
+  const journalDayRun = w.readOutline(inDayRows[1]!.node).rows[0]!.name.find((run) => run.date !== undefined);
+  equal(journalDayRun?.date, "2026-12-28");
+});
+
+test("outline rows carry originTag matching reference Gje across Default content, Optional fields container, and tagged instances", (t) => {
+  const w = open(t);
+  const parentTag = w.execute(createSupertag, "Parent");
+  const childTag = w.execute(createSupertag, "Children1");
+  const otherTag = w.execute(createSupertag, "Other");
+  w.execute(addTag, [childTag], parentTag);
+
+  const parentNote = named(w, "ParentNote", parentTag);
+  const parentField = w.execute(createFieldTuple, parentTag, "ParentField");
+  const parentOpt = w.execute(createOptionalField, parentTag, "Option1");
+  const childNote = named(w, "ChildNote", childTag);
+  const otherField = w.execute(createFieldTuple, otherTag, "OtherField");
+  ok(parentOpt);
+
+  // In Children1's Default content: inherited rows attribute to Parent, own rows attribute to Children1.
+  const childTemplateRows = w.readOutline(childTag).rows;
+  deepStrictEqual(
+    childTemplateRows.map((row) => ({
+      id: row.definition ?? row.node,
+      originTag: row.originTag?.node,
+    })),
+    [
+      { id: childTemplateRows[0]!.node, originTag: parentTag },
+      { id: parentField.field, originTag: parentTag },
+      { id: childNote, originTag: childTag },
+    ],
+  );
+  equal(w.readNodeHeader(parentNote).name[0]?.text, "ParentNote");
+
+  // Inside Parent's Optional fields container: rows stay neutral (originTag undefined), matching reference.
+  const optContainer = w.readSupertagOptionalFieldsContainer(parentTag);
+  ok(optContainer !== undefined);
+  equal(w.readOutline(optContainer).rows[0]?.originTag, undefined);
+
+  // On an instance tagged with [Children1, Other]: inherited + optional fields from Children1 attribute to
+  // Children1, and fields from Other attribute to Other.
+  const instance = named(w, "Instance");
+  w.execute(addTag, [instance], childTag);
+  w.execute(addTag, [instance], otherTag);
+  const insertedOpt = w.execute(insertOptionalField, instance, parentOpt.field);
+  ok(insertedOpt);
+
+  const instanceRows = w.readOutline(instance).rows;
+  const optRow = instanceRows.find((row) => row.node === insertedOpt);
+  const parentFieldRow = instanceRows.find((row) => row.definition === parentField.field);
+  const otherFieldRow = instanceRows.find((row) => row.definition === otherField.field);
+  equal(optRow?.originTag?.node, childTag);
+  equal(parentFieldRow?.originTag?.node, childTag);
+  equal(otherFieldRow?.originTag?.node, otherTag);
 });

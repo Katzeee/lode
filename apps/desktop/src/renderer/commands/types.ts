@@ -77,6 +77,8 @@ export type RegistryCommandId =
   | "tag.publishToSchema"
   | "tag.createSupertag"
   | "tag.toggleConfigure"
+  | "journal.createDefaultTag"
+  | "journal.removeDefaultTag"
   | "reference.copy"
   | "reference.paste"
   | "reference.promote"

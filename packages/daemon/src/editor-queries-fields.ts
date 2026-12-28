@@ -192,17 +192,14 @@ export function evaluateSupertagConfigureQuery(
             .map((row) => row.node as NodeId);
     fieldOptionItemsByField[id] = effectiveOptions.map((node) => buildPickerNodeData(workspace, node));
   }
-  const optionalFields = workspace.readSupertagOptionalFields(query.node);
-  const inheritedOptionalFields = optionalFields
-    .filter((entry) => entry.inherited)
-    .map((entry) => ({
-      field: entry.field,
-      sourceTag: entry.sourceTag,
-      fieldName: plainText(workspace.readNodeHeader(entry.field).name).trim(),
-      sourceTagName: plainText(workspace.readNodeHeader(entry.sourceTag).name).trim(),
-      dataType: workspace.readFieldConfig(entry.field).dataType,
-    }));
+  const optionalFields = workspace.readOwnSupertagOptionalFields(query.node);
   const optionalFieldsContainer = workspace.readSupertagOptionalFieldsContainer(query.node);
+  const optionalContainerRows =
+    optionalFieldsContainer !== undefined ? workspace.readOutline(optionalFieldsContainer).rows : [];
+  const optionalFieldsContainerHasRows = optionalContainerRows.length > 0;
+  const hasNonTupleOptionalChildren = optionalContainerRows.some(
+    (row) => row.kind !== "tuple" && plainText(row.name).trim() !== "",
+  );
   const homepage = workspace.readSupertagHomepage(query.node);
   const homepageContainer = workspace.readSupertagHomepageContainer(query.node);
   const fieldHeaders: Record<string, NodeHeader> = {};
@@ -220,13 +217,14 @@ export function evaluateSupertagConfigureQuery(
     discoverableFieldItems,
     fieldOptionItemsByField,
     optionalFields,
-    inheritedOptionalFields,
     ...(optionalFieldsContainer !== undefined
       ? {
           optionalFieldsContainer,
           optionalFieldsContainerKey: workspace.readStableId(optionalFieldsContainer),
         }
       : {}),
+    optionalFieldsContainerHasRows,
+    hasNonTupleOptionalChildren,
     ...(homepage !== undefined ? { homepage } : {}),
     ...(homepageContainer !== undefined
       ? {

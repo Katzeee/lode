@@ -41,30 +41,34 @@ export function supertagHueByName(name: string): Hue | undefined {
     : SUPERTAG_HUES[hashKey(normalized) % SUPERTAG_HUES.length];
 }
 
-export function resolveRowBulletHues(
-  node: NodeAddress,
-  header: Pick<NodeHeader, "isSupertag" | "name" | "tags">,
-): readonly Hue[] {
+type RowHueInput = Pick<NodeHeader, "isSupertag" | "name" | "tags"> &
+  Readonly<{ originTag?: Readonly<{ node: NodeAddress; name: NodeHeader["name"] }> }>;
+
+export function resolveRowBulletHues(node: NodeAddress, header: RowHueInput): readonly Hue[] {
   if (header.isSupertag) {
     const hue = supertagHue(node, plainText(header.name));
     return hue === undefined ? [] : [hue];
   }
-  const hues: Hue[] = [];
-  for (const tag of header.tags) {
-    const hue = supertagHue(tag.node, plainText(tag.name));
-    if (hue !== undefined) {
-      hues.push(hue);
-      if (hues.length === 4) {
-        break;
+  if (header.tags.length > 0) {
+    const hues: Hue[] = [];
+    for (const tag of header.tags) {
+      const hue = supertagHue(tag.node, plainText(tag.name));
+      if (hue !== undefined) {
+        hues.push(hue);
+        if (hues.length === 4) {
+          break;
+        }
       }
     }
+    return hues;
   }
-  return hues;
+  if (header.originTag !== undefined) {
+    const hue = supertagHue(header.originTag.node, plainText(header.originTag.name));
+    return hue === undefined ? [] : [hue];
+  }
+  return [];
 }
 
-export function resolveRowBulletHue(
-  node: NodeAddress,
-  header: Pick<NodeHeader, "isSupertag" | "name" | "tags">,
-): Hue | undefined {
+export function resolveRowBulletHue(node: NodeAddress, header: RowHueInput): Hue | undefined {
   return resolveRowBulletHues(node, header)[0];
 }

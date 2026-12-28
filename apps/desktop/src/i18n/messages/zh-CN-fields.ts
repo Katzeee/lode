@@ -42,6 +42,7 @@ export const zhCNFieldAndSearchMessages: FieldAndSearchMessages = {
   "field.searchSupertagsPlaceholder": "筛选 Supertag…",
   "configure.newField": "新建字段",
   "configure.insertExistingField": "插入已有字段",
+  "configure.optionalNonTupleWarning": "此区域仅用于可选字段，其他类型的节点不会出现在可用字段中。",
   "field.sourceSupertag": "来源 Supertag",
   "field.sourceSupertagNone": "未指定",
   "field.minValue": "最小值",

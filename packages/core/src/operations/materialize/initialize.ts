@@ -1,27 +1,32 @@
-// Purpose: Initializes an instance after a tag is added: materializes each projected field whose first template value is not empty, one at a time, then sets the entity flag when due.
+// Purpose: Initializes an instance after a tag is added: materializes template defaults and auto-initialized template/optional fields, then sets entity and syncs done state.
 
 import { syncDoneState } from "../../done/sync.ts";
 import type { Graph } from "../../graph/graph.ts";
+import { listedNodes } from "../../graph/occurrences.ts";
+import { isInTrash, isPresent, tupleDefinitionRead } from "../../graph/presence.ts";
 import { isSystemNode } from "../../graph/system-nodes.ts";
+import { isTupleType } from "../../graph/tuples.ts";
 import type { NodeId } from "../../store/node-id.ts";
 import { entity } from "../../store/facts.ts";
 import { isSupertag } from "../../tags/roles.ts";
 import { templates } from "../../tags/templates.ts";
-import { addressKey, isProjected, type Projected } from "../../projection/address.ts";
+import { addressKey, isProjected, storedNode, type Projected } from "../../projection/address.ts";
 import { isEmptyByValueAt } from "../../projection/emptiness.ts";
 import { mergedList } from "../../projection/merged.ts";
-import { childrenOf, isTupleAt } from "../../projection/readers.ts";
+import { readSupertagOptionalFields } from "../../projection/optional-fields.ts";
+import { childrenOf, definitionAt, isTupleAt } from "../../projection/readers.ts";
+import { applyFieldAutoInit, resolveFieldAutoInitDate } from "../fields.ts";
+import { materializeOptionalField } from "../optional-fields.ts";
 import type { Writer } from "../writer.ts";
 import { materialize } from "./materialize.ts";
 
 /**
- * Runs after the tag, in the same command, on the state the addition left, so the templates are read
- * in the order the tag was actually written. Every entry of the initialization reader that is a
- * projected tuple whose first value is not empty by value is materialized with its values, each on
- * the state the previous one left. A field the instance already has is filled by its own tuple, never
- * projected, so it is never refilled, even when empty. Then the instance gets the entity flag when it
- * is due. Formulas, checkbox defaults, initialization expressions, optional fields and done-state sync
- * are outside 0.1.
+ * Runs after a tag is added, in the same command, on the state the addition left:
+ * 1. Materializes each projected template field whose first template value is not empty by value.
+ * 2. Materializes and evaluates any projected template field whose definition declares `autoInit`.
+ * 3. Materializes and evaluates any inherited/own optional field whose definition declares
+ *    `autoInit` and is not yet present on the instance (matching reference `runInitialisations`).
+ * 4. Sets the entity flag when due and syncs done state.
  *
  * Intentional difference from the reference system (defect correction): when `instance` is itself a
  * supertag, initialization is skipped uniformly. In the reference system, extending a supertag via
@@ -32,11 +37,12 @@ import { materialize } from "./materialize.ts";
  * inherited fields projected on the child supertag (where `showsAsEmptyField` already returns false)
  * until the user explicitly edits a field on the child supertag to override it.
  */
-export function initialize(writer: Writer, instance: NodeId): void {
+export function initialize(writer: Writer, instance: NodeId, todayIso?: string): void {
   if (isSupertag(writer.graph, instance)) {
     return;
   }
   initializeFields(writer, instance);
+  initializeAutoInitFields(writer, instance, todayIso);
   if (entityFlagDue(writer.graph, instance)) {
     writer.touch(instance);
     entity.write(writer.graph.store, instance, writer.command);
@@ -71,6 +77,63 @@ function initializeFields(writer: Writer, instance: NodeId): void {
     }
     done.add(addressKey(field));
     materialize(writer, field);
+  }
+}
+
+function initializeAutoInitFields(writer: Writer, instance: NodeId, todayIso?: string): void {
+  const done = new Set<string>();
+  for (;;) {
+    const { graph } = writer;
+    const target = mergedList(graph, instance, { kind: "initialization", materializeDefaults: true })
+      .map((entry) => entry.node)
+      .find((node): node is Projected => {
+        if (!isProjected(node) || done.has(addressKey(node)) || !isTupleAt(graph, node)) {
+          return false;
+        }
+        const def = definitionAt(graph, node);
+        return def !== undefined && resolveFieldAutoInitDate(graph, instance, storedNode(def), todayIso) !== undefined;
+      });
+    if (target === undefined) {
+      break;
+    }
+    done.add(addressKey(target));
+    const def = definitionAt(graph, target);
+    const materialized = materialize(writer, target);
+    if (def !== undefined && materialized !== undefined) {
+      applyFieldAutoInit(writer, materialized, storedNode(def), todayIso);
+    }
+  }
+
+  // Matches reference `runInitialisations`: optional fields with an auto-init rule are materialized
+  // on tagging when not already present via own or template tuples.
+  const presentFields = new Set<NodeId>();
+  for (const child of listedNodes(writer.graph, instance)) {
+    if (!isPresent(writer.graph, child) || isInTrash(writer.graph, child) || !isTupleType(writer.graph, child)) {
+      continue;
+    }
+    const def = tupleDefinitionRead(writer.graph, child);
+    if (def !== undefined) {
+      presentFields.add(def);
+    }
+  }
+  for (const entry of mergedList(writer.graph, instance, { kind: "initialization", materializeDefaults: true })) {
+    if (!isTupleAt(writer.graph, entry.node)) {
+      continue;
+    }
+    const def = definitionAt(writer.graph, entry.node);
+    if (def !== undefined) {
+      presentFields.add(storedNode(def));
+    }
+  }
+  for (const optional of readSupertagOptionalFields(writer.graph, instance)) {
+    if (presentFields.has(optional.field)) {
+      continue;
+    }
+    if (resolveFieldAutoInitDate(writer.graph, instance, optional.field, todayIso) === undefined) {
+      continue;
+    }
+    presentFields.add(optional.field);
+    materializeOptionalField(writer, instance, optional, todayIso);
   }
 }
 

@@ -1,7 +1,9 @@
 // Purpose: Declares supertag application, removal, conversion, publishing, Schema creation, and Configure panel commands.
 
-import { addressKey, sameAddress, type NodeAddress, type NodeId } from "@lode/core/client";
-import { Hash, Plus, SlidersHorizontal, Tag, Upload, X } from "lucide-react";
+import { addressKey, sameAddress, type JournalGranularity, type NodeAddress, type NodeId } from "@lode/core/client";
+import { CalendarPlus, CalendarX2, Hash, Plus, SlidersHorizontal, Tag, Upload, X } from "lucide-react";
+import type { MessageKey } from "../../i18n/types.ts";
+import { todayIsoDate } from "../journal-format.ts";
 import { plainText } from "../workspace-helpers.ts";
 import {
   singleOutlineRow,
@@ -45,6 +47,26 @@ function removableTags(
     }
   }
   return [...seen.values()].map((entry) => ({ ...entry, hosts }));
+}
+
+const CREATE_JOURNAL_TAG_LABEL: Readonly<Record<JournalGranularity, MessageKey>> = {
+  day: "journal.createDefaultDayTag",
+  week: "journal.createDefaultWeekTag",
+  month: "journal.createDefaultMonthTag",
+  year: "journal.createDefaultYearTag",
+};
+
+const REMOVE_JOURNAL_TAG_LABEL: Readonly<Record<JournalGranularity, MessageKey>> = {
+  day: "journal.removeDefaultDayTag",
+  week: "journal.removeDefaultWeekTag",
+  month: "journal.removeDefaultMonthTag",
+  year: "journal.removeDefaultYearTag",
+};
+
+function targetJournalGranularity(ctx: CommandContext): JournalGranularity | undefined {
+  return ctx.target.nodes?.editable !== true || singleTargetNode(ctx) === undefined
+    ? undefined
+    : (singleOutlineRow(ctx)?.rowState.journalDate?.granularity ?? ctx.meta?.targetJournalDate?.granularity);
 }
 
 export const TAG_COMMANDS: readonly CommandDefinition[] = [
@@ -165,5 +187,35 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     when: (ctx) => ctx.view?.onToggleConfigure !== undefined,
     disabled: (ctx) => ctx.closing,
     run: (ctx) => ctx.view?.onToggleConfigure?.(),
+  },
+  {
+    id: "journal.createDefaultTag",
+    group: "tags",
+    placements: ["row-menu", "header-menu", "command-line"],
+    icon: CalendarPlus,
+    label: (ctx) => CREATE_JOURNAL_TAG_LABEL[targetJournalGranularity(ctx) ?? "day"],
+    when: (ctx) => targetJournalGranularity(ctx) !== undefined && ctx.meta?.hasJournalDefaultTag === false,
+    disabled: (ctx) => ctx.closing,
+    run: (ctx) => {
+      const node = singleTargetNode(ctx);
+      if (node !== undefined) {
+        void ctx.replica.dispatch({ kind: "createDefaultJournalTag", node, todayIso: todayIsoDate() });
+      }
+    },
+  },
+  {
+    id: "journal.removeDefaultTag",
+    group: "tags",
+    placements: ["row-menu", "header-menu", "command-line"],
+    icon: CalendarX2,
+    label: (ctx) => REMOVE_JOURNAL_TAG_LABEL[targetJournalGranularity(ctx) ?? "day"],
+    when: (ctx) => targetJournalGranularity(ctx) !== undefined && ctx.meta?.hasJournalDefaultTag === true,
+    disabled: (ctx) => ctx.closing,
+    run: (ctx) => {
+      const node = singleTargetNode(ctx);
+      if (node !== undefined) {
+        void ctx.replica.dispatch({ kind: "removeDefaultJournalTag", node });
+      }
+    },
   },
 ];

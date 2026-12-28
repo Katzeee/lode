@@ -4,14 +4,20 @@ import { ownClearDoneStateMapping, ownDoneStateMapping } from "../done/reads.ts"
 import type { DoneMappingRule } from "../done/types.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
+import type { OptionalFieldEntry } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent, tupleDefinitionRead } from "../graph/presence.ts";
 import { referrers } from "../graph/referrers.ts";
 import { isTupleType } from "../graph/tuples.ts";
+import { isProjected } from "../projection/address.ts";
+import { project } from "../projection/proxy.ts";
 import { optionalFieldsId } from "../store/derived-id.ts";
-import type { NodeId } from "../store/node-id.ts";
+import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { allPersonalViewsRead, sharedViewRead, tableFieldDefaultsRead } from "../views/reads.ts";
 import type { NodeViewConfig } from "../views/view.ts";
 import { ensureDerivedContainer } from "./derived.ts";
+import { applyFieldAutoInit } from "./fields.ts";
+import { Copier } from "./materialize/copier.ts";
+import { moveChildTo } from "./owner.ts";
 import type { Writer } from "./writer.ts";
 
 /** Ensures the supertag definition has its derived, unlisted optional-fields container. */
@@ -27,6 +33,40 @@ export function fieldZoneIndex(writer: Writer, host: NodeId): number {
   const children = listedNodes(writer.graph, host);
   const firstNonTuple = children.findIndex((child) => !isTupleType(writer.graph, child));
   return firstNonTuple === -1 ? children.length : firstNonTuple;
+}
+
+/**
+ * Materializes an optional field tuple onto `host` in its field zone, copying any defaults,
+ * ensuring at least one value slot, and applying any configured `autoInit` rule.
+ */
+export function materializeOptionalField(
+  writer: Writer,
+  host: NodeId,
+  entry: OptionalFieldEntry,
+  todayIso?: string,
+): NodeId | undefined {
+  const { graph } = writer;
+  const projected = project(graph, { instance: host, root: entry.tuple, mode: "template" }, entry.tuple);
+  if (!isProjected(projected)) {
+    return undefined;
+  }
+  const position = fieldZoneIndex(writer, host);
+  const copier = new Copier(writer);
+  copier.copyRoot(projected, host);
+  const copy = copier.resolve(projected);
+  if (isProjected(copy)) {
+    return undefined;
+  }
+  const listed = listedNodes(graph, host);
+  const currentIndex = listed.indexOf(copy);
+  if (currentIndex >= 0 && currentIndex !== position) {
+    moveChildTo(writer, copy, host, host, position);
+  }
+  if (listedNodes(graph, copy).length === 0) {
+    writer.create([{ id: newNodeId(), parent: copy, listed: true }]);
+  }
+  applyFieldAutoInit(writer, copy, entry.field, todayIso);
+  return copy;
 }
 
 function mappingReferencesField(graph: Graph, rules: readonly DoneMappingRule[] | undefined, field: NodeId): boolean {
