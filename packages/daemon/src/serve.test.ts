@@ -160,21 +160,24 @@ test("one profile hosts isolated workspaces and recovers both workspaces and the
     const date = "2026-12-05";
     const seed = (await editorCmd(conn, b.id, { kind: "create", parent: openB.system.home }, "s-b")).data;
     ok(seed !== undefined);
-    const defaultTag = (
-      await editorCmd(conn, b.id, { kind: "createAndApplyTag", nodes: [seed.node], name: "Daily" }, "s-b")
+    const defaultWeekTag = (
+      await editorCmd(conn, b.id, { kind: "createAndApplyTag", nodes: [seed.node], name: "Weekly" }, "s-b")
     ).data;
-    ok(defaultTag !== undefined);
+    ok(defaultWeekTag !== undefined);
     const journal = (await editorCmd(conn, b.id, { kind: "findOrCreateJournalPart", date }, "s-b")).data;
+    const weekJournal = (
+      await editorCmd(conn, b.id, { kind: "findOrCreateJournalPart", date, granularity: "week" }, "s-b")
+    ).data;
     strictEqual(
       (
         await editorCmd(
           conn,
           b.id,
-          { kind: "createDefaultJournalTag", node: journal, todayIso: date, tag: defaultTag },
+          { kind: "createDefaultJournalTag", node: weekJournal, todayIso: date, tag: defaultWeekTag },
           "s-b",
         )
       ).data,
-      defaultTag,
+      defaultWeekTag,
     );
     const target = { workspace: b.id, node: journal };
     await editorCmd(conn, a.id, { kind: "pin", reference: target }, "s-a");
@@ -195,11 +198,21 @@ test("one profile hosts isolated workspaces and recovers both workspaces and the
       deepStrictEqual(reopenB.readNavigation("pinned"), []);
       strictEqual(reopenB.findJournalPart(date), journal);
       deepStrictEqual(reopenB.readJournalDate(journal), { date, granularity: "day" });
-      deepStrictEqual(reopenB.readJournalDefaultTags("day"), [defaultTag]);
-      deepStrictEqual(reopenA.readJournalDefaultTags("day"), []);
+      // Every newly created user workspace bootstraps #day as its default day tag; week stays isolated per workspace.
+      const dayDefaultsA = reopenA.readJournalDefaultTags("day");
+      const dayDefaultsB = reopenB.readJournalDefaultTags("day");
+      strictEqual(dayDefaultsA.length, 1);
+      strictEqual(dayDefaultsB.length, 1);
+      strictEqual(reopenA.readNodeHeader(dayDefaultsA[0]!).name[0]?.text, "day");
+      deepStrictEqual(reopenB.readJournalDefaultTags("week"), [defaultWeekTag]);
+      deepStrictEqual(reopenA.readJournalDefaultTags("week"), []);
       deepStrictEqual(
         reopenB.readNodeHeader(journal).tags.map(({ node }) => node),
-        [defaultTag],
+        dayDefaultsB,
+      );
+      deepStrictEqual(
+        reopenB.readNodeHeader(weekJournal).tags.map(({ node }) => node),
+        [defaultWeekTag],
       );
       strictEqual(reopenA.findJournalPart(date), undefined);
     } finally {

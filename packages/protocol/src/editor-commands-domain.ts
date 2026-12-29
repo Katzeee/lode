@@ -145,8 +145,11 @@ export type EditorDomainCommandSpecs = {
   addWorkspaceArea: OperationSpec<boolean, { workspace: DocId }>;
   removeWorkspaceArea: OperationSpec<boolean, { workspace: DocId }>;
   reorderNavigation: OperationSpec<boolean, { list: NavigationList; reference: NodeReference; position: number }>;
-  findOrCreateJournalPart: OperationSpec<NodeId, { date: string; granularity?: JournalGranularity }>;
-  findOrCreateAdjacentJournalPart: OperationSpec<NodeId | undefined, { address: NodeAddress; offset: -1 | 1 }>;
+  findOrCreateJournalPart: OperationSpec<NodeId, { date: string; granularity?: JournalGranularity; todayIso?: string }>;
+  findOrCreateAdjacentJournalPart: OperationSpec<
+    NodeId | undefined,
+    { address: NodeAddress; offset: -1 | 1; todayIso?: string }
+  >;
   createDefaultJournalTag: OperationSpec<NodeId | undefined, { node: NodeAddress; todayIso?: string; tag?: NodeId }>;
   removeDefaultJournalTag: OperationSpec<boolean, { node: NodeAddress }>;
 };

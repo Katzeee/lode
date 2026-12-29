@@ -661,6 +661,25 @@ test("journal default tag commands appear on journal period nodes, toggle create
     await flush();
     strictEqual(replica.readJournalDefaultTags("day").length, 0);
     strictEqual(replica.readNodeHeader(dayNode).tags.length, 0);
+
+    // Command Line exposes Go to today / this week / this month / this year and forwards granularity.
+    const opened: (string | undefined)[] = [];
+    const navCtx = makeContext(replica, editor, {
+      ui: {
+        ...makeContext(replica, editor).ui,
+        openToday: (granularity) => {
+          opened.push(granularity);
+        },
+      },
+    });
+    const lineItems = resolveCommandLineItems(navCtx, "");
+    for (const id of ["nav.today", "nav.thisWeek", "nav.thisMonth", "nav.thisYear"] as const) {
+      const cmd = lineItems.find((item) => item.id === id);
+      ok(cmd !== undefined, `Expected Command Line item ${id}`);
+      cmd.run();
+    }
+    deepStrictEqual(opened, ["day", "week", "month", "year"]);
+    ok(resolveCommandLineItems(navCtx, "本月").some((item) => item.id === "nav.thisMonth"));
   } finally {
     close();
   }

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { localIsoDate, type DocId } from "@lode/core/client";
+import { localIsoDate, type DocId, type JournalGranularity } from "@lode/core/client";
 import { electronDragRegion } from "@cairn/host-electron";
 import { AppShell, Box, CairnTheme, Text, ToastProvider } from "@cairn/ui";
 import "@cairn/ui/styles.css";
@@ -145,9 +145,10 @@ function DesktopShell() {
   );
 
   const openToday = useCallback(
-    (target?: EditorWorkspace) => {
+    (target?: EditorWorkspace, granularity: JournalGranularity = "day") => {
       const ws = target ?? view?.workspace ?? root;
-      void ws?.dispatch({ kind: "findOrCreateJournalPart", date: localIsoDate() }).then((node) => {
+      const todayIso = localIsoDate();
+      void ws?.dispatch({ kind: "findOrCreateJournalPart", date: todayIso, granularity, todayIso }).then((node) => {
         if (node !== undefined) {
           selectNode(ws, node);
         }
@@ -256,7 +257,7 @@ function DesktopShell() {
                     onExportSnapshot={() => void exportEmergencySnapshot()}
                     onOpenConfigure={(node) => selectNode(view.workspace, node, "configure")}
                     onOpenNode={(node) => selectNode(view.workspace, node)}
-                    onOpenToday={() => openToday(view.workspace)}
+                    onOpenToday={(granularity) => openToday(view.workspace, granularity)}
                     onRetrySync={() => sessions.retryAll()}
                     onZoomOut={nav.zoomOutOrBack}
                     replica={view.workspace}

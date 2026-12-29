@@ -1,6 +1,7 @@
 // Purpose: Composes the editor's workspace commands, history, notifications, and replica lifecycle.
 
 import type { ImportStatus, UndoManager } from "loro-crdt";
+import { createSupertag } from "../commands/tags.ts";
 import { Notifications, type ChangeListener, type TrackedRead } from "../events/notifications.ts";
 import type { Graph } from "../graph/graph.ts";
 import type { SystemNodes } from "../graph/system-nodes.ts";
@@ -14,6 +15,7 @@ import { Store } from "../store/store.ts";
 import { newUndoManager } from "../store/undo.ts";
 import { withCommandScope, type Command } from "./command-scope.ts";
 import { genesis, readGenesis } from "./genesis.ts";
+import { addJournalDefaultTag } from "./journal-defaults.ts";
 import type { Outline } from "./outline.ts";
 import { reserveLocalPeer, type PeerLeaseAuthority } from "./peers.ts";
 import { WorkspaceReads } from "./reads.ts";
@@ -70,6 +72,25 @@ export class Workspace extends WorkspaceReads {
       return new Workspace(store, peer, authority);
     } catch (error) {
       store.close();
+      throw error;
+    }
+  }
+
+  /**
+   * Creates a standard user workspace initialized with the starter `#day` supertag bound as the
+   * default day journal tag (matching the reference system's starter personal workspace). Runs
+   * under automation origin so device Undo starts empty, while `Workspace.create` stays blank.
+   */
+  static createDefault(peer: bigint, options: WorkspaceCreation = {}): Workspace {
+    const workspace = Workspace.create(peer, options);
+    try {
+      workspace.#history.command((writer) => {
+        const dayTag = createSupertag(writer, "day");
+        addJournalDefaultTag(writer, "day", dayTag);
+      }, "automation");
+      return workspace;
+    } catch (error) {
+      workspace.close();
       throw error;
     }
   }

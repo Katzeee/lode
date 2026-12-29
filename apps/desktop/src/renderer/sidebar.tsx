@@ -1,7 +1,7 @@
 // Purpose: Renders the workspace sidebar with primary entries, collapsible Pinned and Workspaces trees, and Trash entry over thin EditorWorkspace subscriptions.
 
 import { memo } from "react";
-import { sameAddress, type DocId, type NodeAddress } from "@lode/core/client";
+import { sameAddress, type DocId, type JournalGranularity, type NodeAddress } from "@lode/core/client";
 import type { EditorSidebarWorkspaceData } from "@lode/protocol";
 import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
 import { Calendar, Ellipsis, FolderOpen, Hash, Library, Plus, Search, Trash2 } from "lucide-react";
@@ -10,6 +10,7 @@ import { useI18n } from "../i18n/react.tsx";
 import type { PinFor } from "./commands/pin.ts";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { formatShortcut } from "./keybindings.ts";
+import { renderJournalPeriodMenuItems } from "./outline-strips.tsx";
 import { SIDEBAR_WORKSPACE_QUERY, SidebarAreaRow, SidebarPinnedRow } from "./sidebar-rows.tsx";
 import { SidebarFocusProvider } from "./sidebar-tree.tsx";
 import { useEditorQuery } from "./use-editor-query.ts";
@@ -28,7 +29,7 @@ type SidebarProps = Readonly<{
   onChooseWorkspace: (action: WorkspaceAction) => void;
   onRemoveWorkspace: (workspace: DocId) => void;
   onOpenSearch: () => void;
-  onOpenToday: (workspace?: EditorWorkspace) => void;
+  onOpenToday: (workspace?: EditorWorkspace, granularity?: JournalGranularity) => void;
   onSelectNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
 }>;
 
@@ -127,7 +128,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
             {t("nav.search")}
           </AppShell.NavAction>
           <AppShell.NavAction
-            contextMenu={space === undefined ? undefined : shortcutMenu(t("journal.goToToday"), Calendar, openToday)}
+            contextMenu={
+              space === undefined
+                ? undefined
+                : renderJournalPeriodMenuItems((granularity) => onOpenToday(undefined, granularity), t, closing)
+            }
             disabled={space === undefined}
             icon={Calendar}
             onClick={openToday}

@@ -1,6 +1,6 @@
 // Purpose: Declares the capability-driven CommandTarget contract, command registry types, placements, and node/row selectors.
 
-import type { EffectiveNodeView, NodeAddress, NodeId } from "@lode/core/client";
+import type { EffectiveNodeView, JournalGranularity, NodeAddress, NodeId } from "@lode/core/client";
 import type { EditorCommandTargetMetaData, EditorParentHideMeta } from "@lode/protocol";
 import type { IconGlyph } from "@cairn/ui";
 import type { MessageKey, Translator } from "../../i18n/types.ts";
@@ -27,6 +27,9 @@ export type RegistryCommandId =
   | "nav.togglePin"
   | "nav.search"
   | "nav.today"
+  | "nav.thisWeek"
+  | "nav.thisMonth"
+  | "nav.thisYear"
   | "nav.openSupertags"
   | "nav.openTrash"
   | "nav.back"
@@ -244,7 +247,7 @@ export type CommandUiActions = Readonly<{
   openNode: (node: NodeAddress) => void;
   openConfigure: (node: NodeAddress) => void;
   openDebugInspector: (node: NodeAddress) => void;
-  openToday: () => void;
+  openToday: (granularity?: JournalGranularity) => void;
   openSearch: () => void;
   openCommandLine: (explicitTarget?: CommandTarget, explicitView?: CommandViewContext) => void;
   goBack: () => void;

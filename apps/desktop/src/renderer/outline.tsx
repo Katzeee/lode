@@ -2,7 +2,7 @@
 
 import "./register-node-views.ts";
 import { useMemo, useSyncExternalStore } from "react";
-import { addressKey, sameAddress, type NodeAddress } from "@lode/core/client";
+import { addressKey, sameAddress, type JournalGranularity, type NodeAddress } from "@lode/core/client";
 import { Box, Page, toast } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
@@ -39,7 +39,7 @@ type OutlinePageProps = Readonly<{
   onZoomOut: () => void;
   onOpenNode: (node: NodeAddress) => void;
   onOpenConfigure: (node: NodeAddress) => void;
-  onOpenToday: () => void;
+  onOpenToday: (granularity?: JournalGranularity) => void;
   onRetrySync: () => void;
   onExportSnapshot: () => void;
 }>;

@@ -70,7 +70,7 @@ export class Authority {
       this.#assertOwnership();
       this.store = new WorkspaceStore(
         directory,
-        create && (() => Workspace.create(authorityPeer, { name: create.name })),
+        create && (() => Workspace.createDefault(authorityPeer, { name: create.name })),
       );
     } catch (error) {
       replica?.close();

@@ -147,10 +147,10 @@ export const viewsCommandHandlers = defineCommandHandlers({
     return true;
   },
   findOrCreateJournalPart(_workspace, command, exec) {
-    return exec(findOrCreateJournalPart, command.date, command.granularity);
+    return exec(findOrCreateJournalPart, command.date, command.granularity, command.todayIso);
   },
   findOrCreateAdjacentJournalPart(_workspace, command, exec) {
-    return exec(findOrCreateAdjacentJournalPart, command.address, command.offset);
+    return exec(findOrCreateAdjacentJournalPart, command.address, command.offset, command.todayIso);
   },
   createDefaultJournalTag(_workspace, command, exec) {
     return exec(

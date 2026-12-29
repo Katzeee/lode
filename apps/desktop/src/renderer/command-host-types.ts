@@ -1,7 +1,7 @@
 // Purpose: Declares the desktop CommandHostApi, FocusScope region/surface payload, target resolution, and region cycling helpers.
 
 import type { ReactNode } from "react";
-import type { DocId, NodeAddress, NodeId } from "@lode/core/client";
+import type { DocId, JournalGranularity, NodeAddress, NodeId } from "@lode/core/client";
 import type { FocusScope, FocusScopeRegistry, KeyContext, KeyEventLike } from "@cairn/input";
 import type { VimRegionDirection } from "@cairn/input/vim";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
@@ -99,7 +99,7 @@ export type ShellCallbacks = Readonly<{
   onGoForward: () => void;
   onOpenNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
   onOpenConfigure: (workspace: EditorWorkspace, node: NodeAddress) => void;
-  onOpenToday: (workspace?: EditorWorkspace) => void;
+  onOpenToday: (workspace?: EditorWorkspace, granularity?: JournalGranularity) => void;
   onOpenSearch: () => void;
 }>;
 
@@ -255,7 +255,7 @@ export function createScopedCommandUi(
     openNode: (node) => withReplica((r) => handlers.getEnv().onOpenNode(r, node)),
     openConfigure: (node) => withReplica((r) => handlers.getEnv().onOpenConfigure(r, node)),
     openDebugInspector: (node) => withReplica((r) => handlers.openDebugInspector(r, node)),
-    openToday: () => handlers.getEnv().onOpenToday(resolveReplica()),
+    openToday: (granularity) => handlers.getEnv().onOpenToday(resolveReplica(), granularity),
     openSearch: () => handlers.getEnv().onOpenSearch(),
     openCommandLine: (target, view) => handlers.openCommandLine(target, resolveReplica(), view),
     goBack: () => handlers.getEnv().onGoBack(),

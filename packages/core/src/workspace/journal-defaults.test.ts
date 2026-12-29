@@ -15,6 +15,7 @@ import { isProjected } from "../projection/address.ts";
 import { send, sync } from "../store/replicas.test-support.ts";
 import { tagBadgesAt } from "../projection/tag-reads.ts";
 import { findJournalPart, findOrCreateJournalPart } from "./journal.ts";
+import { findOrCreateJournalPart as findOrCreateJournalPartCmd } from "./editor-commands.ts";
 import {
   addJournalDefaultTag,
   createDefaultJournalTag,
@@ -23,6 +24,7 @@ import {
   removeJournalDefaultTag,
 } from "./journal-defaults.ts";
 import { readOutline } from "./outline.ts";
+import { Workspace } from "./workspace.ts";
 
 test("a new journal period applies every configured tag before initializing, in one undo step", () => {
   const [r] = workspace([{ name: "F", parent: "schema" }], [1n]);
@@ -160,5 +162,29 @@ test("createDefaultJournalTag propagates explicit todayIso when creating and ini
   strictEqual(
     readOutline(r!, loggedRow.node).rows[0]?.name.find((runItem) => runItem.date !== undefined)?.date,
     "2030-05-02",
+  );
+});
+
+test("Workspace.createDefault seeds only #day as default day tag outside Undo, while Workspace.create stays blank", (t) => {
+  const blank = Workspace.create(1n, { name: "Blank" });
+  t.after(() => blank.close());
+  deepStrictEqual(blank.readPublishedSupertags(), []);
+  deepStrictEqual(blank.readJournalDefaultTags("day"), []);
+
+  const starter = Workspace.createDefault(2n, { name: "Starter" });
+  t.after(() => starter.close());
+  strictEqual(starter.canUndo(), false);
+  const dayTags = starter.readJournalDefaultTags("day");
+  strictEqual(dayTags.length, 1);
+  strictEqual(starter.readNodeHeader(dayTags[0]!).name[0]?.text, "day");
+  strictEqual(starter.readNodeHeader(dayTags[0]!).isSupertag, true);
+  deepStrictEqual(starter.readJournalDefaultTags("week"), []);
+  deepStrictEqual(starter.readJournalDefaultTags("month"), []);
+  deepStrictEqual(starter.readJournalDefaultTags("year"), []);
+
+  const today = starter.execute(findOrCreateJournalPartCmd, "2026-12-29", "day");
+  deepStrictEqual(
+    starter.readNodeHeader(today).tags.map((entry) => entry.node),
+    dayTags,
   );
 });

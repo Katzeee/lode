@@ -42,9 +42,10 @@ export function findOrCreateAdjacentJournalPart(
   writer: Writer,
   address: NodeAddress,
   offset: number,
+  todayIso?: string,
 ): NodeId | undefined {
   const target = adjacentJournalDate(writer.graph, address, offset);
-  return target === undefined ? undefined : findOrCreateJournalPart(writer, target.date, target.granularity);
+  return target === undefined ? undefined : findOrCreateJournalPart(writer, target.date, target.granularity, todayIso);
 }
 
 export function findJournalPart(

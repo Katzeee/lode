@@ -158,6 +158,9 @@ export type FieldAndSearchMessages = Readonly<{
   "mention.resolving": string;
   "mention.unavailable": string;
   "mention.create": (name: string) => string;
+  "journal.goToThisWeek": string;
+  "journal.goToThisMonth": string;
+  "journal.goToThisYear": string;
   "nav.focusSidebar": string;
   "nav.focusMain": string;
   "nav.focusNextRegion": string;
