@@ -2,6 +2,7 @@
 
 import type { MessageCatalog } from "../types.ts";
 import { enFieldAndSearchMessages } from "./en-fields.ts";
+import { enJournalMessages } from "./en-journal.ts";
 
 export const enMessages: MessageCatalog = {
   strings: {
@@ -107,14 +108,6 @@ export const enMessages: MessageCatalog = {
     "schema.create": "Create",
     "schema.cancel": "Cancel",
     "schema.noAvailableTags": "No other published supertags",
-    "journal.createDefaultDayTag": "Create default day tag",
-    "journal.createDefaultWeekTag": "Create default week tag",
-    "journal.createDefaultMonthTag": "Create default month tag",
-    "journal.createDefaultYearTag": "Create default year tag",
-    "journal.removeDefaultDayTag": "Remove default day tag",
-    "journal.removeDefaultWeekTag": "Remove default week tag",
-    "journal.removeDefaultMonthTag": "Remove default month tag",
-    "journal.removeDefaultYearTag": "Remove default year tag",
     "reference.copy": "Copy reference",
     "reference.copiedToast": "Reference copied",
     "reference.paste": "Paste reference",
@@ -129,18 +122,6 @@ export const enMessages: MessageCatalog = {
     "reference.aliasSave": "Save",
     "reference.unlinkMention": (caption) => `Unlink "${caption}"`,
     "reference.openMention": (caption) => `Open "${caption}"`,
-    "journal.today": "Today",
-    "journal.goToToday": "Go to Today",
-    "journal.previousDay": "Previous day",
-    "journal.nextDay": "Next day",
-    "journal.previousWeek": "Previous week",
-    "journal.nextWeek": "Next week",
-    "journal.previousMonth": "Previous month",
-    "journal.nextMonth": "Next month",
-    "journal.previousYear": "Previous year",
-    "journal.nextYear": "Next year",
-    "journal.weekLabel": (week, year) => `Week ${week}, ${year}`,
-    "journal.weekShort": (week) => `Week ${week}`,
     "view.modeLabel": "View as",
     "view.options": "View options",
     "view.viewAs": "View as",
@@ -271,6 +252,7 @@ export const enMessages: MessageCatalog = {
     "commandLine.groupView": "View",
     "commandLine.groupDanger": "Delete & restore",
     ...enFieldAndSearchMessages,
+    ...enJournalMessages,
   },
   cairn: {
     skipToContent: "Skip to content",

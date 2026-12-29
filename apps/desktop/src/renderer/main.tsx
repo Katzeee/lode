@@ -14,6 +14,7 @@ import { CommandHostProvider } from "./command-host-context.tsx";
 import { createPinFor } from "./commands/pin.ts";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { exportWorkspaceEmergencySnapshot } from "./emergency-snapshot.ts";
+import { openJournalPart } from "./journal-format.ts";
 import { OutlinePage } from "./outline.tsx";
 import {
   CloseTimeoutDialog,
@@ -144,15 +145,13 @@ function DesktopShell() {
     [],
   );
 
-  const openToday = useCallback(
+  const openJournalPeriod = useCallback(
     (target?: EditorWorkspace, granularity: JournalGranularity = "day") => {
       const ws = target ?? view?.workspace ?? root;
-      const todayIso = localIsoDate();
-      void ws?.dispatch({ kind: "findOrCreateJournalPart", date: todayIso, granularity, todayIso }).then((node) => {
-        if (node !== undefined) {
-          selectNode(ws, node);
-        }
-      });
+      if (ws !== undefined) {
+        const todayIso = localIsoDate();
+        openJournalPart(ws, { date: todayIso, granularity, todayIso }, (node) => selectNode(ws, node));
+      }
     },
     [root, selectNode, view?.workspace],
   );
@@ -215,9 +214,9 @@ function DesktopShell() {
             onGoBack={nav.zoomOutOrBack}
             onGoForward={nav.goForward}
             onOpenConfigure={(workspace, node) => selectNode(workspace, node, "configure")}
+            onOpenJournalPeriod={openJournalPeriod}
             onOpenNode={selectNode}
             onOpenSearch={toggleSearch}
-            onOpenToday={openToday}
             pinFor={pinFor}
             recentNodesFor={nav.recentNodesFor}
             sessions={sessions}
@@ -238,8 +237,8 @@ function DesktopShell() {
                 choosing={choosing}
                 closing={closing}
                 onChooseWorkspace={handleChooseWorkspace}
+                onOpenJournalPeriod={openJournalPeriod}
                 onOpenSearch={openSearch}
-                onOpenToday={openToday}
                 onRemoveWorkspace={handleRemoveWorkspace}
                 onSelectNode={selectNode}
                 pinFor={pinFor}
@@ -257,7 +256,6 @@ function DesktopShell() {
                     onExportSnapshot={() => void exportEmergencySnapshot()}
                     onOpenConfigure={(node) => selectNode(view.workspace, node, "configure")}
                     onOpenNode={(node) => selectNode(view.workspace, node)}
-                    onOpenToday={(granularity) => openToday(view.workspace, granularity)}
                     onRetrySync={() => sessions.retryAll()}
                     onZoomOut={nav.zoomOutOrBack}
                     replica={view.workspace}

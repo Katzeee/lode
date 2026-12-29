@@ -2,6 +2,7 @@
 
 import type { NodeAddress, OutlineNameRun } from "@lode/core/client";
 import type { EditorWorkspace } from "./editor-workspace.ts";
+import { openJournalPart } from "./journal-format.ts";
 
 export type InlineMentionItem = Readonly<{
   offset: number;
@@ -70,10 +71,6 @@ export function openInlineDate(
   const raw = inlineDateItems(runs).find((entry) => entry.offset === offset)?.date;
   const dayIso = raw === undefined ? undefined : inlineDateDayIso(raw);
   if (dayIso !== undefined) {
-    void replica.dispatch({ kind: "findOrCreateJournalPart", date: dayIso, granularity: "day" }).then((node) => {
-      if (node !== undefined) {
-        onOpenNode(node);
-      }
-    });
+    openJournalPart(replica, { date: dayIso, granularity: "day" }, onOpenNode);
   }
 }

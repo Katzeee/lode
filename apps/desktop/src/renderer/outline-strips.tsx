@@ -1,11 +1,13 @@
 // Purpose: Renders page-level chrome helpers (breadcrumbs, sync/trash banners, and journal date navigation strip) purely from EditorPageSnapshotData.
 
 import type { ReactNode } from "react";
-import { localIsoDate, type JournalDate, type JournalGranularity, type NodeAddress } from "@lode/core/client";
+import { localIsoDate, type JournalDate, type NodeAddress } from "@lode/core/client";
 import { Button, ContextMenu, Flex, Icon, IconButton, Tooltip } from "@cairn/ui";
 import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
-import type { MessageKey, Translator } from "../i18n/types.ts";
+import { useCommandHost } from "./command-host-context.tsx";
+import { CommandMenuItems } from "./commands/command-menu.tsx";
+import { GLOBAL_COMMAND_TARGET } from "./commands/types.ts";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { journalNavigationLabels } from "./journal-format.ts";
 import { SyncRecoveryBanner, TrashRootBanner, TrashedItemBanner } from "./recovery-views.tsx";
@@ -54,45 +56,17 @@ export function buildPageBanner(
   );
 }
 
-const JOURNAL_PERIOD_ITEMS: readonly Readonly<{ granularity: JournalGranularity; label: MessageKey }>[] = [
-  { granularity: "day", label: "journal.goToToday" },
-  { granularity: "week", label: "journal.goToThisWeek" },
-  { granularity: "month", label: "journal.goToThisMonth" },
-  { granularity: "year", label: "journal.goToThisYear" },
-];
-
-/** Renders the shared Today / This week / This month / This year context menu items (matching reference `DateNavigator`). */
-export function renderJournalPeriodMenuItems(
-  onOpenPeriod: (granularity: JournalGranularity) => void,
-  t: Translator,
-  disabled = false,
-): ReactNode {
-  return JOURNAL_PERIOD_ITEMS.map((item) => (
-    <ContextMenu.Item disabled={disabled} key={item.granularity} onSelect={() => onOpenPeriod(item.granularity)}>
-      <Icon glyph={Calendar} size="sm" />
-      {t(item.label)}
-    </ContextMenu.Item>
-  ));
-}
-
 type JournalNavigatorProps = Readonly<{
   replica: EditorWorkspace;
   root: NodeAddress;
   journalDate: JournalDate | undefined;
   closing: boolean;
   onOpenNode: (node: NodeAddress) => void;
-  onOpenToday: (granularity?: JournalGranularity) => void;
 }>;
 
-export function JournalNavigator({
-  replica,
-  root,
-  journalDate,
-  closing,
-  onOpenNode,
-  onOpenToday,
-}: JournalNavigatorProps) {
+export function JournalNavigator({ replica, root, journalDate, closing, onOpenNode }: JournalNavigatorProps) {
   const { t } = useI18n();
+  const commandHost = useCommandHost();
   if (journalDate === undefined) {
     return null;
   }
@@ -106,6 +80,7 @@ export function JournalNavigator({
         }
       });
   };
+  const getTodayMenuContext = () => commandHost.buildContext(GLOBAL_COMMAND_TARGET, replica);
 
   return (
     <Flex align="center" gap="1">
@@ -135,14 +110,21 @@ export function JournalNavigator({
         <ContextMenu.Trigger>
           <Flex>
             <Tooltip content={t("journal.goToToday")}>
-              <Button disabled={closing} onClick={() => onOpenToday("day")} size="sm" variant="secondary">
+              <Button
+                disabled={closing}
+                onClick={() => getTodayMenuContext().ui.openJournalPeriod("day")}
+                size="sm"
+                variant="secondary"
+              >
                 <Icon glyph={Calendar} size="sm" />
                 {t("journal.today")}
               </Button>
             </Tooltip>
           </Flex>
         </ContextMenu.Trigger>
-        <ContextMenu.Content>{renderJournalPeriodMenuItems(onOpenToday, t, closing)}</ContextMenu.Content>
+        <ContextMenu.Content>
+          <CommandMenuItems getContext={getTodayMenuContext} placement="journal-menu" />
+        </ContextMenu.Content>
       </ContextMenu.Root>
     </Flex>
   );

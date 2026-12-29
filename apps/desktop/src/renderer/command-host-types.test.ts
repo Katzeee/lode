@@ -52,7 +52,7 @@ describe("createScopedCommandUi cross-workspace isolation", () => {
         onGoForward: () => {},
         onOpenNode: (workspace, node) => openedNodes.push({ workspace, node }),
         onOpenConfigure: (workspace, node) => openedConfigures.push({ workspace, node }),
-        onOpenToday: (workspace) => openedTodays.push(workspace),
+        onOpenJournalPeriod: (workspace) => openedTodays.push(workspace),
         onOpenSearch: () => {},
         toolbar: {
           subscribe: () => () => {},

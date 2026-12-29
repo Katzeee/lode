@@ -132,7 +132,7 @@ function createContext(
           openNode: (node) => opened.push(node),
           openConfigure: () => {},
           openDebugInspector: () => {},
-          openToday: () => {},
+          openJournalPeriod: () => {},
           openSearch: () => {},
           openCommandLine: () => {},
           goBack: () => {

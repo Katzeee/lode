@@ -7,10 +7,12 @@ import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, 
 import { Calendar, Ellipsis, FolderOpen, Hash, Library, Plus, Search, Trash2 } from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
+import { useCommandHost } from "./command-host-context.tsx";
+import { CommandMenuItems } from "./commands/command-menu.tsx";
 import type { PinFor } from "./commands/pin.ts";
+import { GLOBAL_COMMAND_TARGET } from "./commands/types.ts";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { formatShortcut } from "./keybindings.ts";
-import { renderJournalPeriodMenuItems } from "./outline-strips.tsx";
 import { SIDEBAR_WORKSPACE_QUERY, SidebarAreaRow, SidebarPinnedRow } from "./sidebar-rows.tsx";
 import { SidebarFocusProvider } from "./sidebar-tree.tsx";
 import { useEditorQuery } from "./use-editor-query.ts";
@@ -29,7 +31,7 @@ type SidebarProps = Readonly<{
   onChooseWorkspace: (action: WorkspaceAction) => void;
   onRemoveWorkspace: (workspace: DocId) => void;
   onOpenSearch: () => void;
-  onOpenToday: (workspace?: EditorWorkspace, granularity?: JournalGranularity) => void;
+  onOpenJournalPeriod: (workspace?: EditorWorkspace, granularity?: JournalGranularity) => void;
   onSelectNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
 }>;
 
@@ -53,10 +55,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   onChooseWorkspace,
   onRemoveWorkspace,
   onOpenSearch,
-  onOpenToday,
+  onOpenJournalPeriod,
   onSelectNode,
 }: SidebarProps) {
   const { t } = useI18n();
+  const commandHost = useCommandHost();
   const sidebarScope = useSidebarScope();
   const root = space?.root;
   const targetWorkspace = activeWorkspace ?? root;
@@ -68,7 +71,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const pinnedRefs = rootSidebar?.pinned ?? [];
   const areaRefs = rootSidebar?.sidebarAreas ?? [];
 
-  const openToday = () => onOpenToday();
+  const openToday = () => onOpenJournalPeriod();
   const openLibrary = () => {
     if (targetWorkspace !== undefined) {
       onSelectNode(targetWorkspace, targetWorkspace.system.library);
@@ -129,9 +132,12 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
           </AppShell.NavAction>
           <AppShell.NavAction
             contextMenu={
-              space === undefined
-                ? undefined
-                : renderJournalPeriodMenuItems((granularity) => onOpenToday(undefined, granularity), t, closing)
+              targetWorkspace === undefined ? undefined : (
+                <CommandMenuItems
+                  getContext={() => commandHost.buildContext(GLOBAL_COMMAND_TARGET, targetWorkspace)}
+                  placement="journal-menu"
+                />
+              )
             }
             disabled={space === undefined}
             icon={Calendar}
@@ -185,7 +191,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                   activeNode={activeWorkspace === targetWs ? activeNode : undefined}
                   closing={closing}
                   key={`${reference.workspace}:${reference.node}`}
-                  onOpenToday={() => onOpenToday(targetWs)}
+                  onOpenToday={() => onOpenJournalPeriod(targetWs)}
                   onSelectNode={(node) => onSelectNode(targetWs, node)}
                   pinFor={pinFor}
                   reference={reference}
@@ -208,7 +214,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
                 closing={closing}
                 isRoot={root !== undefined && reference.workspace === root.id}
                 key={reference.workspace}
-                onOpenToday={() => onOpenToday(targetWs)}
+                onOpenToday={() => onOpenJournalPeriod(targetWs)}
                 onRemoveWorkspace={() => onRemoveWorkspace(reference.workspace)}
                 onSelectNode={(node) => onSelectNode(targetWs, node)}
                 pinFor={pinFor}

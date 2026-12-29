@@ -89,7 +89,7 @@ function makeContext(
       openNode: () => {},
       openConfigure: () => {},
       openDebugInspector: () => {},
-      openToday: () => {},
+      openJournalPeriod: () => {},
       openSearch: () => {},
       openCommandLine: () => {},
       goBack: () => {},
@@ -662,12 +662,12 @@ test("journal default tag commands appear on journal period nodes, toggle create
     strictEqual(replica.readJournalDefaultTags("day").length, 0);
     strictEqual(replica.readNodeHeader(dayNode).tags.length, 0);
 
-    // Command Line exposes Go to today / this week / this month / this year and forwards granularity.
+    // Command Line and journal-menu share one owner for Today / This week / This month / This year.
     const opened: (string | undefined)[] = [];
     const navCtx = makeContext(replica, editor, {
       ui: {
         ...makeContext(replica, editor).ui,
-        openToday: (granularity) => {
+        openJournalPeriod: (granularity) => {
           opened.push(granularity);
         },
       },
@@ -680,6 +680,13 @@ test("journal default tag commands appear on journal period nodes, toggle create
     }
     deepStrictEqual(opened, ["day", "week", "month", "year"]);
     ok(resolveCommandLineItems(navCtx, "本月").some((item) => item.id === "nav.thisMonth"));
+
+    const journalMenu = resolveMenuGroups("journal-menu", navCtx).flat();
+    deepStrictEqual(
+      journalMenu.map((item) => item.id),
+      ["nav.today", "nav.thisWeek", "nav.thisMonth", "nav.thisYear"],
+    );
+    ok(journalMenu[0]?.kind === "item" && journalMenu[0].shortcut !== undefined);
   } finally {
     close();
   }

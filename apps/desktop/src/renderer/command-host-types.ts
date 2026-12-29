@@ -99,7 +99,7 @@ export type ShellCallbacks = Readonly<{
   onGoForward: () => void;
   onOpenNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
   onOpenConfigure: (workspace: EditorWorkspace, node: NodeAddress) => void;
-  onOpenToday: (workspace?: EditorWorkspace, granularity?: JournalGranularity) => void;
+  onOpenJournalPeriod: (workspace?: EditorWorkspace, granularity?: JournalGranularity) => void;
   onOpenSearch: () => void;
 }>;
 
@@ -255,7 +255,7 @@ export function createScopedCommandUi(
     openNode: (node) => withReplica((r) => handlers.getEnv().onOpenNode(r, node)),
     openConfigure: (node) => withReplica((r) => handlers.getEnv().onOpenConfigure(r, node)),
     openDebugInspector: (node) => withReplica((r) => handlers.openDebugInspector(r, node)),
-    openToday: (granularity) => handlers.getEnv().onOpenToday(resolveReplica(), granularity),
+    openJournalPeriod: (granularity) => handlers.getEnv().onOpenJournalPeriod(resolveReplica(), granularity),
     openSearch: () => handlers.getEnv().onOpenSearch(),
     openCommandLine: (target, view) => handlers.openCommandLine(target, resolveReplica(), view),
     goBack: () => handlers.getEnv().onGoBack(),

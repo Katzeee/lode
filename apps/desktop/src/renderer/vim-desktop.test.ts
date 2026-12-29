@@ -285,7 +285,7 @@ test("Vim mode defaults to off with zero key interception and toggles cleanly vi
         openNode: () => undefined,
         openConfigure: () => undefined,
         openDebugInspector: () => undefined,
-        openToday: () => undefined,
+        openJournalPeriod: () => undefined,
         openSearch: () => undefined,
         openCommandLine: () => undefined,
         goBack: () => undefined,

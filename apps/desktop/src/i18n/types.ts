@@ -2,11 +2,13 @@
 
 import type { CairnMessages } from "@cairn/ui";
 import type { FieldAndSearchMessages } from "./field-search-types.ts";
+import type { JournalMessages } from "./journal-types.ts";
 
 export type Locale = "zh-CN" | "en";
 
 export type MessageCatalog = Readonly<{
   strings: FieldAndSearchMessages &
+    JournalMessages &
     Readonly<{
       "app.name": string;
       "window.title": (workspaceName: string) => string;
@@ -106,14 +108,6 @@ export type MessageCatalog = Readonly<{
       "schema.create": string;
       "schema.cancel": string;
       "schema.noAvailableTags": string;
-      "journal.createDefaultDayTag": string;
-      "journal.createDefaultWeekTag": string;
-      "journal.createDefaultMonthTag": string;
-      "journal.createDefaultYearTag": string;
-      "journal.removeDefaultDayTag": string;
-      "journal.removeDefaultWeekTag": string;
-      "journal.removeDefaultMonthTag": string;
-      "journal.removeDefaultYearTag": string;
       "reference.copy": string;
       "reference.copiedToast": string;
       "reference.paste": string;
@@ -128,18 +122,6 @@ export type MessageCatalog = Readonly<{
       "reference.aliasSave": string;
       "reference.unlinkMention": (caption: string) => string;
       "reference.openMention": (caption: string) => string;
-      "journal.today": string;
-      "journal.goToToday": string;
-      "journal.previousDay": string;
-      "journal.nextDay": string;
-      "journal.previousWeek": string;
-      "journal.nextWeek": string;
-      "journal.previousMonth": string;
-      "journal.nextMonth": string;
-      "journal.previousYear": string;
-      "journal.nextYear": string;
-      "journal.weekLabel": (week: number, year: number) => string;
-      "journal.weekShort": (week: number) => string;
       "view.modeLabel": string;
       "view.options": string;
       "view.viewAs": string;

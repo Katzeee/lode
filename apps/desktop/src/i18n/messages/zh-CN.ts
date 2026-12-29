@@ -2,6 +2,7 @@
 
 import type { MessageCatalog } from "../types.ts";
 import { zhCNFieldAndSearchMessages } from "./zh-CN-fields.ts";
+import { zhCNJournalMessages } from "./zh-CN-journal.ts";
 
 export const zhCNMessages: MessageCatalog = {
   strings: {
@@ -105,14 +106,6 @@ export const zhCNMessages: MessageCatalog = {
     "schema.create": "创建",
     "schema.cancel": "取消",
     "schema.noAvailableTags": "没有其他已发布的 Supertag",
-    "journal.createDefaultDayTag": "创建默认日期标签",
-    "journal.createDefaultWeekTag": "创建默认周标签",
-    "journal.createDefaultMonthTag": "创建默认月标签",
-    "journal.createDefaultYearTag": "创建默认年标签",
-    "journal.removeDefaultDayTag": "移除默认日期标签",
-    "journal.removeDefaultWeekTag": "移除默认周标签",
-    "journal.removeDefaultMonthTag": "移除默认月标签",
-    "journal.removeDefaultYearTag": "移除默认年标签",
     "reference.copy": "复制节点引用",
     "reference.copiedToast": "已复制节点引用",
     "reference.paste": "粘贴引用",
@@ -127,18 +120,6 @@ export const zhCNMessages: MessageCatalog = {
     "reference.aliasSave": "保存",
     "reference.unlinkMention": (caption) => `取消链接「${caption}」`,
     "reference.openMention": (caption) => `打开「${caption}」`,
-    "journal.today": "今天",
-    "journal.goToToday": "回到今天",
-    "journal.previousDay": "上一天",
-    "journal.nextDay": "下一天",
-    "journal.previousWeek": "上一周",
-    "journal.nextWeek": "下一周",
-    "journal.previousMonth": "上个月",
-    "journal.nextMonth": "下个月",
-    "journal.previousYear": "上一年",
-    "journal.nextYear": "下一年",
-    "journal.weekLabel": (week, year) => `${year}年 第 ${week} 周`,
-    "journal.weekShort": (week) => `第 ${week} 周`,
     "view.modeLabel": "视图模式",
     "view.options": "视图选项",
     "view.viewAs": "显示为",
@@ -267,6 +248,7 @@ export const zhCNMessages: MessageCatalog = {
     "commandLine.groupView": "视图",
     "commandLine.groupDanger": "删除与恢复",
     ...zhCNFieldAndSearchMessages,
+    ...zhCNJournalMessages,
   },
   cairn: {
     skipToContent: "跳至正文",

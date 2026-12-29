@@ -144,7 +144,7 @@ function makeContext(
       openNode: () => {},
       openConfigure: () => {},
       openDebugInspector: () => {},
-      openToday: () => {},
+      openJournalPeriod: () => {},
       openSearch: () => {},
       openCommandLine: () => {},
       goBack: () => {},

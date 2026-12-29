@@ -17,7 +17,8 @@ import type { PinFor } from "./pin.ts";
 export type CommandGroup =
   "navigation" | "selection" | "outline" | "done" | "fields" | "tags" | "reference" | "view" | "danger" | "debug";
 
-export type CommandPlacement = "command-line" | "row-menu" | "header-menu" | "sidebar-menu" | "homepage-tab-menu";
+export type CommandPlacement =
+  "command-line" | "row-menu" | "header-menu" | "sidebar-menu" | "homepage-tab-menu" | "journal-menu";
 
 export type RegistryCommandId =
   | "command.openLine"
@@ -247,7 +248,7 @@ export type CommandUiActions = Readonly<{
   openNode: (node: NodeAddress) => void;
   openConfigure: (node: NodeAddress) => void;
   openDebugInspector: (node: NodeAddress) => void;
-  openToday: (granularity?: JournalGranularity) => void;
+  openJournalPeriod: (granularity?: JournalGranularity) => void;
   openSearch: () => void;
   openCommandLine: (explicitTarget?: CommandTarget, explicitView?: CommandViewContext) => void;
   goBack: () => void;

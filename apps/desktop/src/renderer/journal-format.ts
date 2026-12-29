@@ -3,6 +3,7 @@
 import {
   isCustomJournalName,
   isoWeek,
+  localIsoDate,
   parseJournalDate,
   sameAddress,
   type JournalDate,
@@ -12,6 +13,7 @@ import {
   type SystemNodes,
 } from "@lode/core/client";
 import type { Locale, Translator } from "../i18n/types.ts";
+import type { EditorWorkspace } from "./editor-workspace.ts";
 import { plainText } from "./workspace-helpers.ts";
 
 export function formatJournalDate(
@@ -90,4 +92,20 @@ export function journalNavigationLabels(
     case "year":
       return { previous: t("journal.previousYear"), next: t("journal.nextYear") };
   }
+}
+
+/** Dispatches `findOrCreateJournalPart` with the local clock and opens the resolved journal node. */
+export function openJournalPart(
+  replica: EditorWorkspace,
+  options: Readonly<{ date: string; granularity?: JournalGranularity; todayIso?: string }>,
+  onOpenNode: (node: NodeAddress) => void,
+): void {
+  const todayIso = options.todayIso ?? localIsoDate();
+  void replica
+    .dispatch({ kind: "findOrCreateJournalPart", date: options.date, granularity: options.granularity, todayIso })
+    .then((node) => {
+      if (node !== undefined) {
+        onOpenNode(node);
+      }
+    });
 }
