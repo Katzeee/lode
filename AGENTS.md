@@ -4,33 +4,41 @@
 
 - Lode has no production data or released compatibility surface yet; update data formats, APIs,
   and callers directly in place, rebuild dev workspaces rather than migrating old state, and keep
-  compatibility shims and legacy fallback paths out of the codebase.
+  compatibility shims and legacy fallback paths out of the codebase. When expanding a feature that
+  currently rests on an earlier shortcut or hidden container, reshape that structure into the
+  target domain model rather than extending the shortcut.
 - Trace production consumers and walk a representative future change before adding or deleting an
   abstraction. Delete speculative machinery with no consumer; keep explicit seams, exhaustive
   dispatch, and atomic state boundaries that keep future operations local.
 
 ## Reference alignment
 
-Before designing or implementing any feature—domain model, command, persistence, or UI—trace the
-complete flow across all relevant reference modules (including lazy-loaded or secondary ones) so
-nothing in your design rests on guesswork. Match its observable serial behaviour; give
-concurrent-only states explicit Lode policies; replace its mechanisms with CRDT-native ones whenever
-observable results match. Classify each requirement with evidence before reproducing it:
+Before designing or implementing any feature—domain model, command, persistence, or UI—trace both
+the graph structure and the UI rendering path across all relevant reference modules (including
+lazy-loaded or secondary ones) so nothing rests on guesswork. Match its observable serial
+behaviour; give concurrent-only states explicit Lode policies; replace internal storage mechanisms
+with CRDT-native ones whenever observable results match. Classify each requirement with evidence
+before reproducing it:
 
 - **Observable (A)**: what one user's sequential operations show in the UI or an export, backed by
-  a serial path (export, UI path, or source call path); otherwise unclassified until checked. Fix a
-  **defect** (observable behaviour working against the user, e.g. a silent write or irreversible
-  change) with the evidently intended result.
-- **Mechanism (B)**: how the reference system produces a result. Copy a mechanism only for an
-  observable effect it alone produces; if that effect is edge-only, record a deviation instead.
+  a serial path (export, UI path, or source call path); otherwise unclassified until checked. Any
+  workspace surface the user navigates, searches, references, or edits as a node, field, or
+  outline in the reference system is **Observable (A)** domain structure—model it as real graph
+  nodes rendered through Lode's node/view/field surfaces, reserving typed facts and hidden
+  containers for non-navigable internal metadata. Fix a **defect** (observable behaviour working
+  against the user, e.g. a silent write or irreversible change) with the evidently intended result.
+- **Mechanism (B)**: internal wiring the reference system uses to produce a result (such as
+  metanode wrappers or private storage indices). Copy a mechanism only for an observable effect it
+  alone produces; if that effect is edge-only, record a deviation instead.
 - **Concurrent (C)**: states only concurrent replicas reach. Lode sets the policy, reducing to the
   reference result on serial histories.
 
 Check review findings against this classification before fixing. Every intentional difference
 (defect fix or recorded deviation) carries an implementation comment naming it as intentional,
-stating the reference result, and giving Lode's reason, plus a test named the same way. If any
-layer surfaces a domain-model mismatch with the reference system's observable behaviour, stop and
-report it so the domain model is fixed at the root.
+stating the reference result, and giving Lode's reason, plus a test named the same way. If a
+workspace feature starts requiring a parallel non-node route, custom focus/Undo host, bespoke
+query DTO, or CRUD commands outside the outline, treat it as a domain-model mismatch—stop, verify
+against the reference node/view structure, and fix the domain model at the root.
 
 ## Workspace boundaries
 
