@@ -4,7 +4,7 @@ import { nameString, writableName } from "../graph/content.ts";
 import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
 import { canNavigateTo, isInsideSettings } from "../graph/navigation.ts";
-import { activeTimezoneValueNode, lists } from "../graph/occurrences.ts";
+import { activeTimezoneValueNode } from "../graph/occurrences.ts";
 import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
@@ -14,12 +14,12 @@ import {
   sameTimezoneSetting,
   type WorkspaceTimezoneSetting,
 } from "../journal/date.ts";
-import { moveChildTo, setOwner } from "../operations/owner.ts";
+import { unbindOccurrence } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { timezoneValue } from "../store/facts.ts";
-import { addUniqueListing, deleteListings, listingEntriesView, readUniqueListing } from "../store/listings.ts";
+import { addUniqueListing, listingEntriesView, readUniqueListing } from "../store/listings.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { isFieldDefinition, isSupertag } from "../tags/roles.ts";
 
@@ -145,18 +145,7 @@ export function addMoveTarget(writer: Writer, target: NodeAddress): boolean {
 export function removeMoveTarget(writer: Writer, target: NodeAddress): boolean {
   const { graph } = writer;
   const resolved = resolveAddress(graph, target);
-  if (isProjected(resolved)) {
-    return false;
-  }
-  const section = graph.system.settingsMoveTargets;
-  if (!listingEntriesView(graph.store, section).includes(resolved)) {
-    return false;
-  }
-  if (ownerOf(graph, resolved) === section) {
-    const { library } = graph.system;
-    return lists(graph, library, resolved)
-      ? setOwner(writer, resolved, library) && deleteListings(graph.store, section, resolved)
-      : moveChildTo(writer, resolved, section, library);
-  }
-  return deleteListings(graph.store, section, resolved);
+  return isProjected(resolved)
+    ? false
+    : unbindOccurrence(writer, graph.system.settingsMoveTargets, resolved, graph.system.library);
 }

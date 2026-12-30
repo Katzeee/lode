@@ -45,12 +45,7 @@ export function isLockedSettingsNode(graph: Graph, id: NodeId): boolean {
 /** Settings containers whose child listings and ownership stay locked to system commands. */
 function isLockedSettingsContainer(graph: Graph, id: NodeId): boolean {
   const { system } = graph;
-  return (
-    id === system.settings ||
-    id === system.settingsDateTime ||
-    id === system.settingsTimezoneTuple ||
-    isTimezoneValueNode(graph, id)
-  );
+  return id === system.settings || id === system.settingsTimezoneTuple || isTimezoneValueNode(graph, id);
 }
 
 /** True when `id` is Calendar itself, a journal period node, or Calendar's derived `Months` folder. */
@@ -142,9 +137,9 @@ export function canRemoveChild(graph: Graph, parent: End, node: End): boolean {
 /**
  * Nothing is listed under a system node, removed from one, nor reordered there: the reference system
  * keeps the system nodes in a read-only file of their own, so no workspace write reaches their listings.
- * The Settings root, Date/Time settings, the Time Zone tuple, and its value nodes also stay locked to
- * `setWorkspaceTimezone` (matching the reference system's locked timezone tuple and value), while
- * `settingsMoveTargets` and `settingsJournaling` remain ordinary editable outline containers.
+ * The Settings root, the Time Zone tuple, and its value nodes also stay locked to `setWorkspaceTimezone`
+ * (matching the reference system's locked Settings root and timezone tuple/value), while the three
+ * settings sections remain ordinary editable outline containers.
  */
 export function canList(graph: Graph, parent: End): boolean {
   const { system } = graph;

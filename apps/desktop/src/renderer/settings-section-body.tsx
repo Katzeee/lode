@@ -154,7 +154,7 @@ export function SettingsSectionBody({
           {resolvedDescription}
         </Text>
       )}
-      <NodeView forceViewType="outline" node={section} nodePath={sectionPath} showPlaceholder={false} title={title} />
+      <NodeView forceViewType="outline" node={section} nodePath={sectionPath} title={title} />
       {isJournaling && missingPeriods.length > 0 && (
         <Flex>
           <DropdownMenu.Root>

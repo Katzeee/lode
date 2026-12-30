@@ -91,12 +91,12 @@ export function ensureFieldTuple(
   const { graph } = writer;
   const resolvedHost = resolveAddress(graph, hostAddress);
   if ("id" in field) {
-    if (!isValidBecomeTupleField(graph, field)) {
-      return undefined;
-    }
     const existing = fieldTuplesOn(graph, resolvedHost, field.id)[0];
     if (existing !== undefined) {
-      return existing;
+      return canList(graph, endOf(existing)) ? existing : undefined;
+    }
+    if (!isValidBecomeTupleField(graph, field)) {
+      return undefined;
     }
     if (findInsertableOptionalField(graph, resolvedHost, field.id) !== undefined) {
       return insertOptionalField(writer, resolvedHost, field.id);

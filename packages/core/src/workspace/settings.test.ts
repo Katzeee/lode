@@ -23,6 +23,7 @@ import {
   moveAndLeaveReference,
   moveOccurrencesTo,
   pasteOutlineRows,
+  removeDefaultJournalTag,
   removeJournalDefaultTag,
   removeMoveTarget,
   setAlias,
@@ -457,7 +458,8 @@ test("workspace Settings is a real navigable node tree with Journaling tuples, D
 
   // Settings > Date/Time settings holds the fixed Time Zone tuple whose value node mirrors workspace timezone.
   const dateTimeOutline = ws.readOutline(ws.system.settingsDateTime);
-  strictEqual(dateTimeOutline.offersChildInput, false);
+  strictEqual(dateTimeOutline.offersChildInput, true);
+  strictEqual(ws.readOutline(ws.system.settingsTimezoneTuple).offersChildInput, false);
   strictEqual(dateTimeOutline.rows.length, 1);
   strictEqual(dateTimeOutline.rows[0]?.node, ws.system.settingsTimezoneTuple);
   strictEqual(dateTimeOutline.rows[0]?.definition, ws.system.timezoneField);
@@ -680,6 +682,37 @@ test("Settings Move targets and Journaling perform tolerant reads over ordinary 
   ok(ws.execute(deleteOccurrence, { parent: ws.system.settingsMoveTargets, node: inbox }));
   strictEqual(
     ws.readOutline(ws.system.settingsMoveTargets).rows.some((r) => r.node === inbox),
+    false,
+  );
+
+  // Moving a supertag original physically into Day tuple binds it and unbinding relocates it back to Schema intact.
+  const ownedTag = ws.execute(createSupertag, "WeeklyReview");
+  const ownedTagChild = ws.execute(createWithText, ownedTag, [{ insert: "Checklist" }])!;
+  ok(ws.execute(move, { parent: ws.system.schema, node: ownedTag }, dayTuple));
+  ok(ws.readJournalDefaultTags("day").includes(ownedTag));
+  strictEqual(ws.isJournalDefaultTagBound("day", ownedTag), true);
+  ok(ws.execute(removeJournalDefaultTag, "day", ownedTag));
+  strictEqual(ws.readJournalDefaultTags("day").includes(ownedTag), false);
+  deepStrictEqual(ws.readAncestors(ownedTag), [ws.system.schema]);
+  deepStrictEqual(ws.readAncestors(ownedTagChild), [ownedTag, ws.system.schema]);
+  const nextDay = ws.execute(findOrCreateJournalPart, "2026-07-02", "day", "2026-07-02");
+  strictEqual(
+    ws.readNodeHeader(nextDay).tags.some((t) => t.node === ownedTag),
+    false,
+  );
+  // Single Undo puts the owned supertag back inside Day tuple.
+  ok(ws.undo()); // undo findOrCreateJournalPart
+  ok(ws.undo()); // undo removeJournalDefaultTag
+  ok(ws.readJournalDefaultTags("day").includes(ownedTag));
+  // Calendar's removeDefaultJournalTag also cleanly unbinds owned supertags and relocates them to Schema.
+  const dayForCal = ws.execute(findOrCreateJournalPart, "2026-07-03", "day", "2026-07-03");
+  ok(ws.readNodeHeader(dayForCal).tags.some((t) => t.node === ownedTag));
+  ok(ws.execute(removeDefaultJournalTag, dayForCal));
+  deepStrictEqual(ws.readJournalDefaultTags("day"), []);
+  deepStrictEqual(ws.readAncestors(ownedTag), [ws.system.schema]);
+  const dayAfterCal = ws.execute(findOrCreateJournalPart, "2026-07-04", "day", "2026-07-04");
+  strictEqual(
+    ws.readNodeHeader(dayAfterCal).tags.some((t) => t.node === ownedTag),
     false,
   );
 });

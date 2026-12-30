@@ -12,12 +12,13 @@ import { isTupleType } from "../graph/tuples.ts";
 import { JOURNAL_GRANULARITIES, type JournalGranularity } from "../journal/date.ts";
 import { unlistFrom } from "../operations/listing.ts";
 import { initialize } from "../operations/materialize/initialize.ts";
+import { unbindOccurrence } from "../operations/owner.ts";
 import { addTemplate, removeTemplate } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { allocatedGenerations, generation } from "../store/derived-id.ts";
-import { addUniqueListing, deleteListings, listingEntriesView, readUniqueListing } from "../store/listings.ts";
+import { addUniqueListing, listingEntriesView, readUniqueListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
@@ -92,13 +93,14 @@ export function readAllJournalDefaultTags(graph: Graph): Readonly<Record<Journal
   return Object.fromEntries(entries) as Record<JournalGranularity, readonly NodeId[]>;
 }
 
-function isRemovableTagBinding(graph: Graph, tuple: NodeId, tag: NodeId): boolean {
-  return ownerOf(graph, tag) !== tuple && (isSupertag(graph, tag) || !isPresent(graph, tag));
+function isJournalTagBinding(graph: Graph, tag: NodeId): boolean {
+  return isSupertag(graph, tag) || !isPresent(graph, tag);
 }
 
 export function isJournalDefaultTagBound(graph: Graph, granularity: JournalGranularity, tag: NodeId): boolean {
-  return findJournalDefaultTuples(graph, granularity).some(
-    (tuple) => isRemovableTagBinding(graph, tuple, tag) && listingEntriesView(graph.store, tuple).includes(tag),
+  return (
+    isJournalTagBinding(graph, tag) &&
+    findJournalDefaultTuples(graph, granularity).some((tuple) => listingEntriesView(graph.store, tuple).includes(tag))
   );
 }
 
@@ -137,9 +139,12 @@ export function createAndAddJournalDefaultTag(
 
 export function removeJournalDefaultTag(writer: Writer, granularity: JournalGranularity, tag: NodeId): boolean {
   const { graph } = writer;
+  if (!isJournalTagBinding(graph, tag)) {
+    return false;
+  }
   let removed = false;
   for (const tuple of findJournalDefaultTuples(graph, granularity)) {
-    if (isRemovableTagBinding(graph, tuple, tag) && deleteListings(graph.store, tuple, tag)) {
+    if (unbindOccurrence(writer, tuple, tag, graph.system.schema)) {
       removed = true;
     }
   }
@@ -202,14 +207,18 @@ export function removeDefaultJournalTag(writer: Writer, target: NodeAddress): bo
     return false;
   }
   const host = storedNode(resolveAddress(graph, target));
+  let changed = false;
   for (const tag of tags) {
-    removeJournalDefaultTag(writer, granularity, tag);
+    if (removeJournalDefaultTag(writer, granularity, tag)) {
+      changed = true;
+    }
     if ((templates(graph, host) ?? []).includes(tag)) {
       removeTemplate(writer, host, tag);
       syncDoneState(writer, host);
+      changed = true;
     }
   }
-  return true;
+  return changed;
 }
 
 export function applyJournalDefaults(

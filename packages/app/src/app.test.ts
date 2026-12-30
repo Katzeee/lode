@@ -1246,6 +1246,28 @@ test("App settings.* manages workspace timezone, existing/multi journal defaults
   strictEqual(w.isMoveTarget(directTarget.node.id), false);
   deepStrictEqual(w.readAncestors(directTarget.node.id), [w.system.library]);
 
+  // Moving a supertag original into Day tuple is recognized by dry-run and relocated back to Schema on remove.
+  const ownedJournalTag = await executeAppMethod(w, port, "tag.create", { name: "WeeklyReview" });
+  const dayTupleRow = w.readOutline(w.system.settingsJournaling).rows[0]?.node;
+  ok(typeof dayTupleRow === "string");
+  await executeAppMethod(w, port, "move", { target: ownedJournalTag.tag.id, to: dayTupleRow });
+  strictEqual(
+    dryRunAppMethod(w, "settings.journal.remove", { granularity: "day", tag: ownedJournalTag.tag.id }).wouldApply,
+    true,
+  );
+  await executeAppMethod(w, port, "settings.journal.remove", { granularity: "day", tag: ownedJournalTag.tag.id });
+  deepStrictEqual(w.readJournalDefaultTags("day"), []);
+  deepStrictEqual(w.readAncestors(ownedJournalTag.tag.id), [w.system.schema]);
+
+  // Editing an existing unlocked system field (Day on Journaling) succeeds identically in dry-run and commit,
+  // while editing or clearing the locked Time Zone field fails FORBIDDEN in both.
+  strictEqual(
+    dryRunAppMethod(w, "edit", { target: w.system.settingsJournaling, fields: { Day: "Note" } }).wouldApply,
+    true,
+  );
+  await executeAppMethod(w, port, "edit", { target: w.system.settingsJournaling, fields: { Day: "Note" } });
+  deepStrictEqual(w.readJournalDefaultTags("day"), []);
+
   await executeAppMethod(w, port, "settings.timezone.set", { mode: "manual", timezone: "Asia/Tokyo" });
   const tzValueId = w.readOutline(w.system.settingsTimezoneTuple).rows[0]?.node;
   ok(typeof tzValueId === "string");

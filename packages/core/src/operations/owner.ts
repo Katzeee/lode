@@ -2,7 +2,14 @@
 
 import { entryIndexForMove, listedNodes, lists } from "../graph/occurrences.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
-import { deleteLaterListings, deleteListings, insertListing, listingEntries, moveListing } from "../store/listings.ts";
+import {
+  deleteLaterListings,
+  deleteListings,
+  insertListing,
+  listingEntries,
+  listingEntriesView,
+  moveListing,
+} from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { setAssociatedDataFor } from "./associations.ts";
 import { canMove, followingHolder } from "./command-guards.ts";
@@ -86,6 +93,33 @@ export function moveChildTo(writer: Writer, node: NodeId, from: NodeId, to: Node
   listUnder(writer, node, to, position);
   removeChild(writer, from, node);
   return true;
+}
+
+/**
+ * Unbinds `node` from `from` without losing user content: if `from` physically owns `node`,
+ * relocates `node` (and its subtree) to `fallbackOwner` before removing it from `from`; otherwise
+ * removes only the listing under `from` (including stale/non-present entries).
+ */
+export function unbindOccurrence(writer: Writer, from: NodeId, node: NodeId, fallbackOwner: NodeId): boolean {
+  const { graph } = writer;
+  if (!listingEntriesView(graph.store, from).includes(node)) {
+    return false;
+  }
+  if (ownerOf(graph, node) === from) {
+    if (lists(graph, fallbackOwner, node)) {
+      if (!setOwner(writer, node, fallbackOwner)) {
+        return false;
+      }
+      removeChild(writer, from, node);
+      return true;
+    }
+    return moveChildTo(writer, node, from, fallbackOwner);
+  }
+  if (lists(graph, from, node)) {
+    removeChild(writer, from, node);
+    return true;
+  }
+  return deleteListings(graph.store, from, node);
 }
 
 /**

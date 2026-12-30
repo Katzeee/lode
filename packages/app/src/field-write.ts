@@ -5,6 +5,7 @@ import {
   createAndApplyTag,
   editText,
   ensureFieldTuple,
+  isSystemNode,
   storedNode,
   type CommandScope,
   type NodeAddress,
@@ -198,7 +199,11 @@ export function assertEditableFields(workspace: Workspace, targetId: NodeId, fie
   }
   for (const write of fields.writes) {
     const tuple = "id" in write.target ? existingTuples.get(write.target.id) : undefined;
-    if (tuple !== undefined ? !workspace.canList(tuple) : !workspace.canList(targetId)) {
+    const forbidden =
+      tuple !== undefined
+        ? !workspace.canList(tuple)
+        : !workspace.canList(targetId) || ("id" in write.target && isSystemNode(workspace.system, write.target.id));
+    if (forbidden) {
       throw new LodeAppError("FORBIDDEN", `Cannot write field "${write.fieldName}" on node ${targetId}`);
     }
   }

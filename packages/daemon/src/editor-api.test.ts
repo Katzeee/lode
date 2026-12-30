@@ -699,12 +699,7 @@ test("Vim paste refuses locked Settings containers without mutating and handles 
 
   // Locked Settings containers refuse vimPasteItems (with or without deleteLines) without changing version or Undo stack.
   const cleanVersion = clean.version();
-  for (const locked of [
-    clean.system.settings,
-    clean.system.settingsDateTime,
-    clean.system.settingsTimezoneTuple,
-    tzValue,
-  ]) {
+  for (const locked of [clean.system.settings, clean.system.settingsTimezoneTuple, tzValue]) {
     strictEqual(
       executeEditorCommand(
         clean,
