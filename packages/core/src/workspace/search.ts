@@ -4,11 +4,10 @@ import { ownDoneRecord } from "../done/reads.ts";
 import { nameOf, nameString } from "../graph/content.ts";
 import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
-import { canNavigateTo } from "../graph/navigation.ts";
+import { canNavigateTo, isInsideSettings } from "../graph/navigation.ts";
 import { occurrences } from "../graph/occurrences.ts";
 import { ownerOf } from "../graph/presence.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
 import { canCompleteInlineMention, isInlineMentionTarget } from "../operations/mention-lines.ts";
 import { isTypedTagCandidate, textTaggingHost } from "../operations/tag-guards.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
@@ -224,10 +223,10 @@ export function readRecentInlineMentionSuggestions(
 export function readSearchIndexRecord(graph: Graph, node: NodeId): SearchIndexRecord {
   const { value, dependencies } = graph.store.reads.capture(() => {
     if (
-      isSystemNode(graph.system, node) ||
       node === graph.system.schema ||
       node === graph.system.library ||
       isInsideSearchExpression(graph, node) ||
+      isInsideSettings(graph, node) ||
       !canNavigateTo(graph, node)
     ) {
       return undefined;

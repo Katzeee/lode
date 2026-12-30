@@ -8,8 +8,10 @@ import type {
   FieldDataType,
   FieldDefinitionScope,
   FieldHideRule,
+  JournalGranularity,
   NodeId,
   ViewType,
+  WorkspaceTimezoneSetting,
 } from "@lode/core";
 import type { FieldDetail, TagDetail } from "./contract-schema-types.ts";
 
@@ -21,9 +23,22 @@ export type {
   FieldDataType,
   FieldDefinitionScope,
   FieldHideRule,
+  JournalGranularity,
   NodeId,
   ViewType,
+  WorkspaceTimezoneSetting,
 };
+
+const JOURNAL_GRANULARITY_TABLE = {
+  day: true,
+  week: true,
+  month: true,
+  year: true,
+} as const satisfies Record<JournalGranularity, true>;
+
+export const APP_JOURNAL_GRANULARITIES: readonly JournalGranularity[] = Object.keys(
+  JOURNAL_GRANULARITY_TABLE,
+) as readonly JournalGranularity[];
 
 const FIELD_DATA_TYPE_TABLE = {
   plain: true,
@@ -198,8 +213,14 @@ export type JournalResult = Readonly<{
 export type DoneParams = Readonly<{ target: string; state?: "done" | "open" | "toggle" }>;
 export type DoneResult = Readonly<{ node: NodeSummary }>;
 
-export type MoveParams = Readonly<{ target: string; to: string; from?: string; position?: number }>;
-export type MoveResult = Readonly<{ node: NodeSummary; from: NodeId; to: NodeId }>;
+export type MoveParams = Readonly<{
+  target: string;
+  to: string;
+  from?: string;
+  position?: number;
+  leaveReference?: boolean;
+}>;
+export type MoveResult = Readonly<{ node: NodeSummary; from: NodeId; to: NodeId; leftReference?: boolean }>;
 
 export type RemoveParams = Readonly<{ target: string; from?: string }>;
 export type RemoveResult = Readonly<{ removed: NodeId; trashed: boolean }>;
@@ -237,3 +258,39 @@ export type ImportResult = Readonly<{ parent: NodeId; created: readonly NodeId[]
 
 export type HistoryStatusResult = Readonly<{ canUndo: boolean; canRedo: boolean }>;
 export type HistoryStepResult = Readonly<{ changed: boolean; canUndo: boolean; canRedo: boolean }>;
+
+export type SettingsGetResult = Readonly<{
+  timezone: WorkspaceTimezoneSetting;
+  effectiveTimezone: string;
+  journalDefaults: Readonly<Record<JournalGranularity, readonly TagRef[]>>;
+  moveTargets: readonly NodeSummary[];
+}>;
+
+export type SettingsTimezoneSetParams = Readonly<{
+  mode: "auto" | "manual";
+  timezone?: string;
+}>;
+
+export type SettingsTimezoneSetResult = Readonly<{
+  timezone: WorkspaceTimezoneSetting;
+  effectiveTimezone: string;
+}>;
+
+export type SettingsJournalTagParams = Readonly<{
+  granularity: JournalGranularity;
+  tag: string;
+  createTag?: boolean;
+}>;
+
+export type SettingsJournalTagResult = Readonly<{
+  granularity: JournalGranularity;
+  tags: readonly TagRef[];
+}>;
+
+export type SettingsMoveTargetParams = Readonly<{
+  target: string;
+}>;
+
+export type SettingsMoveTargetResult = Readonly<{
+  moveTargets: readonly NodeSummary[];
+}>;

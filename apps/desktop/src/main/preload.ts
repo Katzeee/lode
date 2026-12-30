@@ -14,7 +14,7 @@ import {
   type SearchRequest,
   type SearchResult,
 } from "@lode/protocol";
-import type { Desktop, EditorTransport, ExportSnapshotResult, WindowStartup } from "../bridge.ts";
+import type { Desktop, EditorTransport, ExportSnapshotResult, ProfilePreferences, WindowStartup } from "../bridge.ts";
 
 let pendingClose = false;
 let closeListener: (() => void) | undefined;
@@ -194,6 +194,19 @@ const desktop: Desktop = {
   },
   async readKuromojiDict(file) {
     return (await ipcRenderer.invoke("assets:kuromoji-dict", file)) as Uint8Array;
+  },
+  getPreferencesSync() {
+    return ipcRenderer.sendSync("profile:get-preferences-sync") as ProfilePreferences;
+  },
+  async updatePreferences(patch) {
+    return (await ipcRenderer.invoke("profile:update-preferences", patch)) as ProfilePreferences;
+  },
+  onPreferencesChanged(listener) {
+    const handler = (_event: unknown, next: ProfilePreferences) => listener(next);
+    ipcRenderer.on("profile:preferences-changed", handler);
+    return () => {
+      ipcRenderer.removeListener("profile:preferences-changed", handler);
+    };
   },
 };
 

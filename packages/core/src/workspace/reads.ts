@@ -22,14 +22,11 @@ import { fieldOptionsContainerOf, fieldOptionSourcesContainerOf } from "../graph
 import { homepageContainerOf } from "../graph/homepage.ts";
 import { isInsideSearchExpression } from "../graph/search-expression.ts";
 import type { Graph } from "../graph/graph.ts";
-import { canNavigateTo } from "../graph/navigation.ts";
 import {
   hasNonTupleOptionalChildren,
   optionalFieldsContainerOf,
   type OptionalFieldEntry,
 } from "../graph/optional-fields.ts";
-import type { SystemNodes } from "../graph/system-nodes.ts";
-import type { JournalDate, JournalGranularity } from "../journal/date.ts";
 import { canEditTableColumnName } from "../operations/command-guards.ts";
 import { canCompleteInlineMention, isInlineMentionTarget } from "../operations/mention-lines.ts";
 import { offersTextTagging, offersTypedTag } from "../operations/tag-guards.ts";
@@ -55,16 +52,13 @@ import { evaluateSearchClauses } from "../search/eval-spec.ts";
 import type { SearchClauseSpec } from "../search/query.ts";
 import { support, workspaceEditors } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
-import type { NodeReference } from "../store/reference.ts";
 import { readNodeView, readViewItems, type NodeViewItems } from "../views/reads.ts";
 import type { EffectiveNodeView } from "../views/view.ts";
 import { readAncestors } from "./ancestors.ts";
 import { readNodeDebugSnapshot, type NodeDebugSnapshot } from "./debug.ts";
 import { readAllFieldDefinitions, type FieldDefinitionCatalogEntry } from "./field-catalog.ts";
 import { readSupertagHomepage, type SupertagHomepage } from "./homepage.ts";
-import { adjacentJournalDate, findAdjacentJournalPart, findJournalPart, readJournalDate } from "./journal.ts";
-import { readJournalDefaultTags } from "./journal-defaults.ts";
-import { readNavigation, type NavigationList } from "./navigation.ts";
+import { WorkspaceSettingsReads } from "./settings-reads.ts";
 import { readTableCellTuple, type TableCellTuple } from "./table-cells.ts";
 import {
   readChildStructure,
@@ -79,10 +73,7 @@ import * as searchReads from "./search.ts";
 import type { ExpandedSearchCandidate, SearchEntry, SearchIndexRecord, TextTagSuggestions } from "./search.ts";
 
 /** Committed read methods inherited by `Workspace`; subclasses supply the graph and open/committed guard. */
-export abstract class WorkspaceReads {
-  abstract readonly system: SystemNodes;
-  protected abstract committedGraph(): Graph;
-
+export abstract class WorkspaceReads extends WorkspaceSettingsReads {
   readNodeHeader(address: NodeAddress): NodeHeader {
     return readNodeHeader(this.committedGraph(), address);
   }
@@ -110,34 +101,6 @@ export abstract class WorkspaceReads {
   /** Physical owners, nearest first, excluding the subject and stopping at Home, Schema, Trash or root. */
   readAncestors(address: NodeAddress): NodeId[] {
     return readAncestors(this.committedGraph(), address);
-  }
-
-  readJournalDate(address: NodeAddress): JournalDate | undefined {
-    return readJournalDate(this.committedGraph(), address);
-  }
-
-  adjacentJournalDate(address: NodeAddress, offset: number): JournalDate | undefined {
-    return adjacentJournalDate(this.committedGraph(), address, offset);
-  }
-
-  findAdjacentJournalPart(address: NodeAddress, offset: number): NodeId | undefined {
-    return findAdjacentJournalPart(this.committedGraph(), address, offset);
-  }
-
-  readJournalDefaultTags(granularity: JournalGranularity): NodeId[] {
-    return readJournalDefaultTags(this.committedGraph(), granularity);
-  }
-
-  findJournalPart(date: string, granularity: JournalGranularity = "day"): NodeId | undefined {
-    return findJournalPart(this.committedGraph(), date, granularity);
-  }
-
-  readNavigation(list: NavigationList): NodeReference[] {
-    return readNavigation(this.committedGraph(), list);
-  }
-
-  canNavigateTo(node: NodeId): boolean {
-    return canNavigateTo(this.committedGraph(), node);
   }
 
   readPublishedSupertags(): SearchEntry[] {

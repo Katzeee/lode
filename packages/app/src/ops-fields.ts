@@ -229,8 +229,9 @@ export const FIELD_OPS = {
       };
     },
     ({ workspace, origin, now }, { targetId, writePlan }, params) => {
+      const todayIso = workspace.workspaceTodayIso(now);
       const tuple = workspace.executeWithOrigin(origin, (scope) =>
-        applyPlannedFieldWrite(scope, targetId, writePlan, now),
+        applyPlannedFieldWrite(scope, targetId, writePlan, todayIso),
       );
       const tupleId = workspace.readStableId(tuple);
       const field = readFieldSummaries(workspace, targetId).find((item) => item.tupleId === tupleId);

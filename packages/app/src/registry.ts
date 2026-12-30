@@ -144,7 +144,7 @@ const RAW_APP_OPERATIONS = {
   move: {
     mutating: true,
     mcpName: "lode_move",
-    description: "Move a node to a new parent.",
+    description: "Move a node to a new parent, optionally leaving a reference at the source.",
     paramsSchema: {
       type: "object",
       properties: {
@@ -152,6 +152,7 @@ const RAW_APP_OPERATIONS = {
         to: { type: "string" },
         from: { type: "string" },
         position: { type: "integer", minimum: 0 },
+        leaveReference: { type: "boolean" },
       },
       required: ["target", "to"],
     },
@@ -211,6 +212,76 @@ const RAW_APP_OPERATIONS = {
     requiresInteractive: true,
     description: "Redo the latest undone interactive user command.",
     paramsSchema: { type: "object", properties: {} },
+  },
+  "settings.get": {
+    mutating: false,
+    mcpName: "lode_settings_get",
+    description: "Read workspace settings (timezone, journaling default supertags, and saved move targets).",
+    paramsSchema: { type: "object", properties: {} },
+  },
+  "settings.timezone.set": {
+    mutating: true,
+    mcpName: "lode_settings_timezone_set",
+    description: "Set the workspace timezone mode to auto or an explicit IANA timezone.",
+    paramsSchema: {
+      type: "object",
+      properties: {
+        mode: { type: "string", enum: ["auto", "manual"] },
+        timezone: { type: "string" },
+      },
+      required: ["mode"],
+    },
+  },
+  "settings.journal.add": {
+    mutating: true,
+    mcpName: "lode_settings_journal_add",
+    description: "Bind an existing (or newly created) supertag as a default journal tag for day, week, month, or year.",
+    paramsSchema: {
+      type: "object",
+      properties: {
+        granularity: { type: "string", enum: ["day", "week", "month", "year"] },
+        tag: { type: "string" },
+        createTag: { type: "boolean" },
+      },
+      required: ["granularity", "tag"],
+    },
+  },
+  "settings.journal.remove": {
+    mutating: true,
+    mcpName: "lode_settings_journal_remove",
+    description: "Remove a default journal supertag binding for day, week, month, or year.",
+    paramsSchema: {
+      type: "object",
+      properties: {
+        granularity: { type: "string", enum: ["day", "week", "month", "year"] },
+        tag: { type: "string" },
+      },
+      required: ["granularity", "tag"],
+    },
+  },
+  "settings.moveTargets.add": {
+    mutating: true,
+    mcpName: "lode_settings_move_targets_add",
+    description: "Add a workspace node to the saved move targets list.",
+    paramsSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string" },
+      },
+      required: ["target"],
+    },
+  },
+  "settings.moveTargets.remove": {
+    mutating: true,
+    mcpName: "lode_settings_move_targets_remove",
+    description: "Remove a node from the saved move targets list.",
+    paramsSchema: {
+      type: "object",
+      properties: {
+        target: { type: "string" },
+      },
+      required: ["target"],
+    },
   },
 } as const satisfies Record<AppMethod, RawAppOperationSpec>;
 

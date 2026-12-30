@@ -3,6 +3,7 @@
 import { Workspace, type NodeAddress, type NodeId } from "@lode/core";
 import type { EditorOutlineTreeData, EditorPinnedRowSpec } from "@lode/protocol";
 import { evaluateOutlineTreeQuery } from "@lode/daemon/editor-runtime";
+import type { CommandUiActions } from "./commands/types.ts";
 import { EditorWorkspace } from "./editor-workspace.ts";
 import type { HiddenFieldItem, HiddenFieldsController } from "./hidden-fields-state.ts";
 import { LOCAL_VIEW_ACCOUNT } from "./node-view-helpers.ts";
@@ -115,5 +116,32 @@ export function createTestEditorWorkspace(nameOrWorkspace: string | Workspace = 
         workspace.close();
       }
     },
+  };
+}
+
+/** Builds a no-op `CommandUiActions` stub with optional per-test overrides so new actions break one file, not every test. */
+export function createStubCommandUi(overrides: Partial<CommandUiActions> = {}): CommandUiActions {
+  return {
+    openNode: () => {},
+    openConfigure: () => {},
+    openPreferences: () => {},
+    openMoveTo: () => {},
+    openDebugInspector: () => {},
+    openJournalPeriod: () => {},
+    openSearch: () => {},
+    openCommandLine: () => {},
+    goBack: () => {},
+    goForward: () => {},
+    canGoBack: false,
+    canGoForward: false,
+    focusSidebar: () => false,
+    focusMain: () => false,
+    focusNextRegion: () => false,
+    openAddTag: () => {},
+    openAlias: () => {},
+    openCreateSupertag: () => {},
+    copyReference: () => {},
+    history: () => {},
+    ...overrides,
   };
 }

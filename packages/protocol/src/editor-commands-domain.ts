@@ -17,6 +17,7 @@ import type {
   ViewFilter,
   ViewSort,
   ViewType,
+  WorkspaceTimezoneSetting,
 } from "@lode/core/client";
 import type { OperationSpec } from "./spec.ts";
 
@@ -152,4 +153,11 @@ export type EditorDomainCommandSpecs = {
   >;
   createDefaultJournalTag: OperationSpec<NodeId | undefined, { node: NodeAddress; todayIso?: string; tag?: NodeId }>;
   removeDefaultJournalTag: OperationSpec<boolean, { node: NodeAddress }>;
+  ensureJournalDefaultTuple: OperationSpec<
+    Readonly<{ tuple: NodeId; key: string }>,
+    { granularity: JournalGranularity }
+  >;
+  setWorkspaceTimezone: OperationSpec<boolean, { setting: WorkspaceTimezoneSetting }>;
+  addMoveTarget: OperationSpec<boolean, { node: NodeAddress }>;
+  removeMoveTarget: OperationSpec<boolean, { node: NodeAddress }>;
 };

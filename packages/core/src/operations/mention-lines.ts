@@ -5,10 +5,9 @@ import { effectiveHolder } from "../graph/associations.ts";
 import { nameOf, writableName } from "../graph/content.ts";
 import { kindRead } from "../graph/document-type.ts";
 import type { Graph } from "../graph/graph.ts";
-import { canNavigateTo } from "../graph/navigation.ts";
+import { canNavigateTo, isInsideSettings } from "../graph/navigation.ts";
 import { entryIndexForInsert, listedNodes, lists } from "../graph/occurrences.ts";
 import { descriptionRead, isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
-import { isSystemNode } from "../graph/system-nodes.ts";
 import { isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { lineTextTarget } from "../projection/line-text.ts";
 import { mergedList } from "../projection/merged.ts";
@@ -88,7 +87,7 @@ export function isInlineMentionTarget(graph: Graph, host: NodeAddress, target: N
   return (
     graph.store.has(target) &&
     canNavigateTo(graph, target) &&
-    !isSystemNode(graph.system, target) &&
+    !isInsideSettings(graph, target) &&
     !sameAddress(resolvedHost, target)
   );
 }

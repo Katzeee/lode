@@ -12,14 +12,14 @@ import { holderAt, isReferenceOrMentionAt, namedHolderAt } from "../projection/h
 import { inlineTargetAt, kindAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { endOf } from "./command-guards.ts";
-import { canEditName, stored, type End } from "./guards.ts";
+import { canEditName, isLockedSettingsNode, stored, type End } from "./guards.ts";
 
 /**
  * A system node holds no association: the reference system keeps the definitions in a read-only file of
  * their own, and allocating a holder under one would bypass the owner guard. A copy is an ordinary node.
  */
 export function canAssociate(graph: Graph, host: End): boolean {
-  return !stored(host, (id) => isSystemNode(graph.system, id));
+  return !stored(host, (id) => isSystemNode(graph.system, id) || isLockedSettingsNode(graph, id));
 }
 
 /** Whether Set alias is offered for `subject` in `host`'s context: a host that may associate, showing the subject. */

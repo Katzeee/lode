@@ -30,7 +30,9 @@ import {
 } from "./navigation-history.ts";
 
 const ws = "doc-1" as DocId;
-const entry = (node: string): HistoryEntry => ({ workspaceId: ws, node: node as NodeId });
+const entry = (node: string): HistoryEntry => ({ kind: "node", workspaceId: ws, node: node as NodeId });
+const entryLabel = (item: HistoryEntry): string =>
+  item.kind === "preferences" ? "preferences" : addressKey(item.node);
 
 test("visiting three nodes supports stepping back and forward to each exact view", () => {
   let state = initialHistory(entry("home"));
@@ -45,7 +47,7 @@ test("visiting three nodes supports stepping back and forward to each exact view
       break;
     }
     state = stepped.state;
-    visitedBack.push(addressKey(stepped.entry.node));
+    visitedBack.push(entryLabel(stepped.entry));
   }
   deepStrictEqual(visitedBack, ["n2", "n1", "home"]);
   strictEqual(
@@ -60,7 +62,7 @@ test("visiting three nodes supports stepping back and forward to each exact view
       break;
     }
     state = stepped.state;
-    visitedForward.push(addressKey(stepped.entry.node));
+    visitedForward.push(entryLabel(stepped.entry));
   }
   deepStrictEqual(visitedForward, ["n1", "n2", "n3"]);
   strictEqual(
@@ -79,10 +81,7 @@ test("navigating to a new node after going back truncates stale forward history 
   const back = stepHistory(state, "back", () => true)!;
   state = pushHistory(back.state, entry("n3"));
 
-  deepStrictEqual(
-    state.entries.map((item) => item.node),
-    ["home", "n1", "n3"],
-  );
+  deepStrictEqual(state.entries.map(entryLabel), ["home", "n1", "n3"]);
   strictEqual(
     findForwardIndex(state, () => true),
     -1,
@@ -94,15 +93,29 @@ test("back and forward skip entries that are no longer valid", () => {
   state = pushHistory(state, entry("deleted"));
   state = pushHistory(state, entry("n2"));
 
-  const isValid = (item: HistoryEntry) => item.node !== ("deleted" as NodeId);
+  const isValid = (item: HistoryEntry) => item.kind !== "node" || item.node !== ("deleted" as NodeId);
   const back = stepHistory(state, "back", isValid)!;
-  strictEqual(back.entry.node, "home");
+  strictEqual(entryLabel(back.entry), "home");
 
   const forward = stepHistory(back.state, "forward", isValid)!;
-  strictEqual(forward.entry.node, "n2");
+  strictEqual(entryLabel(forward.entry), "n2");
 
   const replaced = replaceCurrentHistory(forward.state, entry("fallback"));
-  strictEqual(replaced.entries[replaced.index]?.node, "fallback");
+  strictEqual(entryLabel(replaced.entries[replaced.index]!), "fallback");
+});
+
+test("preferences route deduplicates and steps cleanly between node and preferences without fabricating a node", () => {
+  let state = initialHistory(entry("home"));
+  state = pushHistory(state, entry("settings"));
+  state = pushHistory(state, { kind: "preferences", workspaceId: ws });
+  state = pushHistory(state, { kind: "preferences", workspaceId: ws });
+  strictEqual(state.entries.length, 3);
+  deepStrictEqual(state.entries.map(entryLabel), ["home", "settings", "preferences"]);
+
+  const backToSettings = stepHistory(state, "back", () => true)!;
+  strictEqual(entryLabel(backToSettings.entry), "settings");
+  const backToHome = stepHistory(backToSettings.state, "back", () => true)!;
+  strictEqual(entryLabel(backToHome.entry), "home");
 });
 
 test("per-workspace MRU recents isolate workspaces, deduplicate revisits, skip projections, and survive history truncation", () => {

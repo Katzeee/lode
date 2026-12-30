@@ -21,6 +21,15 @@ export type WorkspaceSearchQueryState<TResult, TReady> = Readonly<{
   loading: boolean;
 }>;
 
+/** Returns the result only when the query is enabled and its recorded `key` matches the current `requestKey`. */
+export function matchSearchQueryResult<TResult>(
+  enabled: boolean,
+  requestKey: string,
+  state: Readonly<{ key: string; result: TResult }> | undefined,
+): TResult | undefined {
+  return enabled && state?.key === requestKey ? state.result : undefined;
+}
+
 /**
  * Single owner for renderer async daemon search flows (`Cmd+K` search, `#tag`, `@mention`).
  * Handles debounce, monotonic request guarding, `rebuilding`/`notCaughtUp` polling, and scoped
@@ -88,7 +97,7 @@ export function useWorkspaceSearchQuery<TResult, TReady>({
     };
   }, [enabled, scopeKey, requestKey, debounceMs, retryMs]);
 
-  const matched = enabled && state?.key === requestKey ? state.result : undefined;
+  const matched = matchSearchQueryResult(enabled, requestKey, state);
   return {
     result: matched,
     lastReady: enabled && lastReady?.scope === scopeKey ? lastReady.value : undefined,

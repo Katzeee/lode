@@ -105,19 +105,26 @@ export function FieldOptionPicker({
       }));
     entries.push(...filterAndRankNodePickerItems(builtOptions, query));
 
-    if (config.dataType === "options" && context !== "search" && fieldDefinition !== undefined) {
+    const isSupertagInstanceField = config.dataType === "instance" && config.sourceSupertag === replica.system.supertag;
+    if (
+      (config.dataType === "options" || isSupertagInstanceField) &&
+      context !== "search" &&
+      fieldDefinition !== undefined
+    ) {
       const hasExactMatch = optionEntries.some(
         (entry) => (plainText(entry.header.name).trim() || t("nav.untitled")).toLowerCase() === needle,
       );
       if (trimmedQuery !== "" && !hasExactMatch) {
         entries.push({
           id: "__create_option__",
-          label: t("field.createNamedOption", trimmedQuery),
+          label: isSupertagInstanceField
+            ? t("settings.journalingCreateTag", trimmedQuery)
+            : t("field.createNamedOption", trimmedQuery),
           leading: <Icon glyph={Plus} size="xs" />,
           kind: "create-option",
           name: trimmedQuery,
         });
-      } else if (trimmedQuery === "") {
+      } else if (trimmedQuery === "" && config.dataType === "options") {
         entries.push({
           id: "__add_blank__",
           label: t("field.addValue"),

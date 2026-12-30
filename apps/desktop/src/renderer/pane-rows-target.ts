@@ -239,6 +239,7 @@ export function buildPaneRowsTarget(
         ? undefined
         : {
             rows: activeRows,
+            topLevelRows: activeTopLevel,
             singleRow,
             root: ownerView?.root ?? env.paneRoot,
             rootPath: ownerView?.rootPath,

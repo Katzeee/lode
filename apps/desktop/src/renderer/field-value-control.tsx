@@ -1,7 +1,7 @@
 // Purpose: Renders the unified field value control shared by Outline horizontal tuples, Table cells, templates, and Search expressions, registering non-text controls as Pane navigation sites.
 
 import { useMemo, useRef } from "react";
-import { addressKey, DEFAULT_FIELD_CONFIG, isProjected, type NodeAddress } from "@lode/core/client";
+import { addressKey, DEFAULT_FIELD_CONFIG, isProjected, sameAddress, type NodeAddress } from "@lode/core/client";
 import { Box, Checkbox, Flex, Icon, IconButton, Outline, Tooltip } from "@cairn/ui";
 import { ExternalLink, Plus } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -14,6 +14,7 @@ import {
   type FieldValueContext,
 } from "./field-helpers.ts";
 import { FieldOptionPicker } from "./field-option-picker.tsx";
+import { FieldTimezonePicker } from "./field-timezone-picker.tsx";
 import { usePaneViewParent } from "./focus-scope.tsx";
 import { useNodeTreePane } from "./node-tree-context.tsx";
 import { NodeView } from "./node-view-registry.tsx";
@@ -91,6 +92,24 @@ export function FieldValueControl({
       }
     });
   };
+
+  const isTimezoneControl =
+    sameAddress(tupleAddress, replica.system.settingsTimezoneTuple) &&
+    fieldDefinition !== undefined &&
+    sameAddress(fieldDefinition, replica.system.timezoneField) &&
+    context !== "search";
+  if (isTimezoneControl) {
+    return (
+      <PaneSideSlotHost closing={closing} kind="picker">
+        <FieldTimezonePicker
+          closing={closing}
+          onClose={restoreTriggerFocusIfDropped}
+          outline={data?.outline}
+          replica={replica}
+        />
+      </PaneSideSlotHost>
+    );
+  }
 
   // Matches the reference `d0 -> sdt`: Checkbox renders an interactive checkbox outside search expressions,
   // and falls back to the options picker (Yes / No / SET / NOT SET / DEFINED / NOT DEFINED) inside search queries.

@@ -1,6 +1,6 @@
 // Purpose: Hosts the referentially-stable desktop Command Host, FocusScopeRegistry, split ViewToolbarController context, and workspace-scoped overlay host.
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef } from "react";
 import { isProjected, type NodeAddress } from "@lode/core/client";
 import { FocusScopeRegistry } from "@cairn/input";
 import { toast } from "@cairn/ui";
@@ -25,12 +25,7 @@ import type {
 } from "./commands/types.ts";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { runWorkspaceHistory } from "./outline-actions.ts";
-import {
-  OutlineOverlays,
-  type ScopedAddTag,
-  type ScopedAlias,
-  type ScopedDebugInspector,
-} from "./outline-overlays.tsx";
+import { OutlineOverlays, useOutlineOverlayState } from "./outline-overlays.tsx";
 import { SelectionToolbarProvider } from "./selection-toolbar-context.tsx";
 import type { ActiveFocusTarget } from "./desktop-key-dispatcher.ts";
 import { useCommandLineOverlay } from "./use-command-line-overlay.ts";
@@ -47,19 +42,11 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
   const { t } = useI18n();
   const toolbar = useViewToolbarController();
   const { sessions, activeWorkspace, closing } = shell;
-  const [addTag, setAddTag] = useState<ScopedAddTag>();
-  const [alias, setAlias] = useState<ScopedAlias>();
-  const [createSupertagReplica, setCreateSupertagReplica] = useState<EditorWorkspace>();
-  const [debugInspector, setDebugInspector] = useState<ScopedDebugInspector>();
+  const overlays = useOutlineOverlayState();
   const inlineHost = useInlineCompletionHost(activeWorkspace);
   const scopeRegistry = useMemo(() => new FocusScopeRegistry<SurfaceScopeData>(), []);
   const commandLine = useCommandLineOverlay(scopeRegistry);
-  const anyModalOpen =
-    commandLine.open ||
-    addTag !== undefined ||
-    alias !== undefined ||
-    createSupertagReplica !== undefined ||
-    debugInspector !== undefined;
+  const anyModalOpen = commandLine.open || overlays.anyOpen;
   const vimHost = useDesktopVimHost(scopeRegistry, anyModalOpen);
   const textEditorTargetsRef = useRef(new WeakMap<HTMLElement, ActiveFocusTarget>());
   const pageTokenRef = useRef<symbol | undefined>(undefined);
@@ -100,14 +87,24 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
         getEnv: () => envRef.current,
         scopeRegistry,
         openCommandLine: commandLine.openWith,
-        openDebugInspector: (replica, node) => setDebugInspector({ replica, node }),
-        openAddTag: (replica, hosts) => setAddTag({ replica, hosts }),
-        openAlias: (replica, target) => setAlias({ replica, target }),
-        openCreateSupertag: (replica) => setCreateSupertagReplica(replica),
+        openDebugInspector: overlays.openDebugInspector,
+        openMoveTo: overlays.openMoveTo,
+        openAddTag: overlays.openAddTag,
+        openAlias: overlays.openAlias,
+        openCreateSupertag: overlays.openCreateSupertag,
         copyReference,
         runHistory: runWorkspaceHistory,
       }),
-    [commandLine.openWith, copyReference, scopeRegistry],
+    [
+      commandLine.openWith,
+      copyReference,
+      overlays.openAddTag,
+      overlays.openAlias,
+      overlays.openCreateSupertag,
+      overlays.openDebugInspector,
+      overlays.openMoveTo,
+      scopeRegistry,
+    ],
   );
 
   const ui: CommandUiActions = useMemo(() => scopedUiFor(() => envRef.current.activeWorkspace), [scopedUiFor]);
@@ -266,25 +263,17 @@ export function CommandHostProvider({ children, ...shell }: CommandHostProviderP
         {sessions !== undefined && activeWorkspace !== undefined && (
           <>
             <OutlineOverlays
-              addTag={addTag}
-              alias={alias}
-              createSupertagReplica={createSupertagReplica}
-              debugInspector={debugInspector}
               inlineCompletion={inlineHost.inlineCompletion}
               inlineKeyHandlerRef={inlineHost.inlineKeyHandlerRef}
               isInlineSessionActive={inlineHost.isInlineSessionActive}
-              onClearAddTag={() => setAddTag(undefined)}
-              onClearAlias={() => setAlias(undefined)}
-              onClearCreateSupertag={() => setCreateSupertagReplica(undefined)}
-              onClearDebugInspector={() => setDebugInspector(undefined)}
               onCreatedSupertag={(node, caret) => {
-                if (createSupertagReplica === activeWorkspace) {
+                if (overlays.createSupertagReplica === activeWorkspace) {
                   createdSupertagRef.current?.(node, caret);
                 }
               }}
               onDismissInlineCompletion={inlineHost.dismissInlineCompletion}
               onInlineCompletionAccepted={inlineHost.handleInlineAccepted}
-              onInspectNode={setDebugInspector}
+              overlays={overlays}
               recentNodesFor={shell.recentNodesFor}
               replica={activeWorkspace}
               sessions={sessions}

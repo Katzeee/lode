@@ -3,12 +3,14 @@
 import type { CairnMessages } from "@cairn/ui";
 import type { FieldAndSearchMessages } from "./field-search-types.ts";
 import type { JournalMessages } from "./journal-types.ts";
+import type { SettingsAndMoveMessages } from "./settings-types.ts";
 
 export type Locale = "zh-CN" | "en";
 
 export type MessageCatalog = Readonly<{
   strings: FieldAndSearchMessages &
     JournalMessages &
+    SettingsAndMoveMessages &
     Readonly<{
       "app.name": string;
       "window.title": (workspaceName: string) => string;

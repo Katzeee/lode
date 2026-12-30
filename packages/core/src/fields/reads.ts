@@ -8,6 +8,7 @@ import { isInsideOptionalFieldsContainer, ownOptionalFieldEntries } from "../gra
 import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
 import { compareIds } from "../graph/relations.ts";
 import { isInsideSearchExpression, isSearchNode } from "../graph/search-expression.ts";
+import { canNavigateTo, isInsideSettings } from "../graph/navigation.ts";
 import { isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
@@ -191,7 +192,8 @@ export function readAutoCollectedFieldValues(graph: Graph, fieldAddress: NodeAdd
       !isTupleType(graph, node) ||
       tupleDefinitionRead(graph, node) !== field ||
       isInsideOptionalFieldsContainer(graph, node) ||
-      isInsideSearchExpression(graph, node)
+      isInsideSearchExpression(graph, node) ||
+      isInsideSettings(graph, node)
     ) {
       continue;
     }
@@ -222,6 +224,15 @@ function readInstanceFieldOptions(graph: Graph, sourceSupertag: NodeId | undefin
     return [];
   }
   const result: NodeId[] = [];
+  if (sourceSupertag === graph.system.supertag) {
+    for (const node of graph.store.ownership.ids()) {
+      if (!isSystemNode(graph.system, node) && canNavigateTo(graph, node) && isSupertag(graph, node)) {
+        result.push(node);
+      }
+    }
+    result.sort(compareIds);
+    return result;
+  }
   for (const node of graph.store.ownership.ids()) {
     if (isSearchCandidate(graph, node) && matchesSupertag(graph, node, sourceSupertag)) {
       result.push(node);
@@ -264,7 +275,8 @@ export function readFieldUsage(graph: Graph, fieldAddress: NodeAddress): FieldUs
       !isTupleType(graph, node) ||
       tupleDefinitionRead(graph, node) !== field ||
       isInsideOptionalFieldsContainer(graph, node) ||
-      isInsideSearchExpression(graph, node)
+      isInsideSearchExpression(graph, node) ||
+      isInsideSettings(graph, node)
     ) {
       continue;
     }

@@ -1,7 +1,7 @@
 // Purpose: Renders an editable outline row using daemon-bundled rowState (zero per-row subscriptions), optimistic LineEditor edits, and NodeTreeContext.
 
 import { memo, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from "react";
-import { isCustomJournalName, type NodeAddress, type PasteOutlineOptions } from "@lode/core/client";
+import { isCustomJournalName, isSystemNode, type NodeAddress, type PasteOutlineOptions } from "@lode/core/client";
 import { Checkbox, Outline } from "@cairn/ui";
 import { useI18n } from "../i18n/react.tsx";
 import type { OutlineClipboard } from "./clipboard.ts";
@@ -261,7 +261,13 @@ export const OutlineRow = memo(function OutlineRowImpl({
       leading={leadingCheckbox}
       onBulletClick={(event) => {
         if (!event.shiftKey && !event.metaKey && !event.ctrlKey) {
-          pane.onOpenNode(isTuple && line.definition !== undefined ? line.definition : line.node);
+          const target =
+            isTuple &&
+            line.definition !== undefined &&
+            (typeof line.definition !== "string" || !isSystemNode(pane.replica.system, line.definition))
+              ? line.definition
+              : line.node;
+          pane.onOpenNode(target);
         }
       }}
       onContextMenuOpenChange={(open) => interactions.onContextMenuOpenChange(row, open)}

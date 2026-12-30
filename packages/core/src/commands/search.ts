@@ -11,7 +11,7 @@ import { isSearchExpressionContainer } from "../graph/search-expression.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { endOf } from "../operations/command-guards.ts";
 import { activateSearch, clearDocumentType } from "../operations/document-type.ts";
-import { canEditName } from "../operations/guards.ts";
+import { canEditName, isLockedSettingsNode } from "../operations/guards.ts";
 import {
   acceptsSearchClauses,
   appendClauseNode,
@@ -136,6 +136,8 @@ function canChangeToSearch(graph: Graph, address: NodeAddress): boolean {
     kind !== "home" &&
     kind !== "journal" &&
     kind !== "journalPart" &&
+    kind !== "settings" &&
+    kind !== "settingsSection" &&
     !(kind === "tuple" && definitionAt(graph, address) !== undefined) &&
     !isSupertagAt(graph, address) &&
     !isFieldDefinitionAt(graph, address)
@@ -148,6 +150,7 @@ function canEditSearchAt(graph: Graph, address: NodeAddress): boolean {
   return (
     !isSystemNode(graph.system, node) &&
     !isNavigationContainer(graph.system, node) &&
+    !isLockedSettingsNode(graph, node) &&
     !isHomepageContainer(graph, node) &&
     !isOptionalFieldsContainer(graph, node) &&
     !isFieldConfigContainer(graph, node) &&

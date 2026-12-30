@@ -37,7 +37,7 @@ import {
 } from "./pane-navigation.ts";
 import { runPaneHorizontalNavigation, runPaneTabNavigation } from "./pane-navigation-actions.ts";
 import { stepPaneSelection } from "./pane-selection-range.ts";
-import { buildTestOutlineTree, createTestEditorWorkspace } from "./test-editor-transport.ts";
+import { buildTestOutlineTree, createStubCommandUi, createTestEditorWorkspace } from "./test-editor-transport.ts";
 import {
   readUiPreferences,
   resetUiPreferences,
@@ -281,26 +281,7 @@ test("Vim mode defaults to off with zero key interception and toggles cleanly vi
       pinFor: () => undefined,
       toolbar: {} as ViewToolbarController,
       t: createTranslator("en"),
-      ui: {
-        openNode: () => undefined,
-        openConfigure: () => undefined,
-        openDebugInspector: () => undefined,
-        openJournalPeriod: () => undefined,
-        openSearch: () => undefined,
-        openCommandLine: () => undefined,
-        goBack: () => undefined,
-        goForward: () => undefined,
-        canGoBack: false,
-        canGoForward: false,
-        focusSidebar: () => false,
-        focusMain: () => false,
-        focusNextRegion: () => false,
-        openAddTag: () => undefined,
-        openAlias: () => undefined,
-        openCreateSupertag: () => undefined,
-        copyReference: () => undefined,
-        history: () => undefined,
-      },
+      ui: createStubCommandUi(),
     };
     const beforeItems = resolveCommandLineItems(ctx, "vim");
     strictEqual(

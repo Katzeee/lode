@@ -3,6 +3,7 @@
 import type { MessageCatalog } from "../types.ts";
 import { enFieldAndSearchMessages } from "./en-fields.ts";
 import { enJournalMessages } from "./en-journal.ts";
+import { enSettingsMessages } from "./en-settings.ts";
 
 export const enMessages: MessageCatalog = {
   strings: {
@@ -253,6 +254,7 @@ export const enMessages: MessageCatalog = {
     "commandLine.groupDanger": "Delete & restore",
     ...enFieldAndSearchMessages,
     ...enJournalMessages,
+    ...enSettingsMessages,
   },
   cairn: {
     skipToContent: "Skip to content",

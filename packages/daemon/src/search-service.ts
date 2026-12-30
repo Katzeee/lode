@@ -9,6 +9,7 @@ import {
   collectDeltaInputs,
   collectRecords,
   finishMentionQuery,
+  finishNodeQuery,
   finishTagQuery,
   validateSearchRequest,
   type SearchReplicaSource,
@@ -269,7 +270,7 @@ export class SearchService {
         this.#dispatch(false);
         break;
       case "result":
-        this.#finishQueryReply(message.id, () => message.result);
+        this.#finishQueryReply(message.id, (req) => finishNodeQuery(this.#source, req, message.result));
         break;
       case "tagCandidates":
         this.#finishQueryReply(message.id, (req) =>

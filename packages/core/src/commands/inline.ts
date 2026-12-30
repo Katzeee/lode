@@ -19,6 +19,7 @@ import { canEditName } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { inlineRangeForWrite, nodeForWrite, type InlineRange } from "./address.ts";
 import { applied } from "./text.ts";
+import { workspaceTodayIso } from "../workspace/settings.ts";
 
 /**
  * Deletes the text `range` covers from the host's name, mentions and dates included, as one command; a
@@ -97,8 +98,9 @@ export function unlink(writer: Writer, range: InlineRange): boolean {
  */
 export function setDateValue(writer: Writer, address: NodeAddress, dateIso: string): NodeId | undefined {
   const { graph } = writer;
+  const resolvedDate = dateIso === "today" ? workspaceTodayIso(graph) : dateIso;
   const host = resolveAddress(graph, address);
-  if (!canEditName(graph, endOf(host)) || (dateIso !== "" && parseIsoDateMark(dateIso) === undefined)) {
+  if (!canEditName(graph, endOf(host)) || (resolvedDate !== "" && parseIsoDateMark(resolvedDate) === undefined)) {
     return undefined;
   }
   const stored = storedNode(host);
@@ -106,8 +108,8 @@ export function setDateValue(writer: Writer, address: NodeAddress, dateIso: stri
   const currentDates = inlineDates(currentName);
   const currentLength = nameLength(currentName);
   if (
-    (dateIso === "" && currentLength === 0) ||
-    (dateIso !== "" && currentLength === 1 && currentDates.length === 1 && currentDates[0] === dateIso)
+    (resolvedDate === "" && currentLength === 0) ||
+    (resolvedDate !== "" && currentLength === 1 && currentDates.length === 1 && currentDates[0] === resolvedDate)
   ) {
     return undefined;
   }
@@ -127,8 +129,8 @@ export function setDateValue(writer: Writer, address: NodeAddress, dateIso: stri
   if (text.length > 0) {
     text.delete(0, text.length);
   }
-  if (dateIso !== "") {
-    text.applyDelta([dateInsert(dateIso)]);
+  if (resolvedDate !== "") {
+    text.applyDelta([dateInsert(resolvedDate)]);
   }
   return node;
 }

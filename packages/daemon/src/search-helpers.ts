@@ -30,6 +30,7 @@ export type SearchReplicaSource = Readonly<{
   searchIndexNodes(): IterableIterator<NodeId>;
   readSearchIndexRecord(node: NodeId): SearchIndexRecord;
   readSearchIndexSupport(node: NodeId): boolean;
+  canBeMoveTarget(node: NodeAddress): boolean;
   readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions;
   readInlineMentionSuggestions(
     host: NodeAddress,
@@ -77,6 +78,33 @@ export function caughtUp(version: WorkspaceVersion | undefined, minimum: Workspa
   return version !== undefined && (minimum === undefined || coversVersion(version, minimum));
 }
 
+export function finishNodeQuery(
+  source: SearchReplicaSource | undefined,
+  request: SearchRequest | undefined,
+  result: SearchResult,
+): SearchResult {
+  if (
+    request?.type !== "searchNodes" ||
+    request.filter !== "moveTarget" ||
+    result.status !== "ready" ||
+    result.kind !== "nodes" ||
+    source === undefined
+  ) {
+    return result;
+  }
+  const limit = request.limit ?? 30;
+  const entries = [];
+  for (const entry of result.entries) {
+    if (source.canBeMoveTarget(entry.node)) {
+      entries.push(entry);
+      if (entries.length >= limit) {
+        break;
+      }
+    }
+  }
+  return { ...result, entries };
+}
+
 export function finishTagQuery(
   source: SearchReplicaSource | undefined,
   request: SearchRequest | undefined,
@@ -119,7 +147,8 @@ export function validateSearchRequest(request: SearchRequest, id: DocId): Search
     limit > 100 ||
     (minVersion !== undefined && minVersion.id !== id) ||
     ((request.type === "searchTags" || request.type === "searchMentions") && request.host == null) ||
-    (request.type === "searchMentions" && request.parent === null)
+    (request.type === "searchMentions" && request.parent === null) ||
+    (request.type === "searchNodes" && request.filter !== undefined && request.filter !== "moveTarget")
   ) {
     throw new Error("Invalid workspace search request");
   }

@@ -46,11 +46,16 @@ export function buildPageBreadcrumbs(
     displayEntries.push(ancestor);
   }
   if (displayEntries.length === 0) {
-    return isSchemaRoot || isTrashRoot || sameAddress(root, system.library) ? [homeCrumb] : [];
+    return isSchemaRoot || isTrashRoot || sameAddress(root, system.library) || sameAddress(root, system.settings)
+      ? [homeCrumb]
+      : [];
   }
   const firstId = displayEntries[0]!.node;
   const needsHomePrefix =
-    sameAddress(firstId, system.schema) || sameAddress(firstId, system.trash) || sameAddress(firstId, system.library);
+    sameAddress(firstId, system.schema) ||
+    sameAddress(firstId, system.trash) ||
+    sameAddress(firstId, system.library) ||
+    sameAddress(firstId, system.settings);
   return [
     ...(needsHomePrefix ? [homeCrumb] : []),
     ...displayEntries.map(({ node: ancestor, header, journalDate }): BreadcrumbItem => {

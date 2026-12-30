@@ -2,6 +2,7 @@
 
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import type { CairnMessages } from "@cairn/ui";
+import { useUiPreferences } from "../renderer/ui-preferences.ts";
 import { createTranslator, getCatalog, resolveLocale, type Locale, type Translator } from "./index.ts";
 
 type I18nValue = Readonly<{
@@ -17,7 +18,8 @@ export function detectRendererLocale(): Locale {
 }
 
 export function I18nProvider({ locale, children }: Readonly<{ locale?: Locale; children: ReactNode }>) {
-  const activeLocale = locale ?? detectRendererLocale();
+  const { locale: preferredLocale } = useUiPreferences();
+  const activeLocale = locale ?? (preferredLocale === "auto" ? detectRendererLocale() : preferredLocale);
   const value = useMemo<I18nValue>(
     () => ({
       locale: activeLocale,

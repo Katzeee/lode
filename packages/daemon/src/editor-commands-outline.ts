@@ -19,6 +19,7 @@ import {
   mergeForward,
   move,
   moveOccurrencesDown,
+  moveOccurrencesTo,
   moveOccurrencesUp,
   outdentOccurrences,
   pasteOutlineRows,
@@ -206,6 +207,12 @@ export const outlineCommandHandlers = defineCommandHandlers({
   },
   move(_workspace, command, exec) {
     return exec(move, command.line, command.destination, command.position);
+  },
+  moveOccurrences(_workspace, command, exec) {
+    return exec(moveOccurrencesTo, command.lines, command.destination, {
+      leaveReference: command.leaveReference,
+      position: command.position,
+    });
   },
   promote(_workspace, command, exec) {
     return exec(promote, command.line);

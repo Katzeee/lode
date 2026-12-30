@@ -102,6 +102,7 @@ export type EditorQuerySpecs = {
     readonly EditorPickerNodeData[],
     { nodes: readonly NodeAddress[]; showPath?: boolean; showFieldMeta?: boolean }
   >;
+  moveTargets: OperationSpec<readonly EditorPickerNodeData[]>;
   mentionSuggestions: OperationSpec<
     EditorMentionSuggestionsData,
     {

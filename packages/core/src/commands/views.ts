@@ -8,6 +8,7 @@ import { isOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { createBlankTableColumn } from "../operations/fields.ts";
+import { isLockedSettingsNode } from "../operations/guards.ts";
 import { moveChildTo } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
@@ -42,6 +43,7 @@ export function canEditViewAt(graph: Graph, address: NodeAddress): boolean {
     isPresent(graph, node) &&
     !isSystemNode(graph.system, node) &&
     !isNavigationContainer(graph.system, node) &&
+    !isLockedSettingsNode(graph, node) &&
     !isHomepageContainer(graph, node) &&
     !isOptionalFieldsContainer(graph, node) &&
     !isInTrash(graph, node) &&

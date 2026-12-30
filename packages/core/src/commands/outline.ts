@@ -2,12 +2,13 @@
 
 import { syncDoneState } from "../done/sync.ts";
 import type { Graph } from "../graph/graph.ts";
-import { entryIndexForInsert } from "../graph/occurrences.ts";
-import { isPresent } from "../graph/presence.ts";
+import { entryIndexForInsert, lists } from "../graph/occurrences.ts";
+import { isPresent, ownerOf } from "../graph/presence.ts";
 import { isTupleType } from "../graph/tuples.ts";
-import { canMove, endOf, listedAt, shownUnder } from "../operations/command-guards.ts";
+import { canMove, canMoveOutlineOccurrence, endOf, listedAt } from "../operations/command-guards.ts";
 import { canList } from "../operations/guards.ts";
-import { moveChildTo } from "../operations/owner.ts";
+import { listUnder } from "../operations/listing.ts";
+import { moveChildTo, setOwner } from "../operations/owner.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, sameAddress, storedNode, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
@@ -72,7 +73,7 @@ export function move(writer: Writer, at: OccurrenceAddress, to: NodeAddress, pos
   const from = resolveAddress(graph, at.parent);
   const node = resolveAddress(graph, at.node);
   const destination = resolveAddress(graph, to);
-  if (!shownUnder(graph, from, node) || !canMove(graph, from, node, destination)) {
+  if (!canMoveOutlineOccurrence(graph, from, node, destination)) {
     return false;
   }
   if (sameAddress(from, destination) && lineIndex(graph, from, node) === outlinedIndex(graph, from, position)) {
@@ -100,6 +101,54 @@ export function move(writer: Writer, at: OccurrenceAddress, to: NodeAddress, pos
     syncDoneState(writer, occurrence.parent);
   }
   if (owner !== occurrence.parent && (movedTuple || isTupleType(graph, owner))) {
+    syncDoneState(writer, owner);
+  }
+  return true;
+}
+
+/**
+ * Moves `at` under `to` while leaving a reference at its original position under `at.parent` in one
+ * Undo step. If `at.parent` owned the node, physical ownership transfers to `to` while `at.parent`'s
+ * listing entry stays in place as a reference; if `at` was already a reference, `to` gains a reference.
+ */
+export function moveAndLeaveReference(
+  writer: Writer,
+  at: OccurrenceAddress,
+  to: NodeAddress,
+  position?: number,
+): boolean {
+  const { graph } = writer;
+  const from = resolveAddress(graph, at.parent);
+  const node = resolveAddress(graph, at.node);
+  const destination = resolveAddress(graph, to);
+  if (
+    sameAddress(from, destination) ||
+    !canMoveOutlineOccurrence(graph, from, node, destination, { leaveReference: true })
+  ) {
+    return false;
+  }
+  const occurrence = occurrenceForWrite(writer, at);
+  if (occurrence === undefined) {
+    return false;
+  }
+  const owner = nodeForWrite(writer, to);
+  if (owner === undefined || owner === occurrence.parent) {
+    return false;
+  }
+  const currentOwner = ownerOf(graph, occurrence.node);
+  const alreadyAtDest = lists(graph, owner, occurrence.node);
+  const transfersOwnership = currentOwner === occurrence.parent || currentOwner === undefined;
+  if (!transfersOwnership && alreadyAtDest) {
+    return false;
+  }
+  writer.touch(occurrence.parent);
+  if (transfersOwnership) {
+    setOwner(writer, occurrence.node, owner);
+  }
+  if (!alreadyAtDest) {
+    listUnder(writer, occurrence.node, owner, visiblePositionAt(graph, owner, position, occurrence.node));
+  }
+  if (isTupleType(graph, occurrence.node) || isTupleType(graph, owner)) {
     syncDoneState(writer, owner);
   }
   return true;

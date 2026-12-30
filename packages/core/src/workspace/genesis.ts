@@ -1,7 +1,8 @@
 // Purpose: Writes a workspace's system nodes identically on every replica, so merging yields one set.
 
 import type { LoroDoc } from "loro-crdt";
-import { JOURNAL_DEFAULT_ROLES, systemNodes, type SystemNodes, type SystemRole } from "../graph/system-nodes.ts";
+import type { FieldCardinality, FieldDataType } from "../fields/types.ts";
+import { systemNodes, type SystemNodes, type SystemRole } from "../graph/system-nodes.ts";
 import { writeAllocation } from "../store/allocate.ts";
 import { nextCommandId } from "../store/command-id.ts";
 import { readDocId, writeDocId, type DocId } from "../store/doc-id.ts";
@@ -21,16 +22,25 @@ type SystemSpec = {
   listed?: boolean;
   kind?: Kind;
   name?: string;
+  description?: string;
   /** The definition's one tag, which gives it its role. */
   tag?: SystemRole;
+  /** For genesis tuple nodes, the system field definition role they bind to. */
+  tupleDefinition?: SystemRole;
+  /** Creation field config facts for system field definitions. */
+  fieldConfig?: Readonly<{
+    dataType?: FieldDataType;
+    cardinality?: FieldCardinality;
+    sourceSupertag?: SystemRole;
+  }>;
 };
 
 /**
- * Fixed order and fixed ids. The root lists Home, Trash, Schema and Library. It owns the navigation containers
- * and definition roles without listing them in the outline. Kinds and tags follow the
- * reference system's own system nodes: the supertag and field-definition markers are supertags (the
- * supertag marker tags itself), so is the metanode template, and the options and tags fields are
- * field definitions. The metanode template's own system fields are outside what genesis writes.
+ * Fixed order and fixed ids. The root lists Home, Trash, Schema and Library. It owns the navigation containers,
+ * the navigable workspace Settings node tree (Journaling, Date/Time settings, Move targets), and definition
+ * roles without listing them in the outline. Kinds and tags follow the reference system's own system nodes:
+ * the supertag and field-definition markers are supertags (the supertag marker tags itself), so is the
+ * metanode template, and the options, tags, timezone, and journal default fields are field definitions.
  */
 const SPECS: readonly SystemSpec[] = [
   { role: "root" },
@@ -41,11 +51,71 @@ const SPECS: readonly SystemSpec[] = [
   { role: "pins", parent: "root" },
   { role: "pinned", parent: "pins", listed: true, name: "Pinned" },
   { role: "sidebarAreas", parent: "root" },
-  ...Object.values(JOURNAL_DEFAULT_ROLES).map((role): SystemSpec => ({ role, parent: "root" })),
+  { role: "settings", parent: "root", kind: "settings", name: "Settings" },
+  {
+    role: "settingsJournaling",
+    parent: "settings",
+    listed: true,
+    kind: "settingsSection",
+    name: "Journaling",
+    description: "Settings for journaling",
+  },
+  {
+    role: "settingsDateTime",
+    parent: "settings",
+    listed: true,
+    kind: "settingsSection",
+    name: "Date/Time settings",
+    description: "Timezone and other date/time settings",
+  },
+  {
+    role: "settingsMoveTargets",
+    parent: "settings",
+    listed: true,
+    kind: "settingsSection",
+    name: "Move targets",
+    description: "Any custom move targets that belong to this workspace live here",
+  },
   { role: "supertag", parent: "root", kind: "tagDef", name: "supertag", tag: "supertag" },
   { role: "fieldDefinition", parent: "root", kind: "tagDef", name: "field definition", tag: "supertag" },
   { role: "options", parent: "root", name: "options", tag: "fieldDefinition" },
   { role: "tags", parent: "root", name: "supertags", tag: "fieldDefinition" },
+  { role: "timezoneField", parent: "root", name: "Time Zone", tag: "fieldDefinition" },
+  {
+    role: "journalDayField",
+    parent: "root",
+    name: "Day",
+    tag: "fieldDefinition",
+    fieldConfig: { dataType: "instance", cardinality: "list", sourceSupertag: "supertag" },
+  },
+  {
+    role: "journalWeekField",
+    parent: "root",
+    name: "Week",
+    tag: "fieldDefinition",
+    fieldConfig: { dataType: "instance", cardinality: "list", sourceSupertag: "supertag" },
+  },
+  {
+    role: "journalMonthField",
+    parent: "root",
+    name: "Month",
+    tag: "fieldDefinition",
+    fieldConfig: { dataType: "instance", cardinality: "list", sourceSupertag: "supertag" },
+  },
+  {
+    role: "journalYearField",
+    parent: "root",
+    name: "Year",
+    tag: "fieldDefinition",
+    fieldConfig: { dataType: "instance", cardinality: "list", sourceSupertag: "supertag" },
+  },
+  {
+    role: "settingsTimezoneTuple",
+    parent: "settingsDateTime",
+    listed: true,
+    kind: "tuple",
+    tupleDefinition: "timezoneField",
+  },
   { role: "metaTemplate", parent: "root", kind: "tagDef", name: "meta information", tag: "supertag" },
   { role: "emptyValue", parent: "root" },
   { role: "yes", parent: "root", name: "Yes" },
@@ -80,7 +150,17 @@ export function genesis(docId: DocId, name = "Workspace"): Store {
   const ids = systemNodes(docId);
   const command = nextCommandId(doc);
   writeDocId(doc, docId);
-  for (const { role, parent, listed = false, kind, name: systemName, tag } of SPECS) {
+  for (const {
+    role,
+    parent,
+    listed = false,
+    kind,
+    name: systemName,
+    description,
+    tag,
+    tupleDefinition,
+    fieldConfig,
+  } of SPECS) {
     const id = ids[role];
     writeAllocation(store, command, [
       {
@@ -88,6 +168,11 @@ export function genesis(docId: DocId, name = "Workspace"): Store {
         parent: parent && ids[parent],
         listed,
         kind,
+        description,
+        tupleDefinitionId: tupleDefinition && ids[tupleDefinition],
+        fieldDataType: fieldConfig?.dataType,
+        fieldCardinality: fieldConfig?.cardinality,
+        fieldSourceSupertag: fieldConfig?.sourceSupertag && ids[fieldConfig.sourceSupertag],
         tags: tag ? [{ entryId: `genesis:${role}`, tag: ids[tag], order: 0 }] : undefined,
         createdAt: 0,
       },

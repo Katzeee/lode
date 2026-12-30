@@ -1,11 +1,14 @@
 // Purpose: Executes normalized, order-independent multi-occurrence sibling reordering (including visible-neighbor jumps over hidden columns) in one Undo step.
 
+import { canMoveOccurrence, canMoveOutlineOccurrence } from "../operations/command-guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { addressKey, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { outlineLines } from "../projection/outline.ts";
 import { resolveAddress } from "../projection/resolve.ts";
+import { findJournalPart, findOrCreateJournalPart } from "../workspace/journal.ts";
+import { workspaceTodayIso } from "../workspace/settings.ts";
 import { addressForWrite, lineIndex, occurrenceForWrite, type OccurrenceAddress } from "./address.ts";
-import { move } from "./outline.ts";
+import { move, moveAndLeaveReference } from "./outline.ts";
 import type { MovedOccurrence } from "./outline-batch.ts";
 
 /** One occurrence with optional explicit visible neighbor (`null` = no visible sibling in move direction). */
@@ -143,4 +146,73 @@ export function moveOccurrencesDown(
   targets: readonly (OccurrenceAddress | MoveTarget)[],
 ): readonly MovedOccurrence[] {
   return moveOccurrencesDirection(writer, targets, "down");
+}
+
+export type MoveDestination = NodeAddress | Readonly<{ kind: "today" }>;
+
+/**
+ * Moves (or moves and leaves a reference for) multiple occurrences to `destination` in one Undo
+ * step. Validates movable occurrences before materializing Today so an all-refused request writes
+ * nothing, and skips same-parent moves when no explicit `position` is supplied.
+ */
+export function moveOccurrencesTo(
+  writer: Writer,
+  lines: readonly OccurrenceAddress[],
+  destination: MoveDestination,
+  options: Readonly<{ leaveReference?: boolean; position?: number }> = {},
+): number {
+  const { graph } = writer;
+  const leaveReference = options.leaveReference === true;
+  const deduped: OccurrenceAddress[] = [];
+  const seen = new Set<string>();
+  for (const line of lines) {
+    const key = pairKey(resolveAddress(graph, line.parent), resolveAddress(graph, line.node));
+    if (!seen.has(key)) {
+      seen.add(key);
+      deduped.push(line);
+    }
+  }
+  if (deduped.length === 0) {
+    return 0;
+  }
+
+  let target: NodeAddress;
+  if (typeof destination === "object" && "kind" in destination) {
+    const todayIso = workspaceTodayIso(graph);
+    const existing = findJournalPart(graph, todayIso, "day");
+    if (existing !== undefined) {
+      target = existing;
+    } else {
+      const anyMovable = deduped.some((line) => canMoveOccurrence(graph, line.parent, line.node, { leaveReference }));
+      if (!anyMovable) {
+        return 0;
+      }
+      target = findOrCreateJournalPart(writer, todayIso, "day", todayIso);
+    }
+  } else {
+    target = destination;
+  }
+
+  const resolvedTarget = resolveAddress(graph, target);
+  let count = 0;
+  let offset = options.position;
+  for (const line of deduped) {
+    const resolvedParent = resolveAddress(graph, line.parent);
+    if (offset === undefined && sameAddress(resolvedParent, resolvedTarget)) {
+      continue;
+    }
+    if (!canMoveOutlineOccurrence(graph, line.parent, line.node, target, { leaveReference })) {
+      continue;
+    }
+    const moved = leaveReference
+      ? moveAndLeaveReference(writer, line, target, offset)
+      : move(writer, line, target, offset);
+    if (moved) {
+      count += 1;
+      if (offset !== undefined) {
+        offset += 1;
+      }
+    }
+  }
+  return count;
 }

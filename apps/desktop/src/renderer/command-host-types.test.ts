@@ -52,6 +52,7 @@ describe("createScopedCommandUi cross-workspace isolation", () => {
         onGoForward: () => {},
         onOpenNode: (workspace, node) => openedNodes.push({ workspace, node }),
         onOpenConfigure: (workspace, node) => openedConfigures.push({ workspace, node }),
+        onOpenPreferences: () => {},
         onOpenJournalPeriod: (workspace) => openedTodays.push(workspace),
         onOpenSearch: () => {},
         toolbar: {
@@ -67,6 +68,7 @@ describe("createScopedCommandUi cross-workspace isolation", () => {
         scopeRegistry,
         openCommandLine: (target, replica) => commandLines.push({ target, replica }),
         openDebugInspector: (workspace, node) => debugged.push({ workspace, node }),
+        openMoveTo: () => {},
         openAddTag: (workspace, hosts) => addedTags.push({ workspace, hosts }),
         openAlias: () => {},
         openCreateSupertag: (workspace) => createdSupertags.push(workspace),

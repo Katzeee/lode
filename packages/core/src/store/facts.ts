@@ -327,6 +327,13 @@ export const fieldMaxValue = causalRegister<number | null>("fieldMax|");
 /** Auto-initialization rule executed when creating/initializing a field (`none` by default). */
 export const fieldAutoInit = causalRegister<FieldAutoInit>("fieldAutoInit|");
 
+/**
+ * Causal active value pointer stored on `system.settingsTimezoneTuple` (`null` = explicit Auto,
+ * `NodeId` = the real owned value node carrying the canonical IANA timezone name). Ensures
+ * cross-origin and multi-replica Undo/Redo never resurrects a superseded timezone value.
+ */
+export const timezoneValue = causalRegister<NodeId | null>("tzVal|");
+
 /** Shared default view configuration attached to any node (`null` explicitly clears to implicit Outline). */
 export const sharedView = causalRegister<NodeViewConfig | null>("view|shared|");
 

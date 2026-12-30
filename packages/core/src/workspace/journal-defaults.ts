@@ -1,23 +1,105 @@
-// Purpose: Stores journal defaults as ordered workspace references, applies them on date creation, and provides per-period default tag commands.
+// Purpose: Stores journal default supertags as standard field tuples inside Settings > Journaling, applies them on date creation, and provides per-period default tag commands.
 
 import { createSupertag } from "../commands/tags.ts";
+import { isBlankPlaceholderNode } from "../commands/values.ts";
 import { syncDoneState } from "../done/sync.ts";
 import type { Graph } from "../graph/graph.ts";
-import { isSystemNode, JOURNAL_DEFAULT_ROLES } from "../graph/system-nodes.ts";
-import { localIsoDate, type JournalGranularity } from "../journal/date.ts";
+import { canNavigateTo } from "../graph/navigation.ts";
+import { listedNodes } from "../graph/occurrences.ts";
+import { isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { JOURNAL_DEFAULT_FIELD_ROLES, journalDefaultGranularityOfField } from "../graph/system-nodes.ts";
+import { isTupleType } from "../graph/tuples.ts";
+import { JOURNAL_GRANULARITIES, type JournalGranularity } from "../journal/date.ts";
+import { unlistFrom } from "../operations/listing.ts";
 import { initialize } from "../operations/materialize/initialize.ts";
 import { addTemplate, removeTemplate } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
-import { deleteListings, insertListing, listingEntries } from "../store/listings.ts";
+import { allocatedGenerations, generation } from "../store/derived-id.ts";
+import { addUniqueListing, deleteListings, listingEntriesView, readUniqueListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
 import { findOrCreateJournalPart, readJournalDate } from "./journal.ts";
+import { workspaceTodayIso } from "./settings.ts";
 
+function matchesGranularityTuple(graph: Graph, tuple: NodeId, granularity: JournalGranularity): boolean {
+  return (
+    isTupleType(graph, tuple) &&
+    journalDefaultGranularityOfField(graph.system, tupleDefinitionRead(graph, tuple)) === granularity
+  );
+}
+
+/** Live tuples currently listed under `Settings > Journaling` matching `granularity` in outline order. */
+export function findJournalDefaultTuples(graph: Graph, granularity: JournalGranularity): NodeId[] {
+  return listedNodes(graph, graph.system.settingsJournaling).filter((child) =>
+    matchesGranularityTuple(graph, child, granularity),
+  );
+}
+
+/**
+ * Returns the live field tuple for `granularity` inside `Settings > Journaling`, or lazily creates
+ * a deterministic derived tuple (`${settingsJournaling}:${granularity}`) so concurrent peers adding
+ * defaults for the same period converge on one tuple.
+ */
+export function ensureJournalDefaultTuple(writer: Writer, granularity: JournalGranularity): NodeId {
+  const { graph } = writer;
+  const existing = findJournalDefaultTuples(graph, granularity)[0];
+  if (existing !== undefined) {
+    return existing;
+  }
+  const section = graph.system.settingsJournaling;
+  const base = `${section}:${granularity}` as NodeId;
+  const ids = allocatedGenerations(graph.store, base);
+  const next = generation(base, ids.length);
+  writer.create([
+    {
+      id: next,
+      parent: section,
+      listed: true,
+      kind: "tuple",
+      tupleDefinitionId: graph.system[JOURNAL_DEFAULT_FIELD_ROLES[granularity]],
+    },
+  ]);
+  return next;
+}
+
+/**
+ * Reads the ordered default supertags bound to a journal granularity from `Settings > Journaling`
+ * tuples (tolerant read: ignores any non-supertag outline nodes placed under the tuple).
+ *
+ * Intentional difference: the reference system also evaluates plain child nodes whose name parses
+ * as a cron suffix above a nested supertag, and stores an unused `Default journal` tuple. Lode
+ * reads direct live supertag references only, omitting cron evaluation and `Default journal`.
+ */
 export function readJournalDefaultTags(graph: Graph, granularity: JournalGranularity): NodeId[] {
-  return [...new Set(listingEntries(graph.store, graph.system[JOURNAL_DEFAULT_ROLES[granularity]]))];
+  const seen = new Set<NodeId>();
+  const result: NodeId[] = [];
+  for (const tuple of findJournalDefaultTuples(graph, granularity)) {
+    for (const tag of readUniqueListing(graph.store, tuple, (candidate) => eligible(graph, candidate))) {
+      if (!seen.has(tag)) {
+        seen.add(tag);
+        result.push(tag);
+      }
+    }
+  }
+  return result;
+}
+
+export function readAllJournalDefaultTags(graph: Graph): Readonly<Record<JournalGranularity, readonly NodeId[]>> {
+  const entries = JOURNAL_GRANULARITIES.map((granularity) => [granularity, readJournalDefaultTags(graph, granularity)]);
+  return Object.fromEntries(entries) as Record<JournalGranularity, readonly NodeId[]>;
+}
+
+function isRemovableTagBinding(graph: Graph, tuple: NodeId, tag: NodeId): boolean {
+  return ownerOf(graph, tag) !== tuple && (isSupertag(graph, tag) || !isPresent(graph, tag));
+}
+
+export function isJournalDefaultTagBound(graph: Graph, granularity: JournalGranularity, tag: NodeId): boolean {
+  return findJournalDefaultTuples(graph, granularity).some(
+    (tuple) => isRemovableTagBinding(graph, tuple, tag) && listingEntriesView(graph.store, tuple).includes(tag),
+  );
 }
 
 export function addJournalDefaultTag(writer: Writer, granularity: JournalGranularity, tag: NodeId): boolean {
@@ -25,13 +107,43 @@ export function addJournalDefaultTag(writer: Writer, granularity: JournalGranula
   if (!eligible(graph, tag) || readJournalDefaultTags(graph, granularity).includes(tag)) {
     return false;
   }
-  insertListing(graph.store, graph.system[JOURNAL_DEFAULT_ROLES[granularity]], tag);
-  return true;
+  const tuple = ensureJournalDefaultTuple(writer, granularity);
+  const existing = listedNodes(graph, tuple);
+  const only = existing.length === 1 ? existing[0] : undefined;
+  if (
+    only !== undefined &&
+    (only === graph.system.emptyValue || (ownerOf(graph, only) === tuple && isBlankPlaceholderNode(graph, only)))
+  ) {
+    unlistFrom(writer, only, tuple);
+  }
+  writer.touch(tuple);
+  return addUniqueListing(graph.store, tuple, tag);
+}
+
+/** Creates a new supertag named `name` and binds it as a default tag for `granularity` in one Undo step. */
+export function createAndAddJournalDefaultTag(
+  writer: Writer,
+  granularity: JournalGranularity,
+  name: string,
+): NodeId | undefined {
+  const trimmed = name.trim();
+  if (trimmed === "") {
+    return undefined;
+  }
+  const tag = createSupertag(writer, trimmed);
+  addJournalDefaultTag(writer, granularity, tag);
+  return tag;
 }
 
 export function removeJournalDefaultTag(writer: Writer, granularity: JournalGranularity, tag: NodeId): boolean {
-  const { store, system } = writer.graph;
-  return deleteListings(store, system[JOURNAL_DEFAULT_ROLES[granularity]], tag);
+  const { graph } = writer;
+  let removed = false;
+  for (const tuple of findJournalDefaultTuples(graph, granularity)) {
+    if (isRemovableTagBinding(graph, tuple, tag) && deleteListings(graph.store, tuple, tag)) {
+      removed = true;
+    }
+  }
+  return removed;
 }
 
 /**
@@ -60,7 +172,7 @@ export function createDefaultJournalTag(
   const tag = options?.tag ?? createSupertag(writer, granularity);
   addJournalDefaultTag(writer, granularity, tag);
 
-  const today = options?.todayIso ?? localIsoDate();
+  const today = options?.todayIso ?? workspaceTodayIso(graph);
   const currentPeriod = findOrCreateJournalPart(writer, today, granularity, today);
   const targetId = storedNode(resolveAddress(graph, target));
   const recipients = currentPeriod === targetId ? [currentPeriod] : [currentPeriod, targetId];
@@ -119,5 +231,5 @@ export function applyJournalDefaults(
 }
 
 function eligible(graph: Graph, tag: NodeId): boolean {
-  return !isSystemNode(graph.system, tag) && isSupertag(graph, tag);
+  return isPresent(graph, tag) && canNavigateTo(graph, tag) && isSupertag(graph, tag);
 }

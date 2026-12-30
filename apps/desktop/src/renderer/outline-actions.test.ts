@@ -37,6 +37,7 @@ import { runDraftAction, runOutlineAction, runWorkspaceHistory, type ActionConte
 import { runBatchDelete, runBatchIndent, runBatchMove, runBatchOutdent } from "./outline-batch-actions.ts";
 import {
   buildTestOutlineTree,
+  createStubCommandUi,
   createTestEditorWorkspace,
   type TestOutlineTreeOptions,
 } from "./test-editor-transport.ts";
@@ -128,28 +129,13 @@ function createContext(
           openPanel: () => {},
           setPanelOpen: () => {},
         },
-        ui: {
+        ui: createStubCommandUi({
           openNode: (node) => opened.push(node),
-          openConfigure: () => {},
-          openDebugInspector: () => {},
-          openJournalPeriod: () => {},
-          openSearch: () => {},
-          openCommandLine: () => {},
           goBack: () => {
             wentBack += 1;
           },
-          goForward: () => {},
-          canGoBack: false,
-          canGoForward: false,
-          focusSidebar: () => false,
-          focusMain: () => false,
-          focusNextRegion: () => false,
-          openAddTag: () => {},
-          openAlias: () => {},
-          openCreateSupertag: () => {},
-          copyReference: () => {},
           history: (action) => void (action === "undo" ? editor.undo() : editor.redo()),
-        },
+        }),
         t: createTranslator("en"),
       };
       const metaQuery = buildCommandTargetMetaQuery(baseCtx);

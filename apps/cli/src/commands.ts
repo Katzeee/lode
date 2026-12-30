@@ -23,6 +23,7 @@ import { handleEditCommand, parseDoneFlags } from "./edit-command.ts";
 import { FIELD_HANDLERS } from "./field-commands.ts";
 import { formatJsonOk, formatNodeLine, formatSearchResult, formatShowResult } from "./format.ts";
 import { QUERY_HANDLERS } from "./query-commands.ts";
+import { SETTINGS_HANDLERS } from "./settings-commands.ts";
 import { TAG_HANDLERS } from "./tag-commands.ts";
 
 export type { CliOutput } from "./admin-commands.ts";
@@ -134,11 +135,15 @@ const OUTLINE_HANDLERS: Readonly<Record<string, LeafHandler>> = {
   mv: (ctx, args) => {
     const target = requireArg(args.rest[0], args.commandSpec!.usage);
     const to = requireArg(args.rest[1], args.commandSpec!.usage);
+    const leaveReference = boolFlag(args, "leave-ref") || undefined;
     return runMutation(
       ctx,
       "move",
-      { target, to, from: stringFlag(args, "from"), position: intFlag(args, "pos") },
-      (data) => `Moved ${data.node.id} -> ${data.to}\n`,
+      { target, to, from: stringFlag(args, "from"), position: intFlag(args, "pos"), leaveReference },
+      (data) =>
+        data.leftReference
+          ? `Moved ${data.node.id} -> ${data.to} (left reference in ${data.from})\n`
+          : `Moved ${data.node.id} -> ${data.to}\n`,
     );
   },
   rm: (ctx, args) => {
@@ -178,6 +183,7 @@ const OUTLINE_HANDLERS: Readonly<Record<string, LeafHandler>> = {
 
 const APP_LEAF_HANDLERS: Readonly<Record<string, LeafHandler>> = {
   ...OUTLINE_HANDLERS,
+  ...SETTINGS_HANDLERS,
   ...TAG_HANDLERS,
   ...FIELD_HANDLERS,
   ...QUERY_HANDLERS,

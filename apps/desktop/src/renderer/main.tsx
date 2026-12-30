@@ -2,9 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
-import { localIsoDate, type DocId, type JournalGranularity } from "@lode/core/client";
+import type { DocId, JournalGranularity } from "@lode/core/client";
 import { electronDragRegion } from "@cairn/host-electron";
-import { AppShell, Box, CairnTheme, Text, ToastProvider } from "@cairn/ui";
+import { AppShell, CairnTheme, ToastProvider } from "@cairn/ui";
 import "@cairn/ui/styles.css";
 import "@cairn/ui/themes/patina.css";
 import "./outline.css";
@@ -12,10 +12,10 @@ import type { WindowStartup, WorkspaceAction } from "../bridge.ts";
 import { I18nProvider, useI18n } from "../i18n/react.tsx";
 import { CommandHostProvider } from "./command-host-context.tsx";
 import { createPinFor } from "./commands/pin.ts";
+import { DesktopMainPane } from "./desktop-main-pane.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { exportWorkspaceEmergencySnapshot } from "./emergency-snapshot.ts";
 import { openJournalPart } from "./journal-format.ts";
-import { OutlinePage } from "./outline.tsx";
 import {
   CloseTimeoutDialog,
   CorruptedWorkspaceView,
@@ -25,6 +25,7 @@ import {
 import { SearchDialog } from "./search-dialog.tsx";
 import { SIDEBAR_WORKSPACE_QUERY } from "./sidebar-rows.tsx";
 import { WorkspaceSidebar } from "./sidebar.tsx";
+import { useUiPreferences } from "./ui-preferences.ts";
 import { useDesktopNavigation } from "./use-desktop-navigation.ts";
 import { NOOP_SUBSCRIBE, useEditorQuery } from "./use-editor-query.ts";
 import { plainText } from "./workspace-helpers.ts";
@@ -34,7 +35,8 @@ const CLOSE_FLUSH_TIMEOUT_MS = 2500;
 const ZERO_REVISION = () => 0;
 
 function DesktopShell() {
-  const { t, cairnMessages } = useI18n();
+  const { locale, t, cairnMessages } = useI18n();
+  const uiPrefs = useUiPreferences();
   const [startup, setStartup] = useState<WindowStartup>();
   const [sessions, setSessions] = useState<WorkspaceSessions>();
   const [closing, setClosing] = useState(false);
@@ -61,7 +63,7 @@ function DesktopShell() {
   const root = sessions?.space.root;
   const rootSidebar = useEditorQuery(root, root === undefined ? undefined : SIDEBAR_WORKSPACE_QUERY);
   const nav = useDesktopNavigation(sessions, rootSidebar);
-  const { view, initializeView, selectNode } = nav;
+  const { view, initializeView, selectNode, openPreferences: openPreferencesRoute } = nav;
 
   // Surface rejected daemon commands from every mounted workspace instead of silently dropping errors.
   useEffect(() => {
@@ -124,7 +126,7 @@ function DesktopShell() {
     if (rootName !== undefined) {
       desktop.setTitle(rootName);
     }
-  }, [desktop, rootName]);
+  }, [desktop, locale, rootName]);
 
   useEffect(() => {
     if (sessions !== undefined && areaIds !== undefined) {
@@ -149,11 +151,20 @@ function DesktopShell() {
     (target?: EditorWorkspace, granularity: JournalGranularity = "day") => {
       const ws = target ?? view?.workspace ?? root;
       if (ws !== undefined) {
-        const todayIso = localIsoDate();
-        openJournalPart(ws, { date: todayIso, granularity, todayIso }, (node) => selectNode(ws, node));
+        openJournalPart(ws, { date: "today", granularity }, (node) => selectNode(ws, node));
       }
     },
     [root, selectNode, view?.workspace],
+  );
+
+  const openPreferences = useCallback(
+    (target?: EditorWorkspace) => {
+      const ws = target ?? view?.workspace ?? root;
+      if (ws !== undefined) {
+        openPreferencesRoute(ws);
+      }
+    },
+    [openPreferencesRoute, root, view?.workspace],
   );
 
   const choose = useCallback(
@@ -193,7 +204,7 @@ function DesktopShell() {
   };
 
   return (
-    <CairnTheme messages={cairnMessages}>
+    <CairnTheme appearance={uiPrefs.appearance} messages={cairnMessages}>
       <ToastProvider>
         {startup?.kind === "chooser" ? (
           <WorkspaceChooserView choosing={choosing} onChoose={(action) => void choose(action)} report={report} />
@@ -216,6 +227,7 @@ function DesktopShell() {
             onOpenConfigure={(workspace, node) => selectNode(workspace, node, "configure")}
             onOpenJournalPeriod={openJournalPeriod}
             onOpenNode={selectNode}
+            onOpenPreferences={openPreferences}
             onOpenSearch={toggleSearch}
             pinFor={pinFor}
             recentNodesFor={nav.recentNodesFor}
@@ -232,44 +244,32 @@ function DesktopShell() {
                 onForward={nav.goForward}
               />
               <WorkspaceSidebar
-                activeNode={view?.node}
+                activeNode={view?.kind === "node" ? view.node : undefined}
                 activeWorkspace={view?.workspace}
                 choosing={choosing}
                 closing={closing}
                 onChooseWorkspace={handleChooseWorkspace}
                 onOpenJournalPeriod={openJournalPeriod}
+                onOpenPreferences={openPreferences}
                 onOpenSearch={openSearch}
                 onRemoveWorkspace={handleRemoveWorkspace}
                 onSelectNode={selectNode}
                 pinFor={pinFor}
+                preferencesActive={view?.kind === "preferences"}
                 rootSidebar={rootSidebar}
                 space={sessions?.space}
                 spaceRevision={spaceRevision}
               />
-              <AppShell.Main>
-                {error !== undefined && <Box p="5">{report}</Box>}
-                {sessions !== undefined && view !== undefined ? (
-                  <OutlinePage
-                    closing={closing}
-                    key={view.workspace.id}
-                    mode={view.mode}
-                    onExportSnapshot={() => void exportEmergencySnapshot()}
-                    onOpenConfigure={(node) => selectNode(view.workspace, node, "configure")}
-                    onOpenNode={(node) => selectNode(view.workspace, node)}
-                    onRetrySync={() => sessions.retryAll()}
-                    onZoomOut={nav.zoomOutOrBack}
-                    replica={view.workspace}
-                    root={view.node}
-                    sessions={sessions}
-                  />
-                ) : (
-                  error === undefined && (
-                    <Box p="5" role="status">
-                      <Text tone="muted">{t("status.openingWorkspace")}</Text>
-                    </Box>
-                  )
-                )}
-              </AppShell.Main>
+              <DesktopMainPane
+                closing={closing}
+                error={error}
+                onExportSnapshot={() => void exportEmergencySnapshot()}
+                onSelectNode={selectNode}
+                onZoomOut={nav.zoomOutOrBack}
+                report={report}
+                sessions={sessions}
+                view={view}
+              />
               {sessions !== undefined && (
                 <SearchDialog
                   activeAreaIds={rootSidebar?.sidebarAreas.map((ref) => ref.workspace)}

@@ -21,6 +21,7 @@ import type { EditorTransport } from "../bridge.ts";
 
 export {
   buildTestOutlineTree,
+  createStubCommandUi,
   createTestEditorWorkspace,
   type TestEditorHarness,
   type TestOutlineTreeOptions,

@@ -5,7 +5,7 @@ import { hasName } from "../graph/content.ts";
 import { isFieldConfigContainer } from "../graph/field-containers.ts";
 import type { Graph } from "../graph/graph.ts";
 import { isHomepageContainer } from "../graph/homepage.ts";
-import { canNavigateTo } from "../graph/navigation.ts";
+import { canNavigateTo, isInsideSettings } from "../graph/navigation.ts";
 import { lists } from "../graph/occurrences.ts";
 import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
@@ -106,11 +106,11 @@ export function isSearchCandidate(graph: Graph, node: NodeId): boolean {
   return (
     canNavigateTo(graph, node) &&
     owner !== undefined &&
-    !isSystemNode(graph.system, node) &&
     !isHomepageContainer(graph, node) &&
     !isFieldConfigContainer(graph, node) &&
     !isInsideOptionalFieldsContainer(graph, node) &&
     !isInsideSearchExpression(graph, node) &&
+    !isInsideSettings(graph, node) &&
     effectivePair(graph, node) === undefined &&
     !isSupertag(graph, node) &&
     !(isFieldDefinition(graph, node) && !lists(graph, owner, node)) &&

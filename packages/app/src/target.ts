@@ -1,24 +1,17 @@
 // Purpose: Resolves symbolic, calendar-date, #Supertag, and NodeId read/write targets against a Workspace.
 
-import {
-  findOrCreateJournalPart,
-  localIsoDate,
-  parseIsoDateMark,
-  type CommandScope,
-  type NodeId,
-  type Workspace,
-} from "@lode/core";
+import { findOrCreateJournalPart, parseIsoDateMark, type CommandScope, type NodeId, type Workspace } from "@lode/core";
 import { LodeAppError } from "./contract.ts";
 import { resolveSupertagTarget } from "./resolve.ts";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/u;
 
-export type ParentPlan = { kind: "node"; id: NodeId } | { kind: "date"; date: string };
+export type ParentPlan = { kind: "node"; id: NodeId } | { kind: "date"; date: string; todayIso: string };
 
-export function normalizeJournalDate(input: string | undefined, now?: Date): string {
+export function normalizeJournalDate(workspace: Workspace, input: string | undefined, now?: Date): string {
   const trimmed = input?.trim() ?? "";
   if (trimmed === "" || trimmed === "today") {
-    return localIsoDate(now);
+    return workspace.workspaceTodayIso(now);
   }
   if (!ISO_DATE.test(trimmed) || parseIsoDateMark(trimmed) === undefined) {
     throw new LodeAppError("INVALID_INPUT", `Invalid date "${trimmed}". Expected "today" or valid YYYY-MM-DD.`, {
@@ -48,6 +41,8 @@ export function resolveReadTarget(workspace: Workspace, rawTarget: string, now?:
       return workspace.system.schema;
     case "trash":
       return workspace.system.trash;
+    case "settings":
+      return workspace.system.settings;
     default:
       break;
   }
@@ -55,7 +50,7 @@ export function resolveReadTarget(workspace: Workspace, rawTarget: string, now?:
     return resolveSupertagTarget(workspace, target);
   }
   if (isDateTarget(target)) {
-    const date = normalizeJournalDate(target, now);
+    const date = normalizeJournalDate(workspace, target, now);
     const found = workspace.findJournalPart(date, "day");
     if (found === undefined) {
       throw new LodeAppError("NOT_FOUND", `Journal entry for ${date} does not exist yet`, {
@@ -80,11 +75,11 @@ export function planWriteParent(workspace: Workspace, rawTarget: string, now?: D
     throw new LodeAppError("INVALID_INPUT", "Target address must not be empty");
   }
   return isDateTarget(target)
-    ? { kind: "date", date: normalizeJournalDate(target, now) }
+    ? { kind: "date", date: normalizeJournalDate(workspace, target, now), todayIso: workspace.workspaceTodayIso(now) }
     : { kind: "node", id: resolveReadTarget(workspace, target, now) };
 }
 
 /** Materializes a previously planned write parent inside a command scope. */
-export function resolvePlannedParent(scope: CommandScope, plan: ParentPlan, now?: Date): NodeId {
-  return plan.kind === "date" ? findOrCreateJournalPart(scope, plan.date, "day", localIsoDate(now)) : plan.id;
+export function resolvePlannedParent(scope: CommandScope, plan: ParentPlan): NodeId {
+  return plan.kind === "date" ? findOrCreateJournalPart(scope, plan.date, "day", plan.todayIso) : plan.id;
 }

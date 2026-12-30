@@ -1,6 +1,12 @@
 // Purpose: Declares checkbox display, done-state toggle/cycle, and optional-field commands for capability-bearing targets.
 
-import { addressKey, isProjected, type EffectiveDoneState, type NodeAddress } from "@lode/core/client";
+import {
+  addressKey,
+  isProjected,
+  isSettingsStructuralNode,
+  type EffectiveDoneState,
+  type NodeAddress,
+} from "@lode/core/client";
 import { ArrowDownToLine, ArrowUpToLine, CheckSquare, Plus, Square } from "lucide-react";
 import { plainText } from "../workspace-helpers.ts";
 import { singleOutlineRow, singleTargetNode, type CommandContext, type CommandDefinition } from "./types.ts";
@@ -10,13 +16,20 @@ function doneEligibleNodes(ctx: CommandContext): readonly NodeAddress[] {
     return [];
   }
   return ctx.target.rowContext !== undefined
-    ? ctx.target.rowContext.rows.filter((row) => row.line.kind !== "tuple").map((row) => row.line.node)
+    ? ctx.target.rowContext.rows
+        .filter(
+          (row) =>
+            row.line.kind !== "tuple" &&
+            (typeof row.line.node !== "string" || !isSettingsStructuralNode(ctx.replica.system, row.line.node)),
+        )
+        .map((row) => row.line.node)
     : ctx.target.nodes.addresses.filter(
         (node) =>
           node !== ctx.replica.system.schema &&
           node !== ctx.replica.system.library &&
           node !== ctx.replica.system.trash &&
-          node !== ctx.replica.system.home,
+          node !== ctx.replica.system.home &&
+          (typeof node !== "string" || !isSettingsStructuralNode(ctx.replica.system, node)),
       );
 }
 

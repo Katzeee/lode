@@ -3,6 +3,7 @@
 import type { MessageCatalog } from "../types.ts";
 import { zhCNFieldAndSearchMessages } from "./zh-CN-fields.ts";
 import { zhCNJournalMessages } from "./zh-CN-journal.ts";
+import { zhCNSettingsMessages } from "./zh-CN-settings.ts";
 
 export const zhCNMessages: MessageCatalog = {
   strings: {
@@ -249,6 +250,7 @@ export const zhCNMessages: MessageCatalog = {
     "commandLine.groupDanger": "删除与恢复",
     ...zhCNFieldAndSearchMessages,
     ...zhCNJournalMessages,
+    ...zhCNSettingsMessages,
   },
   cairn: {
     skipToContent: "跳至正文",

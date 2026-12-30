@@ -5,12 +5,12 @@ import { isEmpty } from "../graph/emptiness.ts";
 import type { Graph } from "../graph/graph.ts";
 import { listedNodes } from "../graph/occurrences.ts";
 import { journalDateRead, ownerOf } from "../graph/presence.ts";
-import { localIsoDate } from "../journal/date.ts";
 import { readFieldConfig } from "../fields/reads.ts";
 import { fieldOptionsId, fieldOptionSourcesId } from "../store/derived-id.ts";
 import { newNodeId, type NodeId } from "../store/node-id.ts";
 import { dateInsert } from "../store/text.ts";
 import { templates } from "../tags/templates.ts";
+import { workspaceTodayIso } from "../workspace/settings.ts";
 import { ensureDerivedContainer } from "./derived.ts";
 import { addChild } from "./listing.ts";
 import { addTemplate } from "./tags.ts";
@@ -74,7 +74,7 @@ export function resolveFieldAutoInitDate(
     return undefined;
   }
   if (config.autoInit === "current-date") {
-    return todayIso ?? localIsoDate();
+    return todayIso ?? workspaceTodayIso(graph);
   }
   if (config.autoInit === "ancestor-day-date") {
     return host === undefined ? undefined : findAncestorDayIso(graph, host);

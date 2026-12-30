@@ -49,7 +49,7 @@ export type SearchQuery = {
   query: string;
   limit?: number;
 } & (
-  | { type: "searchNodes" }
+  | { type: "searchNodes"; filter?: "moveTarget" }
   | { type: "searchTags"; host: NodeAddress }
   | { type: "searchMentions"; host: NodeAddress; parent?: NodeAddress }
 );

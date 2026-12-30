@@ -3,7 +3,6 @@
 import {
   isCustomJournalName,
   isoWeek,
-  localIsoDate,
   parseJournalDate,
   sameAddress,
   type JournalDate,
@@ -51,7 +50,11 @@ export function isUntitledNode(
   return sameAddress(address, system.trash) ||
     sameAddress(address, system.home) ||
     sameAddress(address, system.schema) ||
-    sameAddress(address, system.library)
+    sameAddress(address, system.library) ||
+    sameAddress(address, system.settings) ||
+    sameAddress(address, system.settingsJournaling) ||
+    sameAddress(address, system.settingsDateTime) ||
+    sameAddress(address, system.settingsMoveTargets)
     ? false
     : journalDate === undefined && plainText(name).trim() === "";
 }
@@ -70,6 +73,18 @@ export function nodeDisplayLabel(
   }
   if (sameAddress(address, system.library)) {
     return t("nav.library");
+  }
+  if (sameAddress(address, system.settings)) {
+    return t("nav.settings");
+  }
+  if (sameAddress(address, system.settingsJournaling)) {
+    return t("settings.journalingTitle");
+  }
+  if (sameAddress(address, system.settingsDateTime)) {
+    return t("settings.dateTimeTitle");
+  }
+  if (sameAddress(address, system.settingsMoveTargets)) {
+    return t("settings.moveTargetsTitle");
   }
   const raw = plainText(name);
   if (journalDate !== undefined && !isCustomJournalName(journalDate, raw)) {
@@ -94,15 +109,14 @@ export function journalNavigationLabels(
   }
 }
 
-/** Dispatches `findOrCreateJournalPart` with the local clock and opens the resolved journal node. */
+/** Dispatches `findOrCreateJournalPart` (`YYYY-MM-DD` or `"today"`) and opens the resolved journal node. */
 export function openJournalPart(
   replica: EditorWorkspace,
-  options: Readonly<{ date: string; granularity?: JournalGranularity; todayIso?: string }>,
+  options: Readonly<{ date: string; granularity?: JournalGranularity }>,
   onOpenNode: (node: NodeAddress) => void,
 ): void {
-  const todayIso = options.todayIso ?? localIsoDate();
   void replica
-    .dispatch({ kind: "findOrCreateJournalPart", date: options.date, granularity: options.granularity, todayIso })
+    .dispatch({ kind: "findOrCreateJournalPart", date: options.date, granularity: options.granularity })
     .then((node) => {
       if (node !== undefined) {
         onOpenNode(node);

@@ -1,10 +1,12 @@
-// Purpose: Renders the single shell-level overlay host for inline completion, Add Tag, Alias, Create Supertag, and Debug Inspector over EditorWorkspace.
+// Purpose: Renders and manages the shell-level modal and inline overlay host over EditorWorkspace.
 
-import type { DocId, NodeAddress, NodeId } from "@lode/core/client";
+import { useCallback, useState } from "react";
+import type { DocId, NodeAddress, NodeId, OccurrenceAddress } from "@lode/core/client";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
 import { AddTagDialog } from "./add-tag-dialog.tsx";
 import type { EditorWorkspace } from "./editor-workspace.ts";
 import { InlineMentionPopup } from "./mention-picker.tsx";
+import { MoveToDialog, type ScopedMoveTo } from "./move-to-dialog.tsx";
 import { NodeInspectorDialog } from "./node-inspector-dialog.tsx";
 import { AliasDialog, type AliasEditTarget } from "./reference-dialogs.tsx";
 import { CreateSupertagDialog } from "./schema-panel.tsx";
@@ -16,47 +18,83 @@ export type ScopedAddTag = Readonly<{ replica: EditorWorkspace; hosts: readonly 
 export type ScopedAlias = Readonly<{ replica: EditorWorkspace; target: AliasEditTarget }>;
 export type ScopedDebugInspector = Readonly<{ replica: EditorWorkspace; node: NodeAddress }>;
 
+export function useOutlineOverlayState() {
+  const [addTag, setAddTag] = useState<ScopedAddTag>();
+  const [alias, setAlias] = useState<ScopedAlias>();
+  const [createSupertagReplica, setCreateSupertagReplica] = useState<EditorWorkspace>();
+  const [debugInspector, setDebugInspector] = useState<ScopedDebugInspector>();
+  const [moveTo, setMoveTo] = useState<ScopedMoveTo>();
+
+  const clearAddTag = useCallback(() => setAddTag(undefined), []);
+  const clearAlias = useCallback(() => setAlias(undefined), []);
+  const clearCreateSupertag = useCallback(() => setCreateSupertagReplica(undefined), []);
+  const clearDebugInspector = useCallback(() => setDebugInspector(undefined), []);
+  const clearMoveTo = useCallback(() => setMoveTo(undefined), []);
+
+  return {
+    addTag,
+    alias,
+    createSupertagReplica,
+    debugInspector,
+    moveTo,
+    anyOpen:
+      addTag !== undefined ||
+      alias !== undefined ||
+      createSupertagReplica !== undefined ||
+      debugInspector !== undefined ||
+      moveTo !== undefined,
+    openAddTag: useCallback(
+      (replica: EditorWorkspace, hosts: readonly NodeAddress[]) => setAddTag({ replica, hosts }),
+      [],
+    ),
+    openAlias: useCallback((replica: EditorWorkspace, target: AliasEditTarget) => setAlias({ replica, target }), []),
+    openCreateSupertag: useCallback((replica: EditorWorkspace) => setCreateSupertagReplica(replica), []),
+    openDebugInspector: useCallback(
+      (replica: EditorWorkspace, node: NodeAddress) => setDebugInspector({ replica, node }),
+      [],
+    ),
+    openMoveTo: useCallback(
+      (replica: EditorWorkspace, lines: readonly OccurrenceAddress[], leaveReference: boolean) =>
+        setMoveTo({ replica, lines, leaveReference }),
+      [],
+    ),
+    setDebugInspector,
+    clearAddTag,
+    clearAlias,
+    clearCreateSupertag,
+    clearDebugInspector,
+    clearMoveTo,
+  };
+}
+
+export type OutlineOverlayState = ReturnType<typeof useOutlineOverlayState>;
+
 type OutlineOverlaysProps = Readonly<{
   sessions: WorkspaceSessions;
   replica: EditorWorkspace;
+  overlays: OutlineOverlayState;
   inlineCompletion: InlineCompletionHostState | undefined;
   recentNodesFor: (workspaceId: DocId) => readonly NodeId[];
-  addTag: ScopedAddTag | undefined;
-  alias: ScopedAlias | undefined;
-  createSupertagReplica: EditorWorkspace | undefined;
-  debugInspector: ScopedDebugInspector | undefined;
   inlineKeyHandlerRef: { current: ((event: SuggestionKeyboardEvent) => boolean) | undefined };
   onInlineCompletionAccepted: (result: InlineCompletionAccepted, sessionId?: symbol) => void;
   onDismissInlineCompletion: (sessionId?: symbol) => void;
   isInlineSessionActive?: (sessionId: symbol) => boolean;
-  onClearAddTag: () => void;
-  onClearAlias: () => void;
-  onClearDebugInspector: () => void;
-  onInspectNode: (next: ScopedDebugInspector) => void;
-  onClearCreateSupertag: () => void;
   onCreatedSupertag: (node: NodeAddress, caret: number, nodeKey?: string) => void;
 }>;
 
 export function OutlineOverlays({
   sessions,
   replica,
+  overlays,
   inlineCompletion,
   recentNodesFor,
-  addTag,
-  alias,
-  createSupertagReplica,
-  debugInspector,
   inlineKeyHandlerRef,
   onInlineCompletionAccepted,
   onDismissInlineCompletion,
   isInlineSessionActive,
-  onClearAddTag,
-  onClearAlias,
-  onClearDebugInspector,
-  onInspectNode,
-  onClearCreateSupertag,
   onCreatedSupertag,
 }: OutlineOverlaysProps) {
+  const { addTag, alias, createSupertagReplica, debugInspector, moveTo } = overlays;
   const createReplica = createSupertagReplica ?? replica;
   const debugReplica = debugInspector?.replica ?? replica;
   return (
@@ -88,7 +126,7 @@ export function OutlineOverlays({
         hosts={addTag?.hosts}
         onOpenChange={(open) => {
           if (!open) {
-            onClearAddTag();
+            overlays.clearAddTag();
           }
         }}
         replica={addTag?.replica ?? replica}
@@ -97,7 +135,7 @@ export function OutlineOverlays({
       <AliasDialog
         onOpenChange={(open) => {
           if (!open) {
-            onClearAlias();
+            overlays.clearAlias();
           }
         }}
         replica={alias?.replica ?? replica}
@@ -109,7 +147,7 @@ export function OutlineOverlays({
         }}
         onOpenChange={(open) => {
           if (!open) {
-            onClearCreateSupertag();
+            overlays.clearCreateSupertag();
           }
         }}
         open={createSupertagReplica !== undefined}
@@ -117,10 +155,11 @@ export function OutlineOverlays({
       />
       <NodeInspectorDialog
         node={debugInspector?.node}
-        onClose={onClearDebugInspector}
-        onSelectInspectNode={(node) => onInspectNode({ replica: debugReplica, node })}
+        onClose={overlays.clearDebugInspector}
+        onSelectInspectNode={(node) => overlays.setDebugInspector({ replica: debugReplica, node })}
         replica={debugReplica}
       />
+      <MoveToDialog onClose={overlays.clearMoveTo} target={moveTo} />
     </>
   );
 }

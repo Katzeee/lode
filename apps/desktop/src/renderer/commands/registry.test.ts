@@ -20,7 +20,7 @@ import { recordCommandUse, resetCommandFrecency } from "../command-frecency.ts";
 import type { EditorWorkspace } from "../editor-workspace.ts";
 import { LOCAL_VIEW_ACCOUNT } from "../node-view-helpers.ts";
 import { distinctRowNodes } from "../outline-selection.ts";
-import { createTestEditorWorkspace } from "../test-editor-transport.ts";
+import { createStubCommandUi, createTestEditorWorkspace } from "../test-editor-transport.ts";
 import type { ViewToolbarController, ViewToolbarPanel } from "../view-toolbar-controller.ts";
 import { plainText, type TreeRow } from "../workspace-helpers.ts";
 import { createPinFor } from "./pin.ts";
@@ -85,26 +85,9 @@ function makeContext(
     target: GLOBAL_COMMAND_TARGET,
     pinFor: createPinFor(editor, workspace.readNavigation("pinned")),
     toolbar: controller,
-    ui: {
-      openNode: () => {},
-      openConfigure: () => {},
-      openDebugInspector: () => {},
-      openJournalPeriod: () => {},
-      openSearch: () => {},
-      openCommandLine: () => {},
-      goBack: () => {},
-      goForward: () => {},
-      canGoBack: false,
-      canGoForward: false,
-      focusSidebar: () => false,
-      focusMain: () => false,
-      focusNextRegion: () => false,
-      openAddTag: () => {},
-      openAlias: () => {},
-      openCreateSupertag: () => {},
-      copyReference: () => {},
+    ui: createStubCommandUi({
       history: (action) => void (action === "undo" ? editor.undo() : editor.redo()),
-    },
+    }),
     t: createTranslator("en"),
     ...overrides,
   };
@@ -190,6 +173,9 @@ test("single command registration drives row-menu, header-menu, and Cmd+K Comman
       .map((item) => item.id);
     deepStrictEqual(singleRowMenuIds, [
       "nav.togglePin",
+      "move.toggleTarget",
+      "move.to",
+      "move.toAndLeaveReference",
       "reference.copy",
       "reference.paste",
       "view.viewAs",
@@ -340,7 +326,13 @@ test("homepage-tab-menu, sidebar capability targets, outline.escape, and missing
     const sidebarMenuIds = resolveMenuGroups("sidebar-menu", sidebarCtx)
       .flat()
       .map((entry) => entry.id);
-    deepStrictEqual(sidebarMenuIds, ["nav.openNode", "nav.togglePin", "reference.copy", "outline.deleteNode"]);
+    deepStrictEqual(sidebarMenuIds, [
+      "nav.openNode",
+      "nav.togglePin",
+      "move.toggleTarget",
+      "reference.copy",
+      "outline.deleteNode",
+    ]);
     strictEqual(executeRegistryCommand("nav.openNode", sidebarCtx), true);
     strictEqual(openedSidebar, 1);
     strictEqual(executeRegistryCommand("done.toggleShowCheckbox", sidebarCtx), false);
@@ -687,6 +679,175 @@ test("journal default tag commands appear on journal period nodes, toggle create
       ["nav.today", "nav.thisWeek", "nav.thisMonth", "nav.thisYear"],
     );
     ok(journalMenu[0]?.kind === "item" && journalMenu[0].shortcut !== undefined);
+  } finally {
+    close();
+  }
+});
+
+test("Settings and Move target / Move to commands route cleanly across menus and Command Line", async () => {
+  const { workspace: replica, editor, buildTree, flush, close } = createTestEditorWorkspace("SettingsCmds");
+  try {
+    const inbox = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, inbox, [{ insert: "Inbox" }]);
+    const task = replica.execute(create, replica.system.home)!;
+    replica.execute(editText, task, [{ insert: "Task A" }]);
+
+    // Open settings appears in Home header-menu & sidebar-menu, and opens the workspace Settings node.
+    const openedNodes: NodeAddress[] = [];
+    let openedPreferencesCount = 0;
+    const openedMoveTos: { count: number; leaveReference: boolean }[] = [];
+    const uiOverrides = {
+      ...makeContext(replica, editor).ui,
+      openNode: (node: NodeAddress) => {
+        openedNodes.push(node);
+      },
+      openPreferences: () => {
+        openedPreferencesCount += 1;
+      },
+      openMoveTo: (lines: readonly { parent: NodeAddress; node: NodeAddress }[], leaveReference: boolean) => {
+        openedMoveTos.push({ count: lines.length, leaveReference });
+      },
+    };
+
+    const homeCtx = makeContext(replica, editor, {
+      target: buildPageHeaderTarget({ node: replica.system.home, title: "SettingsCmds" }),
+      ui: uiOverrides,
+    });
+    const homeSettingsItem = resolveMenuGroups("header-menu", homeCtx)
+      .flat()
+      .find((item) => item.id === "nav.openHomeSettings");
+    ok(homeSettingsItem !== undefined && homeSettingsItem.kind === "item");
+    homeSettingsItem.run();
+
+    const homeSidebarCtx = makeContext(replica, editor, {
+      target: buildSidebarNodeTarget({
+        replica: editor,
+        node: replica.system.home,
+        label: "SettingsCmds",
+        onSelect: () => {},
+      }),
+      ui: uiOverrides,
+    });
+    ok(
+      resolveMenuGroups("sidebar-menu", homeSidebarCtx)
+        .flat()
+        .some((item) => item.id === "nav.openHomeSettings"),
+    );
+
+    const cmdItems = resolveCommandLineItems(makeContext(replica, editor, { ui: uiOverrides }), "");
+    const openWsCmd = cmdItems.find((item) => item.id === "nav.openWorkspaceSettings");
+    const openAppCmd = cmdItems.find((item) => item.id === "nav.openAppPreferences");
+    ok(openWsCmd !== undefined && openAppCmd !== undefined);
+    openWsCmd.run();
+    openAppCmd.run();
+    deepStrictEqual(openedNodes, [replica.system.settings, replica.system.settings]);
+    strictEqual(openedPreferencesCount, 1);
+
+    // Non-home header hides nav.openHomeSettings and exposes Set/Unset move target.
+    const inboxCtx = makeContext(replica, editor, {
+      target: buildPageHeaderTarget({ node: inbox, title: "Inbox" }),
+      ui: uiOverrides,
+    });
+    strictEqual(
+      resolveMenuGroups("header-menu", inboxCtx)
+        .flat()
+        .some((item) => item.id === "nav.openHomeSettings"),
+      false,
+    );
+    const setTargetItem = resolveMenuGroups("header-menu", inboxCtx)
+      .flat()
+      .find((item) => item.id === "move.toggleTarget");
+    ok(setTargetItem !== undefined && setTargetItem.kind === "item");
+    strictEqual(setTargetItem.label, "Set move target");
+    setTargetItem.run();
+    await flush();
+    strictEqual(replica.isMoveTarget(inbox), true);
+
+    const unsetTargetItem = resolveMenuGroups(
+      "header-menu",
+      makeContext(replica, editor, {
+        target: buildPageHeaderTarget({ node: inbox, title: "Inbox" }),
+        ui: uiOverrides,
+      }),
+    )
+      .flat()
+      .find((item) => item.id === "move.toggleTarget");
+    ok(unsetTargetItem !== undefined && unsetTargetItem.kind === "item");
+    strictEqual(unsetTargetItem.label, "Unset move target");
+    unsetTargetItem.run();
+    await flush();
+    strictEqual(replica.isMoveTarget(inbox), false);
+
+    // Move to and Move and leave reference to appear on movable outline rows.
+    const { visible } = buildTree(replica.system.home);
+    const taskRow = visible.find((row) => row.line.node === task)!;
+    const rowCtx = makeContext(replica, editor, {
+      target: makeRowTarget(replica.system.home, [taskRow]),
+      ui: uiOverrides,
+    });
+    const rowMenu = resolveMenuGroups("row-menu", rowCtx).flat();
+    const moveToItem = rowMenu.find((item) => item.id === "move.to");
+    const moveLeaveRefItem = rowMenu.find((item) => item.id === "move.toAndLeaveReference");
+    ok(moveToItem !== undefined && moveToItem.kind === "item");
+    ok(moveLeaveRefItem !== undefined && moveLeaveRefItem.kind === "item");
+    moveToItem.run();
+    moveLeaveRefItem.run();
+    deepStrictEqual(openedMoveTos, [
+      { count: 1, leaveReference: false },
+      { count: 1, leaveReference: true },
+    ]);
+
+    // Parent + expanded child selection only moves the top-level parent, never detaching the child.
+    const child = replica.execute(create, task)!;
+    replica.execute(editText, child, [{ insert: "Subtask" }]);
+    const expanded = buildTree(replica.system.home, { expanded: new Map([[taskRow.pathKey, true]]) }).visible;
+    const parentTreeRow = expanded.find((row) => row.line.node === task)!;
+    const childTreeRow = expanded.find((row) => row.line.node === child)!;
+    const nestedCtx = makeContext(replica, editor, {
+      target: {
+        ...makeRowTarget(replica.system.home, [parentTreeRow, childTreeRow]),
+        rowContext: {
+          rows: [parentTreeRow, childTreeRow],
+          topLevelRows: [parentTreeRow],
+          root: replica.system.home,
+          isTrashRoot: false,
+          restoreCaret: () => {},
+        },
+      },
+      ui: uiOverrides,
+    });
+    const nestedMove = resolveMenuGroups("row-menu", nestedCtx)
+      .flat()
+      .find((item) => item.id === "move.to");
+    ok(nestedMove !== undefined && nestedMove.kind === "item");
+    openedMoveTos.length = 0;
+    nestedMove.run();
+    deepStrictEqual(openedMoveTos, [{ count: 1, leaveReference: false }]);
+
+    // Calendar period original and derived Months folder hide Move to.
+    const calDay = replica.execute(findOrCreateJournalPart, "2026-06-01", "day");
+    const calWeek = replica.readAncestors(calDay)[0]!;
+    const calDayRow = buildTree(calWeek).visible.find((row) => row.line.node === calDay)!;
+    const calOrigMenu = resolveMenuGroups(
+      "row-menu",
+      makeContext(replica, editor, { target: makeRowTarget(calWeek, [calDayRow]), ui: uiOverrides }),
+    ).flat();
+    strictEqual(
+      calOrigMenu.some((item) => item.id === "move.to" || item.id === "move.toAndLeaveReference"),
+      false,
+    );
+    const calMonth = replica.execute(findOrCreateJournalPart, "2026-06-01", "month");
+    const calMonthsFolder = replica.readAncestors(calMonth)[0]!;
+    const calYear = replica.readAncestors(calMonthsFolder)[0]!;
+    const monthsRow = buildTree(calYear).visible.find((row) => row.line.node === calMonthsFolder)!;
+    const monthsMenu = resolveMenuGroups(
+      "row-menu",
+      makeContext(replica, editor, { target: makeRowTarget(calYear, [monthsRow]), ui: uiOverrides }),
+    ).flat();
+    strictEqual(
+      monthsMenu.some((item) => item.id === "move.to" || item.id === "move.toAndLeaveReference"),
+      false,
+    );
   } finally {
     close();
   }

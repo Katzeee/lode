@@ -257,6 +257,10 @@ export class Authority {
     return this.#replica.readSearchIndexSupport(node);
   }
 
+  canBeMoveTarget(node: NodeAddress): boolean {
+    return this.#replica.canBeMoveTarget(node);
+  }
+
   readTextTagSuggestions(host: NodeAddress, matches: Iterable<SearchEntry>, limit: number): TextTagSuggestions {
     return this.#replica.readTextTagSuggestions(host, matches, limit);
   }

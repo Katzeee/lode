@@ -4,7 +4,18 @@ import { memo } from "react";
 import { sameAddress, type DocId, type JournalGranularity, type NodeAddress } from "@lode/core/client";
 import type { EditorSidebarWorkspaceData } from "@lode/protocol";
 import { AppShell, Box, ContextMenu, DropdownMenu, Icon, IconButton, Kbd, Text, type IconGlyph } from "@cairn/ui";
-import { Calendar, Ellipsis, FolderOpen, Hash, Library, Plus, Search, Trash2 } from "lucide-react";
+import {
+  Calendar,
+  Ellipsis,
+  FolderOpen,
+  Hash,
+  Library,
+  Plus,
+  Search,
+  Settings,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
 import type { WorkspaceAction } from "../bridge.ts";
 import { useI18n } from "../i18n/react.tsx";
 import { useCommandHost } from "./command-host-context.tsx";
@@ -25,12 +36,14 @@ type SidebarProps = Readonly<{
   rootSidebar: EditorSidebarWorkspaceData | undefined;
   activeWorkspace: EditorWorkspace | undefined;
   activeNode: NodeAddress | undefined;
+  preferencesActive: boolean;
   choosing: boolean;
   closing: boolean;
   pinFor: PinFor;
   onChooseWorkspace: (action: WorkspaceAction) => void;
   onRemoveWorkspace: (workspace: DocId) => void;
   onOpenSearch: () => void;
+  onOpenPreferences: (workspace?: EditorWorkspace) => void;
   onOpenJournalPeriod: (workspace?: EditorWorkspace, granularity?: JournalGranularity) => void;
   onSelectNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
 }>;
@@ -49,12 +62,14 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   rootSidebar,
   activeWorkspace,
   activeNode,
+  preferencesActive,
   choosing,
   closing,
   pinFor,
   onChooseWorkspace,
   onRemoveWorkspace,
   onOpenSearch,
+  onOpenPreferences,
   onOpenJournalPeriod,
   onSelectNode,
 }: SidebarProps) {
@@ -80,6 +95,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
   const openSchema = () => {
     if (targetWorkspace !== undefined) {
       onSelectNode(targetWorkspace, targetWorkspace.system.schema);
+    }
+  };
+  const openSettings = () => {
+    if (targetWorkspace !== undefined) {
+      onSelectNode(targetWorkspace, targetWorkspace.system.settings);
     }
   };
   const openTrash = () => {
@@ -226,6 +246,27 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({
         </AppShell.NavGroup>
 
         <AppShell.NavGroup placement="end">
+          <AppShell.NavAction
+            active={isActiveDest(targetWorkspace?.system.settings)}
+            contextMenu={
+              targetWorkspace === undefined
+                ? undefined
+                : shortcutMenu(t("nav.openDestination", t("nav.settings")), Settings, openSettings)
+            }
+            disabled={targetWorkspace === undefined}
+            icon={Settings}
+            onClick={openSettings}
+          >
+            {t("nav.settings")}
+          </AppShell.NavAction>
+          <AppShell.NavAction
+            active={preferencesActive}
+            disabled={targetWorkspace === undefined}
+            icon={SlidersHorizontal}
+            onClick={() => onOpenPreferences(targetWorkspace)}
+          >
+            {t("nav.preferences")}
+          </AppShell.NavAction>
           <AppShell.NavAction
             active={isActiveDest(targetWorkspace?.system.trash)}
             badge={trashCount}

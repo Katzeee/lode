@@ -50,6 +50,12 @@ export const vimCommandHandlers = defineCommandHandlers({
     });
   },
   vimPasteItems(workspace, command, exec) {
+    if (
+      !workspace.canList(command.parent) ||
+      (command.payload.kind === "items" && command.payload.items.length === 0)
+    ) {
+      return undefined;
+    }
     const firstNode = exec((scope) => {
       if (command.deleteLines !== undefined && command.deleteLines.length > 0) {
         deleteOccurrences(scope, command.deleteLines);

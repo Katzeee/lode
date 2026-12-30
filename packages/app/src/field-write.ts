@@ -5,7 +5,6 @@ import {
   createAndApplyTag,
   editText,
   ensureFieldTuple,
-  localIsoDate,
   storedNode,
   type CommandScope,
   type NodeAddress,
@@ -190,6 +189,27 @@ export function planFieldWrites(
   return { writes, clearIds: [...clears] };
 }
 
+export function assertEditableFields(workspace: Workspace, targetId: NodeId, fields: PlannedFields): void {
+  const existingTuples = new Map<NodeAddress, NodeAddress>();
+  for (const child of workspace.readChildStructure(targetId)) {
+    if (child.isTuple && child.definition !== undefined && !existingTuples.has(child.definition)) {
+      existingTuples.set(child.definition, child.node);
+    }
+  }
+  for (const write of fields.writes) {
+    const tuple = "id" in write.target ? existingTuples.get(write.target.id) : undefined;
+    if (tuple !== undefined ? !workspace.canList(tuple) : !workspace.canList(targetId)) {
+      throw new LodeAppError("FORBIDDEN", `Cannot write field "${write.fieldName}" on node ${targetId}`);
+    }
+  }
+  for (const clearId of fields.clearIds) {
+    const tuple = existingTuples.get(clearId);
+    if (tuple !== undefined && !workspace.canList(tuple)) {
+      throw new LodeAppError("FORBIDDEN", `Cannot clear field ${clearId} on node ${targetId}`);
+    }
+  }
+}
+
 export function applyTextReplacement(
   scope: CommandScope,
   address: NodeAddress,
@@ -220,10 +240,9 @@ export function applyPlannedTag(
   rawTag: string,
   resolved: TagRef | undefined,
   createdTags: Map<string, TagRef>,
-  now?: Date,
+  todayIso: string,
 ): TagRef {
   const spec = stripTagPrefix(rawTag);
-  const todayIso = localIsoDate(now);
   const existing = resolved ?? createdTags.get(spec.toLowerCase());
   if (existing !== undefined) {
     if (!addTag(scope, [host], existing.id, todayIso)) {
@@ -244,10 +263,10 @@ export function applyPlannedFieldWrite(
   scope: CommandScope,
   host: NodeId,
   plan: PlannedFieldWrite,
-  now?: Date,
+  todayIso: string,
   created: readonly NodeId[] = [],
 ): NodeAddress {
-  const tuple = ensureFieldTuple(scope, host, plan.target, localIsoDate(now));
+  const tuple = ensureFieldTuple(scope, host, plan.target, todayIso);
   if (tuple === undefined) {
     throw new LodeAppError("FORBIDDEN", `Cannot set field "${plan.fieldName}" on node ${host}`);
   }

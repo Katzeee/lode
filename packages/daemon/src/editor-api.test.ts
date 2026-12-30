@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
+import { Workspace } from "@lode/core";
 import type { DocId, NodeId, SystemNodes } from "@lode/core/client";
 import {
   protocolVersion,
@@ -17,6 +18,9 @@ import {
 import { databasePath } from "@lode/store/snapshot";
 import { DAEMON_BUILD } from "./build.ts";
 import { DaemonConnection } from "./client.ts";
+import { executeEditorCommand } from "./editor-commands.ts";
+import { executeEditorQuery } from "./editor-queries.ts";
+import { readProfilePreferences, writeProfilePreferences } from "./profile.ts";
 import { serve } from "./serve.ts";
 
 async function openConn(profile: string, role: "interactive" | "automation"): Promise<DaemonConnection> {
@@ -508,3 +512,281 @@ test(
     }
   },
 );
+
+test("profile preferences persist atomically per profile without touching any workspace CRDT", () => {
+  const profile = mkdtempSync(join(tmpdir(), "lode-profile-prefs-"));
+  try {
+    deepStrictEqual(readProfilePreferences(profile), {
+      appearance: "inherit",
+      locale: "auto",
+      collapseHiddenFields: false,
+      vimMode: false,
+      vimCursorBlink: true,
+    });
+    const updated = writeProfilePreferences(profile, {
+      appearance: "dark",
+      locale: "zh-CN",
+      collapseHiddenFields: true,
+      vimMode: true,
+      vimCursorBlink: false,
+    });
+    deepStrictEqual(updated, {
+      appearance: "dark",
+      locale: "zh-CN",
+      collapseHiddenFields: true,
+      vimMode: true,
+      vimCursorBlink: false,
+    });
+    deepStrictEqual(readProfilePreferences(profile), updated);
+  } finally {
+    rmSync(profile, { recursive: true, force: true });
+  }
+});
+
+test("Settings > Journaling tuple supports atomic createAndPickFieldOption for supertags, and moveOccurrences supports { kind: 'today' }", (t) => {
+  const ws = Workspace.create(1n, { name: "AtomicSettings" });
+  t.after(() => ws.close());
+
+  const ensured = executeEditorCommand(ws, { kind: "ensureJournalDefaultTuple", granularity: "day" }, "user");
+  const added = executeEditorCommand(
+    ws,
+    {
+      kind: "createAndPickFieldOption",
+      tupleAddress: ensured.tuple,
+      fieldAddress: ws.system.journalDayField,
+      name: "DailyReview",
+      mode: "append",
+    },
+    "user",
+  );
+  strictEqual(added, true);
+  const bound = ws.readJournalDefaultTags("day");
+  strictEqual(bound.length, 1);
+  strictEqual(ws.canNavigateTo(bound[0]!), true);
+
+  // Single Undo removes both the binding and the newly created supertag.
+  ok(ws.undo());
+  deepStrictEqual(ws.readJournalDefaultTags("day"), []);
+  strictEqual(ws.canNavigateTo(bound[0]!), false);
+
+  // moveOccurrences with { kind: "today" } resolves today inside the daemon in workspace timezone.
+  const created = executeEditorCommand(ws, { kind: "create", parent: ws.system.home }, "user");
+  ok(created !== undefined);
+  const note = created.node as NodeId;
+  const moved = executeEditorCommand(
+    ws,
+    {
+      kind: "moveOccurrences",
+      lines: [{ parent: ws.system.home, node: note }],
+      destination: { kind: "today" },
+      leaveReference: true,
+    },
+    "user",
+  );
+  strictEqual(moved, 1);
+  const todayNode = ws.findJournalPart(ws.workspaceTodayIso(), "day");
+  ok(todayNode !== undefined);
+  deepStrictEqual(ws.readAncestors(note), [todayNode, ...ws.readAncestors(todayNode)]);
+});
+
+test("moveTargets query enforces Core canBeMoveTarget with journalDate, and outlinePage disables views/checkboxes on Settings nodes", (t) => {
+  const ws = Workspace.create(1n, { name: "MoveTargetsQuery" });
+  t.after(() => ws.close());
+
+  const dayNode = executeEditorCommand(
+    ws,
+    { kind: "findOrCreateJournalPart", date: "2026-06-15", granularity: "day" },
+    "user",
+  );
+  strictEqual(executeEditorCommand(ws, { kind: "addMoveTarget", node: dayNode }, "user"), true);
+  // Ineligible containers referenced in Move targets are filtered out by the moveTargets query.
+  ok(
+    executeEditorCommand(
+      ws,
+      {
+        kind: "insertReference",
+        target: { workspace: ws.id, node: ws.system.schema },
+        destination: { kind: "insert", parent: ws.system.settingsMoveTargets },
+      },
+      "user",
+    ) !== undefined,
+  );
+  ok(
+    executeEditorCommand(
+      ws,
+      {
+        kind: "insertReference",
+        target: { workspace: ws.id, node: ws.system.settings },
+        destination: { kind: "insert", parent: ws.system.settingsMoveTargets },
+      },
+      "user",
+    ) !== undefined,
+  );
+
+  const items = executeEditorQuery(ws, { kind: "moveTargets" });
+  deepStrictEqual(
+    items.map((item) => item.node),
+    [dayNode],
+  );
+  deepStrictEqual(items[0]?.journalDate, { date: "2026-06-15", granularity: "day" });
+
+  // Timezone value node is also treated as a locked Settings node (no view toolbar or checkbox header).
+  strictEqual(
+    executeEditorCommand(
+      ws,
+      { kind: "setWorkspaceTimezone", setting: { mode: "manual", timezone: "Asia/Tokyo" } },
+      "user",
+    ),
+    true,
+  );
+  const tzValue = ws.readOutline(ws.system.settingsTimezoneTuple).rows[0]?.node;
+  ok(tzValue !== undefined);
+  for (const structural of [ws.system.settings, ws.system.settingsJournaling, ws.system.settingsDateTime, tzValue]) {
+    const page = executeEditorQuery(ws, {
+      kind: "outlinePage",
+      root: structural,
+      isSchemaRoot: false,
+      isTrashRoot: false,
+    });
+    strictEqual(page.supportsNodeView, false);
+    strictEqual(page.rootNodeView, undefined);
+    strictEqual(page.doneState, undefined);
+  }
+});
+
+test("Vim paste refuses locked Settings containers without mutating and handles cross-parent visual replace atomically", (t) => {
+  const ws = Workspace.createDefault(1n, { name: "VimSettings" });
+  t.after(() => ws.close());
+
+  const inbox = executeEditorCommand(
+    ws,
+    { kind: "createWithText", parent: ws.system.home, delta: [{ insert: "Inbox" }] },
+    "user",
+  )!.node as NodeId;
+  const projects = executeEditorCommand(
+    ws,
+    { kind: "createWithText", parent: ws.system.home, delta: [{ insert: "Projects" }] },
+    "user",
+  )!.node as NodeId;
+  const siblingNote = executeEditorCommand(
+    ws,
+    { kind: "createWithText", parent: ws.system.home, delta: [{ insert: "Sibling" }] },
+    "user",
+  )!.node as NodeId;
+  const siblingChild = executeEditorCommand(
+    ws,
+    { kind: "createWithText", parent: siblingNote, delta: [{ insert: "Sub-item" }] },
+    "user",
+  )!.node as NodeId;
+  const reviewTag = executeEditorCommand(ws, { kind: "createSupertag", name: "Review" }, "user")!;
+  strictEqual(executeEditorCommand(ws, { kind: "addMoveTarget", node: inbox }, "user"), true);
+  strictEqual(
+    executeEditorCommand(
+      ws,
+      { kind: "setWorkspaceTimezone", setting: { mode: "manual", timezone: "Asia/Tokyo" } },
+      "user",
+    ),
+    true,
+  );
+
+  // Open a clean snapshot so Undo stack starts empty.
+  const clean = Workspace.open(ws.snapshot(), 2n);
+  t.after(() => clean.close());
+  const tzValue = clean.readOutline(clean.system.settingsTimezoneTuple).rows[0]?.node;
+  const cleanDayTuple = clean.readOutline(clean.system.settingsJournaling).rows[0]?.node;
+  const cleanDayTag = clean.readJournalDefaultTags("day")[0];
+  ok(tzValue !== undefined && cleanDayTuple !== undefined && cleanDayTag !== undefined);
+
+  // Locked Settings containers refuse vimPasteItems (with or without deleteLines) without changing version or Undo stack.
+  const cleanVersion = clean.version();
+  for (const locked of [
+    clean.system.settings,
+    clean.system.settingsDateTime,
+    clean.system.settingsTimezoneTuple,
+    tzValue,
+  ]) {
+    strictEqual(
+      executeEditorCommand(
+        clean,
+        {
+          kind: "vimPasteItems",
+          parent: locked,
+          basePos: 0,
+          count: 1,
+          deleteLines: [{ parent: clean.system.settingsMoveTargets, node: inbox }],
+          payload: { kind: "items", items: [{ workspaceId: clean.id, node: projects, text: "Projects" }] },
+        },
+        "user",
+      ),
+      undefined,
+    );
+  }
+  deepStrictEqual(clean.readMoveTargets(), [inbox]);
+  deepStrictEqual(clean.version(), cleanVersion);
+  strictEqual(clean.canUndo(), false);
+
+  // Cross-parent Vjp (selecting Move targets' Inbox + Home's Sibling while pasting Sibling) restores Sibling into Move targets intact.
+  ok(
+    executeEditorCommand(
+      clean,
+      {
+        kind: "vimPasteItems",
+        parent: clean.system.settingsMoveTargets,
+        basePos: 0,
+        count: 1,
+        deleteLines: [
+          { parent: clean.system.settingsMoveTargets, node: inbox },
+          { parent: clean.system.home, node: siblingNote },
+        ],
+        payload: { kind: "items", items: [{ workspaceId: clean.id, node: siblingNote, text: "Sibling" }] },
+      },
+      "user",
+    ) !== undefined,
+  );
+  deepStrictEqual(clean.readMoveTargets(), [siblingNote]);
+  deepStrictEqual(clean.readAncestors(siblingChild), [
+    siblingNote,
+    clean.system.settingsMoveTargets,
+    clean.system.settings,
+  ]);
+  ok(clean.undo());
+  deepStrictEqual(clean.readMoveTargets(), [inbox]);
+  deepStrictEqual(clean.readAncestors(siblingNote), [clean.system.home]);
+
+  // Valid Vim visual-replace (Projects replacing Inbox; Review replacing #day) succeeds and reverts cleanly in one Undo step.
+  ok(
+    executeEditorCommand(
+      clean,
+      {
+        kind: "vimPasteItems",
+        parent: clean.system.settingsMoveTargets,
+        basePos: 0,
+        count: 1,
+        deleteLines: [{ parent: clean.system.settingsMoveTargets, node: inbox }],
+        payload: { kind: "items", items: [{ workspaceId: clean.id, node: projects, text: "Projects" }] },
+      },
+      "user",
+    ) !== undefined,
+  );
+  deepStrictEqual(clean.readMoveTargets(), [projects]);
+  ok(clean.undo());
+  deepStrictEqual(clean.readMoveTargets(), [inbox]);
+
+  ok(
+    executeEditorCommand(
+      clean,
+      {
+        kind: "vimPasteItems",
+        parent: cleanDayTuple,
+        basePos: 0,
+        count: 1,
+        deleteLines: [{ parent: cleanDayTuple, node: cleanDayTag }],
+        payload: { kind: "items", items: [{ workspaceId: clean.id, node: reviewTag, text: "Review" }] },
+      },
+      "user",
+    ) !== undefined,
+  );
+  deepStrictEqual(clean.readJournalDefaultTags("day"), [reviewTag]);
+  ok(clean.undo());
+  deepStrictEqual(clean.readJournalDefaultTags("day"), [cleanDayTag]);
+});

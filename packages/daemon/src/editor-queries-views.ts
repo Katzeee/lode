@@ -31,10 +31,11 @@ export function evaluateOutlinePageQuery(
   const topTrashedNode = isInsideTrash ? (ancestorIds[trashAncestorIndex + 1] ?? root) : undefined;
   const trashHasRows = isTrashRoot && workspace.readOutline(root).rows.length > 0;
   const activeNodePage = !isSchemaRoot && !isTrashRoot && !isInsideTrash;
+  const isLockedSettings = workspace.isLockedSettingsNode(root);
   const homepage = activeNodePage ? workspace.readSupertagHomepage(root, accountId) : undefined;
   const isFieldConfigPage = homepage === undefined && rootHeader.isFieldDefinition && activeNodePage;
   const isSearchPage = activeNodePage && homepage === undefined && !isFieldConfigPage && rootHeader.kind === "search";
-  const supportsNodeView = activeNodePage && homepage === undefined && !isFieldConfigPage;
+  const supportsNodeView = activeNodePage && !isLockedSettings && homepage === undefined && !isFieldConfigPage;
   const rootNodeView = supportsNodeView ? workspace.readNodeView(root, accountId) : undefined;
   const needsItems =
     rootNodeView !== undefined &&
@@ -71,7 +72,8 @@ export function evaluateOutlinePageQuery(
     candidateFields,
     canTagFromText: workspace.canTagFromText(root),
     canMentionFromText: workspace.canMentionFromText(root),
-    doneState: !isTrashRoot && rootHeader.kind !== "tuple" ? workspace.readDoneState(root) : undefined,
+    doneState:
+      !isTrashRoot && !isLockedSettings && rootHeader.kind !== "tuple" ? workspace.readDoneState(root) : undefined,
     usesPersonalViews: workspace.usesPersonalViews(),
   };
 }

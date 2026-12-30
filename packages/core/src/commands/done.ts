@@ -24,6 +24,7 @@ import { isInsideOptionalFieldsContainer } from "../graph/optional-fields.ts";
 import { isInTrash, isPresent } from "../graph/presence.ts";
 import { isNavigationContainer, isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
+import { isLockedSettingsNode } from "../operations/guards.ts";
 import type { Writer } from "../operations/writer.ts";
 import { isProjected, storedNode, type NodeAddress } from "../projection/address.ts";
 import { showsProjectedRow } from "../projection/outline.ts";
@@ -40,13 +41,14 @@ function canEditDoneConfigAt(graph: Graph, address: NodeAddress): boolean {
     !isInTrash(graph, node) &&
     !isSystemNode(graph.system, node) &&
     !isNavigationContainer(graph.system, node) &&
+    !isLockedSettingsNode(graph, node) &&
     !isHomepageContainer(graph, node) &&
     !isInsideOptionalFieldsContainer(graph, node) &&
     (!isProjected(resolved) || showsProjectedRow(graph, resolved))
   );
 }
 
-function canEditDoneStateAt(graph: Graph, address: NodeAddress): boolean {
+export function canEditDoneStateAt(graph: Graph, address: NodeAddress): boolean {
   const resolved = resolveAddress(graph, address);
   return canEditDoneConfigAt(graph, resolved) && !isTupleType(graph, storedNode(resolved));
 }

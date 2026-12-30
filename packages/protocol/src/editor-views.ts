@@ -140,6 +140,7 @@ export type EditorPickerNodeData = Readonly<{
   node: NodeAddress;
   key: string;
   header: NodeHeader;
+  journalDate?: JournalDate;
   fieldConfig?: FieldConfig;
   ownerTagName?: string;
   ancestorLabels?: readonly Readonly<{ text: string; isSupertag: boolean }>[];
@@ -173,6 +174,8 @@ export type EditorCommandTargetMetaData = Readonly<{
   isTupleVertical?: boolean;
   targetJournalDate?: JournalDate;
   hasJournalDefaultTag?: boolean;
+  canBeMoveTarget?: boolean;
+  isMoveTarget?: boolean;
   viewItems?: NodeViewItems;
   viewCandidateFields?: readonly NodeId[];
   fieldNames: Readonly<Record<string, string>>;

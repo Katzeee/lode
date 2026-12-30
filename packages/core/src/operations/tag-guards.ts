@@ -13,7 +13,7 @@ import { isEmptyByValueAt } from "../projection/emptiness.ts";
 import { isFieldDefinitionAt, isSupertagAt, rawTagValuesAt, tagBadgesAt } from "../projection/tag-reads.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { endOf, listingHolds } from "./command-guards.ts";
-import { canList, isSpecialRootNode, stored, type End } from "./guards.ts";
+import { canList, isLockedSettingsNode, isSpecialRootNode, stored, type End } from "./guards.ts";
 
 /**
  * A system node is never tagged and gets no metanode: the reference system keeps the definitions in a
@@ -21,7 +21,7 @@ import { canList, isSpecialRootNode, stored, type End } from "./guards.ts";
  * primitives refuse a system host themselves. A copy is an ordinary node.
  */
 export function canTag(graph: Graph, host: End): boolean {
-  return !stored(host, (id) => isSystemNode(graph.system, id));
+  return !stored(host, (id) => isSystemNode(graph.system, id) || isLockedSettingsNode(graph, id));
 }
 
 /** Whether adding `tag` writes it: a taggable host whose raw values do not already hold it. */
@@ -62,7 +62,10 @@ function holdsTag(graph: Graph, host: NodeAddress, tag: NodeAddress): boolean {
 function commandListAllows(graph: Graph, node: NodeAddress): boolean {
   const end = endOf(node);
   return (
-    !stored(end, (id) => isSystemNode(graph.system, id) || isSpecialRootNode(graph, id)) &&
+    !stored(
+      end,
+      (id) => isSystemNode(graph.system, id) || isSpecialRootNode(graph, id) || isLockedSettingsNode(graph, id),
+    ) &&
     !isFieldDefinitionAt(graph, node) &&
     kindAt(graph, node) !== "chat"
   );

@@ -88,6 +88,15 @@ export type EditorOutlineCommandSpecs = {
   moveOccurrencesUp: OperationSpec<readonly EditorMovedOccurrenceResult[], { targets: readonly MoveTarget[] }>;
   moveOccurrencesDown: OperationSpec<readonly EditorMovedOccurrenceResult[], { targets: readonly MoveTarget[] }>;
   move: OperationSpec<boolean, { line: OccurrenceAddress; destination: NodeAddress; position?: number }>;
+  moveOccurrences: OperationSpec<
+    number,
+    {
+      lines: readonly OccurrenceAddress[];
+      destination: NodeAddress | Readonly<{ kind: "today" }>;
+      leaveReference?: boolean;
+      position?: number;
+    }
+  >;
   promote: OperationSpec<boolean, { line: OccurrenceAddress }>;
   publish: OperationSpec<boolean, { node: NodeAddress }>;
   insertReference: OperationSpec<

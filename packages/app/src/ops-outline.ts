@@ -18,6 +18,7 @@ import {
   applyPlannedFieldWrite,
   applyPlannedTag,
   applyTextReplacement,
+  assertEditableFields,
   planFieldWrites,
   readHostFieldScope,
   readPublishedCatalog,
@@ -109,7 +110,7 @@ export function executeNodeCreationTree(
   planned: PlannedNodeCreation,
   position: number | undefined,
   createdIds: NodeId[],
-  now?: Date,
+  todayIso: string,
 ): NodeId {
   const { spec } = planned;
   const created =
@@ -121,7 +122,7 @@ export function executeNodeCreationTree(
   }
   createdIds.push(created);
   for (const tagPlan of planned.tagPlans) {
-    applyPlannedTag(scope, created, tagPlan.raw, tagPlan.resolved, createdTags, now);
+    applyPlannedTag(scope, created, tagPlan.raw, tagPlan.resolved, createdTags, todayIso);
   }
   if (spec.todo || spec.done) {
     setShowCheckbox(scope, created, true);
@@ -130,10 +131,10 @@ export function executeNodeCreationTree(
     setDone(scope, created, true);
   }
   for (const fieldPlan of planned.fieldPlans) {
-    applyPlannedFieldWrite(scope, created, fieldPlan, now, createdIds);
+    applyPlannedFieldWrite(scope, created, fieldPlan, todayIso, createdIds);
   }
   for (const child of planned.children) {
-    executeNodeCreationTree(createdTags, scope, created, child, undefined, createdIds, now);
+    executeNodeCreationTree(createdTags, scope, created, child, undefined, createdIds, todayIso);
   }
   return created;
 }
@@ -147,6 +148,9 @@ export const OUTLINE_OPS = {
     ({ workspace, now }, params) => {
       validatePosition(params.position);
       const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
+      if (parentPlan.kind === "node" && !workspace.canList(parentPlan.id)) {
+        throw new LodeAppError("FORBIDDEN", `Cannot create child under ${parentPlan.id}`);
+      }
       const spec: ImportNode = { name: params.text, tags: params.tags, todo: params.todo, fields: params.fields };
       const needsCatalog = (params.tags?.length ?? 0) > 0 || Object.keys(params.fields ?? {}).length > 0;
       const planned: PlannedNodeCreation = needsCatalog
@@ -172,9 +176,10 @@ export const OUTLINE_OPS = {
       };
     },
     ({ workspace, origin, now }, { parentPlan, planned }, params) => {
+      const todayIso = workspace.workspaceTodayIso(now);
       const { parent, created } = workspace.executeWithOrigin(origin, (scope) => {
-        const parentId = resolvePlannedParent(scope, parentPlan, now);
-        const nodeId = executeNodeCreationTree(new Map(), scope, parentId, planned, params.position, [], now);
+        const parentId = resolvePlannedParent(scope, parentPlan);
+        const nodeId = executeNodeCreationTree(new Map(), scope, parentId, planned, params.position, [], todayIso);
         return { parent: parentId, created: nodeId };
       });
       return { parent, node: readNodeSummary(workspace, created) };
@@ -190,11 +195,17 @@ export const OUTLINE_OPS = {
         throw new LodeAppError("FORBIDDEN", "This node name cannot be edited");
       }
       const doneMode = params.done !== undefined ? assertEnumValue(DONE_MODES, params.done, "done") : undefined;
+      if ((doneMode !== undefined || params.showCheckbox !== undefined) && !workspace.canEditDoneState(targetId)) {
+        throw new LodeAppError("FORBIDDEN", `Cannot change completion state on node ${targetId}`);
+      }
       const currentDone = workspace.readDoneState(targetId);
       const removeTagAddresses = (params.removeTags ?? []).map((tag) =>
         resolveHostTagAddress(workspace, targetId, tag),
       );
       const hasAddTags = (params.addTags?.length ?? 0) > 0;
+      if (hasAddTags && !header.canTag) {
+        throw new LodeAppError("FORBIDDEN", `Cannot add tags to node ${targetId}`);
+      }
       const hasFields =
         Object.keys(params.fields ?? {}).length > 0 ||
         Object.keys(params.appendFields ?? {}).length > 0 ||
@@ -214,6 +225,7 @@ export const OUTLINE_OPS = {
         if (hasFields) {
           const fieldScope = readHostFieldScope(workspace, catalog, targetId, extraTagIds, removeTagAddresses);
           fields = planFieldWrites(workspace, catalog, fieldScope, params);
+          assertEditableFields(workspace, targetId, fields);
         }
       }
       const wouldApply =
@@ -242,13 +254,14 @@ export const OUTLINE_OPS = {
       };
     },
     ({ workspace, origin, now }, plan, params) => {
+      const todayIso = workspace.workspaceTodayIso(now);
       workspace.executeWithOrigin(origin, (scope) => {
         if (params.text !== undefined) {
           applyTextReplacement(scope, plan.targetId, plan.currentLength, plan.canEditName, params.text);
         }
         const createdTags = new Map<string, TagRef>();
         for (const tagPlan of plan.addTagPlans) {
-          applyPlannedTag(scope, plan.targetId, tagPlan.raw, tagPlan.resolved, createdTags, now);
+          applyPlannedTag(scope, plan.targetId, tagPlan.raw, tagPlan.resolved, createdTags, todayIso);
         }
         for (const tagAddr of plan.removeTagAddresses) {
           removeTag(scope, [plan.targetId], tagAddr);
@@ -260,20 +273,20 @@ export const OUTLINE_OPS = {
           clearFieldOnHost(scope, plan.targetId, fieldId);
         }
         for (const fieldPlan of plan.fields.writes) {
-          applyPlannedFieldWrite(scope, plan.targetId, fieldPlan, now);
+          applyPlannedFieldWrite(scope, plan.targetId, fieldPlan, todayIso);
         }
         if (plan.doneMode !== undefined) {
+          const wantCheckbox =
+            (plan.doneMode === "toggle" || plan.doneMode === "done") &&
+            !plan.currentShowCheckbox &&
+            params.showCheckbox !== false;
+          if (wantCheckbox) {
+            setShowCheckbox(scope, plan.targetId, true);
+          }
           if (plan.doneMode === "toggle") {
-            if (!plan.currentShowCheckbox && params.showCheckbox !== false) {
-              setShowCheckbox(scope, plan.targetId, true);
-            }
             toggleDone(scope, plan.targetId);
           } else {
-            const wantDone = plan.doneMode === "done";
-            if (wantDone && !plan.currentShowCheckbox && params.showCheckbox !== false) {
-              setShowCheckbox(scope, plan.targetId, true);
-            }
-            setDone(scope, plan.targetId, wantDone);
+            setDone(scope, plan.targetId, plan.doneMode === "done");
           }
         }
       });

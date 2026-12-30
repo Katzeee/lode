@@ -1,6 +1,7 @@
 // Purpose: Declares the complete hierarchical CLI command specification driving parsing, validation, help, and completion.
 
 import { APP_OPERATIONS } from "@lode/client";
+import { SETTINGS_COMMAND_SPEC } from "./spec-settings.ts";
 import { FIELD_COMMAND_SPEC, QUERY_COMMAND_SPEC } from "./spec-schema.ts";
 import { TAG_COMMAND_SPEC } from "./spec-tag.ts";
 import {
@@ -83,6 +84,7 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
     summary: "Check profile, daemon health, mounted workspaces, and search index files",
     flags: [],
   },
+  SETTINGS_COMMAND_SPEC,
   {
     name: "show",
     group: "Outline & Graph",
@@ -193,13 +195,18 @@ export const CLI_COMMANDS: readonly CliCommandSpec[] = [
   {
     name: "mv",
     group: "Outline & Graph",
-    usage: "mv <node> <to> [--from P] [--pos N] [--dry-run]",
+    usage: "mv <node> <to> [--from P] [--pos N] [--leave-ref] [--dry-run]",
     summary: APP_OPERATIONS.move.description,
     args: [
       { name: "<node>", description: "Node to move" },
       { name: "<to>", description: "Destination parent" },
     ],
-    flags: [FROM_FLAG, POS_FLAG, DRY_RUN_FLAG],
+    flags: [
+      FROM_FLAG,
+      POS_FLAG,
+      { name: "leave-ref", kind: "boolean", description: "Leave a reference at the source parent" },
+      DRY_RUN_FLAG,
+    ],
   },
   {
     name: "rm",

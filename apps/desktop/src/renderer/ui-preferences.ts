@@ -1,81 +1,117 @@
-// Purpose: Stores lightweight local UI preferences (`collapseHiddenFields`, `vimMode`, `vimCursorBlink`) with reactive React subscription and Node-safe fallback.
+// Purpose: Stores local profile UI preferences backed by the desktop profile store with confirmed writes and startup hydration.
 
 import { useSyncExternalStore } from "react";
+import {
+  DEFAULT_PROFILE_PREFERENCES,
+  normalizeProfilePreferences,
+  sameProfilePreferences,
+  type AppearancePreference,
+  type LocalePreference,
+  type ProfilePreferences,
+} from "@lode/protocol";
+import { toast } from "@cairn/ui";
+import { createTranslator, resolveLocale } from "../i18n/index.ts";
 
-export type UiPreferences = Readonly<{
-  /** Matches the reference `collapseHiddenFields` preference (default `false`: show hidden field buttons inline). */
-  collapseHiddenFields: boolean;
-  /** Enables native Vim modal editing across Outline, Table, and Sidebar (default `false`). */
-  vimMode: boolean;
-  /** Blinks the Vim Normal-mode block caret while idle (default `true`; respects `prefers-reduced-motion`). */
-  vimCursorBlink: boolean;
-}>;
+export type { AppearancePreference, LocalePreference };
+export type UiPreferences = ProfilePreferences;
 
-const STORAGE_KEY = "lode:ui-preferences:v1";
-
-const DEFAULT_PREFERENCES: UiPreferences = {
-  collapseHiddenFields: false,
-  vimMode: false,
-  vimCursorBlink: true,
-};
-
-let currentPreferences: UiPreferences = loadInitialPreferences();
-const listeners = new Set<() => void>();
-
-function getBrowserStorage(): Storage | undefined {
-  return typeof window !== "undefined" && typeof window.localStorage !== "undefined" ? window.localStorage : undefined;
+function getDesktopBridge() {
+  return typeof window !== "undefined" && typeof window.lode?.updatePreferences === "function"
+    ? window.lode
+    : undefined;
 }
 
 function loadInitialPreferences(): UiPreferences {
-  try {
-    const storage = getBrowserStorage();
-    if (storage === undefined) {
-      return DEFAULT_PREFERENCES;
+  const bridge = getDesktopBridge();
+  if (bridge !== undefined && typeof bridge.getPreferencesSync === "function") {
+    try {
+      return normalizeProfilePreferences(bridge.getPreferencesSync());
+    } catch {
+      return DEFAULT_PROFILE_PREFERENCES;
     }
-    const raw = storage.getItem(STORAGE_KEY);
-    if (raw === null) {
-      return DEFAULT_PREFERENCES;
-    }
-    const parsed = JSON.parse(raw) as Partial<UiPreferences> | null;
-    return {
-      collapseHiddenFields: parsed?.collapseHiddenFields === true,
-      vimMode: parsed?.vimMode === true,
-      vimCursorBlink: parsed?.vimCursorBlink !== false,
-    };
-  } catch {
-    return DEFAULT_PREFERENCES;
   }
+  return DEFAULT_PROFILE_PREFERENCES;
 }
 
-function persistPreferences(next: UiPreferences): void {
-  try {
-    getBrowserStorage()?.setItem(STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore storage quota / sandbox errors; in-memory state remains authoritative for this session.
-  }
-}
+let currentPreferences: UiPreferences = loadInitialPreferences();
+const listeners = new Set<() => void>();
+let bridgeBound = false;
 
-function updatePreferences(next: UiPreferences): void {
-  if (
-    next.collapseHiddenFields === currentPreferences.collapseHiddenFields &&
-    next.vimMode === currentPreferences.vimMode &&
-    next.vimCursorBlink === currentPreferences.vimCursorBlink
-  ) {
+function applyIncomingPreferences(next: UiPreferences): void {
+  const normalized = normalizeProfilePreferences(next);
+  if (sameProfilePreferences(normalized, currentPreferences)) {
     return;
   }
-  currentPreferences = next;
-  persistPreferences(next);
+  currentPreferences = normalized;
   for (const listener of listeners) {
     listener();
   }
 }
 
+function activeTranslator() {
+  const pref = currentPreferences.locale;
+  const resolved =
+    pref === "auto"
+      ? resolveLocale(
+          typeof navigator !== "undefined" && navigator.languages.length > 0
+            ? navigator.languages
+            : typeof navigator !== "undefined"
+              ? navigator.language
+              : undefined,
+        )
+      : pref;
+  return createTranslator(resolved);
+}
+
+function updatePreferences(patch: Partial<UiPreferences>): void {
+  const next = normalizeProfilePreferences({ ...currentPreferences, ...patch });
+  if (sameProfilePreferences(next, currentPreferences)) {
+    return;
+  }
+  const bridge = getDesktopBridge();
+  if (bridge === undefined) {
+    applyIncomingPreferences(next);
+    return;
+  }
+  // Confirm persisted state via main-process write result / broadcast; on failure keep the last
+  // confirmed value so the user sees the real on-disk state and can retry immediately.
+  void bridge
+    .updatePreferences(patch)
+    .then(applyIncomingPreferences)
+    .catch(() => {
+      toast({ title: activeTranslator()("settings.preferencesSaveFailed") });
+    });
+}
+
+/** Subscribes to cross-window profile preference updates from the desktop main process. */
+export function bindProfilePreferencesBridge(): void {
+  if (bridgeBound) {
+    return;
+  }
+  const bridge = getDesktopBridge();
+  if (bridge === undefined) {
+    return;
+  }
+  bridgeBound = true;
+  bridge.onPreferencesChanged(applyIncomingPreferences);
+}
+
+bindProfilePreferencesBridge();
+
 export function readUiPreferences(): UiPreferences {
   return currentPreferences;
 }
 
+export function setAppearance(appearance: AppearancePreference): void {
+  updatePreferences({ appearance });
+}
+
+export function setLocalePreference(locale: LocalePreference): void {
+  updatePreferences({ locale });
+}
+
 export function setCollapseHiddenFields(collapse: boolean): void {
-  updatePreferences({ ...currentPreferences, collapseHiddenFields: collapse });
+  updatePreferences({ collapseHiddenFields: collapse });
 }
 
 export function toggleCollapseHiddenFields(): void {
@@ -83,7 +119,7 @@ export function toggleCollapseHiddenFields(): void {
 }
 
 export function setVimMode(enabled: boolean): void {
-  updatePreferences({ ...currentPreferences, vimMode: enabled });
+  updatePreferences({ vimMode: enabled });
 }
 
 export function toggleVimMode(): void {
@@ -91,7 +127,7 @@ export function toggleVimMode(): void {
 }
 
 export function setVimCursorBlink(enabled: boolean): void {
-  updatePreferences({ ...currentPreferences, vimCursorBlink: enabled });
+  updatePreferences({ vimCursorBlink: enabled });
 }
 
 export function toggleVimCursorBlink(): void {
@@ -100,7 +136,7 @@ export function toggleVimCursorBlink(): void {
 
 /** Resets preferences to defaults (used by deterministic unit tests). */
 export function resetUiPreferences(): void {
-  updatePreferences(DEFAULT_PREFERENCES);
+  applyIncomingPreferences(DEFAULT_PROFILE_PREFERENCES);
 }
 
 function subscribeUiPreferences(listener: () => void): () => void {

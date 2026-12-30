@@ -100,6 +100,9 @@ const EDITOR_QUERY_HANDLERS: EditorQueryHandlers = {
       buildPickerNodeData(workspace, node, { showPath: query.showPath, showFieldMeta: query.showFieldMeta }),
     );
   },
+  moveTargets(workspace) {
+    return workspace.readMoveTargets().map((node) => buildPickerNodeData(workspace, node, { showPath: true }));
+  },
   mentionSuggestions: evaluateMentionSuggestionsQuery,
   tagSuggestions: evaluateTagSuggestionsQuery,
   commandTargetMeta: evaluateCommandTargetMetaQuery,

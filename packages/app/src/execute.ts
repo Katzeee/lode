@@ -14,6 +14,7 @@ import { FIELD_OPS } from "./ops-fields.ts";
 import { JOURNAL_IMPORT_HISTORY_OPS } from "./ops-journal-import.ts";
 import { OUTLINE_OPS } from "./ops-outline.ts";
 import { QUERY_OPS } from "./ops-query.ts";
+import { SETTINGS_OPS } from "./ops-settings.ts";
 import { TAG_EXTRA_OPS } from "./ops-tag-extras.ts";
 import { TAG_FIELD_OPS } from "./ops-tag-fields.ts";
 import { TAG_OPS } from "./ops-tags.ts";
@@ -40,6 +41,7 @@ const APP_OPS: AppOpMap = {
   ...TAG_EXTRA_OPS,
   ...FIELD_OPS,
   ...QUERY_OPS,
+  ...SETTINGS_OPS,
 };
 
 function validateAppCall(method: AppMethod, origin: CommandOrigin, params: Readonly<Record<string, unknown>>): void {

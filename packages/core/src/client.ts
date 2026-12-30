@@ -39,16 +39,30 @@ export {
   type FieldValidationSeverity,
 } from "./fields/types.ts";
 export type { OptionalFieldEntry } from "./graph/optional-fields.ts";
-export type { SystemNodes } from "./graph/system-nodes.ts";
 export {
+  isCalendarMonthsNode,
+  isSettingsStructuralNode,
+  isSystemNode,
+  journalDefaultGranularityOfField,
+  type SystemNodes,
+} from "./graph/system-nodes.ts";
+export {
+  JOURNAL_GRANULARITIES,
   canonicalJournalName,
+  effectiveWorkspaceTimezone,
   isCustomJournalName,
+  isoDateInTimezone,
   isoWeek,
   localIsoDate,
+  normalizeIanaTimezone,
   parseJournalDate,
+  resolveWorkspaceTodayIso,
+  sameTimezoneSetting,
   shiftJournalDate,
+  systemIanaTimezone,
   type JournalDate,
   type JournalGranularity,
+  type WorkspaceTimezoneSetting,
 } from "./journal/date.ts";
 export {
   addressKey,

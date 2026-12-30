@@ -2,14 +2,18 @@
 
 import type { DocId } from "@lode/core/client";
 import type {
+  AppearancePreference,
   EditorOp,
   EditorResultResponse,
   EditorUpdateNotification,
+  LocalePreference,
   MountedWorkspace,
+  ProfilePreferences,
   SearchRequest,
   SearchResult,
 } from "@lode/protocol";
 
+export type { AppearancePreference, LocalePreference, ProfilePreferences };
 export type WorkspaceAction = "create-default" | "create-in" | "open";
 
 export type WindowStartup =
@@ -44,6 +48,9 @@ export type Desktop = {
   writeClipboard(data: Readonly<{ text: string; html?: string }>): void;
   readClipboardHtml(): string;
   readKuromojiDict(file: string): Promise<Uint8Array>;
+  getPreferencesSync(): ProfilePreferences;
+  updatePreferences(patch: Partial<ProfilePreferences>): Promise<ProfilePreferences>;
+  onPreferencesChanged(listener: (preferences: ProfilePreferences) => void): () => void;
 };
 
 declare global {

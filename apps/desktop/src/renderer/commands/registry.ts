@@ -15,6 +15,7 @@ import { DONE_AND_FIELD_COMMANDS } from "./done-commands.ts";
 import { FIELD_AND_SEARCH_COMMANDS } from "./field-search-commands.ts";
 import { HIDDEN_FIELD_COMMANDS } from "./hidden-field-commands.ts";
 import { HOMEPAGE_COMMANDS } from "./homepage-commands.ts";
+import { MOVE_COMMANDS } from "./move-commands.ts";
 import { NAVIGATION_COMMANDS } from "./navigation-commands.ts";
 import { OUTLINE_COMMANDS } from "./outline-commands.ts";
 import { REFERENCE_COMMANDS } from "./reference-commands.ts";
@@ -41,6 +42,7 @@ export const COMMAND_GROUPS: readonly CommandGroup[] = [
 export const COMMAND_REGISTRY: readonly CommandDefinition[] = [
   ...NAVIGATION_COMMANDS,
   ...OUTLINE_COMMANDS,
+  ...MOVE_COMMANDS,
   ...DONE_AND_FIELD_COMMANDS,
   ...FIELD_AND_SEARCH_COMMANDS,
   ...HIDDEN_FIELD_COMMANDS,

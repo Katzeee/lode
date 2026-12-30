@@ -43,7 +43,13 @@ export {
   type FieldValidationSeverity,
 } from "./fields/types.ts";
 export type { OptionalFieldEntry } from "./graph/optional-fields.ts";
-export type { SystemNodes } from "./graph/system-nodes.ts";
+export {
+  isCalendarMonthsNode,
+  isSettingsStructuralNode,
+  isSystemNode,
+  journalDefaultGranularityOfField,
+  type SystemNodes,
+} from "./graph/system-nodes.ts";
 export {
   addressKey,
   copyId,
@@ -86,14 +92,22 @@ export type { NodeDebugChild, NodeDebugContainers, NodeDebugProjection, NodeDebu
 export type { SupertagHomepage, SupertagHomepageEntry } from "./workspace/homepage.ts";
 export type { TableCellTuple } from "./workspace/table-cells.ts";
 export {
+  JOURNAL_GRANULARITIES,
   canonicalJournalName,
+  effectiveWorkspaceTimezone,
   isCustomJournalName,
+  isoDateInTimezone,
   isoWeek,
   localIsoDate,
+  normalizeIanaTimezone,
   parseJournalDate,
+  resolveWorkspaceTodayIso,
+  sameTimezoneSetting,
   shiftJournalDate,
+  systemIanaTimezone,
   type JournalDate,
   type JournalGranularity,
+  type WorkspaceTimezoneSetting,
 } from "./journal/date.ts";
 export type { NavigationList } from "./workspace/navigation.ts";
 export { NodeSpace } from "./workspace/node-space.ts";

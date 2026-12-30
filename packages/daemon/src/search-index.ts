@@ -123,7 +123,13 @@ export class SearchIndex {
 
   searchNodesStandalone(request: Extract<SearchRequest, { type: "searchNodes" }>): RankedSearchEntry[] {
     const trimmed = request.query.trim();
-    return trimmed === "" ? [] : rankRecalledNodes(this.#recall(request), trimmed, request.limit ?? 30);
+    if (trimmed === "") {
+      return [];
+    }
+    // Filtered queries (e.g. moveTarget) filter against the live workspace in search-service before
+    // applying `limit`, so rank all recalled candidates here rather than pre-truncating.
+    const cap = request.filter !== undefined ? Number.MAX_SAFE_INTEGER : (request.limit ?? 30);
+    return rankRecalledNodes(this.#recall(request), trimmed, cap);
   }
 
   recallTagCandidates(request: Extract<SearchRequest, { type: "searchTags" }>): SearchEntry[] {

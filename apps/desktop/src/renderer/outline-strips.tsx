@@ -1,7 +1,7 @@
 // Purpose: Renders page-level chrome helpers (breadcrumbs, sync/trash banners, and journal date navigation strip) purely from EditorPageSnapshotData.
 
 import type { ReactNode } from "react";
-import { localIsoDate, type JournalDate, type NodeAddress } from "@lode/core/client";
+import type { JournalDate, NodeAddress } from "@lode/core/client";
 import { Button, ContextMenu, Flex, Icon, IconButton, Tooltip } from "@cairn/ui";
 import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
 import { useI18n } from "../i18n/react.tsx";
@@ -73,7 +73,11 @@ export function JournalNavigator({ replica, root, journalDate, closing, onOpenNo
   const labels = journalNavigationLabels(journalDate.granularity, t);
   const stepJournal = (offset: -1 | 1) => {
     void replica
-      .dispatch({ kind: "findOrCreateAdjacentJournalPart", address: root, offset, todayIso: localIsoDate() })
+      .dispatch({
+        kind: "findOrCreateAdjacentJournalPart",
+        address: root,
+        offset,
+      })
       .then((target) => {
         if (target !== undefined) {
           onOpenNode(target);

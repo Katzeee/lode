@@ -1,13 +1,6 @@
 // Purpose: Declares supertag application, removal, conversion, publishing, Schema creation, and Configure panel commands.
 
-import {
-  addressKey,
-  localIsoDate,
-  sameAddress,
-  type JournalGranularity,
-  type NodeAddress,
-  type NodeId,
-} from "@lode/core/client";
+import { addressKey, sameAddress, type JournalGranularity, type NodeAddress, type NodeId } from "@lode/core/client";
 import { CalendarPlus, CalendarX2, Hash, Plus, SlidersHorizontal, Tag, Upload, X } from "lucide-react";
 import type { MessageKey } from "../../i18n/types.ts";
 import { plainText } from "../workspace-helpers.ts";
@@ -205,7 +198,7 @@ export const TAG_COMMANDS: readonly CommandDefinition[] = [
     run: (ctx) => {
       const node = singleTargetNode(ctx);
       if (node !== undefined) {
-        void ctx.replica.dispatch({ kind: "createDefaultJournalTag", node, todayIso: localIsoDate() });
+        void ctx.replica.dispatch({ kind: "createDefaultJournalTag", node });
       }
     },
   },

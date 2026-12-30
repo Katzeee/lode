@@ -23,6 +23,7 @@ import { addTemplate, removeTemplate } from "../operations/tags.ts";
 import type { Writer } from "../operations/writer.ts";
 import { addressForWrite, distinctAddresses, nodeForWrite, type InlineRange } from "./address.ts";
 import { editText } from "./text.ts";
+import { workspaceTodayIso } from "../workspace/settings.ts";
 
 /**
  * Adds `tag` to every selected node, `nodes[0]` being the focused node the offer is read from, as one
@@ -42,6 +43,7 @@ export function addTag(writer: Writer, nodes: readonly NodeAddress[], tag: NodeI
 }
 
 function tagEach(writer: Writer, nodes: readonly NodeAddress[], tag: NodeId, todayIso?: string): void {
+  const effectiveToday = todayIso ?? workspaceTodayIso(writer.graph);
   for (const each of distinctAddresses(writer, nodes)) {
     const address = addressForWrite(writer, each);
     if (!canTag(writer.graph, endOf(address))) {
@@ -50,7 +52,7 @@ function tagEach(writer: Writer, nodes: readonly NodeAddress[], tag: NodeId, tod
     const node = nodeForWrite(writer, address);
     if (node !== undefined) {
       addTemplate(writer, node, tag);
-      initialize(writer, node, todayIso);
+      initialize(writer, node, effectiveToday);
     }
   }
 }

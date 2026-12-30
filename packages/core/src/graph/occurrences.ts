@@ -1,5 +1,6 @@
 // Purpose: Reads a parent's ordered occurrences, whether each is an original or a reference, and maps visible positions to listing entry indexes.
 
+import { timezoneValue } from "../store/facts.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { listingEntries, listingEntriesView } from "../store/listings.ts";
 import { isForeignTarget } from "../store/reference.ts";
@@ -14,6 +15,18 @@ import { isPresent, ownerOf } from "./presence.ts";
 export type Occurrence = { parent: NodeId; node: NodeId; link: "original" | "reference" };
 
 /**
+ * Resolves the single causally active timezone value node owned by `settingsTimezoneTuple`, or
+ * `undefined` when Auto. Tracks the tuple's `"node"` channel so all outline and settings readers
+ * react identically to causal timezone changes and cross-origin Undo/Redo.
+ */
+export function activeTimezoneValueNode(graph: Graph): NodeId | undefined {
+  const tuple = graph.system.settingsTimezoneTuple;
+  graph.store.reads.record(tuple, "node");
+  const valueId = timezoneValue.read(graph.store, tuple);
+  return valueId !== undefined && valueId !== null && isPresent(graph, valueId) ? valueId : undefined;
+}
+
+/**
  * The parent's occurrences in its listing order, each target once, at its first entry. A parent that
  * is not present lists nothing. The parent's entry for a node it physically owns shows only while that
  * node is present, so the creation parent of an undone creation does not list it; Trash is the
@@ -22,6 +35,10 @@ export type Occurrence = { parent: NodeId; node: NodeId; link: "original" | "ref
 export function occurrences(graph: Graph, parent: NodeId): Occurrence[] {
   if (!isPresent(graph, parent)) {
     return [];
+  }
+  if (parent === graph.system.settingsTimezoneTuple) {
+    const active = activeTimezoneValueNode(graph);
+    return active === undefined ? [] : [{ parent, node: active, link: "original" }];
   }
   return visibleEntries(graph, parent, listingEntries(graph.store, parent)).map(({ target }) => ({
     parent,
@@ -34,6 +51,9 @@ export function occurrences(graph: Graph, parent: NodeId): Occurrence[] {
 export function hasOccurrences(graph: Graph, parent: NodeId): boolean {
   if (!isPresent(graph, parent)) {
     return false;
+  }
+  if (parent === graph.system.settingsTimezoneTuple) {
+    return activeTimezoneValueNode(graph) !== undefined;
   }
   for (const target of listingEntriesView(graph.store, parent)) {
     if (!isForeignTarget(target) && shown(graph, parent, target)) {

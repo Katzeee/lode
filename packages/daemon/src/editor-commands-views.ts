@@ -2,6 +2,7 @@
 
 import {
   addBlankTableColumn,
+  addMoveTarget,
   addSupertagNoteTab,
   addSupertagReferenceTab,
   addSupertagSearchTab,
@@ -12,12 +13,14 @@ import {
   create,
   createDefaultJournalTag,
   discardPersonalView,
+  ensureJournalDefaultTuple,
   ensureSearchExpression,
   findOrCreateAdjacentJournalPart,
   findOrCreateJournalPart,
   pin,
   removeAlias,
   removeDefaultJournalTag,
+  removeMoveTarget,
   removeSupertagTab,
   removeWorkspaceArea,
   reorderNavigation,
@@ -30,6 +33,7 @@ import {
   setViewFilters,
   setViewSort,
   setViewType,
+  setWorkspaceTimezone,
   unpin,
 } from "@lode/core";
 import { defineCommandHandlers } from "./editor-commands-outline.ts";
@@ -166,5 +170,18 @@ export const viewsCommandHandlers = defineCommandHandlers({
   },
   removeDefaultJournalTag(_workspace, command, exec) {
     return exec(removeDefaultJournalTag, command.node);
+  },
+  ensureJournalDefaultTuple(workspace, command, exec) {
+    const tuple = exec(ensureJournalDefaultTuple, command.granularity);
+    return { tuple, key: workspace.readStableId(tuple) };
+  },
+  setWorkspaceTimezone(_workspace, command, exec) {
+    return exec(setWorkspaceTimezone, command.setting);
+  },
+  addMoveTarget(_workspace, command, exec) {
+    return exec(addMoveTarget, command.node);
+  },
+  removeMoveTarget(_workspace, command, exec) {
+    return exec(removeMoveTarget, command.node);
   },
 });

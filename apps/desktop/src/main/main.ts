@@ -5,11 +5,16 @@ import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { BrowserWindow, app, dialog, ipcMain, nativeTheme, shell, type WebContents } from "electron";
 import { bindElectronWindowChrome, electronWindowOptions } from "@cairn/host-electron/main";
-import { defaultWorkspaceDirectory, readLastWorkspace, resolveProfile, writeLastWorkspace } from "@lode/daemon/profile";
+import { defaultWorkspaceDirectory, readLastWorkspace, writeLastWorkspace } from "@lode/daemon/profile";
 import type { MountedWorkspace, Mount } from "@lode/protocol";
 import type { ExportSnapshotResult, WindowStartup, WorkspaceAction } from "../bridge.ts";
-import { createTranslator, resolveLocale, type Translator } from "../i18n/index.ts";
 import { catalogRequest, ensureDaemon, resolveDesktopKuromojiDictDir } from "./daemon-process.ts";
+import {
+  applyStoredProfileAppearance,
+  createMainTranslator,
+  profileDirectory,
+  registerProfilePreferenceHandlers,
+} from "./preferences-ipc.ts";
 
 const databasePath = (directory: string): string => join(directory, "store.sqlite");
 
@@ -34,9 +39,7 @@ const appIcon = join(
   process.platform === "win32" ? "lode.ico" : "lode.png",
 );
 
-function translator(): Translator {
-  return createTranslator(resolveLocale([app.getLocale(), ...app.getPreferredSystemLanguages()]));
-}
+const translator = createMainTranslator;
 
 function openWindow(workspace: Selection | null, extraWorkspaces: Selection[] = [], forceNew = false): void {
   if (!forceNew) {
@@ -112,13 +115,9 @@ async function mount(selection: Selection): Promise<MountedWorkspace> {
   return response.workspace;
 }
 
-function defaultDirectory(): string {
-  return defaultWorkspaceDirectory(resolveProfile(app.getPath("userData")));
-}
-
 function launch(directory?: string, extraDirectories: readonly string[] = [], forceNew = false): void {
   try {
-    directory ??= readLastWorkspace(resolveProfile(app.getPath("userData")));
+    directory ??= readLastWorkspace(profileDirectory());
     if (directory !== undefined) {
       const extraSelections: Selection[] = [];
       for (const extra of extraDirectories) {
@@ -171,7 +170,7 @@ function registerHandlers(): void {
     const origin = entry(sender);
     let selected: Selection;
     if (action === "create-default") {
-      selected = selectDirectory(defaultDirectory(), true);
+      selected = selectDirectory(defaultWorkspaceDirectory(profileDirectory()), true);
     } else if (action === "open" || action === "create-in") {
       const t = translator();
       const result = await dialog.showOpenDialog(origin.window, {
@@ -197,7 +196,7 @@ function registerHandlers(): void {
     const value = entry(sender);
     if (value.workspace !== null) {
       value.workspace.create = undefined;
-      writeLastWorkspace(resolveProfile(app.getPath("userData")), value.workspace.directory);
+      writeLastWorkspace(profileDirectory(), value.workspace.directory);
     }
   });
 
@@ -259,6 +258,8 @@ function registerHandlers(): void {
     return readFile(join(resolveDesktopKuromojiDictDir(app.isPackaged, __dirname, process.resourcesPath), file));
   });
 
+  registerProfilePreferenceHandlers(entry, () => [...windows.values()].map((item) => item.window));
+
   ipcMain.on("workspace:title", ({ sender }, name: string) => {
     entry(sender).window.setTitle(translator()("window.title", name));
   });
@@ -314,6 +315,7 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
   void app.whenReady().then(() => {
+    applyStoredProfileAppearance();
     app.dock?.setIcon(appIcon);
     registerHandlers();
     launch(pathArgument(process.argv), extraPathArguments(process.argv));

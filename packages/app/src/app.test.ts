@@ -4,6 +4,7 @@ import { deepStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/s
 import { test } from "node:test";
 import {
   Workspace,
+  convertToSearch,
   createOptionalField,
   createSupertag,
   createTupleWithField,
@@ -1097,4 +1098,167 @@ test("App field.create, field.config, and tag.field.add reject incompatible auto
   strictEqual(cleared.changed, true);
   strictEqual(cleared.field.dataType, "number");
   strictEqual(cleared.field.autoInit, "none");
+});
+
+test("App settings.* manages workspace timezone, existing/multi journal defaults, move targets, and move --leave-ref", async (t) => {
+  const w = Workspace.create(1n);
+  t.after(() => w.close());
+  const port = makeMemoryQueryPort(w);
+
+  const initial = await executeAppMethod(w, port, "settings.get", {});
+  deepStrictEqual(initial.timezone, { mode: "auto" });
+  deepStrictEqual(initial.journalDefaults.day, []);
+  deepStrictEqual(initial.moveTargets, []);
+
+  // Workspace timezone drives "today" in journal.add / show.
+  const tz = await executeAppMethod(w, port, "settings.timezone.set", {
+    mode: "manual",
+    timezone: "Pacific/Kiritimati",
+  });
+  deepStrictEqual(tz.timezone, { mode: "manual", timezone: "Pacific/Kiritimati" });
+  strictEqual(tz.effectiveTimezone, "Pacific/Kiritimati");
+
+  const boundary = new Date("2026-06-01T12:00:00Z");
+  const journaled = await executeAppMethod(w, port, "journal.add", { date: "today", text: "Note" }, { now: boundary });
+  strictEqual(journaled.date, "2026-06-02");
+
+  // Bind existing supertag + create-on-demand multi-tag journal defaults.
+  const daily = await executeAppMethod(w, port, "tag.create", { name: "Daily" });
+  const added1 = await executeAppMethod(w, port, "settings.journal.add", { granularity: "day", tag: "#Daily" });
+  deepStrictEqual(added1.tags, [{ id: daily.tag.id, name: "Daily" }]);
+  const added2 = await executeAppMethod(w, port, "settings.journal.add", {
+    granularity: "day",
+    tag: "Review",
+    createTag: true,
+  });
+  strictEqual(added2.tags.length, 2);
+  const removed = await executeAppMethod(w, port, "settings.journal.remove", { granularity: "day", tag: "#Daily" });
+  strictEqual(removed.tags.length, 1);
+  strictEqual(removed.tags[0]?.name, "Review");
+
+  // Move targets + move with leaveReference.
+  const inbox = await executeAppMethod(w, port, "add", { text: "Inbox" });
+  const item = await executeAppMethod(w, port, "add", { text: "Task 1" });
+  const addedTarget = await executeAppMethod(w, port, "settings.moveTargets.add", { target: inbox.node.id });
+  deepStrictEqual(
+    addedTarget.moveTargets.map((n) => n.id),
+    [inbox.node.id],
+  );
+  const moved = await executeAppMethod(w, port, "move", {
+    target: item.node.id,
+    to: inbox.node.id,
+    leaveReference: true,
+  });
+  strictEqual(moved.leftReference, true);
+  strictEqual(moved.to, inbox.node.id);
+  deepStrictEqual(w.readAncestors(item.node.id), [inbox.node.id, w.system.home]);
+  ok(w.readOutline(w.system.home).rows.some((r) => r.node === item.node.id && r.link === "reference"));
+
+  const clearedTarget = await executeAppMethod(w, port, "settings.moveTargets.remove", { target: inbox.node.id });
+  deepStrictEqual(clearedTarget.moveTargets, []);
+
+  // Moving with a stale --from parent that no longer lists the node is rejected identically in dryRun and commit.
+  const parentP = await executeAppMethod(w, port, "add", { text: "ParentP" });
+  const parentQ = await executeAppMethod(w, port, "add", { text: "ParentQ" });
+  const childX = await executeAppMethod(w, port, "add", { text: "ChildX", to: parentP.node.id });
+  await executeAppMethod(w, port, "move", { target: childX.node.id, from: parentP.node.id, to: parentQ.node.id });
+  throws(
+    () => dryRunAppMethod(w, "move", { target: childX.node.id, from: parentP.node.id, to: "library" }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+  throws(
+    () =>
+      dryRunAppMethod(w, "move", {
+        target: childX.node.id,
+        from: parentP.node.id,
+        to: "library",
+        leaveReference: true,
+      }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+
+  // Moving with leaveReference onto a destination that ALREADY lists a reference previews wouldApply:true and succeeds.
+  const refNote = await executeAppMethod(w, port, "add", { text: "RefNote" });
+  const refDest = await executeAppMethod(w, port, "add", { text: "RefDest" });
+  ok(
+    w.execute(
+      insertReference,
+      { workspace: w.id, node: refNote.node.id },
+      { kind: "insert", parent: refDest.node.id },
+    ) !== undefined,
+  );
+  const leaveRefPreview = dryRunAppMethod(w, "move", {
+    target: refNote.node.id,
+    to: refDest.node.id,
+    leaveReference: true,
+  });
+  strictEqual(leaveRefPreview.wouldApply, true);
+  await executeAppMethod(w, port, "move", {
+    target: refNote.node.id,
+    to: refDest.node.id,
+    leaveReference: true,
+  });
+  deepStrictEqual(w.readAncestors(refNote.node.id), [refDest.node.id, w.system.home]);
+
+  // Removing a bound move target that was converted to Live Search previews wouldApply:true and removes the binding.
+  const liveSearchFolder = await executeAppMethod(w, port, "add", { text: "ToSearch" });
+  await executeAppMethod(w, port, "settings.moveTargets.add", { target: liveSearchFolder.node.id });
+  w.execute(convertToSearch, { parent: w.system.home, node: liveSearchFolder.node.id });
+  const rmSearchPreview = dryRunAppMethod(w, "settings.moveTargets.remove", { target: liveSearchFolder.node.id });
+  strictEqual(rmSearchPreview.wouldApply, true);
+  await executeAppMethod(w, port, "settings.moveTargets.remove", { target: liveSearchFolder.node.id });
+  strictEqual(w.isMoveTargetBound(liveSearchFolder.node.id), false);
+
+  // Trashing a bound default journal tag hides it from settings.get while remaining removable by bound ID.
+  const reviewTagId = removed.tags[0].id;
+  await executeAppMethod(w, port, "remove", { target: reviewTagId });
+  const afterTrash = await executeAppMethod(w, port, "settings.get", {});
+  deepStrictEqual(afterTrash.journalDefaults.day, []);
+  const rmTrashPreview = dryRunAppMethod(w, "settings.journal.remove", { granularity: "day", tag: reviewTagId });
+  strictEqual(rmTrashPreview.wouldApply, true);
+  await executeAppMethod(w, port, "settings.journal.remove", { granularity: "day", tag: reviewTagId });
+  strictEqual(w.isJournalDefaultTagBound("day", reviewTagId), false);
+
+  // Settings structural guards match in both dry-run previews and commit (add, remove, done, edit).
+  throws(
+    () => dryRunAppMethod(w, "add", { text: "Nope", to: "settings" }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+  throws(
+    () => dryRunAppMethod(w, "remove", { target: "settings" }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+  throws(
+    () => dryRunAppMethod(w, "done", { target: "settings" }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+  throws(
+    () => dryRunAppMethod(w, "edit", { target: "settings", done: "done" }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+  // Creating a node directly inside Settings > Move targets makes it a live Move target; removing it relocates it to Library.
+  const directTarget = await executeAppMethod(w, port, "add", {
+    text: "Someday",
+    to: w.system.settingsMoveTargets,
+  });
+  strictEqual(w.isMoveTarget(directTarget.node.id), true);
+  await executeAppMethod(w, port, "settings.moveTargets.remove", { target: directTarget.node.id });
+  strictEqual(w.isMoveTarget(directTarget.node.id), false);
+  deepStrictEqual(w.readAncestors(directTarget.node.id), [w.system.library]);
+
+  await executeAppMethod(w, port, "settings.timezone.set", { mode: "manual", timezone: "Asia/Tokyo" });
+  const tzValueId = w.readOutline(w.system.settingsTimezoneTuple).rows[0]?.node;
+  ok(typeof tzValueId === "string");
+  throws(
+    () => dryRunAppMethod(w, "edit", { target: tzValueId, addTags: ["Meeting"], createTag: true }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+  throws(
+    () => dryRunAppMethod(w, "edit", { target: w.system.settingsDateTime, fields: { "Time Zone": "UTC" } }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+  throws(
+    () => dryRunAppMethod(w, "edit", { target: w.system.settingsDateTime, clearFields: ["Time Zone"] }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
 });

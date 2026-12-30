@@ -23,6 +23,8 @@ import { buildPageBanner, JournalNavigator } from "./outline-strips.tsx";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
 import { EmptyTrashView } from "./recovery-views.tsx";
 import { seedExpandedOverrides } from "./seed-outline.ts";
+import { SettingsNodePage } from "./settings-node-page.tsx";
+import { SettingsSectionBody } from "./settings-section-body.tsx";
 import { SupertagConfigurePage } from "./supertag-configure.tsx";
 import { SupertagPage } from "./supertag-page.tsx";
 import { useEditorQuery } from "./use-editor-query.ts";
@@ -81,36 +83,18 @@ export function OutlinePage(props: OutlinePageProps) {
   );
 }
 
-function OutlinePageBody({
-  replica,
-  root,
-  mode,
-  sessions,
-  closing,
-  onZoomOut,
-  onOpenNode,
-  onOpenConfigure,
-  onRetrySync,
-  onExportSnapshot,
-  onRestoreFromTrash,
-}: OutlinePageProps & Readonly<{ onRestoreFromTrash: (node: NodeAddress) => void }>) {
+function OutlinePageBody(props: OutlinePageProps & Readonly<{ onRestoreFromTrash: (node: NodeAddress) => void }>) {
+  const { replica, root, mode, sessions, closing, onZoomOut, onOpenNode, onOpenConfigure } = props;
+  const { onRetrySync, onExportSnapshot, onRestoreFromTrash } = props;
   const { locale, t } = useI18n();
   const commandHost = useCommandHost();
   const pane = useNodeTreePane();
   useSyncExternalStore(sessions.subscribeStatus, () =>
     sessions.status.failed ? "failed" : !sessions.status.connected ? "disconnected" : "ok",
   );
-  const status = sessions.status;
   const { isSchemaRoot, isTrashRoot } = pane;
-
   const pageQuery = useMemo(
-    () => ({
-      kind: "outlinePage" as const,
-      root,
-      isSchemaRoot,
-      isTrashRoot,
-      accountId: LOCAL_VIEW_ACCOUNT,
-    }),
+    () => ({ kind: "outlinePage" as const, root, isSchemaRoot, isTrashRoot, accountId: LOCAL_VIEW_ACCOUNT }),
     [root, isSchemaRoot, isTrashRoot],
   );
   const snapshot = useEditorQuery(replica, pageQuery);
@@ -142,6 +126,7 @@ function OutlinePageBody({
 
   const { rootHeader, homepage, rootNodeView, viewItems } = snapshot ?? {};
   const isFieldConfigPage = snapshot?.isFieldConfigPage ?? false;
+  const isSettingsPage = rootHeader?.kind === "settings";
   const isSearchPage = snapshot?.isSearchPage ?? false;
   const supportsNodeView = snapshot?.supportsNodeView ?? false;
   const candidateFields = snapshot?.candidateFields ?? [];
@@ -149,13 +134,14 @@ function OutlinePageBody({
   const pageQueryKey = `query:${rootKey}`;
   const queryEditorOpen = isSearchPage && pane.openQueryEditors.has(pageQueryKey);
 
+  const activeView = rootNodeView === undefined ? undefined : (viewItems?.view ?? rootNodeView);
   const viewContext: CommandViewContext | undefined =
-    rootNodeView === undefined
+    activeView === undefined
       ? undefined
       : {
           address: root,
           viewKey: pageViewKey,
-          view: viewItems?.view ?? rootNodeView,
+          view: activeView,
           candidateFields,
           usesPersonalViews: snapshot?.usesPersonalViews ?? false,
         };
@@ -171,7 +157,7 @@ function OutlinePageBody({
   });
 
   usePageCommandContext(
-    snapshot !== undefined && homepage === undefined && !isFieldConfigPage,
+    snapshot !== undefined && homepage === undefined && !isFieldConfigPage && !isSettingsPage,
     pageHeaderTarget,
     viewContext,
     isSchemaRoot
@@ -189,7 +175,7 @@ function OutlinePageBody({
   }
 
   const pageBanner = buildPageBanner({
-    status,
+    status: sessions.status,
     trashHasRows: snapshot.trashHasRows,
     isInsideTrash: snapshot.isInsideTrash,
     topTrashedNode: snapshot.topTrashedNode,
@@ -199,15 +185,18 @@ function OutlinePageBody({
     onRestore: onRestoreFromTrash,
   });
 
-  const sharedPageProps = {
+  const pageBarShared = {
     banner: pageBanner,
     breadcrumbs: breadcrumbItems,
     closing,
     onHistory: pane.history,
     onOpenNode,
-    onPasteReferenceInRoot: () => pane.pasteInParent(root, rootPath),
     replica,
     title,
+  };
+  const sharedPageProps = {
+    ...pageBarShared,
+    onPasteReferenceInRoot: () => pane.pasteInParent(root, rootPath),
   };
 
   if (homepage !== undefined) {
@@ -225,26 +214,23 @@ function OutlinePageBody({
   if (isFieldConfigPage) {
     return <FieldConfigPage {...sharedPageProps} field={root} onDeleted={onZoomOut} />;
   }
+  if (isSettingsPage) {
+    return <SettingsNodePage {...sharedPageProps} header={rootHeader} root={root} rootKey={rootKey} />;
+  }
 
-  const isTableMode = rootNodeView !== undefined && rootNodeView.config.viewType === "table";
+  const isTableMode = activeView?.config.viewType === "table";
 
   return (
     <Page.Root width={isTableMode ? "wide" : "standard"}>
       <OutlinePageBar
-        banner={pageBanner}
-        breadcrumbs={breadcrumbItems}
+        {...pageBarShared}
         canMentionFromText={snapshot.canMentionFromText}
         canTagFromText={snapshot.canTagFromText}
-        closing={closing}
         header={rootHeader}
         headerTarget={pageHeaderTarget}
         journalDate={snapshot.rootJournalDate}
-        onHistory={pane.history}
         onOpenCreateSupertag={isSchemaRoot ? commandHost.ui.openCreateSupertag : undefined}
-        onOpenNode={onOpenNode}
-        replica={replica}
         root={root}
-        title={title}
         titleActions={
           <OutlinePageTitleActions
             candidateFields={candidateFields}
@@ -254,7 +240,7 @@ function OutlinePageBody({
             queryEditorOpen={queryEditorOpen}
             replica={replica}
             root={root}
-            view={rootNodeView === undefined ? undefined : (viewItems?.view ?? rootNodeView)}
+            view={activeView}
             viewKey={pageViewKey}
           />
         }
@@ -278,20 +264,29 @@ function OutlinePageBody({
             searchPath={rootPath}
           />
         )}
-        {rootNodeView !== undefined && (
+        {activeView !== undefined && (
           <Box pb="2">
             <NodeViewToolbar
               address={root}
               candidateFields={candidateFields}
               closing={closing}
               replica={replica}
-              view={viewItems?.view ?? rootNodeView}
+              view={activeView}
               viewKey={pageViewKey}
             />
           </Box>
         )}
         {isTrashRoot && !snapshot.trashHasRows ? (
           <EmptyTrashView />
+        ) : rootHeader.kind === "settingsSection" ? (
+          <SettingsSectionBody
+            closing={closing}
+            description={rootHeader.description}
+            replica={replica}
+            section={root}
+            sectionPath={rootPath}
+            title={title}
+          />
         ) : (
           <NodeView
             forceViewType={supportsNodeView ? undefined : "outline"}

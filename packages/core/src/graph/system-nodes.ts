@@ -4,18 +4,18 @@ import type { DocId } from "../store/doc-id.ts";
 import type { NodeId } from "../store/node-id.ts";
 import type { JournalGranularity } from "../journal/date.ts";
 
-export const JOURNAL_DEFAULT_ROLES = {
-  year: "journalYearDefaults",
-  month: "journalMonthDefaults",
-  week: "journalWeekDefaults",
-  day: "journalDayDefaults",
+export const JOURNAL_DEFAULT_FIELD_ROLES = {
+  year: "journalYearField",
+  month: "journalMonthField",
+  week: "journalWeekField",
+  day: "journalDayField",
 } as const satisfies Record<JournalGranularity, string>;
 
 /**
- * System roles are identities, not kinds. Containers hold the outline, deleted originals and
- * definitions; the definition roles mark supertags, field definitions and option fields, carry a
- * node's tags, are every metanode's template, and stand for the system empty value a projected
- * empty field shows.
+ * System roles are identities, not kinds. Containers hold the outline, deleted originals, workspace
+ * settings, and definitions; the definition roles mark supertags, field definitions, system settings
+ * field definitions, option fields, carry a node's tags, are every metanode's template, and stand
+ * for the system empty value a projected empty field shows.
  */
 export const SYSTEM_ROLES = [
   "root",
@@ -26,11 +26,17 @@ export const SYSTEM_ROLES = [
   "pins",
   "pinned",
   "sidebarAreas",
-  ...Object.values(JOURNAL_DEFAULT_ROLES),
+  "settings",
+  "settingsJournaling",
+  "settingsDateTime",
+  "settingsMoveTargets",
+  "settingsTimezoneTuple",
   "supertag",
   "fieldDefinition",
   "options",
   "tags",
+  "timezoneField",
+  ...Object.values(JOURNAL_DEFAULT_FIELD_ROLES),
   "metaTemplate",
   "emptyValue",
   "yes",
@@ -69,8 +75,48 @@ export function journalRoot(system: SystemNodes): NodeId {
 
 export const JOURNAL_MONTHS_KEY = "months";
 
+/** True when `id` is Calendar's derived `Months` folder (any generation under Calendar's year nodes). */
+export function isCalendarMonthsNode(system: SystemNodes, id: NodeId): boolean {
+  const calendar = journalRoot(system);
+  if (!id.startsWith(`${calendar}:`) && !id.startsWith(`${calendar}#`)) {
+    return false;
+  }
+  const separator = id.lastIndexOf(":");
+  return separator >= 0 && id.slice(separator + 1).split("#")[0] === JOURNAL_MONTHS_KEY;
+}
+
 export function isNavigationContainer(system: SystemNodes, id: NodeId): boolean {
   return id === system.pins || id === system.pinned || id === system.sidebarAreas;
+}
+
+export function isSettingsSection(system: SystemNodes, id: NodeId): boolean {
+  return id === system.settingsJournaling || id === system.settingsDateTime || id === system.settingsMoveTargets;
+}
+
+/** Fixed workspace settings structure whose identity, owner, and name stay protected. */
+export function isSettingsStructuralNode(system: SystemNodes, id: NodeId): boolean {
+  return id === system.settings || isSettingsSection(system, id) || id === system.settingsTimezoneTuple;
+}
+
+export function journalDefaultGranularityOfField(
+  system: SystemNodes,
+  id: NodeId | undefined,
+): JournalGranularity | undefined {
+  if (id === undefined) {
+    return undefined;
+  }
+  switch (id) {
+    case system.journalDayField:
+      return "day";
+    case system.journalWeekField:
+      return "week";
+    case system.journalMonthField:
+      return "month";
+    case system.journalYearField:
+      return "year";
+    default:
+      return undefined;
+  }
 }
 
 export function isJournalRoot(system: SystemNodes, id: NodeId): boolean {
@@ -112,7 +158,7 @@ export function isSearchValueSentinel(system: SystemNodes, id: NodeId): boolean 
   );
 }
 
-/** The workspace's containers: they live in the workspace itself, like any outline node. */
+/** The workspace's containers and navigable settings structure: they live in the workspace itself. */
 const CONTAINER_ROLES: ReadonlySet<string> = new Set([
   "root",
   "home",
@@ -122,12 +168,17 @@ const CONTAINER_ROLES: ReadonlySet<string> = new Set([
   "pins",
   "pinned",
   "sidebarAreas",
+  "settings",
+  "settingsJournaling",
+  "settingsDateTime",
+  "settingsMoveTargets",
+  "settingsTimezoneTuple",
 ]);
 const RESERVED_ROLES: ReadonlySet<string> = new Set(SYSTEM_ROLES.filter((role) => !CONTAINER_ROLES.has(role)));
 
 /**
- * A node reserved for model operations: a definition role, its derived metadata, or a journal
- * settings list. The workspace's outline containers have their own guards.
+ * A node reserved for model operations: a definition role or its derived metadata. The workspace's
+ * outline and settings containers have their own guards.
  */
 export function isSystemNode(system: SystemNodes, id: NodeId): boolean {
   const prefixLength = system.root.length - 4;

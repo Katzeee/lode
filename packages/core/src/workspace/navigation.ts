@@ -5,14 +5,14 @@ import { canNavigateTo } from "../graph/navigation.ts";
 import { systemNodes } from "../graph/system-nodes.ts";
 import type { Writer } from "../operations/writer.ts";
 import { readDocId, type DocId } from "../store/doc-id.ts";
-import { deleteLaterListings, deleteListings, insertListing, listingEntries, moveListing } from "../store/listings.ts";
+import { addUniqueListing, deleteListings, readUniqueListing, reorderUniqueListing } from "../store/listings.ts";
 import { readReference, referenceTarget, type NodeReference } from "../store/reference.ts";
 
 export type NavigationList = "pinned" | "sidebarAreas";
 
 export function readNavigation(graph: Graph, list: NavigationList): NodeReference[] {
   const workspace = readDocId(graph.store.doc)!;
-  return [...new Set(listingEntries(graph.store, graph.system[list]))].map((id) => readReference(workspace, id));
+  return readUniqueListing(graph.store, graph.system[list]).map((id) => readReference(workspace, id));
 }
 
 export function pin(writer: Writer, target: NodeReference): void {
@@ -42,33 +42,16 @@ export function reorderNavigation(writer: Writer, list: NavigationList, target: 
     throw new RangeError("A navigation position must be a nonnegative integer");
   }
   const { store, system } = writer.graph;
-  const parent = system[list];
   const key = referenceTarget(readDocId(store.doc)!, target);
-  const entries = listingEntries(store, parent);
-  const unique = [...new Set(entries)];
-  const from = unique.indexOf(key);
-  if (from < 0 || from === Math.min(position, unique.length - 1)) {
-    return;
-  }
-  const without = entries.filter((entry) => entry !== key);
-  unique.splice(from, 1);
-  const next = unique[position];
-  deleteLaterListings(store, parent, key);
-  moveListing(store, parent, entries.indexOf(key), next === undefined ? without.length : without.indexOf(next));
+  reorderUniqueListing(store, system[list], key, position);
 }
 
 function add(writer: Writer, list: NavigationList, target: NodeReference, index?: number): void {
   const { store, system } = writer.graph;
-  const parent = system[list];
-  const key = referenceTarget(readDocId(store.doc)!, target);
-  const entries = listingEntries(store, parent);
-  if (!entries.includes(key)) {
-    insertListing(store, parent, key, index);
-  }
+  addUniqueListing(store, system[list], referenceTarget(readDocId(store.doc)!, target), index);
 }
 
 function remove(writer: Writer, list: NavigationList, target: NodeReference): void {
   const { store, system } = writer.graph;
-  const key = referenceTarget(readDocId(store.doc)!, target);
-  deleteListings(store, system[list], key);
+  deleteListings(store, system[list], referenceTarget(readDocId(store.doc)!, target));
 }

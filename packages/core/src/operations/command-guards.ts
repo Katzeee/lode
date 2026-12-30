@@ -2,7 +2,7 @@
 
 import type { Graph } from "../graph/graph.ts";
 import { lists } from "../graph/occurrences.ts";
-import { ownerOf } from "../graph/presence.ts";
+import { isInTrash, isPresent, ownerOf } from "../graph/presence.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { addressKey, isProjected, sameAddress, type NodeAddress } from "../projection/address.ts";
 import { holderAt } from "../projection/holders.ts";
@@ -11,7 +11,16 @@ import { outlineLines, type OutlineLine } from "../projection/outline.ts";
 import { childrenOf, inlineAt, kindAt, ownerAt } from "../projection/readers.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { isFieldDefinitionAt } from "../projection/tag-reads.ts";
-import { canDelete, canEditName, canList, canRemoveChild, COPY, protectsOwnerIdentity, type End } from "./guards.ts";
+import {
+  canDelete,
+  canEditName,
+  canList,
+  canRemoveChild,
+  COPY,
+  isCalendarStructure,
+  protectsOwnerIdentity,
+  type End,
+} from "./guards.ts";
 
 /**
  * The nodes a write to `parent` lists, in order. A projected parent is read through its source, whose
@@ -85,24 +94,65 @@ export function endOf(address: NodeAddress): End {
 }
 
 /**
- * A move's refusals, decided from reads only, so a command refuses before any allocation and the
- * primitive refuses again with the same rule: the destination is not the node, not a stored system node,
- * and does not already list it, the source may remove it (a system parent's listing, such as a system
- * tuple's value, never changes), and an original's owner change and a contextual holder that follows are
- * both allowed. The source's own listing is checked by each caller in
- * its own space — a stored listing for the primitive, the shown occurrence for a command — since a
- * template line shows a node that is not listed. A reorder within one parent is accepted here; the
- * caller decides its position.
+ * Whether `from -> node` is a movable outline occurrence before choosing a destination: protects
+ * Calendar structural originals (matching reference `isMovable`) while allowing references to them.
  */
-export function canMove(graph: Graph, from: NodeAddress, node: NodeAddress, to: NodeAddress): boolean {
+export function canMoveOccurrence(
+  graph: Graph,
+  from: NodeAddress,
+  node: NodeAddress,
+  options: Readonly<{ leaveReference?: boolean }> = {},
+): boolean {
+  const source = resolveAddress(graph, from);
+  const subject = resolveAddress(graph, node);
+  if (!shownUnder(graph, source, subject)) {
+    return false;
+  }
+  const transfersOwnership = sameAddress(ownerAt(graph, subject), source);
+  if (transfersOwnership && !isProjected(subject) && isCalendarStructure(graph, subject)) {
+    return false;
+  }
+  return !options.leaveReference && !canRemoveChild(graph, endOf(source), endOf(subject))
+    ? false
+    : !transfersOwnership || protectsOwnerIdentity(graph, endOf(subject), COPY);
+}
+
+/**
+ * A move's refusals, decided from reads only, so a command refuses before any allocation and the
+ * primitive refuses again with the same rule: the destination is live, non-trashed, non-search, not
+ * the node, not a stored system node; calendar structural originals stay inside Calendar while
+ * references remain movable; for `leaveReference`, an existing listing at the destination is allowed
+ * when physical ownership transfers there.
+ */
+export function canMove(
+  graph: Graph,
+  from: NodeAddress,
+  node: NodeAddress,
+  to: NodeAddress,
+  options: Readonly<{ leaveReference?: boolean }> = {},
+): boolean {
   const source = resolveAddress(graph, from);
   const subject = resolveAddress(graph, node);
   const destination = resolveAddress(graph, to);
-  if (sameAddress(subject, destination) || !canList(graph, endOf(destination))) {
+  if (
+    sameAddress(subject, destination) ||
+    !canList(graph, endOf(destination)) ||
+    kindAt(graph, destination) === "search" ||
+    (!isProjected(destination) &&
+      (destination === graph.system.trash || !isPresent(graph, destination) || isInTrash(graph, destination)))
+  ) {
     return false;
   }
   if (sameAddress(source, destination)) {
-    return true;
+    return !options.leaveReference;
+  }
+  const transfersOwnership = sameAddress(ownerAt(graph, subject), source);
+  if (transfersOwnership && !isProjected(subject) && isCalendarStructure(graph, subject)) {
+    return false;
+  }
+  if (options.leaveReference) {
+    const alreadyAtDest = listingHolds(graph, destination, subject);
+    return !transfersOwnership && alreadyAtDest ? false : !transfersOwnership || canOwn(graph, subject, destination);
   }
   if (listingHolds(graph, destination, subject)) {
     return false;
@@ -110,13 +160,26 @@ export function canMove(graph: Graph, from: NodeAddress, node: NodeAddress, to: 
   if (!canRemoveChild(graph, endOf(source), endOf(subject))) {
     return false;
   }
-  if (sameAddress(ownerAt(graph, subject), source) && !canOwn(graph, subject, destination)) {
+  if (transfersOwnership && !canOwn(graph, subject, destination)) {
     return false;
   }
   const holder = followingHolder(graph, source, subject);
   return (
     holder === undefined || (holderAt(graph, destination, subject) === undefined && canOwn(graph, holder, destination))
   );
+}
+
+/** Outline-level move guard: verifies `from -> node` is currently shown and allowed to move to `to`. */
+export function canMoveOutlineOccurrence(
+  graph: Graph,
+  from: NodeAddress,
+  node: NodeAddress,
+  to: NodeAddress,
+  options?: Readonly<{ leaveReference?: boolean }>,
+): boolean {
+  const source = resolveAddress(graph, from);
+  const subject = resolveAddress(graph, node);
+  return shownUnder(graph, source, subject) && canMove(graph, source, subject, to, options);
 }
 
 /**
@@ -242,6 +305,7 @@ export function canDeleteFromOwner(graph: Graph, node: NodeAddress): boolean {
   return (
     owner !== undefined &&
     canDelete(graph, subject, owner) &&
+    protectsOwnerIdentity(graph, subject, graph.system.trash) &&
     !(owner === graph.system.root && lists(graph, owner, subject))
   );
 }

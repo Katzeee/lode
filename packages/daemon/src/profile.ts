@@ -3,6 +3,21 @@
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import {
+  DEFAULT_PROFILE_PREFERENCES,
+  normalizeProfilePreferences,
+  type AppearancePreference,
+  type LocalePreference,
+  type ProfilePreferences,
+} from "@lode/protocol";
+
+export {
+  DEFAULT_PROFILE_PREFERENCES,
+  normalizeProfilePreferences,
+  type AppearancePreference,
+  type LocalePreference,
+  type ProfilePreferences,
+};
 
 /** Computes the default per-user profile directory matching Desktop's `app.getPath("userData")`. */
 export function defaultProfileDirectory(env: NodeJS.ProcessEnv = process.env): string {
@@ -34,6 +49,32 @@ export function catalogDatabasePath(profile: string): string {
 
 export function lastWorkspaceFile(profile: string): string {
   return join(profile, "last-workspace");
+}
+
+export function preferencesFile(profile: string): string {
+  return join(profile, "preferences.json");
+}
+
+export function readProfilePreferences(profile: string): ProfilePreferences {
+  const file = preferencesFile(profile);
+  if (!existsSync(file)) {
+    return DEFAULT_PROFILE_PREFERENCES;
+  }
+  try {
+    return normalizeProfilePreferences(JSON.parse(readFileSync(file, "utf8")));
+  } catch {
+    return DEFAULT_PROFILE_PREFERENCES;
+  }
+}
+
+export function writeProfilePreferences(profile: string, patch: Partial<ProfilePreferences>): ProfilePreferences {
+  const current = readProfilePreferences(profile);
+  const next = normalizeProfilePreferences({ ...current, ...patch });
+  const file = preferencesFile(profile);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  renameSync(tmp, file);
+  return next;
 }
 
 export function readLastWorkspace(profile: string): string | undefined {

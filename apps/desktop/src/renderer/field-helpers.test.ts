@@ -63,7 +63,7 @@ import { DesktopVimHost } from "./vim-host.ts";
 import { buildNodePickerItem, filterAndRankNodePickerItems, matchesNodePickerQuery } from "./node-picker-data.ts";
 import { viewToolbarCapabilities } from "./node-view-helpers.ts";
 import { buildPageBreadcrumbs } from "./page-breadcrumbs.ts";
-import { buildTestOutlineTree, createTestEditorWorkspace } from "./test-editor-transport.ts";
+import { buildTestOutlineTree, createStubCommandUi, createTestEditorWorkspace } from "./test-editor-transport.ts";
 import { readUiPreferences, resetUiPreferences } from "./ui-preferences.ts";
 import { defaultViewToolbarVisible } from "./view-toolbar-controller.ts";
 import {
@@ -140,26 +140,7 @@ function makeContext(
       openPanel: () => {},
       setPanelOpen: () => {},
     },
-    ui: {
-      openNode: () => {},
-      openConfigure: () => {},
-      openDebugInspector: () => {},
-      openJournalPeriod: () => {},
-      openSearch: () => {},
-      openCommandLine: () => {},
-      goBack: () => {},
-      goForward: () => {},
-      canGoBack: false,
-      canGoForward: false,
-      focusSidebar: () => false,
-      focusMain: () => false,
-      focusNextRegion: () => false,
-      openAddTag: () => {},
-      openAlias: () => {},
-      openCreateSupertag: () => {},
-      copyReference: () => {},
-      history: () => {},
-    },
+    ui: createStubCommandUi(),
     t: createTranslator("en"),
     ...overrides,
   };

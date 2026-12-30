@@ -79,6 +79,13 @@ import type {
   RemoveResult,
   SearchAppResult,
   SearchParams,
+  SettingsGetResult,
+  SettingsJournalTagParams,
+  SettingsJournalTagResult,
+  SettingsMoveTargetParams,
+  SettingsMoveTargetResult,
+  SettingsTimezoneSetParams,
+  SettingsTimezoneSetResult,
   ShowParams,
   ShowResult,
 } from "./contract-types.ts";
@@ -186,6 +193,12 @@ export type AppMethodMap = {
   "history.status": { params: Readonly<Record<string, never>>; result: HistoryStatusResult };
   "history.undo": { params: Readonly<Record<string, never>>; result: HistoryStepResult };
   "history.redo": { params: Readonly<Record<string, never>>; result: HistoryStepResult };
+  "settings.get": { params: Readonly<Record<string, never>>; result: SettingsGetResult };
+  "settings.timezone.set": { params: SettingsTimezoneSetParams; result: SettingsTimezoneSetResult };
+  "settings.journal.add": { params: SettingsJournalTagParams; result: SettingsJournalTagResult };
+  "settings.journal.remove": { params: SettingsJournalTagParams; result: SettingsJournalTagResult };
+  "settings.moveTargets.add": { params: SettingsMoveTargetParams; result: SettingsMoveTargetResult };
+  "settings.moveTargets.remove": { params: SettingsMoveTargetParams; result: SettingsMoveTargetResult };
 };
 
 export type AppMethod = keyof AppMethodMap;

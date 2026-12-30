@@ -160,9 +160,17 @@ export const schemaCommandHandlers = defineCommandHandlers({
   pickFieldOption(_workspace, command, exec) {
     return exec(pickFieldOption, command.tupleAddress, command.option, command.mode);
   },
-  createAndPickFieldOption(_workspace, command, exec) {
+  createAndPickFieldOption(workspace, command, exec) {
+    const trimmed = command.name.trim();
+    if (trimmed === "") {
+      return false;
+    }
+    const config = workspace.readFieldConfig(command.fieldAddress);
     return exec((scope) => {
-      const option = addFieldOption(scope, command.fieldAddress, command.name);
+      const option =
+        config.dataType === "instance" && config.sourceSupertag === workspace.system.supertag
+          ? createSupertag(scope, trimmed)
+          : addFieldOption(scope, command.fieldAddress, trimmed);
       return option === undefined ? false : pickFieldOption(scope, command.tupleAddress, option, command.mode);
     });
   },

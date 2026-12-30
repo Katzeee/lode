@@ -19,6 +19,7 @@ import { allocatedGenerations, generation } from "../store/derived-id.ts";
 import { listingEntries } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { applyJournalDefaults } from "./journal-defaults.ts";
+import { workspaceTodayIso } from "./settings.ts";
 
 type Part = { key: string; name: string; index?: number } & (
   { kind: "journalPart"; journalDate: JournalDate } | { kind: "journal" | undefined; journalDate?: undefined }
@@ -71,8 +72,10 @@ export function findOrCreateJournalPart(
   todayIso?: string,
 ): NodeId {
   const { graph } = writer;
+  const effectiveToday = todayIso ?? workspaceTodayIso(graph);
+  const resolvedDate = date === "today" ? effectiveToday : date;
   let parent = graph.system.home;
-  for (const part of journalPath(date, granularity)) {
+  for (const part of journalPath(resolvedDate, granularity)) {
     const { current, next } = findPart(graph, parent, part);
     if (current === undefined) {
       writer.create([
@@ -87,7 +90,7 @@ export function findOrCreateJournalPart(
         },
       ]);
       if (part.journalDate !== undefined) {
-        applyJournalDefaults(writer, next, part.journalDate.granularity, todayIso);
+        applyJournalDefaults(writer, next, part.journalDate.granularity, effectiveToday);
       }
     }
     parent = current ?? next;

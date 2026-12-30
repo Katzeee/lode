@@ -6,6 +6,7 @@ import type { Graph } from "../graph/graph.ts";
 import { hasName } from "../graph/content.ts";
 import { listedNodes, lists } from "../graph/occurrences.ts";
 import { liveAssocRecords } from "../graph/relations.ts";
+import { isSystemNode } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { canOwn, endOf, shownUnder } from "../operations/command-guards.ts";
 import { createFieldTuple } from "../operations/fields.ts";
@@ -111,16 +112,25 @@ function pasteOccurrence(
   const previous = copy?.previous;
   const candidate = previous?.parent ?? (destination.kind === "insert" ? destination.parent : destination.row.parent);
   const parent = addressForWrite(writer, candidate);
-  const copyDefinition =
-    copy !== undefined && kindAt(graph, source) === "tuple" ? definitionAt(graph, source) : undefined;
   const acceptsFieldValues = copy !== undefined;
+  const copyDefinition =
+    acceptsFieldValues && kindAt(graph, source) === "tuple" ? definitionAt(graph, source) : undefined;
   if (
     sourceId === graph.system.root ||
     !isPresent(graph, sourceId) ||
     (isProjected(source) && (isRetiredProjection(graph, source) || !showsProjectedRow(graph, source))) ||
-    !writableParent(graph, parent, acceptsFieldValues) ||
-    (copyDefinition === undefined &&
-      (sameAddress(parent, source) || sameAddress(ownerAt(graph, source), parent) || shownUnder(graph, parent, source)))
+    !writableParent(graph, parent, acceptsFieldValues)
+  ) {
+    return undefined;
+  }
+  if (copyDefinition !== undefined) {
+    if (isSystemNode(graph.system, storedNode(copyDefinition))) {
+      return undefined;
+    }
+  } else if (
+    sameAddress(parent, source) ||
+    sameAddress(ownerAt(graph, source), parent) ||
+    shownUnder(graph, parent, source)
   ) {
     return undefined;
   }

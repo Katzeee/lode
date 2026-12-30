@@ -109,10 +109,12 @@ export function buildPickerNodeData(
       ancestorLabels = labels;
     }
   }
+  const journalDate = header.kind === "journalPart" ? workspace.readJournalDate(node) : undefined;
   return {
     node,
     key,
     header,
+    ...(journalDate !== undefined ? { journalDate } : {}),
     ...(ancestorLabels !== undefined ? { ancestorLabels } : {}),
   };
 }
@@ -257,6 +259,8 @@ export function evaluateCommandTargetMetaQuery(
     targetJournalDate !== undefined
       ? workspace.readJournalDefaultTags(targetJournalDate.granularity).length > 0
       : undefined;
+  const canBeMoveTarget = query.nodes.length === 1 ? workspace.canBeMoveTarget(query.nodes[0]!) : undefined;
+  const isMoveTarget = query.nodes.length === 1 ? workspace.isMoveTarget(query.nodes[0]!) : undefined;
   const viewItems =
     query.viewAddress !== undefined ? workspace.readViewItems(query.viewAddress, query.viewAccountId) : undefined;
   const viewCandidateFields =
@@ -279,6 +283,7 @@ export function evaluateCommandTargetMetaQuery(
     availableOptionalFields,
     ...(isTupleVertical !== undefined ? { isTupleVertical } : {}),
     ...(targetJournalDate !== undefined ? { targetJournalDate, hasJournalDefaultTag } : {}),
+    ...(canBeMoveTarget !== undefined ? { canBeMoveTarget, isMoveTarget } : {}),
     ...(viewItems !== undefined ? { viewItems, viewCandidateFields } : {}),
     fieldNames,
     usesPersonalViews: workspace.usesPersonalViews(),

@@ -101,6 +101,15 @@ test("subcommand-level --help and flag validation render targeted usage at every
   ok(queryEvalHelp.stdout.includes("Usage: lode query eval"));
   ok(queryEvalHelp.stdout.includes("--expr-json"));
 
+  const settingsHelp = await runHelp(["settings", "--help"]);
+  strictEqual(settingsHelp.code, 0);
+  ok(settingsHelp.stdout.includes("Usage: lode settings <show|timezone|journal|move-target>"));
+  ok(settingsHelp.stdout.includes("move-target"));
+
+  const mvHelp = await runHelp(["mv", "--help"]);
+  strictEqual(mvHelp.code, 0);
+  ok(mvHelp.stdout.includes("--leave-ref"));
+
   // Subcommand-specific flag validation rejects flags belonging to sibling subcommands.
   const badSubFlag = await runHelp(["tag", "list", "--checkbox", "--json"]);
   strictEqual(badSubFlag.code, 2);
@@ -524,6 +533,8 @@ test(
       ok(listRes.tools.some((tool) => tool.name === "lode_tag_create"));
       ok(listRes.tools.some((tool) => tool.name === "lode_field_create"));
       ok(listRes.tools.some((tool) => tool.name === "lode_query_eval"));
+      ok(listRes.tools.some((tool) => tool.name === "lode_settings_get"));
+      ok(listRes.tools.some((tool) => tool.name === "lode_settings_timezone_set"));
       const dryResult = responses[2]!.result as { isError: boolean; content: { text: string }[] };
       strictEqual(dryResult.isError, false);
       strictEqual((JSON.parse(dryResult.content[0]!.text) as { dryRun: boolean }).dryRun, true);

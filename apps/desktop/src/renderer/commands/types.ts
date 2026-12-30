@@ -1,6 +1,6 @@
 // Purpose: Declares the capability-driven CommandTarget contract, command registry types, placements, and node/row selectors.
 
-import type { EffectiveNodeView, JournalGranularity, NodeAddress, NodeId } from "@lode/core/client";
+import type { EffectiveNodeView, JournalGranularity, NodeAddress, NodeId, OccurrenceAddress } from "@lode/core/client";
 import type { EditorCommandTargetMetaData, EditorParentHideMeta } from "@lode/protocol";
 import type { IconGlyph } from "@cairn/ui";
 import type { MessageKey, Translator } from "../../i18n/types.ts";
@@ -33,12 +33,18 @@ export type RegistryCommandId =
   | "nav.thisYear"
   | "nav.openSupertags"
   | "nav.openTrash"
+  | "nav.openWorkspaceSettings"
+  | "nav.openHomeSettings"
+  | "nav.openAppPreferences"
   | "nav.back"
   | "nav.forward"
   | "nav.focusSidebar"
   | "nav.focusMain"
   | "nav.focusNextRegion"
   | "nav.removeWorkspace"
+  | "move.toggleTarget"
+  | "move.to"
+  | "move.toAndLeaveReference"
   | "outline.toggleExpand"
   | "outline.expand"
   | "outline.collapse"
@@ -207,6 +213,8 @@ export type HiddenFieldsCapability = Readonly<{
 export type RowContextCapability = Readonly<{
   /** All explicitly selected rows (or `[focusedRow]`) for row-scoped commands. */
   rows: readonly TreeRow[];
+  /** Top-level selected rows (ancestors only, excluding selected descendants) for structural moves/deletes. */
+  topLevelRows?: readonly TreeRow[];
   singleRow?: TreeRow;
   root: NodeAddress;
   rootPath?: NodePath;
@@ -247,6 +255,8 @@ export const GLOBAL_COMMAND_TARGET: CommandTarget = {};
 export type CommandUiActions = Readonly<{
   openNode: (node: NodeAddress) => void;
   openConfigure: (node: NodeAddress) => void;
+  openPreferences: () => void;
+  openMoveTo: (lines: readonly OccurrenceAddress[], leaveReference: boolean) => void;
   openDebugInspector: (node: NodeAddress) => void;
   openJournalPeriod: (granularity?: JournalGranularity) => void;
   openSearch: () => void;

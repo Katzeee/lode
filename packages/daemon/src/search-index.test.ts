@@ -8,6 +8,7 @@ import { test } from "node:test";
 import {
   Workspace,
   clearSearchExpansionCache,
+  convertToSearch,
   create,
   createAndApplyTag,
   createTuple,
@@ -22,6 +23,7 @@ import {
 } from "@lode/core";
 import { ensureNodeJapaneseKanjiReader } from "./japanese-reader.ts";
 import type { SearchRequest } from "@lode/protocol";
+import { finishNodeQuery } from "./search-helpers.ts";
 import { SearchIndex } from "./search-index.ts";
 import type { PreparedNodeRecord } from "./search-schema.ts";
 
@@ -564,5 +566,61 @@ test("commitPreparedBatchAsync rejects without committing version_cursor when Ka
     w.close();
     registerJapaneseKanjiReader(undefined);
     clearSearchExpansionCache();
+  }
+});
+
+test("searchNodes with filter: moveTarget ranks all candidates before filtering so 30 Live Searches never starve an eligible target", async () => {
+  const w = Workspace.create(1n);
+  const index = new SearchIndex(":memory:");
+  try {
+    const { home } = w.system;
+    for (let i = 0; i < 30; i++) {
+      const s = w.execute(create, home)!;
+      w.execute(editText, s, [{ insert: "Target" }]);
+      ok(w.execute(convertToSearch, { parent: home, node: s }));
+    }
+    const eligible = w.execute(create, home)!;
+    w.execute(editText, eligible, [{ insert: "Target Inbox Folder" }]);
+    await syncIndex(w, index);
+
+    const req = { type: "searchNodes" as const, query: "Target", limit: 25, filter: "moveTarget" as const };
+    const raw = index.searchNodesStandalone(req);
+    const filtered = finishNodeQuery(w, req, { status: "ready", kind: "nodes", version: w.version(), entries: raw });
+    ok(filtered.status === "ready" && filtered.kind === "nodes");
+    deepStrictEqual(
+      filtered.entries.map((entry) => entry.node),
+      [eligible],
+    );
+
+    // Early-exit: once `limit` eligible entries are found, finishNodeQuery stops checking remaining candidates.
+    const bulkNodes: NodeId[] = [];
+    for (let i = 0; i < 60; i++) {
+      const n = w.execute(create, home)!;
+      w.execute(editText, n, [{ insert: `Bulk ${i}` }]);
+      bulkNodes.push(n);
+    }
+    await syncIndex(w, index);
+    const bulkReq = { type: "searchNodes" as const, query: "Bulk", limit: 10, filter: "moveTarget" as const };
+    const bulkRaw = index.searchNodesStandalone(bulkReq);
+    let checks = 0;
+    const spySource = {
+      ...w,
+      canBeMoveTarget: (node: NodeId) => {
+        checks += 1;
+        return w.canBeMoveTarget(node);
+      },
+    } as unknown as Parameters<typeof finishNodeQuery>[0];
+    const bulkFiltered = finishNodeQuery(spySource, bulkReq, {
+      status: "ready",
+      kind: "nodes",
+      version: w.version(),
+      entries: bulkRaw,
+    });
+    ok(bulkFiltered.status === "ready" && bulkFiltered.kind === "nodes");
+    equal(bulkFiltered.entries.length, 10);
+    equal(checks, 10);
+  } finally {
+    index.close();
+    w.close();
   }
 });

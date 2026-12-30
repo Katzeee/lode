@@ -6,8 +6,8 @@ import {
   deleteFromOwner,
   deleteOccurrence,
   findOrCreateJournalPart,
-  localIsoDate,
   move,
+  moveAndLeaveReference,
   setDone,
   setShowCheckbox,
   toggleDone,
@@ -36,10 +36,31 @@ import {
 
 const DONE_STATES = ["done", "open", "toggle"] as const;
 
+function historyStepOp<M extends "history.undo" | "history.redo">(direction: "undo" | "redo") {
+  return writeOp<M, undefined>(
+    ({ workspace }) => {
+      const wouldApply = direction === "undo" ? workspace.canUndo() : workspace.canRedo();
+      const label = direction === "undo" ? "undo the latest interactive command" : "redo the latest undone command";
+      return {
+        preview: { wouldApply, summary: wouldApply ? `Would ${label}.` : `Nothing to ${direction}.` },
+        plan: undefined,
+      };
+    },
+    ({ workspace }) => ({
+      changed: direction === "undo" ? workspace.undo() : workspace.redo(),
+      canUndo: workspace.canUndo(),
+      canRedo: workspace.canRedo(),
+    }),
+  );
+}
+
 export const JOURNAL_IMPORT_HISTORY_OPS = {
   done: writeOp<"done", { targetId: NodeId; mode: (typeof DONE_STATES)[number]; currentShowCheckbox: boolean }>(
     ({ workspace, now }, params) => {
       const targetId = resolveReadTarget(workspace, params.target, now);
+      if (!workspace.canEditDoneState(targetId)) {
+        throw new LodeAppError("FORBIDDEN", `Cannot change completion state on node ${targetId}`);
+      }
       const mode = params.state !== undefined ? assertEnumValue(DONE_STATES, params.state, "state") : "done";
       const current = workspace.readDoneState(targetId);
       const nextDone = mode === "toggle" ? !current.isDone : mode === "done";
@@ -86,26 +107,49 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
         throw new LodeAppError("CONFLICT", `Cannot determine current parent of node ${targetId}`);
       }
       const destinationPlan = planWriteParent(workspace, params.to, now);
+      const leaveReference = params.leaveReference === true;
+      const existingDest =
+        destinationPlan.kind === "node" ? destinationPlan.id : workspace.findJournalPart(destinationPlan.date, "day");
+      const allowed =
+        existingDest !== undefined
+          ? workspace.canMove(fromId, targetId, existingDest, { leaveReference })
+          : workspace.canMoveOccurrence(fromId, targetId, { leaveReference });
+      if (!allowed) {
+        throw new LodeAppError(
+          "FORBIDDEN",
+          `Cannot move node ${targetId} from ${fromId} to ${formatParentPlan(destinationPlan)}`,
+        );
+      }
       const destination = formatParentPlan(destinationPlan);
       return {
         preview: {
           wouldApply: true,
           target: targetId,
           parent: destination,
-          summary: `Would move ${targetId} from ${fromId} to ${destination}.`,
+          summary: params.leaveReference
+            ? `Would move ${targetId} from ${fromId} to ${destination} and leave a reference.`
+            : `Would move ${targetId} from ${fromId} to ${destination}.`,
         },
         plan: { targetId, fromId, destinationPlan },
       };
     },
-    ({ workspace, origin, now }, { targetId, fromId, destinationPlan }, params) => {
+    ({ workspace, origin }, { targetId, fromId, destinationPlan }, params) => {
       const toId = workspace.executeWithOrigin(origin, (scope) => {
-        const destination = resolvePlannedParent(scope, destinationPlan, now);
-        if (!move(scope, { parent: fromId, node: targetId }, destination, params.position)) {
+        const destination = resolvePlannedParent(scope, destinationPlan);
+        const moved = params.leaveReference
+          ? moveAndLeaveReference(scope, { parent: fromId, node: targetId }, destination, params.position)
+          : move(scope, { parent: fromId, node: targetId }, destination, params.position);
+        if (!moved) {
           throw new LodeAppError("FORBIDDEN", `Cannot move node ${targetId} from ${fromId} to ${destination}`);
         }
         return destination;
       });
-      return { node: readNodeSummary(workspace, targetId), from: fromId, to: toId };
+      return {
+        node: readNodeSummary(workspace, targetId),
+        from: fromId,
+        to: toId,
+        ...(params.leaveReference ? { leftReference: true } : {}),
+      };
     },
   ),
 
@@ -113,6 +157,16 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
     ({ workspace, now }, params) => {
       const targetId = resolveReadTarget(workspace, params.target, now);
       const fromId = params.from !== undefined ? resolveReadTarget(workspace, params.from, now) : undefined;
+      const allowed =
+        fromId !== undefined ? workspace.canDeleteOccurrence(targetId, fromId) : workspace.canDeleteFromOwner(targetId);
+      if (!allowed) {
+        throw new LodeAppError(
+          "FORBIDDEN",
+          fromId !== undefined
+            ? `Cannot remove occurrence of ${targetId} from ${fromId}`
+            : `Cannot move ${targetId} to Trash`,
+        );
+      }
       return {
         preview: {
           wouldApply: true,
@@ -144,7 +198,7 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
   ),
 
   "journal.read": readOp<"journal.read">(({ workspace, now }, params) => {
-    const date = normalizeJournalDate(params.date, now);
+    const date = normalizeJournalDate(workspace, params.date, now);
     const depth = normalizeDepth(params.depth, 1);
     const journalId = workspace.findJournalPart(date, "day");
     if (journalId === undefined) {
@@ -156,7 +210,7 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
 
   "journal.add": writeOp<"journal.add", { date: string; depth: number }>(
     ({ workspace, now }, params) => {
-      const date = normalizeJournalDate(params.date, now);
+      const date = normalizeJournalDate(workspace, params.date, now);
       const depth = normalizeDepth(params.depth, 1);
       const exists = workspace.findJournalPart(date, "day") !== undefined;
       const summary =
@@ -173,8 +227,9 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
       };
     },
     ({ workspace, origin, now }, { date, depth }, params) => {
+      const todayIso = workspace.workspaceTodayIso(now);
       const { journalId, addedId } = workspace.executeWithOrigin(origin, (scope) => {
-        const dayId = findOrCreateJournalPart(scope, date, "day", localIsoDate(now));
+        const dayId = findOrCreateJournalPart(scope, date, "day", todayIso);
         if (params.text === undefined) {
           return { journalId: dayId, addedId: undefined };
         }
@@ -203,20 +258,13 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
       }
       const nodes: readonly ImportNode[] = params.nodes;
       const parentPlan = planWriteParent(workspace, params.to ?? "home", now);
+      if (parentPlan.kind === "node" && !workspace.canList(parentPlan.id)) {
+        throw new LodeAppError("FORBIDDEN", `Cannot create child under ${parentPlan.id}`);
+      }
       const catalog = readPublishedCatalog(workspace);
       const earlier: PlannedInstance[] = [];
-      const plannedRoots = nodes.map((item) =>
-        planNodeCreationTree(
-          workspace,
-          catalog,
-          item,
-          {
-            createTag: params.createTag === true,
-            createField: params.createField === true,
-          },
-          earlier,
-        ),
-      );
+      const options = { createTag: params.createTag === true, createField: params.createField === true };
+      const plannedRoots = nodes.map((item) => planNodeCreationTree(workspace, catalog, item, options, earlier));
       const count = earlier.length;
       const parent = formatParentPlan(parentPlan);
       return {
@@ -229,54 +277,24 @@ export const JOURNAL_IMPORT_HISTORY_OPS = {
         plan: { parentPlan, plannedRoots },
       };
     },
-    ({ workspace, origin, now }, { parentPlan, plannedRoots }) =>
-      workspace.executeWithOrigin(origin, (scope) => {
-        const parent = resolvePlannedParent(scope, parentPlan, now);
+    ({ workspace, origin, now }, { parentPlan, plannedRoots }) => {
+      const todayIso = workspace.workspaceTodayIso(now);
+      return workspace.executeWithOrigin(origin, (scope) => {
+        const parent = resolvePlannedParent(scope, parentPlan);
         const created: NodeId[] = [];
         const createdTags = new Map<string, TagRef>();
         for (const root of plannedRoots) {
-          executeNodeCreationTree(createdTags, scope, parent, root, undefined, created, now);
+          executeNodeCreationTree(createdTags, scope, parent, root, undefined, created, todayIso);
         }
         return { parent, created };
-      }),
+      });
+    },
   ),
 
   "history.status": readOp<"history.status">(({ workspace }) => ({
     canUndo: workspace.canUndo(),
     canRedo: workspace.canRedo(),
   })),
-
-  "history.undo": writeOp<"history.undo", undefined>(
-    ({ workspace }) => {
-      const wouldApply = workspace.canUndo();
-      return {
-        preview: {
-          wouldApply,
-          summary: wouldApply ? "Would undo the latest interactive command." : "Nothing to undo.",
-        },
-        plan: undefined,
-      };
-    },
-    ({ workspace }) => {
-      const changed = workspace.undo();
-      return { changed, canUndo: workspace.canUndo(), canRedo: workspace.canRedo() };
-    },
-  ),
-
-  "history.redo": writeOp<"history.redo", undefined>(
-    ({ workspace }) => {
-      const wouldApply = workspace.canRedo();
-      return {
-        preview: {
-          wouldApply,
-          summary: wouldApply ? "Would redo the latest undone command." : "Nothing to redo.",
-        },
-        plan: undefined,
-      };
-    },
-    ({ workspace }) => {
-      const changed = workspace.redo();
-      return { changed, canUndo: workspace.canUndo(), canRedo: workspace.canRedo() };
-    },
-  ),
+  "history.undo": historyStepOp<"history.undo">("undo"),
+  "history.redo": historyStepOp<"history.redo">("redo"),
 };

@@ -1,7 +1,7 @@
 // Purpose: Declares the desktop CommandHostApi, FocusScope region/surface payload, target resolution, and region cycling helpers.
 
 import type { ReactNode } from "react";
-import type { DocId, JournalGranularity, NodeAddress, NodeId } from "@lode/core/client";
+import type { DocId, JournalGranularity, NodeAddress, NodeId, OccurrenceAddress } from "@lode/core/client";
 import type { FocusScope, FocusScopeRegistry, KeyContext, KeyEventLike } from "@cairn/input";
 import type { VimRegionDirection } from "@cairn/input/vim";
 import type { SuggestionKeyboardEvent } from "@cairn/ui";
@@ -99,6 +99,7 @@ export type ShellCallbacks = Readonly<{
   onGoForward: () => void;
   onOpenNode: (workspace: EditorWorkspace, node: NodeAddress) => void;
   onOpenConfigure: (workspace: EditorWorkspace, node: NodeAddress) => void;
+  onOpenPreferences: (workspace: EditorWorkspace) => void;
   onOpenJournalPeriod: (workspace?: EditorWorkspace, granularity?: JournalGranularity) => void;
   onOpenSearch: () => void;
 }>;
@@ -233,6 +234,7 @@ export type ScopedCommandUiHandlers = Readonly<{
     explicitView?: CommandViewContext,
   ) => void;
   openDebugInspector: (replica: EditorWorkspace, node: NodeAddress) => void;
+  openMoveTo: (replica: EditorWorkspace, lines: readonly OccurrenceAddress[], leaveReference: boolean) => void;
   openAddTag: (replica: EditorWorkspace, hosts: readonly NodeAddress[]) => void;
   openAlias: (replica: EditorWorkspace, target: Parameters<CommandUiActions["openAlias"]>[0]) => void;
   openCreateSupertag: (replica: EditorWorkspace) => void;
@@ -254,6 +256,9 @@ export function createScopedCommandUi(
   return {
     openNode: (node) => withReplica((r) => handlers.getEnv().onOpenNode(r, node)),
     openConfigure: (node) => withReplica((r) => handlers.getEnv().onOpenConfigure(r, node)),
+    openPreferences: () => withReplica((r) => handlers.getEnv().onOpenPreferences(r)),
+    openMoveTo: (lines, leaveReference) =>
+      withReplica((r) => lines.length > 0 && handlers.openMoveTo(r, lines, leaveReference)),
     openDebugInspector: (node) => withReplica((r) => handlers.openDebugInspector(r, node)),
     openJournalPeriod: (granularity) => handlers.getEnv().onOpenJournalPeriod(resolveReplica(), granularity),
     openSearch: () => handlers.getEnv().onOpenSearch(),

@@ -88,3 +88,55 @@ export function deleteListings(store: Store, parent: NodeId, target: NodeId): bo
   }
   return deleted;
 }
+
+/** Deduplicated entries in listing order, optionally filtered by `eligible`. */
+export function readUniqueListing(store: Store, parent: NodeId, eligible?: (id: NodeId) => boolean): NodeId[] {
+  const entries = listingEntries(store, parent);
+  const result: NodeId[] = [];
+  const seen = new Set<NodeId>();
+  for (const id of entries) {
+    if (!seen.has(id) && (eligible === undefined || eligible(id))) {
+      seen.add(id);
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+/** Inserts `target` into `parent`'s listing only if not already present, returning whether it was added. */
+export function addUniqueListing(store: Store, parent: NodeId, target: NodeId, index?: number): boolean {
+  if (listingEntriesView(store, parent).includes(target)) {
+    return false;
+  }
+  insertListing(store, parent, target, index);
+  return true;
+}
+
+/**
+ * Reorders an existing unique entry `target` to `position` among `visible` (the caller's deduplicated
+ * view of `parent`'s listing), collapsing duplicate entries for `target` in one move.
+ */
+export function reorderUniqueListing(
+  store: Store,
+  parent: NodeId,
+  target: NodeId,
+  position: number,
+  visible?: readonly NodeId[],
+): boolean {
+  if (!Number.isInteger(position) || position < 0) {
+    return false;
+  }
+  const entries = listingEntries(store, parent);
+  const unique = visible === undefined ? readUniqueListing(store, parent) : [...visible];
+  const from = unique.indexOf(target);
+  const clamped = Math.min(position, unique.length - 1);
+  if (from < 0 || from === clamped) {
+    return false;
+  }
+  const without = entries.filter((entry) => entry !== target);
+  unique.splice(from, 1);
+  const next = unique[clamped];
+  deleteLaterListings(store, parent, target);
+  moveListing(store, parent, entries.indexOf(target), next === undefined ? without.length : without.indexOf(next));
+  return true;
+}

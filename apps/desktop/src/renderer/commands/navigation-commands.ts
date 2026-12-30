@@ -1,5 +1,6 @@
 // Purpose: Declares navigation, region focus, zoom, pin, expand/collapse, search, and Command Line launcher commands.
 
+import { sameAddress } from "@lode/core/client";
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,6 +14,8 @@ import {
   Pin,
   PinOff,
   Search,
+  Settings,
+  SlidersHorizontal,
   Terminal,
   Trash2,
   X,
@@ -208,6 +211,36 @@ export const NAVIGATION_COMMANDS: readonly CommandDefinition[] = [
     label: () => ({ key: "nav.trash", render: (t) => t("nav.openDestination", t("nav.trash")) }),
     when: () => true,
     run: (ctx) => ctx.ui.openNode(ctx.replica.system.trash),
+  },
+  {
+    id: "nav.openWorkspaceSettings",
+    group: "navigation",
+    placements: ["command-line"],
+    icon: Settings,
+    label: () => "settings.openWorkspaceSettings",
+    when: () => true,
+    run: (ctx) => ctx.ui.openNode(ctx.replica.system.settings),
+  },
+  {
+    id: "nav.openHomeSettings",
+    group: "navigation",
+    placements: ["header-menu", "sidebar-menu"],
+    icon: Settings,
+    label: () => "settings.openWorkspaceSettings",
+    when: (ctx) => {
+      const node = singleTargetNode(ctx);
+      return node !== undefined && sameAddress(node, ctx.replica.system.home);
+    },
+    run: (ctx) => ctx.ui.openNode(ctx.replica.system.settings),
+  },
+  {
+    id: "nav.openAppPreferences",
+    group: "navigation",
+    placements: ["command-line"],
+    icon: SlidersHorizontal,
+    label: () => "settings.openAppPreferences",
+    when: () => true,
+    run: (ctx) => ctx.ui.openPreferences(),
   },
   {
     id: "nav.back",
