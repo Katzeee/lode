@@ -154,16 +154,16 @@ export function canList(graph: Graph, parent: End): boolean {
 }
 
 /**
- * Deletion is refused from Trash and from a system node, and for Home's own listing. Nothing is refused
- * for the node alone: the owner guard and the root's removal rule protect the structural nodes where
- * their position would change.
+ * Deletion is refused from Trash, where `parent` cannot remove `node`, and for any protected
+ * original that cannot move to Trash (`protectsOwnerIdentity(graph, node, trash)`). References to
+ * protected nodes remain removable from editable parents.
  */
 export function canDelete(graph: Graph, node: End, parent: End): boolean {
-  const { home, trash } = graph.system;
+  const { trash } = graph.system;
+  const isOriginal = node !== COPY && parent !== COPY && ownerOf(graph, node) === parent;
   return (
     parent !== trash &&
-    canList(graph, parent) &&
-    !(node === home && parent !== COPY && ownerOf(graph, home) === parent) &&
-    !(parent === home && stored(node, (id) => isJournalRoot(graph.system, id)))
+    canRemoveChild(graph, parent, node) &&
+    (!isOriginal || protectsOwnerIdentity(graph, node, trash))
   );
 }

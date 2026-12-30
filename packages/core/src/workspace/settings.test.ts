@@ -16,6 +16,7 @@ import {
   createWithText,
   deleteFromOwner,
   deleteOccurrence,
+  deleteOccurrences,
   editText,
   findOrCreateJournalPart,
   insertReference,
@@ -573,6 +574,18 @@ test("Settings locks Time Zone tuple/values and blocks owned plain-node creation
   strictEqual(ws.execute(create, tzValue), undefined);
   strictEqual(ws.execute(move, { parent: ws.system.home, node: userNote }, tzValue), false);
   strictEqual(ws.execute(deleteOccurrence, { parent: ws.system.settingsTimezoneTuple, node: tzValue }), false);
+  // Deleting the protected Time Zone tuple original from Date/Time settings is refused across all delete paths (both Auto and Manual), leaving version and Undo unchanged.
+  strictEqual(ws.canDeleteOccurrence(ws.system.settingsTimezoneTuple, ws.system.settingsDateTime), false);
+  strictEqual(ws.canDeleteFromOwner(ws.system.settingsTimezoneTuple), false);
+  strictEqual(
+    ws.execute(deleteOccurrence, { parent: ws.system.settingsDateTime, node: ws.system.settingsTimezoneTuple }),
+    false,
+  );
+  strictEqual(
+    ws.execute(deleteOccurrences, [{ parent: ws.system.settingsDateTime, node: ws.system.settingsTimezoneTuple }]),
+    false,
+  );
+  strictEqual(ws.execute(deleteFromOwner, ws.system.settingsTimezoneTuple), false);
   // Copying Time Zone row into a regular node (or Home) refuses creating an independent timezone tuple.
   deepStrictEqual(
     ws.execute(
@@ -583,6 +596,33 @@ test("Settings locks Time Zone tuple/values and blocks owned plain-node creation
     [],
   );
   deepStrictEqual(ws.version(), versionBefore);
+
+  // Date/Time settings itself remains editable for ordinary user rows, and a reference to Time Zone placed elsewhere remains removable.
+  const dateTimeNote = ws.execute(createWithText, ws.system.settingsDateTime, [{ insert: "Note" }])!;
+  ok(ws.execute(deleteOccurrence, { parent: ws.system.settingsDateTime, node: dateTimeNote }));
+  ok(
+    ws.execute(
+      insertReference,
+      { workspace: ws.id, node: ws.system.settingsTimezoneTuple },
+      { kind: "insert", parent: ws.system.home },
+    ) !== undefined,
+  );
+  strictEqual(ws.canDeleteOccurrence(ws.system.settingsTimezoneTuple, ws.system.home), true);
+  ok(ws.execute(deleteOccurrence, { parent: ws.system.home, node: ws.system.settingsTimezoneTuple }));
+  // Same Time Zone original protection holds in Auto mode too.
+  ok(ws.execute(setWorkspaceTimezone, { mode: "auto" }));
+  const autoClean = Workspace.open(ws.snapshot(), 2n);
+  t.after(() => autoClean.close());
+  const autoVer = autoClean.version();
+  strictEqual(
+    autoClean.execute(deleteOccurrence, {
+      parent: autoClean.system.settingsDateTime,
+      node: autoClean.system.settingsTimezoneTuple,
+    }),
+    false,
+  );
+  deepStrictEqual(autoClean.version(), autoVer);
+  strictEqual(autoClean.canUndo(), false);
 
   // Move targets is an editable outline container: creating a node directly inside it makes it a live
   // move target, and removeMoveTarget relocates owned items to Library (matching reference `tbe`).
@@ -714,5 +754,26 @@ test("Settings Move targets and Journaling perform tolerant reads over ordinary 
   strictEqual(
     ws.readNodeHeader(dayAfterCal).tags.some((t) => t.node === ownedTag),
     false,
+  );
+
+  // Concurrent unbinds of the sole default tag leave no duplicate blank placeholders once re-bound.
+  const c1 = Workspace.createDefault(30n, { name: "ConcurrentUnbind" });
+  const c2 = Workspace.open(c1.snapshot(), 31n);
+  t.after(() => {
+    c1.close();
+    c2.close();
+  });
+  const soleDayTag = c1.readJournalDefaultTags("day")[0]!;
+  const v1 = c1.version();
+  const v2 = c2.version();
+  ok(c1.execute(removeJournalDefaultTag, "day", soleDayTag));
+  ok(c2.execute(removeJournalDefaultTag, "day", soleDayTag));
+  c1.importUpdates(c2.exportUpdates(v2));
+  c2.importUpdates(c1.exportUpdates(v1));
+  ok(c1.execute(addJournalDefaultTag, "day", soleDayTag));
+  const c1DayTuple = c1.readOutline(c1.system.settingsJournaling).rows[0]!.node;
+  deepStrictEqual(
+    c1.readOutline(c1DayTuple).rows.map((r) => r.node),
+    [soleDayTag],
   );
 });

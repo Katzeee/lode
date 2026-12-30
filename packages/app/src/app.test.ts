@@ -1283,4 +1283,20 @@ test("App settings.* manages workspace timezone, existing/multi journal defaults
     () => dryRunAppMethod(w, "edit", { target: w.system.settingsDateTime, clearFields: ["Time Zone"] }),
     (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
   );
+  throws(
+    () =>
+      dryRunAppMethod(w, "remove", {
+        target: w.system.settingsTimezoneTuple,
+        from: w.system.settingsDateTime,
+      }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
+  await rejects(
+    () =>
+      executeAppMethod(w, port, "remove", {
+        target: w.system.settingsTimezoneTuple,
+        from: w.system.settingsDateTime,
+      }),
+    (err: unknown) => err instanceof LodeAppError && err.code === "FORBIDDEN",
+  );
 });

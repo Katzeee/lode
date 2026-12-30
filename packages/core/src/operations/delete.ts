@@ -3,7 +3,7 @@
 import { ownerOf } from "../graph/presence.ts";
 import { deleteListings } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
-import { canDelete } from "./guards.ts";
+import { canChangeOwner, canDelete } from "./guards.ts";
 import { removeChild, removesChild } from "./listing.ts";
 import { moveToTrash } from "./owner.ts";
 import type { Writer } from "./writer.ts";
@@ -21,12 +21,16 @@ export function deleteMe(writer: Writer, node: NodeId, parent: NodeId): void {
   if (!canDelete(graph, node, parent)) {
     return;
   }
+  const isOriginal = ownerOf(graph, node) === parent;
+  if (isOriginal && !canChangeOwner(graph, node, graph.system.trash)) {
+    return;
+  }
   // The parent is written before the node leaves it, so that losing its last support to the move
   // into Trash does not skip removing the occurrence.
   if (removesChild(graph, parent, node)) {
     writer.touch(parent);
   }
-  if (ownerOf(graph, node) === parent && moveToTrash(writer, node)) {
+  if (isOriginal && moveToTrash(writer, node)) {
     deleteListings(graph.store, graph.system.pinned, node);
   }
   removeChild(writer, parent, node);

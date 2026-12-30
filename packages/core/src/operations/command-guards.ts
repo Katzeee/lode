@@ -305,7 +305,6 @@ export function canDeleteFromOwner(graph: Graph, node: NodeAddress): boolean {
   return (
     owner !== undefined &&
     canDelete(graph, subject, owner) &&
-    protectsOwnerIdentity(graph, subject, graph.system.trash) &&
     !(owner === graph.system.root && lists(graph, owner, subject))
   );
 }

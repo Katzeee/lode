@@ -110,13 +110,13 @@ export function addJournalDefaultTag(writer: Writer, granularity: JournalGranula
     return false;
   }
   const tuple = ensureJournalDefaultTuple(writer, granularity);
-  const existing = listedNodes(graph, tuple);
-  const only = existing.length === 1 ? existing[0] : undefined;
-  if (
-    only !== undefined &&
-    (only === graph.system.emptyValue || (ownerOf(graph, only) === tuple && isBlankPlaceholderNode(graph, only)))
-  ) {
-    unlistFrom(writer, only, tuple);
+  for (const child of listedNodes(graph, tuple)) {
+    if (
+      child === graph.system.emptyValue ||
+      (ownerOf(graph, child) === tuple && isBlankPlaceholderNode(graph, child))
+    ) {
+      unlistFrom(writer, child, tuple);
+    }
   }
   writer.touch(tuple);
   return addUniqueListing(graph.store, tuple, tag);
