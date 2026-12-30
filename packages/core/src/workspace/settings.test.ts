@@ -660,12 +660,15 @@ test("Settings locks Time Zone tuple/values and blocks owned plain-node creation
   ok(customWeek !== undefined);
   deepStrictEqual(ws.readJournalDefaultTags("week"), []);
 
-  // Deleting the last supertag reference from Day leaves a standard blank slot that addJournalDefaultTag replaces.
+  // Unbinding the last supertag from Day uses the virtual input slot (zero blank placeholder nodes)
+  // so re-binding leaves only the tag; outline deleteOccurrence still follows standard tuple blank-slot behavior.
   const dayTag = ws.readJournalDefaultTags("day")[0];
   ok(dayTag !== undefined);
-  ok(ws.execute(deleteOccurrence, { parent: dayTuple, node: dayTag }));
+  ok(ws.execute(removeJournalDefaultTag, "day", dayTag));
   deepStrictEqual(ws.readJournalDefaultTags("day"), []);
-  strictEqual(ws.readOutline(dayTuple).rows.length, 1);
+  const emptyDayOutline = ws.readOutline(dayTuple);
+  deepStrictEqual(emptyDayOutline.rows, []);
+  deepStrictEqual(emptyDayOutline.input, { tuple: dayTuple });
   ok(ws.execute(addJournalDefaultTag, "day", dayTag));
   deepStrictEqual(ws.readJournalDefaultTags("day"), [dayTag]);
   deepStrictEqual(
@@ -756,7 +759,8 @@ test("Settings Move targets and Journaling perform tolerant reads over ordinary 
     false,
   );
 
-  // Concurrent unbinds of the sole default tag leave no duplicate blank placeholders once re-bound.
+  // Concurrent unbinds of the sole default tag leave 0 stored blank placeholders and expose the virtual
+  // input slot so re-binding via either Desktop picker (`addFieldValue`) or `addJournalDefaultTag` stays clean.
   const c1 = Workspace.createDefault(30n, { name: "ConcurrentUnbind" });
   const c2 = Workspace.open(c1.snapshot(), 31n);
   t.after(() => {
@@ -764,16 +768,68 @@ test("Settings Move targets and Journaling perform tolerant reads over ordinary 
     c2.close();
   });
   const soleDayTag = c1.readJournalDefaultTags("day")[0]!;
+  const c1DayTuple = c1.readOutline(c1.system.settingsJournaling).rows[0]!.node;
   const v1 = c1.version();
   const v2 = c2.version();
   ok(c1.execute(removeJournalDefaultTag, "day", soleDayTag));
   ok(c2.execute(removeJournalDefaultTag, "day", soleDayTag));
   c1.importUpdates(c2.exportUpdates(v2));
   c2.importUpdates(c1.exportUpdates(v1));
-  ok(c1.execute(addJournalDefaultTag, "day", soleDayTag));
-  const c1DayTuple = c1.readOutline(c1.system.settingsJournaling).rows[0]!.node;
+  deepStrictEqual(c1.readOutline(c1DayTuple).rows, []);
+  deepStrictEqual(c1.readOutline(c1DayTuple).input, { tuple: c1DayTuple });
+  // Desktop picker (`addFieldValue`) re-binds cleanly with zero blank rows and undoes cleanly.
+  ok(c1.execute(addFieldValue, c1DayTuple, soleDayTag));
   deepStrictEqual(
     c1.readOutline(c1DayTuple).rows.map((r) => r.node),
     [soleDayTag],
   );
+  ok(c1.undo());
+  deepStrictEqual(c1.readOutline(c1DayTuple).rows, []);
+  // CLI/service `addJournalDefaultTag` also re-binds cleanly with zero blank rows.
+  ok(c1.execute(addJournalDefaultTag, "day", soleDayTag));
+  deepStrictEqual(
+    c1.readOutline(c1DayTuple).rows.map((r) => r.node),
+    [soleDayTag],
+  );
+
+  // Cross-origin Undo and concurrent edits on a cleared user note inside Day never lose the note from the outline.
+  const u1 = Workspace.createDefault(40n, { name: "DayUserNote" });
+  t.after(() => u1.close());
+  const uDayTuple = u1.readOutline(u1.system.settingsJournaling).rows[0]!.node;
+  const uDayTag = u1.readJournalDefaultTags("day")[0]!;
+  const userNoteInDay = u1.execute(createWithText, uDayTuple, [{ insert: "UserNote" }])!;
+  const u2 = Workspace.open(u1.snapshot(), 41n);
+  t.after(() => u2.close());
+  const vU1Start = u1.version();
+  // User clears UserNote text on u1, CLI adds a new default tag under automation origin.
+  ok(u1.execute(editText, userNoteInDay, [{ delete: 8 }]) !== undefined);
+  const weeklyTag = u1.executeAutomation(createSupertag, "WeeklyReview");
+  ok(u1.executeAutomation(addJournalDefaultTag, "day", weeklyTag));
+  const u1BeforeUndo = u1.exportUpdates(vU1Start);
+
+  // Dual-replica: u2 edits and adds a child to UserNote concurrently with u1 clearing + binding WeeklyReview.
+  const vU2 = u2.version();
+  ok(u2.execute(editText, userNoteInDay, [{ retain: 8 }, { insert: "!" }]) !== undefined);
+  const childOfUserNote = u2.execute(createWithText, userNoteInDay, [{ insert: "Sub" }])!;
+  u2.importUpdates(u1BeforeUndo);
+  ok(u2.readOutline(uDayTuple).rows.some((r) => r.node === userNoteInDay));
+  deepStrictEqual(u2.readAncestors(childOfUserNote), [
+    userNoteInDay,
+    uDayTuple,
+    u2.system.settingsJournaling,
+    u2.system.settings,
+  ]);
+  const u2Reopened = Workspace.open(u2.snapshot(), 42n);
+  t.after(() => u2Reopened.close());
+  ok(u2Reopened.readOutline(uDayTuple).rows.some((r) => r.node === userNoteInDay));
+
+  // On u1, pressing Undo restores UserNote's text in the outline while keeping WeeklyReview bound.
+  ok(u1.undo());
+  deepStrictEqual(
+    u1.readOutline(uDayTuple).rows.map((r) => r.node),
+    [uDayTag, userNoteInDay, weeklyTag],
+  );
+  strictEqual(u1.readNodeHeader(userNoteInDay).name[0]?.text, "UserNote");
+  u1.importUpdates(u2.exportUpdates(vU2));
+  ok(u1.readOutline(uDayTuple).rows.some((r) => r.node === userNoteInDay));
 });

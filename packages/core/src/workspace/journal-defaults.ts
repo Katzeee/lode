@@ -1,16 +1,14 @@
 // Purpose: Stores journal default supertags as standard field tuples inside Settings > Journaling, applies them on date creation, and provides per-period default tag commands.
 
 import { createSupertag } from "../commands/tags.ts";
-import { isBlankPlaceholderNode } from "../commands/values.ts";
 import { syncDoneState } from "../done/sync.ts";
 import type { Graph } from "../graph/graph.ts";
 import { canNavigateTo } from "../graph/navigation.ts";
 import { listedNodes } from "../graph/occurrences.ts";
-import { isPresent, ownerOf, tupleDefinitionRead } from "../graph/presence.ts";
+import { isPresent, tupleDefinitionRead } from "../graph/presence.ts";
 import { JOURNAL_DEFAULT_FIELD_ROLES, journalDefaultGranularityOfField } from "../graph/system-nodes.ts";
 import { isTupleType } from "../graph/tuples.ts";
 import { JOURNAL_GRANULARITIES, type JournalGranularity } from "../journal/date.ts";
-import { unlistFrom } from "../operations/listing.ts";
 import { initialize } from "../operations/materialize/initialize.ts";
 import { unbindOccurrence } from "../operations/owner.ts";
 import { addTemplate, removeTemplate } from "../operations/tags.ts";
@@ -18,7 +16,7 @@ import type { Writer } from "../operations/writer.ts";
 import { storedNode, type NodeAddress } from "../projection/address.ts";
 import { resolveAddress } from "../projection/resolve.ts";
 import { allocatedGenerations, generation } from "../store/derived-id.ts";
-import { addUniqueListing, listingEntriesView, readUniqueListing } from "../store/listings.ts";
+import { addUniqueListing, deleteListings, listingEntriesView, readUniqueListing } from "../store/listings.ts";
 import type { NodeId } from "../store/node-id.ts";
 import { isSupertag } from "../tags/roles.ts";
 import { templates } from "../tags/templates.ts";
@@ -110,14 +108,7 @@ export function addJournalDefaultTag(writer: Writer, granularity: JournalGranula
     return false;
   }
   const tuple = ensureJournalDefaultTuple(writer, granularity);
-  for (const child of listedNodes(graph, tuple)) {
-    if (
-      child === graph.system.emptyValue ||
-      (ownerOf(graph, child) === tuple && isBlankPlaceholderNode(graph, child))
-    ) {
-      unlistFrom(writer, child, tuple);
-    }
-  }
+  deleteListings(graph.store, tuple, graph.system.emptyValue);
   writer.touch(tuple);
   return addUniqueListing(graph.store, tuple, tag);
 }

@@ -14,7 +14,7 @@ import {
   childrenOf,
   definitionAt,
   hasChildrenOf,
-  isTupleAt,
+  kindAt,
   nameKey,
   ownerAt,
   throughBoundary,
@@ -53,7 +53,7 @@ export function fieldTuplesOn(graph: Graph, candidate: NodeAddress, fieldDef: No
   const result: NodeAddress[] = [];
   for (const line of outlineLines(graph, candidate)) {
     const entry = resolveAddress(graph, line.node);
-    if (!isTupleAt(graph, entry)) {
+    if (kindAt(graph, entry) !== "tuple") {
       continue;
     }
     const def = definitionAt(graph, entry);
@@ -73,7 +73,7 @@ export function presentFieldDefinitions(
   const lowerNames = new Set<string>();
   for (const line of outlineLines(graph, address)) {
     const entry = resolveAddress(graph, line.node);
-    if (!isTupleAt(graph, entry)) {
+    if (kindAt(graph, entry) !== "tuple") {
       continue;
     }
     const def = definitionAt(graph, entry);

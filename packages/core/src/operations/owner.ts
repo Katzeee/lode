@@ -2,6 +2,7 @@
 
 import { entryIndexForMove, listedNodes, lists } from "../graph/occurrences.ts";
 import { isPresent, ownerOf } from "../graph/presence.ts";
+import { holderAt } from "../projection/holders.ts";
 import {
   deleteLaterListings,
   deleteListings,
@@ -96,9 +97,11 @@ export function moveChildTo(writer: Writer, node: NodeId, from: NodeId, to: Node
 }
 
 /**
- * Unbinds `node` from `from` without losing user content: if `from` physically owns `node`,
- * relocates `node` (and its subtree) to `fallbackOwner` before removing it from `from`; otherwise
- * removes only the listing under `from` (including stale/non-present entries).
+ * Unbinds `node` from `from` without losing user content or allocating a blank placeholder node:
+ * if `from` physically owns `node`, relocates `node` (and its subtree/holder) to `fallbackOwner`
+ * before removing its listing under `from`; otherwise removes only the listing under `from`.
+ * When `from` is a tuple whose last value is unbound, it falls back to the virtual input slot in
+ * `graph/tuples.ts` so concurrent unbinds never spawn duplicate blank nodes.
  */
 export function unbindOccurrence(writer: Writer, from: NodeId, node: NodeId, fallbackOwner: NodeId): boolean {
   const { graph } = writer;
@@ -106,19 +109,27 @@ export function unbindOccurrence(writer: Writer, from: NodeId, node: NodeId, fal
     return false;
   }
   if (ownerOf(graph, node) === from) {
-    if (lists(graph, fallbackOwner, node)) {
-      if (!setOwner(writer, node, fallbackOwner)) {
-        return false;
-      }
-      removeChild(writer, from, node);
-      return true;
+    if (!canChangeOwner(graph, node, fallbackOwner)) {
+      return false;
     }
-    return moveChildTo(writer, node, from, fallbackOwner);
+    const holder = followingHolder(graph, from, node);
+    if (
+      holder !== undefined &&
+      (holderAt(graph, fallbackOwner, node) !== undefined || !canChangeOwner(graph, holder, fallbackOwner))
+    ) {
+      return false;
+    }
+    writer.touch(from);
+    if (holder !== undefined) {
+      setAssociatedDataFor(writer, fallbackOwner, node, holder);
+    }
+    setOwner(writer, node, fallbackOwner);
+    if (!lists(graph, fallbackOwner, node)) {
+      listUnder(writer, node, fallbackOwner);
+    }
+    return deleteListings(graph.store, from, node);
   }
-  if (lists(graph, from, node)) {
-    removeChild(writer, from, node);
-    return true;
-  }
+  writer.touch(from);
   return deleteListings(graph.store, from, node);
 }
 
